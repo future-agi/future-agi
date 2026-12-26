@@ -48,6 +48,11 @@ const (
 	// it is never sent again.
 	timeoutMessage = "timeout: the batch reached its maximum age while this item was running; its outcome is unknown and it was not retried"
 
+	// cancelledRunningMessage is the result of an item that was running when the
+	// batch was cancelled. The item had been sent, so the provider may have
+	// answered and charged for it.
+	cancelledRunningMessage = "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown"
+
 	// callerUnavailableMessage is the result of an item of a batch whose
 	// submitter the replica running it does not hold: a batch taken over from
 	// the replica that accepted it (only that replica holds the caller), or one
@@ -557,7 +562,15 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 	if cancel, ok := p.local.Load(id); ok {
 		cancel.(context.CancelFunc)()
 	}
-	return p.snapshot(m, nil), nil
+	var results map[int]*Result
+	if m.Status == "completed" {
+		// It had finished already. Whether it failed is read from its results, as
+		// Lookup reads it.
+		if results, err = p.replicated.Results(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return p.snapshot(m, results), nil
 }
 
 // snapshot builds a read-only Batch from shared state. Counters follow the
@@ -967,7 +980,7 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Error = timeoutMessage
 	} else if err != nil {
 		result.Status = "error"
-		result.Error = err.Error()
+		result.Error = itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage)
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -981,6 +994,19 @@ func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Le
 	}
 	// Written even when halted: the lease is still held and the write is fenced.
 	p.writeResult(l, idx, result, lost, halt)
+}
+
+// itemErrorMessage is the message of an item whose call failed with err. A
+// call that the end of its batch cut off fails as if the provider could not be
+// reached, so it gets the batch's reason, stopped, instead. A provider's own
+// answer and a failure with a known charge (a refusal before the call) are kept.
+func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool, stopped string) string {
+	var apiErr *models.APIError
+	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
+	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
+		return stopped
+	}
+	return err.Error()
 }
 
 // callWithinDeadline runs the item's call with a context that ends at the
@@ -1110,14 +1136,37 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		b.Results[i] = &Result{Index: i, Status: "pending"}
 	}
 
+	if key != "" {
+		if _, expired := p.expiredKeys.Load(id); expired {
+			cancel()
+			return nil, ErrIdempotencyKeyExpired
+		}
+	}
+
 	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded {
 		// Only an id derived from an idempotency key can be taken already.
 		cancel()
 		existing := prev.(*Batch)
+		if ct := existing.GetCompletedAt(); ct != nil && time.Since(*ct) > p.retention {
+			p.expiredKeys.Store(existing.ID, time.Now())
+			p.batches.Delete(existing.ID)
+			return nil, ErrIdempotencyKeyExpired
+		}
 		if existing.Owner != owner || existing.requestHash != hash {
 			return nil, ErrIdempotencyKeyReused
 		}
 		return existing, nil
+	}
+
+	// Re-check expiredKeys after winning LoadOrStore to close the TOCTOU window
+	// where evictExpiredLocal stored the tombstone and deleted the old batch
+	// between our initial Load and LoadOrStore.
+	if key != "" {
+		if _, expired := p.expiredKeys.Load(id); expired {
+			p.batches.CompareAndDelete(b.ID, b)
+			cancel()
+			return nil, ErrIdempotencyKeyExpired
+		}
 	}
 
 	go p.processBatch(ctx, b, requests)

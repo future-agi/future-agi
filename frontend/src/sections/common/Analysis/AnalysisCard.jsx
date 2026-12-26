@@ -47,7 +47,7 @@ const AnalysisCard = ({
         {icon && (
           <Iconify
             icon={icon}
-            width={18}
+            width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}

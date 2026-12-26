@@ -16,7 +16,7 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { OMEGA_STATE } from "src/sections/omega/shared";
 
-import { useFileList, useSandboxList } from "../api/queries";
+import { useFileList, useFileWatch, useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import DeletedPanel from "./DeletedPanel";
 import SandboxErrorState, { errorCopy } from "../components/SandboxErrorState";
@@ -45,6 +45,32 @@ import useFileUploads from "./useFileUploads";
 
 // A long folder name wraps like text, from the left, not centred in its button.
 const SEGMENT_SX = { textAlign: "left", overflowWrap: "anywhere" };
+
+function watchBaseName(relPath) {
+  if (typeof relPath !== "string" || relPath.length === 0) return "";
+  const parts = relPath.split("/").filter(Boolean);
+  return parts[parts.length - 1] || relPath;
+}
+
+function formatWatchEventSummary(event) {
+  if (!event || typeof event !== "object") return null;
+  const name = watchBaseName(event.path);
+  if (!name) return null;
+  switch (event.type) {
+    case "create":
+      return `Created ${name}`;
+    case "modify":
+      return `Modified ${name}`;
+    case "delete":
+      return `Removed ${name}`;
+    case "rename": {
+      const prev = watchBaseName(event.previousPath);
+      return prev ? `Renamed ${prev} → ${name}` : `Renamed ${name}`;
+    }
+    default:
+      return `Updated ${name}`;
+  }
+}
 
 function Breadcrumbs({ path, onOpen }) {
   const parts = path ? path.split("/") : [];
@@ -529,15 +555,13 @@ export default function FilesTab({ sandbox }) {
     prevEntriesRef.current = nextMap;
   }, [listing.data]);
 
-  useEffect(() => {
-    if (!live || !watchActive || listing.isLoading || listing.error) {
-      return undefined;
-    }
-    const timer = setInterval(() => {
-      void listing.refetch();
-    }, 5_000);
-    return () => clearInterval(timer);
-  }, [live, watchActive, listing.isLoading, listing.error, listing]);
+  const fileWatch = useFileWatch(sandbox.id, dir, {
+    enabled: live && watchActive && !listing.error,
+    onEvent: (event) => {
+      const summary = formatWatchEventSummary(event);
+      if (summary) setWatchEvent(summary);
+    },
+  });
 
   if (!live) {
     if (sandbox.state === "destroyed")
@@ -706,15 +730,21 @@ export default function FilesTab({ sandbox }) {
                 width: 8,
                 height: 8,
                 borderRadius: "50%",
-                bgcolor: watchActive ? "success.main" : "text.disabled",
+                bgcolor:
+                  !watchActive || fileWatch.mode === "idle"
+                    ? "text.disabled"
+                    : fileWatch.mode === "reconnecting"
+                      ? "warning.main"
+                      : "success.main",
                 flexShrink: 0,
               }}
             />
             <Typography typography="s3" color="text.secondary" noWrap>
               {watchActive
-                ? watchEvent
+                ? watchEvent &&
+                  (fileWatch.mode === "live" || fileWatch.mode === "polling")
                   ? `files.watch · ${watchEvent}`
-                  : `files.watch live · ${entries.length.toLocaleString()} item${entries.length === 1 ? "" : "s"}${truncated ? " (truncated)" : ""}`
+                  : `files.watch ${fileWatch.mode === "live" ? "live" : fileWatch.mode === "polling" ? "polling" : fileWatch.mode === "reconnecting" ? "reconnecting" : "idle"} · ${entries.length.toLocaleString()} item${entries.length === 1 ? "" : "s"}${truncated ? " (truncated)" : ""}`
                 : "files.watch paused"}
             </Typography>
           </Box>
@@ -845,7 +875,7 @@ export default function FilesTab({ sandbox }) {
                       flex: 1,
                       minWidth: 0,
                       fontFamily: "monospace",
-                      fontSize: 13,
+                      fontSize: 12,
                     }}
                     noWrap
                   >

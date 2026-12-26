@@ -1,0 +1,631 @@
+#!/usr/bin/env bash
+# Moves a Standalone install's uploaded files from the MinIO object store that
+# earlier releases bundled into the VersityGW store of this release. Run it on the
+# Docker host, from the install's directory, before this release's app serves
+# uploads (INSTALLATION.md › Upgrading has the order of commands):
+#
+#   deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
+#   deploy/standalone/migrate-object-store --restore-legacy   # undo it
+#   deploy/standalone/migrate-object-store --remove-legacy    # free the space
+#   deploy/standalone/migrate-object-store --break-lock       # see Lock below
+#
+# Options:
+#   --to-image IMAGE    the futureagi/standalone image of the release you are
+#                       upgrading to (required to migrate; pin it by digest)
+#   --from-image IMAGE  the image to run the old MinIO from; by default the
+#                       installed app image, else the pinned MinIO image
+#   --latest-only       copy only the current version of each object from a
+#                       bucket that has versioning
+#   --image IMAGE       with --restore-legacy, --remove-legacy or --break-lock:
+#                       an image of this release (default: the app container's
+#                       image)
+#   --project-dir DIR   the install's directory (default: this checkout)
+#
+# Migrating:
+#   1. reads the install's Compose configuration (docker compose config) for
+#      the app-data volume. Only the bundled store of a Standalone install is
+#      migrated; Distributed installs and external S3 storage need nothing. The
+#      old MinIO runs with the keys it was created with: MINIO_ROOT_USER and
+#      MINIO_ROOT_PASSWORD as the releases with that store resolved them
+#      (${MINIO_ROOT_USER:-futureagi}, ${MINIO_ROOT_PASSWORD:-futureagi}), from
+#      the install's .env and the shell's environment, never from the app
+#      container.
+#   2. checks the volume read-only in a one-off container of --to-image: there
+#      is nothing to do without MinIO's data in /data/objects, or once a
+#      migration is done; otherwise the free space must be at least 1.05 x what
+#      the objects take on disk, plus 16 KiB per file for the new store's
+#      metadata, plus 1 GiB.
+#   3. takes the volume's migration lock (below) and checks the volume again.
+#   4. picks the MinIO that wrote the data (MINIO_RELEASE below): the installed
+#      app image's, or the pinned MinIO image. Any other version is refused.
+#   5. stops the app container (docker compose stop app) and checks that no
+#      container uses the volume. The app stays stopped until you start the new
+#      release.
+#   6. on a temporary internal network, runs that MinIO on /data/objects and
+#      lists every bucket and object through it, before anything is written:
+#      it refuses a bucket with versioning (without --latest-only), encryption,
+#      and object names a directory tree cannot hold.
+#   7. runs this release's VersityGW on /data/objects-v2 next to it, and the
+#      copier from --to-image between them: the current version of every
+#      object, with its content type and metadata, each one read back and
+#      checked by size and sha256, and recorded in
+#      /data/objects-migration/manifest.jsonl. A rerun copies again only what
+#      the old store lists differently from the record (size, ETag or
+#      modification time), and removes from the copy what the old store does
+#      not hold. Then it lists the old store again and stops if anything
+#      changed, and records a fingerprint of MinIO's files (each one's path,
+#      size and modification time).
+#   8. stops both stores, checks again that the app container and every other
+#      container are stopped, checks MinIO's files against the fingerprint and
+#      the free space again, and only then renames /data/objects to
+#      /data/objects.minio-legacy and the copy into its place, and writes
+#      /data/objects-migration/DONE.
+# Until step 8 /data/objects stays as MinIO left it, except what the old MinIO
+# itself does: it writes its own .minio.sys, and it acts on any lifecycle rules
+# you set (it runs with MINIO_SCANNER_SPEED=slowest; MinIO has no setting that
+# turns them off), which the checks of step 7 and 8 find. If a run stops
+# before the swap (an error, a full disk, Ctrl-C), it starts the app container
+# again if it had stopped it (after a reboot: docker compose start app). Run it
+# again to finish; it then checks every object again. The
+# credentials reach the containers through a 0600 env file, never a command
+# line or the output, and the containers' logs it shows leave out every line
+# that names a key, a secret or a password.
+#
+# Lock: each run (migrating, --restore-legacy, --remove-legacy) holds
+# /data/objects-migration/lock on the volume, created only if it is not there
+# (O_EXCL), with the run, the Docker host's name and this script's PID, and
+# removes it when it exits. A second run is refused while the first holds it.
+# A run that was killed (kill -9, a reboot) leaves its lock behind: the next
+# run on the same host takes it over when that PID is gone and no container
+# of the migration (label ai.futureagi.object-migration.volume=VOLUME) runs.
+# Otherwise it names the holder and stops; once you have made sure that run is
+# over, --break-lock --image IMAGE removes the lock.
+#
+# --restore-legacy after a finished migration puts MinIO's tree back; after a
+# swap that stopped part way it undoes that swap's renames instead.
+#
+# Needs docker with Compose v2 and python3 3.9 or newer, as ./bin/update does.
+# Exit codes: 0 done or nothing to do, 1 failed, 2 usage, 3 refused. A refusal
+# leaves /data/objects as MinIO left it and swaps nothing in. What may have
+# changed before it, as the message says: the app container was stopped (from
+# step 5 on; if it is not running again, docker compose start app starts the
+# release you came from),
+# and from step 7 on /data has the group of the new store's user (18061) with
+# group search (mode 0710), which the release you came from sets back to 0700
+# when it starts (its group then grants nothing). A copy in
+# /data/objects-v2 and the records in /data/objects-migration are kept for the
+# next run.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# The copier: this checkout's copy runs on the host (compose-facts only), the
+# image's copy everywhere else.
+COPIER_HOST="$SCRIPT_DIR/bin/migrate_objects.py"
+COPIER=/opt/futureagi/bin/migrate_objects.py
+VERSITYGW=/usr/local/bin/versitygw
+# The MinIO every Standalone release with a bundled MinIO ran.
+MINIO_RELEASE=RELEASE.2025-10-15T17-29-55Z
+MINIO_IMAGE=ghcr.io/coollabsio/minio:${MINIO_RELEASE}@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+OBJECTS_USER=18061:18061
+LABEL=ai.futureagi.object-migration
+
+say() { printf 'migrate-object-store: %s\n' "$*" >&2; }
+fail() {
+  say "$*"
+  exit 1
+}
+refuse() {
+  say "$*"
+  exit 3
+}
+usage_error() {
+  say "$*"
+  say "usage: $0 --to-image IMAGE [--from-image IMAGE] [--latest-only] | --restore-legacy | --remove-legacy | --break-lock [--image IMAGE] [--project-dir DIR]"
+  exit 2
+}
+
+compose() { (cd "$project_dir" && docker compose "$@"); }
+
+# The keys the MinIO store was created with, to $WORK/old-keys.json: the app
+# service's credential lines of every release with that store
+# (their docker-compose.yml), resolved by docker compose on the install's
+# .env (and the shell's environment, which wins over .env), as those releases
+# were started. Never the app container's environment: this release's start
+# may give the new store keys of its own there.
+old_store_keys() {
+  # shellcheck disable=SC2016 # docker compose resolves these, not the shell
+  printf '%s\n' \
+    'services:' \
+    '  keys:' \
+    '    image: scratch' \
+    '    environment:' \
+    '      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}' \
+    '      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}' \
+    > "$WORK/old-keys.yml"
+  (cd "$project_dir" && docker compose --project-directory "$project_dir" \
+    -f "$WORK/old-keys.yml" config --format json) > "$WORK/old-keys.json" \
+    || fail "cannot resolve the object store's keys from $project_dir/.env (docker compose config)"
+}
+
+# The project's app-data volume; the store's credentials to $WORK/store.env.
+VOLUME=""
+load_facts() {
+  local rc=0 key value
+  old_store_keys
+  compose config --format json \
+    | python3 -I "$COPIER_HOST" compose-facts --env-out "$WORK/store.env" \
+      --old-keys "$WORK/old-keys.json" > "$WORK/facts" || rc=$?
+  rm -f "$WORK/old-keys.json"
+  [ "$rc" -eq 0 ] || exit "$rc"
+  while IFS='=' read -r key value; do
+    case "$key" in
+      volume) VOLUME=$value ;;
+    esac
+  done < "$WORK/facts"
+  [ -n "$VOLUME" ] || fail "docker compose config named no app-data volume"
+  [ "$(docker volume inspect --format '{{.Driver}}' "$VOLUME" 2>/dev/null)" = local ] \
+    || refuse "the volume $VOLUME does not exist or is not a local volume; nothing was changed"
+  say "install: $project_dir, volume $VOLUME"
+}
+
+have_image() {
+  docker image inspect "$1" >/dev/null 2>&1 || docker pull --quiet "$1" >/dev/null \
+    || fail "cannot pull $1"
+}
+
+# image: the image has the copier (an image of this release or later).
+check_copier() {
+  docker run --rm --network none --label "$LABEL=probe" --entrypoint python "$1" \
+    -I -c 'import os, sys; sys.exit(0 if os.path.isfile(sys.argv[1]) else 1)' \
+    "$COPIER" >/dev/null 2>&1 \
+    || usage_error "$1 has no $COPIER: pass the futureagi/standalone image of the release you are upgrading to"
+}
+
+# The app container's image ID, if there is an app container.
+installed_app_image() {
+  local id
+  id=$(compose ps -a -q app 2>/dev/null | head -n 1) || true
+  [ -z "$id" ] || docker inspect --format '{{.Image}}' "$id" 2>/dev/null || true
+}
+
+# image, mount mode (ro or rw), copier arguments...: the copier in a one-off
+# container with /data and no network.
+tool() {
+  local image=$1 mount=$2
+  shift 2
+  docker run --rm --network none --label "$LABEL=tool" --label "$LABEL.volume=$VOLUME" \
+    --user 0:0 -v "$VOLUME:/data:$mount" --entrypoint python "$image" -I "$COPIER" "$@"
+}
+
+# The running app container and every running container that uses the volume
+# (the migration's own included), one ID per line. A failed listing fails.
+volume_users() {
+  local app busy
+  app=$(compose ps --status running -q app) || fail "cannot list the app container (docker compose ps)"
+  busy=$(docker ps -q --filter "volume=$VOLUME") || fail "cannot list the containers that use $VOLUME"
+  printf '%s\n%s\n' "$app" "$busy" | sed '/^$/d' | sort -u
+}
+
+# when, exit code (3 refuses, 1 fails), what to add: stops unless the app
+# container and every other container on the volume are stopped.
+check_idle() {
+  local when=$1 code=$2 more=$3 users
+  users=$(volume_users)
+  [ -n "$users" ] || return 0
+  say "$when: the app container or other containers run on $VOLUME (${users//$'\n'/ }); the migration needs them stopped from the copy through the swap. $more"
+  exit "$code"
+}
+
+# The running app container's ID (empty if stopped or absent).
+running_app_container() {
+  compose ps --status running -q app 2>/dev/null | head -n 1 || true
+}
+
+# Quote an argument for copy-pasting into POSIX shells when needed.
+shell_quote() {
+  local value=$1
+  if [[ "$value" =~ ^[A-Za-z0-9_./:@+-]+$ ]]; then
+    printf '%s' "$value"
+  else
+    printf "'%s'" "${value//\'/\'\\\'\'}"
+  fi
+}
+
+# The exact command with --latest-only, preserving this invocation's flags.
+latest_only_command() {
+  local cmd
+  cmd="$(shell_quote "$0") --to-image $(shell_quote "$to_image")"
+  [ -z "$from_image" ] || cmd="$cmd --from-image $(shell_quote "$from_image")"
+  if [ -n "${DEFAULT_PROJECT_DIR:-}" ] && [ "$project_dir" != "$DEFAULT_PROJECT_DIR" ]; then
+    cmd="$cmd --project-dir $(shell_quote "$project_dir")"
+  fi
+  printf '%s --latest-only\n' "$cmd"
+}
+
+# Read-only pre-check against a running app container's bundled MinIO on
+# 127.0.0.1:9005 BEFORE stopping the app. Checks bucket versioning (refusing
+# only when older versions or delete markers actually exist), encryption,
+# POSIX path conflicts, and translatable bucket policies while the app stays up.
+# If :9005 is not answering (e.g. the container already runs the new release
+# with object storage off), returns 0 so the post-stop scan checks the volume.
+precheck_running_app() {
+  local app_cid=$1 retry_cmd=$2 rc=0
+  if ! docker run --rm --network "container:$app_cid" --label "$LABEL=probe" \
+    --entrypoint python "$to_image" -I -c \
+    'import sys, urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler({})); r = opener.open("http://127.0.0.1:9005/minio/health/live", timeout=5); sys.exit(0 if r.status == 200 else 1)' \
+    >/dev/null 2>&1; then
+    say "the running app container's object store on :9005 is not answering; continuing with the offline check"
+    return 0
+  fi
+  say "checking buckets and object versions on the running store before stopping the app"
+  docker run --rm --name "$SCAN" --label "$LABEL=scan" --label "$LABEL.volume=$VOLUME" \
+    --network "container:$app_cid" --env-file "$WORK/store.env" \
+    --entrypoint python "$to_image" -I "$COPIER" scan --check-only --src 127.0.0.1:9005 \
+    --health-timeout 5 --retry-command "$retry_cmd" ${latest_only:+--latest-only} || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    refuse "nothing was changed and the app container is still running."
+  elif [ "$rc" -ne 0 ]; then
+    fail "checking the running object store did not finish; nothing was changed and the app container is still running."
+  fi
+}
+
+stop_app() {
+  say "stopping the app container (docker compose stop app)"
+  compose stop app >/dev/null
+  check_idle "after stopping the app" 3 "Stop them, then run this again. Nothing under /data/objects was changed; the app container is stopped (docker compose start app starts it again)."
+}
+
+# image: takes the volume's migration lock for this run ($RUN_ID), or takes
+# over one a killed run on this host left behind.
+LOCK_IMAGE=""
+take_lock() {
+  local image=$1 rc=0 key value holder_run="" holder_host="" holder_pid="" holders
+  tool "$image" rw lock --data /data --run "$RUN_ID" --host "$HOST" --pid "$$" \
+    > "$WORK/lock" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    LOCK_IMAGE=$image
+    return 0
+  fi
+  [ "$rc" -eq 3 ] || exit "$rc"
+  while IFS='=' read -r key value; do
+    case "$key" in
+      holder_run) holder_run=$value ;;
+      holder_host) holder_host=$value ;;
+      holder_pid) holder_pid=$value ;;
+    esac
+  done < "$WORK/lock"
+  # Refused for a reason other than another run's lock (logged above).
+  [ -n "$holder_run" ] || exit 3
+  case "$holder_pid" in '' | *[!0-9]*) holder_pid="" ;; esac
+  holders=$(docker ps -q --filter "label=$LABEL.volume=$VOLUME") \
+    || fail "cannot list the migration's containers"
+  if [ -n "$holder_pid" ] && [ "$holder_host" = "$HOST" ] && [ -z "$holders" ] \
+    && ! ps -p "$holder_pid" >/dev/null 2>&1; then
+    say "the run that holds the lock (pid $holder_pid on this host) is gone and no migration container runs on $VOLUME: taking its lock over"
+    rc=0
+    tool "$image" rw lock --data /data --run "$RUN_ID" --host "$HOST" --pid "$$" \
+      --replace "$holder_run" > "$WORK/lock" || rc=$?
+    [ "$rc" -eq 0 ] || exit "$rc"
+    LOCK_IMAGE=$image
+    return 0
+  fi
+  refuse "another run of this script holds the lock on $VOLUME (above); nothing was changed. If it still runs, let it finish. If it is over (stopped on another host, or its process is gone and docker ps --filter label=$LABEL.volume=$VOLUME lists nothing), run $0 --break-lock --image $image, then this command again."
+}
+
+release_lock() {
+  [ -n "$LOCK_IMAGE" ] || return 0
+  tool "$LOCK_IMAGE" rw unlock --data /data --run "$RUN_ID" >/dev/null 2>&1 \
+    || say "could not release the lock on $VOLUME; the next run on this host takes it over"
+  LOCK_IMAGE=""
+}
+
+SOURCE_IMAGE=""
+SOURCE_BIN=""
+pick_source() {
+  local images=() image bin version installed
+  if [ -n "$from_image" ]; then
+    have_image "$from_image"
+    images=("$from_image")
+  else
+    installed=$(installed_app_image)
+    [ -z "$installed" ] || images+=("$installed")
+    images+=("$MINIO_IMAGE")
+  fi
+  for image in "${images[@]}"; do
+    [ "$image" != "$MINIO_IMAGE" ] || have_image "$image"
+    for bin in /usr/local/bin/minio /usr/bin/minio; do
+      version=$(docker run --rm --network none --label "$LABEL=probe" --entrypoint "$bin" \
+        "$image" --version 2>/dev/null | head -n 1) || continue
+      [ -n "$version" ] || continue
+      case "$version" in
+        *"$MINIO_RELEASE"*)
+          SOURCE_IMAGE=$image
+          SOURCE_BIN=$bin
+          say "reading with MinIO $MINIO_RELEASE ($bin in $image)"
+          return 0
+          ;;
+      esac
+      refuse "$image has '$version', not MinIO $MINIO_RELEASE: pass --from-image $MINIO_IMAGE"
+    done
+  done
+  refuse "no MinIO binary in ${images[*]}"
+}
+
+# stdin to stderr, indented, with every line that names a key, a secret, a
+# password, a token or a credential (in any case) left out.
+redact() {
+  local line
+  (
+    shopt -s nocasematch
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        *key* | *secret* | *password* | *token* | *credential*)
+          printf '  [a line naming a key or password is not shown]\n' ;;
+        *) printf '  %s\n' "$line" ;;
+      esac
+    done
+  ) >&2
+}
+
+# container names...: the last lines each one logged, redacted.
+show_logs() {
+  local name
+  for name in "$@"; do
+    say "last lines of $name:"
+    docker logs --tail 20 "$name" 2>&1 | redact || true
+  done
+}
+
+# What a run that stopped before the swap leaves, and the two ways on.
+stopped_note() {
+  say "/data/objects is unchanged and nothing was swapped in. If the app container was running before, this script starts it again on the release you came from. Run this command again to finish the migration. /data may have the new store's group with mode 0710 now, which that release sets back to 0700 when it starts, and a later run checks every object again."
+}
+
+finish() {
+  say "next: start the app on this release (./bin/update apply, ./bin/install, or docker compose up -d once .env selects it)."
+  say "to undo before you rely on it: $0 --restore-legacy, then start the release you came from."
+  say "once this release has proven itself: $0 --remove-legacy frees the space MinIO's tree takes."
+}
+
+# The read-only preflight: status, and the numbers of a copy.
+status=""
+used=0
+free=0
+needed=0
+owner=""
+read_preflight() {
+  local key value
+  tool "$to_image" ro preflight --data /data > "$WORK/preflight" || exit $?
+  status=""
+  while IFS='=' read -r key value; do
+    case "$key" in
+      status) status=$value ;;
+      owner) owner=$value ;;
+      used) used=$value ;;
+      free) free=$value ;;
+      needed) needed=$value ;;
+    esac
+  done < "$WORK/preflight"
+}
+
+migrate() {
+  local rc=0
+  [ -n "$to_image" ] || usage_error "--to-image is required: the futureagi/standalone image of the release you are upgrading to"
+  load_facts
+  have_image "$to_image"
+  check_copier "$to_image"
+  # Read-only first, so nothing to do and a refusal write nothing; then again
+  # under the lock, which another run may have held meanwhile.
+  read_preflight
+  if [ "$status" != nothing ] && [ "$status" != "done" ]; then
+    take_lock "$to_image"
+    read_preflight
+  fi
+  case "$status" in
+    nothing)
+      say "nothing to migrate: /data/objects on $VOLUME holds no data from the MinIO store"
+      return 0
+      ;;
+    done)
+      say "the migration is done already (/data/objects-migration/DONE on $VOLUME)"
+      return 0
+      ;;
+    swap)
+      say "a swap stopped part way: finishing it"
+      stop_app
+      swap_reached=1
+      tool "$to_image" rw swap --data /data --run "$RUN_ID" || exit $?
+      finish
+      return 0
+      ;;
+    copy) ;;
+    *) fail "unexpected preflight answer: ${status:-none}" ;;
+  esac
+  say "objects: $used bytes on disk; free on the volume: $free bytes; the copy needs $needed"
+  local retry_cmd app_cid
+  retry_cmd=$(latest_only_command)
+  app_cid=$(running_app_container)
+  if [ -n "$app_cid" ]; then
+    precheck_running_app "$app_cid" "$retry_cmd"
+  fi
+  pick_source
+  stop_app
+  if [ -n "$app_cid" ]; then
+    app_stopped_by_us=1
+  fi
+
+  docker network create --internal --label "$LABEL=network" "$NET" >/dev/null
+  network_made=1
+  # The old MinIO runs as the owner of its tree (root up to v1.67, the
+  # `objects` user of those images, uid 18061 with its own gid, later). Once
+  # this release has started on the volume, /data is mode 0710 for the new
+  # store's group (18061), so the old MinIO gets that group too, to reach
+  # /data/objects.
+  docker run -d --name "$SOURCE" --label "$LABEL=source" --label "$LABEL.volume=$VOLUME" \
+    --network "$NET" --network-alias minio --user "$owner" \
+    --group-add "${OBJECTS_USER#*:}" --env-file "$WORK/store.env" \
+    -e MINIO_BROWSER=off -e MINIO_SCANNER_SPEED=slowest -e HOME=/tmp \
+    -v "$VOLUME:/data" --entrypoint "$SOURCE_BIN" \
+    "$SOURCE_IMAGE" server /data/objects --address :9000 --certs-dir /tmp/minio-certs \
+    --quiet >/dev/null
+  say "listing the old store before anything is written"
+  docker run --rm --name "$SCAN" --label "$LABEL=scan" --label "$LABEL.volume=$VOLUME" \
+    --network "$NET" --env-file "$WORK/store.env" -v "$VOLUME:/data" \
+    --entrypoint python "$to_image" -I "$COPIER" scan --data /data --src minio:9000 \
+    --run "$RUN_ID" --retry-command "$retry_cmd" ${latest_only:+--latest-only} || rc=$?
+  if [ "$rc" -eq 3 ]; then
+    refuse "nothing was copied and /data/objects holds the same objects; nothing else under /data was changed."
+  elif [ "$rc" -ne 0 ]; then
+    show_logs "$SOURCE"
+    stopped_note
+    fail "listing the old store did not finish; run this command again"
+  fi
+  tool "$to_image" rw prepare-target --data /data --from "$SOURCE_IMAGE" --to "$to_image" \
+    --run "$RUN_ID" || exit $?
+  docker run -d --name "$TARGET" --label "$LABEL=target" --label "$LABEL.volume=$VOLUME" \
+    --network "$NET" --network-alias versity --user "$OBJECTS_USER" \
+    --env-file "$WORK/store.env" -e HOME=/nonexistent -e GOMEMLIMIT=384MiB \
+    -v "$VOLUME:/data" --entrypoint "$VERSITYGW" "$to_image" \
+    --port :7070 --allow-any-region --health /minio/health/live --quiet \
+    posix --sidecar /data/objects-v2-meta /data/objects-v2 >/dev/null
+  say "copying (the old store on /data/objects, the new one on /data/objects-v2)"
+  docker run --rm --name "$COPY" --label "$LABEL=copy" --label "$LABEL.volume=$VOLUME" \
+    --network "$NET" --env-file "$WORK/store.env" -v "$VOLUME:/data" \
+    --entrypoint python "$to_image" -I "$COPIER" copy --data /data \
+    --src minio:9000 --dst versity:7070 --run "$RUN_ID" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    show_logs "$SOURCE" "$TARGET"
+    stopped_note
+    [ "$rc" -ne 3 ] || exit 3
+    fail "the copy did not finish; run this command again to continue it"
+  fi
+  docker stop -t 30 "$SOURCE" "$TARGET" >/dev/null
+  docker rm -f "$SOURCE" "$TARGET" >/dev/null
+  check_idle "before the swap" 3 "The copy is not swapped in and /data/objects is unchanged. Stop them and run this command again: it checks every object of the old store again before the swap."
+  swap_reached=1
+  tool "$to_image" rw swap --data /data --run "$RUN_ID" || exit $?
+  finish
+}
+
+# image for the tool from --image or the app container.
+tool_image_or_installed() {
+  local image=$tool_image
+  [ -n "$image" ] || image=$(installed_app_image)
+  [ -n "$image" ] || usage_error "there is no app container to take the image from: pass --image with this release's futureagi/standalone image"
+  have_image "$image"
+  check_copier "$image"
+  printf '%s\n' "$image"
+}
+
+restore() {
+  local image
+  load_facts
+  image=$(tool_image_or_installed)
+  take_lock "$image"
+  stop_app
+  tool "$image" rw restore-legacy --data /data --run "$RUN_ID" || exit $?
+  say "next: start the release you came from (./bin/update rollback, or set its version in .env and run docker compose up -d)."
+}
+
+remove() {
+  local image
+  load_facts
+  image=$(tool_image_or_installed)
+  take_lock "$image"
+  tool "$image" rw remove-legacy --data /data --run "$RUN_ID" || exit $?
+}
+
+break_lock() {
+  local image holders
+  load_facts
+  image=$(tool_image_or_installed)
+  holders=$(docker ps -q --filter "label=$LABEL.volume=$VOLUME") \
+    || fail "cannot list the migration's containers"
+  [ -z "$holders" ] \
+    || refuse "containers of a migration still run on $VOLUME (${holders//$'\n'/ }); the lock stays. Let that run finish, or stop it first."
+  tool "$image" rw unlock --data /data --force || exit $?
+  say "the lock on $VOLUME is removed; run the migration again."
+}
+
+# Sourced (by the unit tests): the functions only.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+mode=migrate
+to_image=""
+from_image=""
+tool_image=""
+latest_only=""
+DEFAULT_PROJECT_DIR=$(cd -P -- "$SCRIPT_DIR/../.." && pwd)
+project_dir="$DEFAULT_PROJECT_DIR"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --to-image | --from-image | --image | --project-dir)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "$1 needs a value"
+      case "$1" in
+        --to-image) to_image=$2 ;;
+        --from-image) from_image=$2 ;;
+        --image) tool_image=$2 ;;
+        --project-dir) project_dir=$2 ;;
+      esac
+      shift 2
+      ;;
+    --latest-only) latest_only=1; shift ;;
+    --restore-legacy) mode=restore; shift ;;
+    --remove-legacy) mode=remove; shift ;;
+    --break-lock) mode=break_lock; shift ;;
+    -h | --help)
+      sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p;}' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *) usage_error "unknown argument: $1" ;;
+  esac
+done
+[ -d "$project_dir" ] || usage_error "no directory $project_dir"
+
+command -v docker >/dev/null 2>&1 || fail "docker is not on PATH"
+docker compose version >/dev/null 2>&1 || fail "needs Docker Compose v2 (docker compose)"
+command -v python3 >/dev/null 2>&1 || fail "needs python3 (3.9 or newer) on the Docker host"
+python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' \
+  || fail "needs python3 3.9 or newer on the Docker host"
+
+HOST=$(hostname 2>/dev/null || uname -n)
+RUN="fagi-objmig-$$"
+RUN_ID="$RUN-$(date -u +%Y%m%dT%H%M%SZ)"
+SOURCE="$RUN-source"
+TARGET="$RUN-target"
+SCAN="$RUN-scan"
+COPY="$RUN-copy"
+NET="$RUN"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/migrate-object-store.XXXXXX")
+chmod 700 "$WORK"
+network_made=""
+app_stopped_by_us=""
+swap_reached=""
+cleanup() {
+  docker rm -f "$SOURCE" "$TARGET" "$SCAN" "$COPY" >/dev/null 2>&1 || true
+  if [ -n "$network_made" ]; then
+    docker network rm "$NET" >/dev/null 2>&1 || true
+  fi
+  release_lock || true
+  if [ -n "$app_stopped_by_us" ] && [ -z "$swap_reached" ]; then
+    if compose start app >/dev/null 2>&1; then
+      say "restarted the app container because the migration stopped before the swap; /data/objects is unchanged."
+    else
+      say "could not restart the app container automatically; run 'docker compose start app' to resume the previous release."
+    fi
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+case "$mode" in
+  migrate) migrate ;;
+  restore) restore ;;
+  remove) remove ;;
+  break_lock) break_lock ;;
+esac

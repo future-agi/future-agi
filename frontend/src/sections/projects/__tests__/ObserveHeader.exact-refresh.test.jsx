@@ -4,10 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import ObserveHeader from "../ObserveHeader";
 import {
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  PASSIVE_LIST_REFRESH_INTERVAL_MS,
+  resetPassiveListRefreshThrottle,
 } from "../observeEvents";
 
 const h = vi.hoisted(() => ({
@@ -18,10 +22,14 @@ const h = vi.hoisted(() => ({
   observeId: "project-1",
   pathname: "/dashboard/observe/project-1/llm-tracing",
   configureProps: null,
-  projectDetail: null,
+  projectDetail: { source: "traces" },
+  projectDetailIsPlaceholder: false,
 }));
 
-vi.mock("@tanstack/react-query", () => ({
+// The real module stays under the stubs: QueryClient is constructed when
+// the capability hooks load, through the header's Project changes link.
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal()),
   keepPreviousData: (prev) => prev,
   useMutation: h.useMutation,
   useQuery: () => ({
@@ -51,7 +59,10 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
 }));
 vi.mock("src/api/project/project-detail", () => ({
   projectDetailQueryKey: (id) => ["project-detail", id],
-  useGetProjectDetails: () => ({ data: h.projectDetail }),
+  useGetProjectDetails: () => ({
+    data: h.projectDetail,
+    isPlaceholderData: h.projectDetailIsPlaceholder,
+  }),
 }));
 vi.mock("../LLMTracing/common", () => ({
   useProjectList: () => ({ data: [], isLoading: false }),
@@ -70,6 +81,8 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     project: {
       getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      getSpansForObserveExport:
+        "/tracer/observation-span/get_spans_export_data/",
       projectSessionListExport:
         "/tracer/trace-session/get_trace_session_export_data/",
     },
@@ -93,6 +106,10 @@ vi.mock("../SharedComponents", () => {
   MockObserveIconButton.propTypes = { children: PropTypes.node };
   return { ObserveIconButton: MockObserveIconButton };
 });
+// The Automation rules button has its own test (ObserveHeader.automation-rules).
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: false, canDelete: false }),
+}));
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
 vi.mock("../../project-detail/ConfigureProject", () => ({
@@ -117,7 +134,8 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     h.getStorage.mockReturnValue(false);
     h.observeId = "project-1";
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
-    h.projectDetail = null;
+    h.projectDetail = { source: "traces" };
+    h.projectDetailIsPlaceholder = false;
   });
 
   afterEach(() => vi.useRealTimers());
@@ -338,6 +356,214 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(h.setStorage).toHaveBeenCalledWith("autoRefresh", false);
   });
 
+  it("refreshes page 1 passively when auto refresh polling is off", () => {
+    vi.useFakeTimers();
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    renderHeader();
+
+    // Does not fire at the 10s polling cadence while polling is off.
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(events).toHaveLength(0);
+
+    // Fires on the passive background cadence so newly ingested traces appear
+    // without a manual reload or query change.
+    act(() =>
+      vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS - 10_000),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      observeId: "project-1",
+      passive: true,
+      reason: "interval",
+    });
+
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
+
+  it("refreshes page 1 on tab focus when polling is off and suppresses on page > 1", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    renderHeader();
+
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      observeId: "project-1",
+      passive: true,
+      reason: "focus",
+    });
+
+    // Rapid repeat focus within throttle window is ignored.
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(events).toHaveLength(1);
+
+    // After throttle window passes, focus refreshes again.
+    act(() => vi.advanceTimersByTime(FOCUS_LIST_REFRESH_MIN_GAP_MS + 100));
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(events).toHaveLength(2);
+
+    // Leaving page 1 suppresses passive refreshes.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 2 } }),
+      );
+    });
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 2));
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(events).toHaveLength(2);
+
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
+
+  it.each([
+    [
+      "unresolved project detail while loading",
+      "/dashboard/observe/project-1/llm-tracing",
+      undefined,
+      {},
+      false,
+    ],
+    [
+      "placeholder detail from a previous non-simulator project",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "traces" },
+      {},
+      true,
+    ],
+    [
+      "simulator voice-calls project",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "simulator" },
+      {},
+      false,
+    ],
+    [
+      "users tab",
+      "/dashboard/observe/project-1/users",
+      { source: "traces" },
+      {},
+      false,
+    ],
+    [
+      "sessions tab",
+      "/dashboard/observe/project-1/sessions",
+      { source: "traces" },
+      {},
+      false,
+    ],
+    [
+      "spans tab",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "traces" },
+      { selectedTab: "spans" },
+      false,
+    ],
+  ])(
+    "suppresses passive refresh when polling is off on %s",
+    (_label, pathname, projectDetail, extraProps, isPlaceholder = false) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+      resetPassiveListRefreshThrottle();
+      h.getStorage.mockReturnValue(false);
+      h.pathname = pathname;
+      h.projectDetail = projectDetail;
+      h.projectDetailIsPlaceholder = isPlaceholder;
+      const events = [];
+      const listener = (event) => events.push(event.detail);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          refreshData={vi.fn()}
+          {...extraProps}
+        />,
+      );
+
+      act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 2));
+      act(() => window.dispatchEvent(new Event("focus")));
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(0);
+
+      window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+    },
+  );
+
+  it("never dispatches passive refreshes across cold load into a simulator voice project (OBS-E2E-008)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    h.pathname = "/dashboard/observe/voice-proj-1/llm-tracing";
+    h.observeId = "voice-proj-1";
+    h.projectDetail = undefined;
+    h.projectDetailIsPlaceholder = false;
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    const { rerender } = render(
+      <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />,
+    );
+
+    // Cold entry before GET /tracer/project/{id}/ resolves.
+    act(() => window.dispatchEvent(new Event("focus")));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS));
+
+    // Project detail resolves as simulator (voice calls).
+    h.projectDetail = { source: "simulator" };
+    rerender(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 3));
+    act(() => window.dispatchEvent(new Event("focus")));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+
+    expect(events).toHaveLength(0);
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
+
+  it("defers passive interval ticks while the user is actively interacting", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    renderHeader();
+
+    // User clicks/filters mid-window: the 30s tick must not clobber page 1.
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS - 5_000));
+    act(() => window.dispatchEvent(new Event("pointerdown")));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(events).toHaveLength(0);
+
+    // Once idle for a full passive interval, the next tick fires.
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      observeId: "project-1",
+      passive: true,
+      target: "trace",
+      reason: "interval",
+    });
+
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
+
   it.each([
     [
       "LLM Tracing",
@@ -415,11 +641,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
       try {
         render(
-          <ObserveHeader
-            text={text}
-            refreshData={vi.fn()}
-            {...filterProps}
-          />,
+          <ObserveHeader text={text} refreshData={vi.fn()} {...filterProps} />,
         );
 
         const exportButton = screen.getByRole("button", {
@@ -451,6 +673,154 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       }
     },
   );
+
+  it("exports the spans while Spans is open, with exactly the list's filters", async () => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { id: "project-1", name: "Support", source: "traces" };
+    // LLMTracingView hands over the whole filter list of the Spans grid.
+    const filterSpan = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2026-12-18T00:00:00Z", "2026-12-25T00:00:00Z"],
+        },
+      },
+      {
+        column_id: "has_eval",
+        filter_config: {
+          filter_type: "boolean",
+          filter_op: "equals",
+          filter_value: true,
+        },
+      },
+    ];
+    const viewFilter = {
+      column_id: "status",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "ERROR",
+      },
+    };
+    axios.get.mockResolvedValueOnce({ data: "span_id,trace_id\ns1,t1\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:spans");
+    URL.revokeObjectURL = vi.fn();
+    const names = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function click() {
+        names.push(this.getAttribute("download"));
+      });
+
+    try {
+      render(
+        <ObserveHeaderContext.Provider
+          value={{
+            headerConfig: {},
+            getViewConfig: () => ({
+              filters: [viewFilter],
+              extra_filters: [viewFilter],
+            }),
+          }}
+        >
+          <ObserveHeader
+            text="LLM Tracing"
+            refreshData={vi.fn()}
+            selectedTab="spans"
+            filterTrace={[viewFilter]}
+            filterSpan={filterSpan}
+          />
+        </ObserveHeaderContext.Provider>,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Exported CSV (bounded to current export row limit)",
+          { variant: "success" },
+        ),
+      );
+      expect(axios.get).toHaveBeenCalledWith(
+        "/tracer/observation-span/get_spans_export_data/",
+        {
+          params: {
+            project_id: "project-1",
+            filters: JSON.stringify(filterSpan),
+          },
+          responseType: "text",
+        },
+      );
+      expect(names).toEqual(["Support_spans.csv"]);
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      h.projectDetail = { source: "traces" };
+    }
+  });
+
+  it("exports the calls of a voice project also while Spans is pressed", async () => {
+    // LLMTracingView keeps the call list open there, whatever the tab.
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { id: "project-1", name: "Calls", source: "simulator" };
+    const filterTrace = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "ERROR",
+        },
+      },
+    ];
+    axios.get.mockResolvedValueOnce({ data: "trace_id\nt1\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:calls");
+    URL.revokeObjectURL = vi.fn();
+    const names = [];
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function click() {
+        names.push(this.getAttribute("download"));
+      });
+
+    try {
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          refreshData={vi.fn()}
+          selectedTab="spans"
+          filterTrace={filterTrace}
+          filterSpan={[]}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() => expect(names).toEqual(["Calls_traces.csv"]));
+      expect(axios.get).toHaveBeenCalledWith(
+        "/tracer/trace/get_trace_export_data/",
+        {
+          params: {
+            project_id: "project-1",
+            filters: JSON.stringify(filterTrace),
+          },
+          responseType: "text",
+        },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      h.projectDetail = { source: "traces" };
+    }
+  });
 
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
     h.pathname = "/dashboard/observe/project-1/llm-tracing";

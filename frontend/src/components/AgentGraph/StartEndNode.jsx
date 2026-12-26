@@ -37,7 +37,7 @@ const StartEndNode = ({ data }) => {
         {isStart && (
           <SvgColor
             src="/assets/icons/ic_start_agent.svg"
-            sx={{ width: 16, height: 16, bgcolor: "status.info.solid" }}
+            sx={{ width: 14, height: 14, bgcolor: "status.info.solid" }}
           />
         )}
         <Typography

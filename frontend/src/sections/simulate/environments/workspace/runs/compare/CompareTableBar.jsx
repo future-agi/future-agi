@@ -75,7 +75,7 @@ export default function CompareTableBar({
               }}
             >
               {compareRunName(runs.find((run) => run.id === numbersForId))}
-              <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={11} />
             </ButtonBase>
             <Menu
               anchorEl={anchor}
@@ -125,7 +125,7 @@ export default function CompareTableBar({
             title={COMPARE_COPY.showDiffHint}
           >
             <Box sx={{ display: "flex", color: "text.subtitle" }}>
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </CustomTooltip>
         </Stack>

@@ -12,9 +12,12 @@ from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.eval_template_as_of import (
     COMPOSITE,
     SAVE_ADDED_MODEL_KEY,
-    VERSION_SNAPSHOT_FIELDS,
+    SNAPSHOT_FIELD_BY_NAME,
     counts_as_differing,
     differing_graded_fields,
+    recover_version_field_from_config,
+    resolve_version_model,
+    resolved_snapshot_values,
 )
 from model_hub.services.eval_version_drift_report import (
     classify_blank_fields,
@@ -30,7 +33,6 @@ logger = structlog.get_logger(__name__)
 
 ALIGNMENT_PASS_SOURCE = "alignment_pass"
 _CHUNK_SIZE = 500
-_SNAPSHOT_FIELD_BY_NAME = {snap.name: snap for snap in VERSION_SNAPSHOT_FIELDS}
 
 
 def _iter_chunks(qs, *, pk_field: str = "id", chunk_size: int = _CHUNK_SIZE):
@@ -60,9 +62,9 @@ def _select_default(live_versions: list[EvalTemplateVersion]) -> EvalTemplateVer
 
 
 def _prospective_snapshot(template: EvalTemplate) -> EvalTemplateVersion:
-    """Build an unsaved version matching what ``create_version`` stores from ``template``."""
+    """Build an unsaved version matching what ``_create_aligned_version`` stores."""
     cfg = copy.deepcopy(template.config) if isinstance(template.config, dict) else {}
-    return EvalTemplateVersion(
+    draft = EvalTemplateVersion(
         eval_template=template,
         version_number=0,
         prompt_messages=cfg.get("messages") or [],
@@ -77,6 +79,11 @@ def _prospective_snapshot(template: EvalTemplate) -> EvalTemplateVersion:
         choices=copy.deepcopy(template.choices),
         multi_choice=template.multi_choice,
     )
+    draft.model = resolve_version_model(draft)
+    for field_name, val in resolved_snapshot_values(draft).items():
+        if getattr(draft, field_name) is None and val is not None:
+            setattr(draft, field_name, val)
+    return draft
 
 
 def _real_diffs(diffs: list[str]) -> list[str]:
@@ -116,9 +123,13 @@ def _plan_version_fills(
     fillable_kept_from_row, _empty_too = classify_kept_from_row_holes(template, version)
     for field_name in fillable_kept_from_row:
         if field_name == "model":
-            updates["model"] = template.model
+            updates["model"] = resolve_version_model(version) or template.model
             continue
-        snap = _SNAPSHOT_FIELD_BY_NAME[field_name]
+        snap = SNAPSHOT_FIELD_BY_NAME[field_name]
+        found, recovered = recover_version_field_from_config(version, snap.name)
+        if found and recovered is not None:
+            updates[snap.name] = recovered
+            continue
         row_val = getattr(template, snap.name)
         if snap.transform is not None:
             updates[snap.name] = snap.transform(row_val)
@@ -134,19 +145,23 @@ def _create_aligned_version(
     previous_default_version_id: uuid.UUID | None = None,
 ) -> EvalTemplateVersion:
     """Save ``template``'s current working copy as its newest default version."""
-    cfg = copy.deepcopy(template.config) if isinstance(template.config, dict) else {}
-    # create_version snapshots the seven nullable columns from eval_template
-    # automatically, but does not read model from eval_template; pass it here
-    # so the new version never introduces a fillable model hole.
+    snapshot = _prospective_snapshot(template)
     version: EvalTemplateVersion = EvalTemplateVersion.objects.create_version(
         eval_template=template,
-        prompt_messages=cfg.get("messages") or [],
-        config_snapshot=cfg,
-        criteria=template.criteria or "",
-        model=template.model or "",
+        prompt_messages=snapshot.prompt_messages,
+        config_snapshot=snapshot.config_snapshot,
+        criteria=snapshot.criteria,
+        model=snapshot.model,
         user=None,
         organization=template.organization,
         workspace=getattr(template, "workspace", None),
+        output_type_normalized=snapshot.output_type_normalized,
+        pass_threshold=snapshot.pass_threshold,
+        choice_scores=snapshot.choice_scores,
+        error_localizer_enabled=snapshot.error_localizer_enabled,
+        eval_tags=snapshot.eval_tags,
+        choices=snapshot.choices,
+        multi_choice=snapshot.multi_choice,
         created_source=ALIGNMENT_PASS_SOURCE,
         previous_default_version_id=previous_default_version_id,
         make_default=True,

@@ -63,9 +63,10 @@ const { useEnvironmentsStore, resetEnvironmentsStore } = await import(
 );
 const { emptyEnvState } = await import("../../store/envState");
 const { seedFromTemplate } = await import("../helpers/seedEnvState");
-const { PIPELINE_CHECKS_COPY } = await import(
+const { CONSOLE_COPY, PIPELINE_CHECKS_COPY } = await import(
   "../../buildEnvironment/build.constants"
 );
+const { REVIEW_COPY } = await import("../designReview/designReview.constants");
 const environmentModule = await import(
   "src/api/simulate-environments/environment"
 );
@@ -211,6 +212,17 @@ function renderWorkspace(entry, cachedJob) {
     </ThemeProvider>,
   );
   return { ...rendered, client };
+}
+
+// Mirror socket invalidation without waiting for fallback polling.
+async function pushJobUpdate(client, update) {
+  getHarnessJob.mockResolvedValue(update);
+  await act(async () => {
+    await client.invalidateQueries({
+      queryKey: ["harness-job", update.job.job_id],
+    });
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+  });
 }
 
 const seedClientEnv = (env, envState) =>
@@ -433,6 +445,28 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
   });
 
+  it("pins a message another page left for the builder", async () => {
+    seedClientEnv(TEMPLATE, {
+      ...emptyEnvState(),
+      agent: { name: "Support agent" },
+      scenarios: [{ id: "s1" }],
+    });
+
+    renderWorkspace({
+      pathname: "/dashboard/simulate/environments/env-1",
+      search: "?tab=scenarios",
+      state: { builderMessage: "Add more cases like refund-over-200" },
+    });
+
+    expect(
+      await screen.findByText("Add more cases like refund-over-200"),
+    ).toBeInTheDocument();
+    // Dropping the state keeps the tab the user was sent to.
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/dashboard/simulate/environments/env-1?tab=scenarios",
+    );
+  });
+
   it("lands ?tab=runs on the Overview while the env has no runs", async () => {
     seedClientEnv(TEMPLATE, {
       ...emptyEnvState(),
@@ -533,7 +567,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Environment not found")).toBeNull();
   });
 
-  it("offers a composition's repeats on the scenarios its run of everything covers", async () => {
+  it("moves repeats into the run plan for harness environments (no header Repeats menu)", async () => {
     getHarnessJob.mockResolvedValue(COMPLETED_JOB);
     const base = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) =>
@@ -563,12 +597,8 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/job-done");
 
-    await userEvent.click(
-      await screen.findByText(/^Repeats:/, {}, { timeout: 8000 }),
-    );
-    expect(
-      screen.getByText(/6 scenarios × 1 repeat = 6 runs/),
-    ).toBeInTheDocument();
+    await screen.findByRole("button", { name: /^Run/ }, { timeout: 8000 });
+    expect(screen.queryByText(/^Repeats:/)).toBeNull();
   });
 
   it("offers a retry instead of half-filled tabs when the environment detail fails", async () => {
@@ -1906,11 +1936,11 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-build");
     expect(await screen.findByText("Source failed")).toBeInTheDocument();
     expect(
+      await screen.findByText("Total source size exceeds the build limit."),
+    ).toBeInTheDocument();
+    expect(
       screen.getAllByText("Password-protected PDFs can't be read."),
     ).toHaveLength(1);
-    expect(
-      screen.getByText("Total source size exceeds the build limit."),
-    ).toBeInTheDocument();
   });
 
   it("does not show Awaiting approval on awaiting_source_review when no source review id is present", async () => {
@@ -2153,80 +2183,66 @@ describe("EnvironmentWorkspace route shell", () => {
   });
 
   it("keeps the build strip through the release checks", async () => {
-    let currentJob = {
+    getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       status: { stage: "connecting_agent", created_at: NOW },
-    };
-    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
+    });
 
-    renderWorkspace("/dashboard/simulate/environments/job-build");
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
 
     expect(await screen.findByTestId("build-strip")).toHaveTextContent(
       "Connecting agent · 8 of 12",
     );
 
-    currentJob = {
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "running", created_at: NOW },
-    };
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("build-strip")).toHaveTextContent(
-          "Running · 9 of 12",
-        ),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("build-strip")).toHaveTextContent(
+        "Running · 9 of 12",
+      ),
     );
 
-    currentJob = {
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "grading", created_at: NOW },
-    };
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("build-strip")).toHaveTextContent(
-          "Grading · 10 of 12",
-        ),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("build-strip")).toHaveTextContent(
+        "Grading · 10 of 12",
+      ),
     );
     const runButtons = screen.getAllByRole("button", {
       name: /Run simulation/,
     });
     expect(runButtons.length).toBeGreaterThan(0);
     runButtons.forEach((button) => expect(button).toBeDisabled());
-  }, 15000);
+  });
 
   it("swaps the build experience for the workspace in place when the job completes", async () => {
-    // First poll is still building; the 2s harness-job refetch then lands
-    // completed. There is no adopt hand-off — buildStatus flips building→ready
-    // off the shared poll and the same url renders the workspace tabs.
-    const COMPLETED_BUILD_JOB = {
+    getHarnessJob.mockResolvedValue(BUILDING_JOB);
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
+    expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeUndefined();
+
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "completed", created_at: NOW },
       platform: { run_test_id: "rt2", test_execution_id: "ex2" },
       scenarios: [JOB_SCENARIO],
-    };
-    // A mutable stage the shared job poll reads, so the build state is stable
-    // until we flip it — then the 2s refetch lands "completed".
-    let currentJob = BUILDING_JOB;
-    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
-
-    renderWorkspace("/dashboard/simulate/environments/job-build");
-
-    // It starts with the build strip...
-    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
-    // ...and the placeholder env state is NOT seeded while building, so the real
-    // derived world (not the building-time generated pool) wins once it lands.
-    expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeUndefined();
-
-    // ...then the job completes: Run enables (the harness bridge is live) and the
-    // build strip is gone and the workspace took over in place, same url.
-    currentJob = COMPLETED_BUILD_JOB;
-    await waitFor(
-      () =>
-        expect(
-          screen.getByRole("button", { name: /Run simulation/ }),
-        ).toBeEnabled(),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("button", { name: /Run simulation/ })
+          .find((button) => button.getAttribute("aria-haspopup") === "menu"),
+      ).toBeEnabled(),
     );
     expect(screen.queryByTestId("build-strip")).toBeNull();
     // Env state is seeded now (from the completed job), not before.
@@ -2234,7 +2250,85 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/dashboard/simulate/environments/job-build",
     );
-  }, 12000);
+  });
+
+  it("keeps a draft typed while awaiting approval once the environment goes live", async () => {
+    const user = userEvent.setup();
+    const AWAITING_JOB = {
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: { id: "review-1", state: "accepted", revision: 1 },
+        },
+      },
+      status: { stage: "awaiting_approval", created_at: NOW },
+    };
+    const LIVE_JOB = {
+      ...AWAITING_JOB,
+      job: {
+        ...AWAITING_JOB.job,
+        metadata: {
+          ...AWAITING_JOB.job.metadata,
+          design_review: { status: "approved" },
+        },
+      },
+      status: { stage: "completed", created_at: NOW },
+      platform: { run_test_id: "rt2", test_execution_id: "ex2" },
+      scenarios: [JOB_SCENARIO],
+    };
+    let currentJob = AWAITING_JOB;
+    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/design-review/")
+        ? Promise.resolve({
+            data: {
+              status: "awaiting_approval",
+              created_at: new Date().toISOString(),
+              tables: [],
+              tools: [],
+              rules: [{ id: "r1", text: "Greet the caller." }],
+              use_cases: [{ id: "u1", text: "Check an order." }],
+              actors: [],
+              unsupported: [],
+              edits: [],
+              brief: {},
+              revision: "a".repeat(64),
+            },
+          })
+        : fallback(url),
+    );
+
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+
+    expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+    const awaitingComposer = await screen.findByPlaceholderText(
+      REVIEW_COPY.chatBlocked,
+    );
+    await user.type(awaitingComposer, "add a refund rule");
+    expect(awaitingComposer).toHaveValue("add a refund rule");
+
+    currentJob = LIVE_JOB;
+    await act(() =>
+      client.invalidateQueries({ queryKey: ["harness-job", "job-build"] }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeEnabled(),
+    );
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(screen.queryByPlaceholderText(REVIEW_COPY.chatBlocked)).toBeNull();
+    expect(screen.getByPlaceholderText(CONSOLE_COPY.placeholder)).toHaveValue(
+      "add a refund rule",
+    );
+  });
 
   it("locks a template-seeded env: no overflow, Fork to edit on Overview", async () => {
     seedClientEnv(TEMPLATE, seedFromTemplate(TEMPLATE, NOW));
@@ -2545,14 +2639,15 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: conversationIn("responding"),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: questionIn(),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       expect(
         (await screen.findAllByText("How strict?")).length,
       ).toBeGreaterThan(0);
@@ -2572,15 +2667,16 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: questionIn(),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeEnabled());
 
       // The turn completes with its question still unanswered.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: pausedOn("completed"),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
       const reads = draftReads();
 
@@ -2599,15 +2695,16 @@ describe("EnvironmentWorkspace unsaved changes", () => {
         ...VERSIONED,
         conversation: conversationIn("responding"),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
       // The turn ends: chat is idle, but its save may still be landing.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: conversationIn("idle"),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(() =>
         expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
       );
@@ -2629,17 +2726,18 @@ describe("EnvironmentWorkspace unsaved changes", () => {
           messages: [command("delivered"), asked, reply("delivered")],
         }),
       });
-      renderWorkspace("/dashboard/simulate/environments/job-done");
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-done",
+      );
       await waitFor(async () => expect(await saveButton()).toBeDisabled());
 
       // The turn took the answer mid-turn, so it is never marked completed.
-      getHarnessJob.mockResolvedValue({
+      await pushJobUpdate(client, {
         ...VERSIONED,
         conversation: conversationIn("warm_idle", {
           messages: [command("completed"), asked, reply("delivered")],
         }),
       });
-      await act(() => vi.advanceTimersByTimeAsync(2000));
       await waitFor(() =>
         expect(getHarnessJob.mock.results.length).toBeGreaterThan(1),
       );

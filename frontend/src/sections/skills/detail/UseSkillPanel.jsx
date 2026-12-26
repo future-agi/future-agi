@@ -34,6 +34,7 @@ import {
   buildPythonSnippet,
   buildSkillUpdate,
   buildTypeScriptSnippet,
+  defaultSkillSelector,
   registryEnvLines,
   registryScope,
 } from "../utils/install";
@@ -108,7 +109,7 @@ WithoutPython.propTypes = { build: PropTypes.func.isRequired, selectorReady: Pro
 export default function UseSkillPanel({ skill, qualification, footer }) {
   const [group, setGroup] = useState('coding');
   const [clientId, setClientId] = useState("python");
-  const [selector, setSelector] = useState(() => skill.labels.some((item) => item.name === 'production') ? 'label:production' : 'version');
+  const [selector, setSelector] = useState(() => defaultSkillSelector(skill).label ? 'label:production' : 'version');
   const [pinnedVersion, setPinnedVersion] = useState(skill.latestVersion);
   const access = useSkillV11Scope();
   const rights = useSkillsAccess();

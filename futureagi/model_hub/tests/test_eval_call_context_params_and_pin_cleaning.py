@@ -19,6 +19,7 @@ import json
 import uuid
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from rest_framework import status
@@ -341,6 +342,110 @@ def test_code_eval_non_call_context_params_stay_unchanged(
     assert run_kwargs["min_words"] == 3
 
 
+@pytest.mark.parametrize(
+    ("typed", "received"),
+    [({"reference": "typed", "threshold": "0.9"}, ("typed", "0.9"))]
+    + [({"reference": "", "threshold": ""}, ("", 0.5)), ({}, ("", 0.5))],
+    ids=["typed", "left blank", "not sent"],
+)
+def test_a_tested_input_wins_over_the_default_of_its_parameter(
+    user: Any,
+    organization: Any,
+    workspace: Any,
+    capture_eval_run: _CapturedEvalRun,
+    typed: dict[str, str],
+    received: tuple[Any, Any],
+) -> None:
+    template = _code_eval_template(organization, workspace)
+    template.config["function_params_schema"] = {
+        "reference": {"type": "string", "default": ""},
+        "threshold": {"type": "number", "default": 0.5},
+    }
+    template.save(update_fields=["config"])
+    client = password_sign_in(user, workspace)
+
+    response = client.post(
+        "/model-hub/eval-playground/",
+        {
+            "template_id": str(template.id),
+            "model": "",
+            "config": {
+                "mapping": {"output": "same", "expected": "same", **typed},
+                "params": {},
+            },
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    run_kwargs = capture_eval_run.run_kwargs[0]
+    assert (run_kwargs["reference"], run_kwargs["threshold"]) == received
+
+
+@pytest.mark.parametrize(
+    ("source", "reference"),
+    [("simulate", ""), ("eval_playground", "n/a"), ("eval_playground_test", "n/a")],
+)
+def test_only_the_test_page_reads_an_empty_input_as_left_blank(
+    organization: Any,
+    workspace: Any,
+    capture_eval_run: _CapturedEvalRun,
+    source: str,
+    reference: str,
+) -> None:
+    """In a real run an empty cell of a mapped column is that input's value."""
+    evals_module.run_eval_func(
+        {"params": {"reference": "n/a"}},
+        {"output": "same", "expected": "same", "reference": ""},
+        _code_eval_template(organization, workspace),
+        organization,
+        workspace=workspace,
+        source=source,
+    )
+
+    [run_kwargs] = capture_eval_run.run_kwargs
+    assert run_kwargs["reference"] == reference
+
+
+@pytest.mark.parametrize(
+    ("owner", "reference"),
+    [("user", "from the column"), ("system", "")],
+)
+def test_a_previewed_row_keeps_the_column_of_an_own_code_input(
+    monkeypatch: pytest.MonkeyPatch, owner: str, reference: str
+) -> None:
+    monkeypatch.setattr(evals_module, "close_old_connections", lambda: None)
+    monkeypatch.setattr(evals_module, "get_current_organization", lambda: None)
+    monkeypatch.setattr(evals_module, "read_evaluation_column_types", lambda _: {})
+    monkeypatch.setattr(evals_module, "read_evaluation_workspace", lambda _: None)
+    monkeypatch.setattr(evals_module, "process_mapping", lambda *_a, **_kw: ([], []))
+    runner = MagicMock()
+    runner._prepare_template.side_effect = lambda template: template
+    runner.map_fields.return_value = {
+        "output": "answer",
+        "reference": "from the column",
+    }
+
+    evals_module.process_eval_for_single_row(
+        runner,
+        SimpleNamespace(organization=None),
+        SimpleNamespace(id=1),
+        {},
+        {},
+        False,
+        None,
+        SimpleNamespace(eval_type="code", owner=owner, config={}),
+        False,
+        "dataset",
+        1,
+        runtime_config={"params": {"reference": "", "threshold": 0.5}},
+    )
+
+    runner._create_eval_instance.return_value.run.assert_called_once_with(
+        output="answer", reference=reference, threshold=0.5
+    )
+
+
 def test_composite_pinned_version_snapshot_call_context_is_cleaned(
     user: Any,
     organization: Any,
@@ -422,6 +527,37 @@ def test_composite_pinned_version_snapshot_call_context_is_cleaned(
 
     version.refresh_from_db()
     assert version.config_snapshot == snapshot_before
+
+
+def test_a_composite_childs_own_param_wins_over_the_shared_mapping(
+    user: Any,
+    organization: Any,
+    workspace: Any,
+    capture_eval_run: _CapturedEvalRun,
+) -> None:
+    """Every child reads one mapping; a value set on one child is that child's."""
+    parent, _, _ = _pinned_composite(
+        user,
+        organization,
+        workspace,
+        {},
+        link_config={"params": {"reference": "set on the child"}},
+    )
+    client = password_sign_in(user, workspace)
+
+    response = client.post(
+        f"/model-hub/eval-templates/{parent.id}/composite/execute/",
+        {
+            "mapping": {"output": "same", "expected": "same", "reference": "shared"},
+            "model": "",
+            "config": {},
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    [run_kwargs] = capture_eval_run.run_kwargs
+    assert run_kwargs["reference"] == "set on the child"
 
 
 def test_composite_pinned_version_preserves_kept_named_call_context(

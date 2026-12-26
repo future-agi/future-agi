@@ -328,8 +328,8 @@ const BillingInfoModal = ({ open, onClose }) => {
               color="text.primary"
               onClick={onClose}
               sx={{ cursor: "pointer" }}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
             />
           </Box>
 

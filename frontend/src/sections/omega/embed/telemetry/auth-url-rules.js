@@ -3,6 +3,7 @@
 // Include GCP Marketplace and the SOS handoff emitted by accounts, in addition
 // to OAuth/SAML and AWS Marketplace. No real credential examples belong here.
 export const AUTH_CREDENTIAL_PARAMS = Object.freeze([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -10,6 +11,7 @@ export const AUTH_CREDENTIAL_PARAMS = Object.freeze([
   "onboarding_gcp_token",
   "access",
   "refresh",
+  "challenge_token",
 ]);
 export const REDACTED_AUTH_SECRET = "auth-secret-redacted";
 
@@ -118,4 +120,49 @@ export const AUTH_REPLAY_URL_BLOCKLIST = Object.freeze(
       matching: "regex",
     }),
   ),
+);
+
+// PostHog masks /shared/:token, /auth/jwt/*, ONE_TIME_SECRET_PARAMS and
+// PAGE_PARAMS (including /sos access=/refresh=) before calling Omega link
+// redaction. These rules cover the remaining auth-url shapes (accounts/*
+// request paths, model-hub/review-links, /review/, and the 43-char sign-in
+// handoff code=) across encoding depths 0..8 without clobbering PostHog
+// placeholders or PAGE_PARAMS policy.
+export const POSTHOG_AUTH_FAST_CHECK =
+  /(?:accept-invitation|password-reset-confirm|review-links|(?:\/|%(?:25)*2f)review(?:\/|%(?:25)*2f)|(?:[?&#;]|%(?:25)*(?:3f|26|23|3b))code(?:=|%(?:25)*3d))/i;
+
+export const POSTHOG_AUTH_URL_RULES = Object.freeze(
+  Array.from(
+    { length: ENCODING_INSPECTION_BUDGET + 1 },
+    (_, depth) => depth,
+  ).flatMap((depth) => {
+    const slash = encoded("/", depth);
+    const query = encoded("?", depth);
+    const amp = encoded("&", depth);
+    const hash = encoded("#", depth);
+    const equal = encoded("=", depth);
+    const semi = encoded(";", depth);
+    const queryValue = `(?:(?!${amp}|${hash}|${semi})[^&#;\\s"'<>])+`;
+    const valueEnd = `(?:${amp}|${hash}|${semi}|[&#;\\s"'<>]|$)`;
+    const credentialParam = `code${equal}(?=${HANDOFF_CODE_VALUE}${valueEnd})`;
+    const segment = `(?:(?!${slash}|${query}|${amp}|${hash}|${semi})[^/?#&;\\s"'<>])+`;
+    const accountPath = `accounts${slash}(?:accept-invitation|password-reset-confirm)${slash}${segment}`;
+    const reviewPath = `model-hub${slash}review-links`;
+    return [
+      Object.freeze({
+        regex: new RegExp(
+          `((?:${query}|${amp}|${hash}|${semi})(?:${credentialParam}))${queryValue}`,
+          "gi",
+        ),
+        replacement: `$1${REDACTED_AUTH_SECRET}`,
+      }),
+      Object.freeze({
+        regex: new RegExp(
+          `(${slash}(?:${accountPath}|${reviewPath}|review)${slash})${segment}`,
+          "gi",
+        ),
+        replacement: `$1${REDACTED_AUTH_SECRET}`,
+      }),
+    ];
+  }),
 );

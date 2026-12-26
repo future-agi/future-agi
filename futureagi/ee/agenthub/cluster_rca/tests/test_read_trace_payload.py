@@ -19,11 +19,21 @@ budget stops being enforced:
 import threading
 from unittest.mock import MagicMock, patch
 
+import pytest
+from structlog.testing import capture_logs
+
 from ee.agenthub.cluster_rca.agent import (
     _MAX_SPANS_RENDERED,
     _TRACE_IO_BUDGET,
     ClusterAnalysisAgent,
     _budgeted_field,
+)
+from tracer.services.clickhouse.span_attribute_lookups import (
+    TraceAttribute,
+    TraceAttributesUnavailable,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
 )
 
 TRACE_UUID = "11111111-1111-1111-1111-111111111111"
@@ -57,6 +67,8 @@ def _agent(spans: list[dict]) -> ClusterAnalysisAgent:
     a._alias_counters = {}
     a._counter_lock = threading.Lock()
     a._trace_summary_cache = {}
+    a._call_history = {}
+    a._dominant_dims = {}
     a.on_event = lambda *args, **kwargs: None
     # Present so a reintroduced LLM call would have something to reach for —
     # the assertion is that nothing ever touches it.
@@ -73,6 +85,16 @@ def _read(agent, depth="summary"):
         patch("ee.agenthub.cluster_rca.selectors.trace_eval_results", return_value=[]),
     ):
         return agent._read_trace("T01", depth)
+
+
+def _read_with_failing_lookup(agent, exc):
+    with (
+        patch(
+            "ee.agenthub.cluster_rca.agent.list_attributes_for_trace", side_effect=exc
+        ),
+        patch("ee.agenthub.cluster_rca.selectors.trace_eval_results", return_value=[]),
+    ):
+        return agent._read_trace("T01", "summary")
 
 
 def _io_chars(payload: dict) -> int:
@@ -98,6 +120,109 @@ class TestTheReadPathMakesNoLlmCall:
         assert not agent._gateway_client.method_calls, (
             "read(trace) called the gateway — the LLM step is back"
         )
+
+
+class TestTheAttributesAreReadInTheClusterProject:
+    def test_the_attribute_lookup_is_given_the_cluster_project(self):
+        """The same trace id can be held by another project; the notable
+        attributes come from the cluster's project only."""
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.list_attributes_for_trace",
+                return_value=[],
+            ) as lookup,
+            patch(
+                "ee.agenthub.cluster_rca.selectors.trace_eval_results",
+                return_value=[],
+            ),
+        ):
+            _agent([_span(0)])._read_trace("T01", "summary")
+
+        lookup.assert_called_once_with("proj-1", TRACE_UUID)
+
+
+class TestAFailedAttributeLookupIsNotReadAsNoAttributes:
+    """An empty dict reads as a trace that carries no attributes, which is not
+    what a failed lookup knows."""
+
+    def test_the_read_continues_and_marks_the_attributes_unknown(self):
+        with capture_logs() as logs:
+            payload = _read_with_failing_lookup(
+                _agent([_span(0)]),
+                TraceAttributesUnavailable("trace_attributes_read_failed"),
+            )
+
+        assert "is_error" not in payload, payload
+        assert len(payload["spans"]) == 1
+        marker = payload["notable_attributes"]
+        assert marker == "[unavailable: trace_attributes_read_failed]"
+        (logged,) = [
+            e for e in logs if e["event"] == "cluster_rca_attributes_lookup_failed"
+        ]
+        assert logged["log_level"] == "warning"
+        assert logged["error_code"] == "trace_attributes_read_failed"
+
+    def test_a_trajectory_refusal_is_not_swallowed(self):
+        # The tool dispatch reports it; it never becomes an empty attribute set.
+        refusal = TrajectoryHydrationUnavailable("items_not_yet_visible")
+        with pytest.raises(TrajectoryHydrationUnavailable) as err:
+            _read_with_failing_lookup(_agent([_span(0)]), refusal)
+        assert err.value is refusal
+
+    def test_a_later_read_runs_the_lookup_again(self):
+        # The failure is usually transient. Serving the degraded copy from the
+        # cache would leave the attributes unknown for the rest of the run.
+        agent = _agent([_span(0)])
+        attr = TraceAttribute(key="llm.model", type="string", values=["gpt-4o"])
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.list_attributes_for_trace",
+                side_effect=[
+                    TraceAttributesUnavailable("trace_attributes_read_failed"),
+                    [attr],
+                ],
+            ) as lookup,
+            patch(
+                "ee.agenthub.cluster_rca.selectors.trace_eval_results",
+                return_value=[],
+            ),
+        ):
+            first = agent._read_trace("T01", "summary")
+            second = agent._read_trace("T01", "summary")
+
+        assert first["attributes_unavailable"] is True
+        assert second["notable_attributes"] == {"llm.model": "gpt-4o"}
+        assert "attributes_unavailable" not in second
+        assert lookup.call_count == 2
+
+    def test_the_dispatcher_does_not_refuse_the_retry_as_a_duplicate(self):
+        # Refusing it as a repeat of a call that "succeeded" is false, and it
+        # makes a retryable failure permanent for the run.
+        agent = _agent([_span(0)])
+        attr = TraceAttribute(key="llm.model", type="string", values=["gpt-4o"])
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.list_attributes_for_trace",
+                side_effect=[
+                    TraceAttributesUnavailable("trace_attributes_read_failed"),
+                    [attr],
+                ],
+            ) as lookup,
+            patch(
+                "ee.agenthub.cluster_rca.selectors.trace_eval_results",
+                return_value=[],
+            ),
+        ):
+            first = agent._execute_tool("read", {"entity": "trace", "id": "T01"})
+            retry = agent._execute_tool("read", {"entity": "trace", "id": "T01"})
+            repeat = agent._execute_tool("read", {"entity": "trace", "id": "T01"})
+
+        assert first["attributes_unavailable"] is True
+        assert retry.get("code") != "duplicate_call", retry
+        assert retry["notable_attributes"] == {"llm.model": "gpt-4o"}
+        assert lookup.call_count == 2
+        # A complete read is still debounced.
+        assert repeat["code"] == "duplicate_call"
 
 
 class TestThePayloadIsBounded:

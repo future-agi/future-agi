@@ -115,3 +115,24 @@ func TestHostSelectorRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestSelfHostedBlockedProjectHosts(t *testing.T) {
+	rule := credtemplate.HostRule{SelfHosted: true}
+	for _, host := range []string{
+		"ci.jenkins.io",
+		"meta.discourse.org",
+		"dev.coder.com",
+		"codeberg.org",
+		"try.access.worldpay.com",
+		"ci.woodpecker-ci.org",
+		"gerrit-review.googlesource.com",
+	} {
+		reason := credtemplate.CheckHostSelectorRule("https://"+host, rule)
+		if reason == "" || !strings.Contains(reason, "public demo, sandbox, or placeholder host") {
+			t.Errorf("%s: got reason=%q, want blocked public/project host refusal", host, reason)
+		}
+	}
+	if reason := credtemplate.CheckHostSelectorRule("https://ci.acme-corp.test", rule); reason != "" {
+		t.Errorf("customer self-hosted FQDN refused: %q", reason)
+	}
+}

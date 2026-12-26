@@ -275,7 +275,7 @@ func TestBundledAnthropicDirectCardFreshAndUncertifiedRowsExcluded(t *testing.T)
 		}
 	}
 	// Uncertified rows (price_certified: false) must NEVER emit endpoints even when card is fresh.
-	for _, id := range []string{"claude-opus-4-6-20260205", "claude-opus-4-7-20260416"} {
+	for _, id := range []string{"claude-opus-4-6-20260205", "claude-opus-4-7-20260416", "claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2"} {
 		m := snap.Models[id]
 		if m == nil || !m.Unpriced || m.Priced() || len(m.Endpoints) != 0 || cat.ServesManaged("anthropic-direct", id) {
 			t.Errorf("uncertified row %s must stay excluded from managed endpoints, got model=%+v serves=%v", id, m, cat.ServesManaged("anthropic-direct", id))
@@ -310,12 +310,12 @@ func TestBundledAnthropicDirectCardRolling60DayCIGate(t *testing.T) {
 
 	// 3) 14-day pre-expiry warning helper emits metric/banner inside lead window.
 	freshStatus := card.ExpiryStatus(passClock)
-	if freshStatus.Stale || freshStatus.NearExpiryWarning || freshStatus.WarningBanner != "" {
+	if freshStatus.Stale || freshStatus.NearStale || freshStatus.WarningBanner != "" {
 		t.Fatalf("unexpected warning for fresh card: %+v", freshStatus)
 	}
 	nearClock := card.asOf.Add(80 * 24 * time.Hour) // 10 days remaining (< 14d lead)
 	nearStatus := card.ExpiryStatus(nearClock)
-	if nearStatus.Stale || !nearStatus.NearExpiryWarning || nearStatus.WarningBanner == "" {
+	if nearStatus.Stale || !nearStatus.NearStale || nearStatus.WarningBanner == "" {
 		t.Fatalf("expected 14-day pre-expiry warning banner at 10 days remaining, got %+v", nearStatus)
 	}
 
@@ -323,14 +323,14 @@ func TestBundledAnthropicDirectCardRolling60DayCIGate(t *testing.T) {
 	//    and managed routing refuses all rows including Sonnet 5, 5.5, Fable, and Mythos.
 	expiredClock := card.asOf.Add(91 * 24 * time.Hour)
 	expiredStatus := card.ExpiryStatus(expiredClock)
-	if !expiredStatus.Stale || !expiredStatus.NearExpiryWarning || expiredStatus.WarningBanner == "" {
+	if !expiredStatus.Stale || !expiredStatus.NearStale || expiredStatus.WarningBanner == "" {
 		t.Fatalf("expected expired status + banner past 90d, got %+v", expiredStatus)
 	}
 	staleSnap := card.Snapshot("anthropic-direct", expiredClock)
 	store := catalog.NewStore()
 	store.Put(staleSnap)
 	cat := store.Load()
-	for _, id := range []string{"claude-sonnet-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"} {
+	for _, id := range []string{"claude-sonnet-5", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"} {
 		m := staleSnap.Models[id]
 		if m == nil || !m.StalePrice || len(m.Endpoints) != 0 || cat.ServesManaged("anthropic-direct", id) {
 			t.Fatalf("past 90d, %s must be stale_price with 0 endpoints and not managed-served; got %+v", id, m)

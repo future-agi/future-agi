@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "linkedin-ads"
-version: "1.0.0"
+version: "1.0.1"
 name: "LinkedIn Marketing Solutions"
 description: "LinkedIn B2B advertising API for Sponsored Content campaigns, Lead Gen Forms, and audiences."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/linkedin/marketing/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/linkedin/marketing/"

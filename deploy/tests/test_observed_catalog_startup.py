@@ -52,6 +52,25 @@ PEERDB_SETUP = "tracer.services.clickhouse.oss_cdc_setup"
 TEMPORAL_SETUP = "tracer.services.clickhouse.oss_peerdb_temporal"
 METRICS_BOOTSTRAP = "metrics-schema-bootstrap"
 METRICS_SCHEMA = "tracer.services.derived_metrics.schema_install"
+POST_ROLLOUT = "post-rollout-reconcile"
+# What post-rollout-reconcile waits for: every always-on process that reads
+# OrgApiKey secrets, then the per-queue workers when their profile is active.
+POST_ROLLOUT_WRITERS = (
+    "backend",
+    "worker",
+    "worker-exact-aggregation",
+    "worker-sql-workbench",
+    "fi-collector",
+)
+QUEUE_WORKERS = (
+    "worker-default",
+    "worker-tasks-s",
+    "worker-tasks-l",
+    "worker-tasks-xl",
+    "worker-trace-ingestion",
+    "worker-agent-compass",
+    "worker-simulation-runner",
+)
 RUNTIMES = (
     "backend",
     "worker",
@@ -157,12 +176,18 @@ class StartupComposeContractTests(unittest.TestCase):
                     )
                     for name in PEERDB_CORE:
                         self.assertFalse(services[name].get("profiles"), name)
-                    graph = {
-                        name: set(service.get("depends_on", {}))
-                        for name, service in services.items()
-                    }
-                    for name, dependencies in graph.items():
-                        self.assertTrue(dependencies <= services.keys(), name)
+                    graph = {}
+                    for name, service in services.items():
+                        dependencies = service.get("depends_on", {})
+                        # Only an optional (required: false) gate may name a
+                        # service an inactive profile leaves out; Compose
+                        # versions differ in whether `config` keeps that edge.
+                        for dependency, gate in dependencies.items():
+                            if dependency not in services:
+                                self.assertFalse(
+                                    gate.get("required", True), f"{name} -> {dependency}"
+                                )
+                        graph[name] = {d for d in dependencies if d in services}
                     try:
                         tuple(TopologicalSorter(graph).static_order())
                     except CycleError as error:
@@ -210,6 +235,8 @@ class StartupComposeContractTests(unittest.TestCase):
                         "NO_STARTUP_DB_MUTATIONS": "false",
                         "FI_SKIP_CH25_MIGRATION": "1",
                         "REGISTER_TEMPORAL_SCHEDULES": "true",
+                        # Credential encryption waits for post-rollout-reconcile.
+                        "FI_UPGRADE_RECONCILE_PHASE": "expand",
                     }.items():
                         self.assertEqual(bootstrap["environment"].get(key), value, key)
                     self.assert_gate(
@@ -218,6 +245,67 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_gate(
                         services, PG_BOOTSTRAP, "temporal", "service_healthy"
                     )
+
+    def test_root_and_e2e_post_rollout_job_runs_after_the_release_writers(self):
+        for variant in ("root", "e2e"):
+            for full in (False, True):
+                for overrides in ({}, OPERATOR_OVERRIDES):
+                    with self.subTest(
+                        variant=variant, full=full, overrides=bool(overrides)
+                    ):
+                        services = render(variant, full=full, overrides=overrides)
+                        self.assertIn(POST_ROLLOUT, services.keys())
+                        job = services[POST_ROLLOUT]
+                        self.assert_python_job(
+                            job, ["python", "manage.py", "reconcile_oss_upgrade_data"]
+                        )
+                        self.assertEqual(
+                            argv(job),
+                            [
+                                "python",
+                                "manage.py",
+                                "reconcile_oss_upgrade_data",
+                                "--phase",
+                                "post-rollout",
+                            ],
+                        )
+                        self.assertEqual(job["image"], services["backend"]["image"])
+                        self.assertEqual(job.get("restart"), "no")
+                        self.assertFalse(job.get("profiles"))
+                        # The operator pair the startup guard requires for this
+                        # command; literal values, so no shell or .env value
+                        # changes them.
+                        for key, value in {
+                            "SERVICE_TYPE": "bootstrap",
+                            "STARTUP_DB_MUTATION_MODE": "operator",
+                            "NO_STARTUP_DB_MUTATIONS": "false",
+                            "FI_UPGRADE_RECONCILE_PHASE": "post-rollout",
+                        }.items():
+                            self.assertEqual(job["environment"].get(key), value, key)
+                        for dependency in POST_ROLLOUT_WRITERS:
+                            self.assert_gate(
+                                services, POST_ROLLOUT, dependency, "service_started"
+                            )
+                        for worker in QUEUE_WORKERS:
+                            gate = job.get("depends_on", {}).get(worker)
+                            if full:
+                                self.assertIn(worker, services.keys())
+                                self.assertIsNotNone(gate, worker)
+                            if gate is not None:
+                                self.assertEqual(
+                                    gate.get("condition"), "service_started", worker
+                                )
+                                self.assertFalse(gate.get("required", True), worker)
+                        # `up --wait` waits for the job only through a
+                        # completed-successfully dependant; the UI is that one.
+                        gate = services["frontend"]["depends_on"].get(POST_ROLLOUT, {})
+                        self.assertEqual(
+                            gate.get("condition"), "service_completed_successfully"
+                        )
+                        self.assertFalse(gate.get("required", True))
+                        self.assert_gate(
+                            services, "frontend", "backend", "service_started"
+                        )
 
     def test_cli_jobs_bypass_django_and_apply_only_in_root_and_e2e(self):
         for variant in OVERLAYS:
@@ -486,9 +574,33 @@ class StartupComposeContractTests(unittest.TestCase):
                     "peerdb-init",
                     "peerdb-temporal-init",
                     METRICS_BOOTSTRAP,
+                    POST_ROLLOUT,
                 ]
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
+                )
+                # Production overlay keeps OrgApiKey seal status report-only;
+                # sealing runs in the operator post-rollout step (deploy/README.md).
+                # Dev distributed overlay fails closed with --status --check.
+                post_rollout = services[POST_ROLLOUT]
+                self.assert_python_job(
+                    post_rollout, ["python", "manage.py", "seal_org_api_keys"]
+                )
+                expected_post_rollout_argv = (
+                    ["python", "manage.py", "seal_org_api_keys", "--status", "--check"]
+                    if variant == "dev"
+                    else ["python", "manage.py", "seal_org_api_keys", "--status"]
+                )
+                self.assertEqual(
+                    argv(post_rollout),
+                    expected_post_rollout_argv,
+                )
+                self.assertEqual(
+                    post_rollout["environment"].get("NO_STARTUP_DB_MUTATIONS"), "true"
+                )
+                self.assertEqual(
+                    post_rollout["environment"].get("STARTUP_DB_MUTATION_MODE"),
+                    "disabled",
                 )
                 peerdb = services["peerdb-init"]
                 self.assert_python_job(peerdb, ["python", "-m", PEERDB_SETUP])
@@ -521,6 +633,42 @@ class StartupComposeContractTests(unittest.TestCase):
                             name,
                         )
 
+    def test_production_upgrade_steps_apply_both_check_only_schema_jobs(self):
+        # The overlay only inspects the native and CDC jobs, and this release
+        # brings upgrades for both, so the documented upgrade must apply each
+        # once (native first) and then re-run the overlay's own check.
+        services = render("production", overrides=OPERATOR_OVERRIDES)
+        readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
+        heading = "### Upgrading an existing install: the trajectory store columns\n"
+        section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
+        block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+        commands = [
+            shlex.split(line, comments=True)
+            for line in block.replace("\\\n", " ").splitlines()
+        ]
+        # Without --no-deps each command first repeats the PostgreSQL schema job.
+        run = ["$COMPOSE", "run", "--rm", "--no-deps"]
+        runs = [command[4:] for command in commands if command[:4] == run]
+        applied = []
+        for phase in ("native", "cdc"):
+            with self.subTest(phase=phase):
+                name = self.phase_job(services, phase)
+                check = argv({"command": services[name]["command"]})
+                self.assertNotIn("--apply", check)
+                applies = [
+                    index
+                    for index, (service, *args) in enumerate(runs)
+                    if service == name and "--apply" in args
+                ]
+                self.assertEqual(len(applies), 1, f"{name} apply step: {runs}")
+                (apply,) = applies
+                self.assertEqual(
+                    [arg for arg in runs[apply][1:] if arg != "--apply"], check
+                )
+                self.assertIn([name, *check], runs[apply + 1 :], name)
+                applied.append(apply)
+        self.assertEqual(applied, sorted(applied), "native must apply before CDC")
+
     def test_production_jobs_and_all_workers_inherit_required_auth_values(self):
         required = (
             "SECRET_KEY",
@@ -530,7 +678,13 @@ class StartupComposeContractTests(unittest.TestCase):
             "MINIO_ROOT_PASSWORD",
         )
         services = render("production", full=True, overrides=OPERATOR_OVERRIDES)
-        jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init", METRICS_BOOTSTRAP]
+        jobs = [
+            PG_BOOTSTRAP,
+            "peerdb-init",
+            "peerdb-temporal-init",
+            METRICS_BOOTSTRAP,
+            POST_ROLLOUT,
+        ]
         jobs.extend(self.phase_job(services, phase) for phase in ("native", "cdc"))
         for name in (*RUNTIMES, *jobs):
             with self.subTest(service=name):
@@ -547,11 +701,16 @@ class StartupComposeContractTests(unittest.TestCase):
 # the distributed stack (docker-compose.distributed.yml) gets a bounded `up --build --wait`;
 # the standalone install gets a plain `up -d` whose progress the readiness loop
 # reports (the app's first boot runs the migrations). Neither ever retries.
-FULL_UP = "up -d --build --wait --wait-timeout 1200"
+# The distributed `up` runs in bin/lib/startup.sh / startup.ps1 (the runs below
+# stand in for it; deploy/tests/test_install_startup_wait.py runs the real
+# one): Compose's own wait is the schema migrations' limit
+# (INSTALL_MIGRATION_TIMEOUT_SECONDS, 14400 s unless .env sets it) plus the
+# 1200 s the rest of the stack has after them.
+FULL_UP = "up -d --build --wait --wait-timeout 15600"
 # A pinned fi-collector (bin/update's release image, pulled before the start) is
 # never rebuilt: every other service with `build:` is built by name first, and
 # the stack starts with --no-build.
-PINNED_UP = "up -d --no-build --wait --wait-timeout 1200"
+PINNED_UP = "up -d --no-build --wait --wait-timeout 15600"
 DEFAULT_UP = "up -d"
 INSTALL_MODES = {
     # mode: (the one compose call, phrases every failure message carries)
@@ -590,12 +749,17 @@ class InstallerStartupContractTests(unittest.TestCase):
 
     def test_both_installers_have_one_bounded_up_and_no_replay_or_cleanup(self):
         compose_up = {"install": r"\$DC up\b", "install.ps1": r"Invoke-Compose up\b"}
-        # The distributed `up`, its build flag chosen at runtime (--build, or
-        # --no-build for a pinned fi-collector; the runs below pin both).
-        # installer_code blanks bash's quoted "$build_flag".
+        # The distributed start, its build flag chosen at runtime (--build, or
+        # --no-build for a pinned fi-collector; the runs below pin both). Its
+        # one `up` is in bin/lib/startup.sh / startup.ps1, which
+        # test_install_startup_wait.py holds to one call. installer_code
+        # blanks bash's quoted "$build_flag" and "$migration_timeout".
         bounded_up = {
-            "install": r'\$DC up -d "" --wait --wait-timeout 1200;',
-            "install.ps1": r"Invoke-Compose up -d \$buildFlag --wait --wait-timeout 1200\n",
+            "install": r'start_distributed_stack "" "" 1200;',
+            "install.ps1": (
+                r"Start-DistributedStack -BuildFlag \$buildFlag"
+                r" -MigrationTimeout \$migrationTimeout -ReadyTimeout 1200\n"
+            ),
         }
         for name in ("install", "install.ps1"):
             with self.subTest(installer=name):
@@ -604,7 +768,7 @@ class InstallerStartupContractTests(unittest.TestCase):
                 # One `up` per mode; the runs below prove the branches exclude
                 # each other and that each mode makes exactly one call.
                 self.assertEqual(len(re.findall(bounded_up[name], code)), 1, code)
-                self.assertEqual(len(re.findall(compose_up[name], code)), 2)
+                self.assertEqual(len(re.findall(compose_up[name], code)), 1)
                 self.assertNotRegex(
                     code, r"\b(?:until|while|for|foreach|sleep|Start-Sleep)\b"
                 )
@@ -677,6 +841,12 @@ ok() { printf 'OK:%s\\n' "$*"; }
 warn() { printf 'WARN:%s\\n' "$*"; }
 sleep() { :; }
 die() { printf 'FAIL:%s\\n' "$*"; exit 1; }
+# bin/install's bounded_env_int with no .env, and bin/lib/startup.sh's
+# start_distributed_stack as its one `up`: Compose's wait is both bounds.
+bounded_env_int() { BOUNDED_ENV_INT="$2"; }
+start_distributed_stack() {
+  mock_compose up -d "$1" --wait --wait-timeout "$(( $2 + $3 ))"
+}
 """
         return subprocess.run(
             [
@@ -738,6 +908,16 @@ function Ok { Write-Output ('OK:' + ($args -join ' ')) }
 function Warn { Write-Output ('WARN:' + ($args -join ' ')) }
 function Start-Sleep { }
 function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
+# install.ps1's Get-BoundedEnvInt with no .env, and lib/startup.ps1's
+# Start-DistributedStack as its one `up`: Compose's wait is both bounds. It
+# returns only the [bool] the installer checks, so it prints with Write-Host.
+function Get-BoundedEnvInt { param([string]$Var, [int]$Default, [int]$Min, [int]$Max) $Default }
+function Start-DistributedStack {
+  param([string]$BuildFlag, [int]$MigrationTimeout, [int]$ReadyTimeout)
+  $wait = $MigrationTimeout + $ReadyTimeout
+  Write-Host ('COMPOSE:up -d ' + $BuildFlag + ' --wait --wait-timeout ' + $wait)
+  return ($script:ComposeStatus -eq 0)
+}
 """
         return subprocess.run(
             [

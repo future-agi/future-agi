@@ -19,11 +19,11 @@ vi.mock("../alignmentApi", () => ({
   },
 }));
 /* eslint-disable react/prop-types */
+// The panels have their own tests (judge-panels.test.jsx); here: what they get.
 vi.mock("../ComparePanel", () => ({
-  default: ({ report }) => {
-    state.report = report;
-    return <div data-testid="compare-control">Compare with another judge</div>;
-  },
+  default: ({ report }) => (
+    <div data-testid="compare-control">{report.judge_model}</div>
+  ),
 }));
 vi.mock("../ImproveJudgePanel", () => ({
   default: ({ mode, report }) => {
@@ -32,7 +32,9 @@ vi.mock("../ImproveJudgePanel", () => ({
   },
 }));
 vi.mock("../TrainJudgePanel", () => ({
-  default: ({ mode }) => <div data-testid="train-control">{mode}</div>,
+  default: ({ report }) => (
+    <div data-testid="train-control">{report.judge_model}</div>
+  ),
 }));
 vi.mock("../CheckedVersions", () => ({ default: () => null }));
 vi.mock("../ConfidencePanel", () => ({
@@ -136,20 +138,18 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-cand-0")).toHaveTextContent("rows: 50%");
   });
 
-  it("mounts compare, improvement, training and confidence panels for categorical reports", () => {
+  it("mounts every panel for categorical reports, and compares the dataset's own judge", () => {
+    state.data.report.judge_model = "gpt-4o";
     state.data.improvement = {
       mode: "improve", judge_model: "turing_large", version: null, from_saved: false,
     };
     mount();
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
-    expect(screen.getByTestId("train-control")).toHaveTextContent("improve");
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "Compare, training and confidence reports are not served by this endpoint.",
-      ),
-    ).toBeNull();
+    // Improve edits the evaluator; the stored scores are the dataset judge's.
+    expect(state.report.judge_model).toBe("turing_large");
+    expect(screen.getByTestId("compare-control")).toHaveTextContent("gpt-4o");
+    expect(screen.getByTestId("train-control")).toHaveTextContent("gpt-4o");
     expect(state.params).toEqual({
       source: null, dataset_id: null, label_id: null, include: "pairs",
     });
@@ -168,10 +168,22 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-kappa-strength")).toHaveTextContent(
       "Moderate (κ) · 3/4 exact match",
     );
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
     expect(screen.getByTestId("improve-control")).toBeEmptyDOMElement();
-    expect(screen.getByTestId("train-control")).toBeEmptyDOMElement();
     expect(screen.getByTestId("confidence-control")).toBeInTheDocument();
+  });
+
+  it("reads the address's source only when it is a label source key", () => {
+    // The test panel writes source=dataset&datasetId=… in the same address;
+    // asked for it, the server answers 404 "Label source not found.".
+    const { unmount } = mount(`?tab=agreement&source=dataset&datasetId=${DATASET}`);
+    expect(state.params).toEqual({
+      source: null, dataset_id: null, label_id: null, include: "pairs",
+    });
+    expect(screen.getByTestId("w7-headline")).toBeInTheDocument();
+    unmount();
+
+    mount(`?tab=agreement&source=${KEY}`);
+    expect(state.params.source).toBe(KEY);
   });
 
   it("uses the selected source for requests and links even with a different deep link", () => {
@@ -199,7 +211,11 @@ describe("show-all Agreement with the stored-report contract", () => {
     mount();
     const row = within(screen.getByTestId(`w7-dis-${ROW}`));
     expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      ROW, "–", "Pass", "Fail",
+      ROW, "Pass", "Fail",
+    ]);
+    expect(within(screen.getByTestId("w7-disagreements"))
+      .getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Row", "Judge", "Reviewer",
     ]);
     expect(state.report.source_key).toBe(KEY);
     expect(state.report.source).toMatchObject({
@@ -218,6 +234,25 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(state.data).toEqual(storedResult());
   });
 
+  it("shows the judge's reason and the reviewers' note where the server sends them", () => {
+    // EvalAgreementDisagreement, asked for with include=pairs; both are ""
+    // where nothing is stored (test_eval_agreement_judges.py).
+    state.data.report.disagreements = [
+      {
+        row_id: ROW, human: "Fail", judge: "Pass",
+        judge_reason: "The link is there.", human_note: "The link is dead.",
+      },
+      { row_id: OTHER_ROW, human: "Fail", judge: "Pass", judge_reason: "", human_note: "" },
+    ];
+    mount();
+    const cells = (id) => within(screen.getByTestId(`w7-dis-${id}`))
+      .getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells(ROW)).toEqual([
+      ROW, "PassThe link is there.", "Fail“The link is dead.”",
+    ]);
+    expect(cells(OTHER_ROW)).toEqual([OTHER_ROW, "Pass", "Fail"]);
+  });
+
   it("shows false and zero instead of blank cells and scopes Open rows to both UUIDs", () => {
     state.data.report.disagreements = [
       { row_id: ROW, human: false, judge: 0 },
@@ -226,11 +261,11 @@ describe("show-all Agreement with the stored-report contract", () => {
     mount();
     expect(within(screen.getByTestId(`w7-dis-${ROW}`))
       .getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      ROW, "–", "0", "false",
+      ROW, "0", "false",
     ]);
     expect(within(screen.getByTestId(`w7-dis-${OTHER_ROW}`))
       .getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      OTHER_ROW, "–", "false", "0",
+      OTHER_ROW, "false", "0",
     ]);
     fireEvent.click(screen.getByTestId("w7-open-disagreements"));
     const url = currentUrl();
@@ -260,7 +295,7 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.queryByTestId("w7-agreement-matrix")).toBeNull();
   });
 
-  it("preserves enriched reports without treating the legacy improve mode as training support", () => {
+  it("preserves enriched reports and the legacy improve mode", () => {
     const enriched = {
       ...state.data.report,
       source_key: KEY,
@@ -282,8 +317,6 @@ describe("show-all Agreement with the stored-report contract", () => {
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("Saved output");
     expect(screen.getByTestId("w7-dis-Example 1")).toHaveTextContent("A supplied review");
     expect(screen.getByTestId("improve-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("train-control")).toHaveTextContent("improve");
-    expect(screen.getByTestId("compare-control")).toBeInTheDocument();
     expect(screen.getByTestId("w7-cell-Fail-Pass")).not.toBeDisabled();
   });
 

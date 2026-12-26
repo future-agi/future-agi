@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "canny"
-version: "1.0.0"
+version: "1.0.1"
 name: "Canny"
 description: "Customer feature request boards, upvote tracking, and product changelogs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.canny.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.canny.io"

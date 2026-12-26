@@ -31,6 +31,10 @@ def test_marketplace_signup_allows_non_disposable_domain_past_domain_check():
             return_value={"procurement_account_id": "proc-missing"},
         ),
         patch(
+            "accounts.gcp_marketplace_utils.is_blocked_email_domain",
+            return_value=False,
+        ),
+        patch(
             "accounts.gcp_marketplace_utils.GCPMarketplaceAccount.objects.filter"
         ) as mock_filter,
     ):

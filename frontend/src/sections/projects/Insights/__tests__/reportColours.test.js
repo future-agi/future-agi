@@ -1,8 +1,15 @@
+import { createElement } from "react";
+import PropTypes from "prop-types";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   CATEGORY_PALETTE,
+  HUB_CATEGORY_PALETTE,
+  OTHER_COLOR,
+  REST_ID,
   buildColorOrder,
+  buildSegments,
   colorFor,
   railSegments,
   resultTops,
@@ -148,12 +155,13 @@ describe("rail card and report colours", () => {
       opened(tied),
       ids,
     );
-    // Every topic the report gives a hue is on the card in that hue...
+    // The report gives all seven a hue of their own, the two the card folds
+    // into Other included...
     const hued = ids.filter((id) =>
       CATEGORY_PALETTE.light.includes(report[id]),
     );
-    expect(hued).toHaveLength(4);
-    hued.forEach((id) => expect(rail[id]).toBe(report[id]));
+    expect(hued).toEqual(ids);
+    expect(new Set(hued.map((id) => report[id])).size).toBe(ids.length);
     // ...and every topic the card names has the report's colour.
     expect(Object.keys(rail)).toHaveLength(CARD_ENTRIES - 1);
     Object.entries(rail).forEach(([id, colour]) =>
@@ -183,4 +191,107 @@ describe("rail card and report colours", () => {
       expect(reportColours(config, opened(oldest), ids)).toEqual(rail);
     },
   );
+});
+
+describe("a report saved with more than eight categories", () => {
+  // Thirteen saved categories, in their saved order. By size the bar names
+  // two past the eighth slot (Login and password, Talk to a human) and folds
+  // smaller ones that hold earlier slots into "5 more".
+  const SAVED = [
+    ["track", "Track an order", 260],
+    ["refund", "Refund status", 70],
+    ["return", "Return an item", 110],
+    ["cancel", "Cancel subscription", 41],
+    ["address", "Change delivery address", 19],
+    ["payment", "Update payment method", 60],
+    ["promo", "Promo code not working", 48],
+    ["product", "Product questions", 120],
+    ["login", "Login and password", 80],
+    ["human", "Talk to a human", 52],
+    ["warranty", "Warranty claim", 30],
+    ["gift", "Gift cards", 35],
+    ["shipping", "Shipping costs", 45],
+  ];
+  const summary = run("r9", "2026-12-13T09:00:00Z", SAVED);
+  // 30 of the 1,000 matched no category.
+  const latestRun = {
+    ...summary,
+    distribution: [
+      ...summary.distribution,
+      {
+        category_id: "other",
+        name: "Other",
+        count: 30,
+        share: 0,
+        status: "unmatched",
+      },
+    ],
+  };
+  const config = {
+    id: "c9",
+    name: "What do customers need help with?",
+    taxonomy: { tops: SAVED.map(([id, name]) => ({ id, name })) },
+    latest_run: latestRun,
+    runs: [latestRun],
+  };
+  const open = opened(latestRun);
+  const HUB = { inHub: true, projectId: "p1", setProject: () => {} };
+  const InHub = ({ children }) =>
+    createElement(InsightsHubContext.Provider, { value: HUB }, children);
+  InHub.propTypes = { children: PropTypes.node };
+  // The model and the bar as the report page draws them, in the hub or not.
+  const page = (hub) => {
+    const { result } = renderHook(() => useReportModel(config, open), {
+      wrapper: hub ? InHub : undefined,
+    });
+    const model = result.current;
+    const bar = buildSegments(resultTops(model.categories), {
+      order: model.order,
+      mode: model.mode,
+      foldBySize: hub,
+    });
+    return { model, bar };
+  };
+  const notMuted = (segments) => segments.filter((segment) => !segment.muted);
+
+  it("gives each category the hub's bar names a hue of its own", () => {
+    const { model, bar } = page(true);
+    const named = notMuted(bar);
+    expect(named.map((segment) => segment.id)).toEqual([
+      "track",
+      "product",
+      "return",
+      "login",
+      "refund",
+      "payment",
+      "human",
+      "promo",
+    ]);
+    const colours = named.map((segment) => segment.color);
+    expect(new Set(colours).size).toBe(8);
+    expect(colours).not.toContain(OTHER_COLOR.light);
+    // The two past the eighth slot take the darker steps.
+    expect(model.colorOf("login")).toBe(HUB_CATEGORY_PALETTE.light[8]);
+    expect(model.colorOf("human")).toBe(HUB_CATEGORY_PALETTE.light[9]);
+    // Grey is left to "5 more" and Other.
+    const muted = bar.filter((segment) => segment.muted);
+    expect(muted.map((segment) => segment.id)).toEqual([REST_ID, "other"]);
+    muted.forEach((segment) => expect(segment.color).toBe(OTHER_COLOR.light));
+    // The table, the findings and the rail card name each in the bar's hue.
+    const card = railSegments(config, { max: CARD_ENTRIES, foldBySize: true });
+    expect(notMuted(card).map((segment) => segment.id)).toContain("login");
+    [...named, ...notMuted(card)].forEach((segment) =>
+      expect(model.colorOf(segment.id)).toBe(segment.color),
+    );
+    // A category the bar folds keeps its own slot's hue.
+    expect(model.colorOf("cancel")).toBe(CATEGORY_PALETTE.light[3]);
+  });
+
+  it("keeps the neutral mark past the eighth slot off the hub", () => {
+    const { model } = page(false);
+    expect(model.colorOf("login")).toBe(OTHER_COLOR.light);
+    expect(model.colorOf("human")).toBe(OTHER_COLOR.light);
+    expect(model.colorOf("track")).toBe(CATEGORY_PALETTE.light[0]);
+    expect(model.colorOf("product")).toBe(CATEGORY_PALETTE.light[7]);
+  });
 });

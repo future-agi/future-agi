@@ -68,9 +68,6 @@ vi.mock("src/layouts/dashboard/nav-horizontal", () => ({
   default: () => null,
 }));
 vi.mock("src/layouts/dashboard/nav-vertical", () => ({ default: () => null }));
-vi.mock("src/layouts/dashboard/NavGatewayPanel", () => ({
-  default: () => null,
-}));
 vi.mock("src/sections/falcon-ai/FalconAISidebar", () => ({
   default: () => null,
 }));

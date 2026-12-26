@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "agile-crm"
-version: "1.0.0"
+version: "1.0.1"
 name: "Agile CRM"
 description: "SMB CRM combining contact lead scoring, deal tracks, and sales task automation."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://github.com/agilecrm/rest-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://github.com/agilecrm/rest-api"

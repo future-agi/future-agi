@@ -493,6 +493,106 @@ def test_a_call_that_cannot_be_snapshotted_is_left_as_it_was_and_the_others_are_
 
 
 @pytest.mark.django_db
+def test_an_eval_only_rerun_leaves_a_call_whose_result_cannot_be_verified(
+    auth_client, run_test, eval_template
+):
+    from simulate.models import CallExecutionSnapshot
+
+    config, _, execution, _ = _graded_call(run_test, eval_template)
+    stored = {str(config.id): dict(VERDICT)}
+
+    def outbound_phone_call(provider_result_id):
+        call = _call(
+            execution,
+            metadata=dict(CLOSED),
+            eval_outputs=stored,
+            service_provider_call_id="vapi-1",
+            customer_call_id="vapi-1",
+        )
+        call.provider_call_data = {
+            "livekit": {"outbound_sip": True, "room_name": f"call_{call.id}"},
+            "vapi": {"id": provider_result_id},
+        }
+        call.save(update_fields=["provider_call_data"])
+        return call
+
+    verified = outbound_phone_call("vapi-1")
+    unverified = outbound_phone_call("vapi-2")
+
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": "kept-rerun", "merged": False},
+    ) as dispatched:
+        response = auth_client.post(
+            f"/simulate/test-executions/{execution.id}/rerun-calls/",
+            {
+                "rerun_type": "eval_only",
+                "call_execution_ids": [str(verified.id), str(unverified.id)],
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert "initiated successfully" not in data["message"]
+    assert "1 not rerun: The call result could not be verified." in data["message"]
+    assert data["successful_reruns"] == [str(verified.id)]
+    assert data["failed_reruns"] == [
+        {
+            "call_execution_id": str(unverified.id),
+            "error": "The call result could not be verified.",
+        }
+    ]
+    assert dispatched.call_args.kwargs["call_execution_ids"] == [str(verified.id)]
+    unverified.refresh_from_db()
+    assert unverified.eval_outputs == stored
+    assert unverified.call_metadata == dict(CLOSED)
+    assert unverified.status == CallExecution.CallStatus.COMPLETED
+    assert _kept_rows(unverified) == []
+    assert not CallExecutionSnapshot.objects.filter(call_execution=unverified).exists()
+    verified.refresh_from_db()
+    assert verified.eval_outputs == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("whole_run", [False, True])
+def test_an_eval_only_rerun_that_starts_nothing_does_not_say_it_started(
+    auth_client, run_test, eval_template, whole_run
+):
+    _config(run_test, eval_template, name="Politeness")
+    execution = _run(run_test, TestExecution.ExecutionStatus.COMPLETED)
+    call = _call(
+        execution,
+        metadata=dict(CLOSED),
+        service_provider_call_id="vapi-1",
+        customer_call_id="vapi-1",
+        provider_call_data={"vapi": {"id": "vapi-2"}},
+    )
+    if whole_run:
+        url = f"/simulate/run-tests/{run_test.id}/rerun-test-executions/"
+        body = {"test_execution_ids": [str(execution.id)]}
+    else:
+        url = f"/simulate/test-executions/{execution.id}/rerun-calls/"
+        body = {"call_execution_ids": [str(call.id)]}
+
+    with patch("simulate.temporal.client.rerun_call_executions") as dispatched:
+        response = auth_client.post(
+            url, {"rerun_type": "eval_only", **body}, format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["message"] == (
+        "Nothing was rerun (eval_only): The call result could not be verified."
+    )
+    assert data["overall_success_count" if whole_run else "success_count"] == 0
+    assert data["overall_failure_count" if whole_run else "failure_count"] == 1
+    dispatched.assert_not_called()
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.COMPLETED
+
+
+@pytest.mark.django_db
 def test_grading_again_reads_the_calls_under_their_lock(run_test, eval_template):
     from simulate.services.run_regrade import pend_evals
 

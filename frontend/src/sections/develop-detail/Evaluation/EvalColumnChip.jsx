@@ -9,9 +9,9 @@ const EvalColumnChip = ({ text }) => {
       <Iconify
         icon="solar:check-circle-linear"
         sx={{ color: "text.secondary" }}
-        width={20}
+        width={18}
       />
-      <Typography color="text.secondary" fontWeight={600} fontSize="12px">
+      <Typography color="text.secondary" fontWeight={600} fontSize="11px">
         {text}
       </Typography>
     </Box>

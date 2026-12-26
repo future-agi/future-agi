@@ -17,6 +17,7 @@ from ..types import (
     average_score,
     measured_results,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
 from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
@@ -350,11 +351,16 @@ Original Prompt ({len(initial_prompt)} characters — each variation must be sim
             f"Using max_tokens={model_max_tokens} for teacher model {teacher_model}"
         )
 
-        response = litellm.completion(
-            messages=messages,
-            **{**teacher_kwargs, **credential_kwargs},
-            drop_params=True,
-        )
+        call_kwargs = {**teacher_kwargs, **credential_kwargs}
+        with guarded_litellm_client(
+            call_kwargs, provider=api_key_provider
+        ) as client_kwargs:
+            response = litellm.completion(
+                messages=messages,
+                **call_kwargs,
+                **client_kwargs,
+                drop_params=True,
+            )
         response_content = response.choices[0].message.content
 
         if isinstance(response_content, str):

@@ -171,7 +171,7 @@ export default function CreateSandboxDrawer({
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     attempt.current = newIdempotencyKey();
-    create.mutate(buildCreatePayload(form));
+    create.mutate(buildCreatePayload(form, caps));
   };
 
   return (

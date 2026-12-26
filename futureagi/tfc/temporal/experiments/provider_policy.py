@@ -95,8 +95,77 @@ async def abounded_call(call, payload):
 
 
 def guarded_completion(payload):
-    """A row's chat completion; bounded by the active row budget, if any."""
+    """A row's chat completion; bounded by the active row budget, if any.
+
+    When ``payload`` carries an organization id and an explicit BYOK provider
+    key (``organization_id`` / ``org_id`` + ``api_key``), route through the
+    organization's AI Gateway using its org-bound platform key so logs,
+    budgets, and guardrails apply.
+    """
     from typing import Any, cast
+
+    org_id = payload.get("organization_id") or payload.get("org_id")
+    raw_api_key = payload.get("api_key")
+    if org_id and raw_api_key:
+        from agentcc.services.platform_key import (
+            build_platform_gateway_headers,
+            extract_plain_provider_key,
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        plain_key = extract_plain_provider_key(raw_api_key)
+        client_pair = get_org_gateway_client(org_id, async_client=False)
+        if client_pair is not None and plain_key is not None:
+            gw_client, _ = client_pair
+            headers = build_platform_gateway_headers(
+                organization_id=org_id,
+                source=str(payload.get("source") or "experiment"),
+                workspace_id=payload.get("workspace_id"),
+                run_type=payload.get("run_type"),
+                template_id=payload.get("template_id"),
+                dataset_id=payload.get("dataset_id"),
+                run_id=payload.get("run_id"),
+                provider_api_key=plain_key,
+                provider=payload.get("custom_llm_provider") or payload.get("provider"),
+            )
+            allowed = (
+                "model",
+                "messages",
+                "temperature",
+                "max_tokens",
+                "top_p",
+                "frequency_penalty",
+                "presence_penalty",
+                "response_format",
+                "tools",
+                "tool_choice",
+                "reasoning_effort",
+            )
+            gw_kwargs: dict[str, Any] = {
+                k: payload[k]
+                for k in allowed
+                if k in payload and payload[k] is not None
+            }
+            existing_extra_body = payload.get("extra_body")
+            thinking = payload.get("thinking")
+            extra_body: dict[str, Any] = (
+                dict(existing_extra_body)
+                if isinstance(existing_extra_body, dict)
+                else {}
+            )
+            if thinking is not None:
+                extra_body["thinking"] = (
+                    dict(thinking) if isinstance(thinking, dict) else thinking
+                )
+            if extra_body:
+                gw_kwargs["extra_body"] = extra_body
+            gw_kwargs["extra_headers"] = headers
+            try:
+                return gw_client.chat.completions.create(**gw_kwargs)
+            except Exception as gw_err:
+                if is_gateway_policy_refusal(gw_err):
+                    raise
 
     import model_hub.utils.model_endpoints as model_endpoints
 
@@ -113,12 +182,11 @@ def _takes_own_key(provider):
 
 
 def prompt_response(run_prompt, experiment, row_id, column_id):
-    from model_hub.services.experiment_row_budget import budget_for_prompt
-
     from agentic_eval.core_evals.run_prompt.litellm_response import (
         USE_NEW_RUNPROMPT_HANDLERS,
     )
     from model_hub.services import credit_ledger_port as credit_ledger
+    from model_hub.services.experiment_row_budget import budget_for_prompt
 
     budget = budget_for_prompt(experiment, row_id, column_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:
@@ -146,6 +214,14 @@ def prompt_response(run_prompt, experiment, row_id, column_id):
         # No key can be saved for this model's provider: only an experiment
         # without limits runs it, so the refusal never asks for one.
         raise credit_ledger.ManagedRowLimitsUnsupportedModelError()
+    if not getattr(run_prompt, "dataset_id", None) and getattr(
+        experiment, "dataset_id", None
+    ):
+        run_prompt.dataset_id = str(experiment.dataset_id)
+    if not getattr(run_prompt, "run_id", None) and getattr(experiment, "id", None):
+        run_prompt.run_id = str(experiment.id)
+    if not getattr(run_prompt, "source", None):
+        run_prompt.source = "experiment"
     with budget_context(budget):
         try:
             (response, info), managed_call = credit_ledger.run_metered(
@@ -182,15 +258,14 @@ def prompt_response(run_prompt, experiment, row_id, column_id):
 
 
 def run_graph_node(runner, config, inputs, execution_context, graph_execution_id):
-    from model_hub.services.experiment_row_budget import (
-        budget_for_graph,
-        check_deadline,
-    )
-
     from agentic_eval.core_evals.run_prompt.litellm_response import (
         USE_NEW_RUNPROMPT_HANDLERS,
     )
     from model_hub.services import credit_ledger_port as credit_ledger
+    from model_hub.services.experiment_row_budget import (
+        budget_for_graph,
+        check_deadline,
+    )
 
     budget = budget_for_graph(graph_execution_id)
     if budget is not None and not USE_NEW_RUNPROMPT_HANDLERS:

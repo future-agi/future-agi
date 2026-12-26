@@ -370,6 +370,8 @@ class TestStandaloneEvalCostLogging:
             result = evaluations._run_eval(eval_template, inputs, None, user, workspace)
 
         run.assert_called_once()
+        # An agent evaluator's tools run as the signed-in user.
+        assert run.call_args.args[0].actor_user_id == str(user.id)
         assert result == {
             "data": inputs,
             "failure": None,
@@ -424,6 +426,7 @@ class TestStandaloneEvalCostLogging:
             )
 
         run.assert_called_once()
+        assert run.call_args.args[0].actor_user_id == str(user.id)
         # A missing verdict stays None, never "", so clients can tell
         # "no verdict" apart from a value.
         assert formatted["output"] == expected
@@ -708,7 +711,12 @@ class TestStandaloneEvalV1API:
         ],
     )
     def test_protect_upstream_unavailable_is_503_and_other_errors_stay_500(
-        self, sdk_client, upstream_unavailable, expected_status, expected_code
+        self,
+        sdk_client,
+        eval_template,
+        upstream_unavailable,
+        expected_status,
+        expected_code,
     ):
         from agentic_eval.core_evals.fi_utils.exceptions import (
             UpstreamUnavailableError,
@@ -726,7 +734,10 @@ class TestStandaloneEvalV1API:
         ):
             response = sdk_client.post(
                 "/sdk/api/v1/eval/",
-                {"inputs": [{"input": "hello"}], "config": {"7": {}}},
+                {
+                    "inputs": [{"input": "hello"}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
                 format="json",
             )
 
@@ -735,7 +746,7 @@ class TestStandaloneEvalV1API:
         # The internal error text is never sent to the caller.
         assert str(error) not in str(response.data)
 
-    def test_protect_failure_logs_only_the_class(self, auth_client):
+    def test_protect_failure_logs_only_the_class(self, auth_client, eval_template):
         """The view's catch-all keeps the judge's text out of the logs."""
         from structlog.testing import capture_logs
 
@@ -751,7 +762,10 @@ class TestStandaloneEvalV1API:
         ):
             response = auth_client.post(
                 "/sdk/api/v1/eval/",
-                {"inputs": [{"input": "test"}], "config": {"1": {}}},
+                {
+                    "inputs": [{"input": "test"}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
                 format="json",
             )
 
@@ -761,6 +775,33 @@ class TestStandaloneEvalV1API:
         [failed] = [e for e in logs if e["event"] == "sdk_standalone_eval_failed"]
         assert failed["error_type"] == "StandaloneEvaluationError"
         assert not [e for e in logs if e.get("exc_info")]
+
+    def test_inline_media_over_the_upload_limit_is_accepted(
+        self, sdk_client, eval_template, settings
+    ):
+        """Inline base64 media may exceed Django's default 10 MiB body limit."""
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+        media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+
+        with (
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
+            patch(
+                "sdk.views.evaluations._run_protect", return_value={"output": "Passed"}
+            ) as run_protect,
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {
+                    "inputs": [{"input": media}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        run_protect.assert_called_once()
+        assert len(run_protect.call_args.args[0]["input"]) == len(media)
 
 
 @pytest.mark.integration
@@ -2075,7 +2116,7 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
         assert all(isinstance(props["time"], float) for _, props in sent)
 
     def test_v1_eval_responds_before_mixpanel_then_sends_both_events(
-        self, sdk_client, held_mixpanel
+        self, sdk_client, eval_template, held_mixpanel
     ):
         from analytics.utils import MixpanelEvents
 
@@ -2085,7 +2126,10 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
         ):
             response = sdk_client.post(
                 "/sdk/api/v1/eval/",
-                {"inputs": [{"input": "hello"}], "config": {"7": {}}},
+                {
+                    "inputs": [{"input": "hello"}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
                 format="json",
             )
 
@@ -2105,7 +2149,7 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
             ],
             key=lambda e: e[0],
         )
-        assert started["eval_id"] == completed["eval_id"] == 7
+        assert started["eval_id"] == completed["eval_id"] == eval_template.eval_id
         assert started["source"] == "sdk"
 
     def test_failing_mixpanel_leaves_the_response_unchanged(

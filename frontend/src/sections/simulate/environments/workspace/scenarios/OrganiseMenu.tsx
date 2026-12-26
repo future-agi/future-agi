@@ -60,10 +60,6 @@ export default function OrganiseMenu({
               borderRadius: "4px",
               typography: "s2",
             },
-            "& .MuiMenuItem-root .MuiListItemIcon-root": {
-              minWidth: 24,
-              mr: 0,
-            },
           },
         },
       }}

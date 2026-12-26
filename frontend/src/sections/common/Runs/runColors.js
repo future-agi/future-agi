@@ -13,7 +13,7 @@
 // colours repeat.
 import { useMemo } from "react";
 import { alpha, useTheme } from "@mui/material/styles";
-import { pink as dsPink, blue as dsBlue, orange as dsOrange, green as dsGreen, cyan as dsCyan, warning as dsWarning, yellow as dsYellow, common as dsCommon, black as dsBlack } from "src/theme/palette";
+import { pink as dsPink, blue as dsBlue, orange as dsOrange, green as dsGreen, cyan as dsCyan, info as dsInfo, warning as dsWarning, yellow as dsYellow, common as dsCommon, black as dsBlack } from "src/theme/palette";
 
 // The 5th run colour, written as its channels: the palette is a fixed run
 // encoding (checked for colour-blind safety in runColors.cvd.test.js), not a
@@ -31,7 +31,7 @@ export const RUN_PALETTE = Object.freeze({
     dsOrange[300],
     dsGreen[600],
     CRIMSON,
-    dsCyan.dark,
+    dsInfo.success,
     dsCyan.main,
     dsWarning.darker
   ]),
@@ -41,7 +41,7 @@ export const RUN_PALETTE = Object.freeze({
     dsOrange[300],
     dsGreen[600],
     CRIMSON,
-    dsCyan.dark,
+    dsInfo.success,
     dsCyan.main,
     dsYellow[400]
   ]),

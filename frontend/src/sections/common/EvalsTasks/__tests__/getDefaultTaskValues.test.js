@@ -98,4 +98,23 @@ describe("getDefaultTaskValues time window", () => {
     expect(v.datePreset).toBe("6M");
     expect(inferPreset(v.startDate, v.endDate)).toBe("6M");
   });
+
+  it("preserves savedHistoricalWindow and savedDatePreset for a historical task", () => {
+    const saved = ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"];
+    const v = getDefaultTaskValues(task(saved, { date_preset: "12m" }), null);
+    expect(v.savedHistoricalWindow).toEqual(saved);
+    expect(v.savedDatePreset).toBe("12m");
+  });
+
+  it("does not set savedHistoricalWindow on a continuous task", () => {
+    const v = getDefaultTaskValues(
+      task(
+        ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"],
+        {},
+        "continuous",
+      ),
+      null,
+    );
+    expect(v.savedHistoricalWindow).toBeUndefined();
+  });
 });

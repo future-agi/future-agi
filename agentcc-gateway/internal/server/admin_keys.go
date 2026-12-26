@@ -9,12 +9,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
+	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -35,12 +37,50 @@ type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
 }
 
+// keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
+// key this replica does not hold (redisstate TombstoneUnheldKeyID).
+type keyRevocationUnheldPublisher interface {
+	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	adminToken          string
 	adminAuth           adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	spend               *keyscope.Spend        // the keyscope plugin's; nil = budgets not wired
+	authoringMeterReady bool
+}
+
+// SetKeyScopeSpend attaches the spend store the keyscope plugin enforces key
+// budgets with, so GetKey reports a budgeted key's spend.
+func (h *KeyHandlers) SetKeyScopeSpend(spend *keyscope.Spend) {
+	h.spend = spend
+}
+
+// budgetReport is a budgeted key's budget and its spend this period.
+// State is "ok" with SpentUSD, "unreadable" when the spend store cannot be
+// read, or "invalid" when the key's budget entries do not parse.
+func (h *KeyHandlers) budgetReport(key *auth.APIKey) (gatewayadmin.KeyBudgetReport, bool) {
+	b, ok := keyscope.ParseBudget(key.Metadata)
+	if !ok {
+		return gatewayadmin.KeyBudgetReport{}, false
+	}
+	report := gatewayadmin.KeyBudgetReport{Period: b.Period, State: "invalid"}
+	if !b.Valid() {
+		return report, true
+	}
+	limit := float64(b.LimitMicros) / 1_000_000
+	report.LimitUSD, report.State = &limit, "unreadable"
+	if h.spend == nil {
+		return report, true
+	}
+	if spent := h.spend.Spent(key.Metadata["org_id"], key.ID, b, time.Now()); spent != keyscope.SpentUnreadable {
+		usd := float64(spent) / 1_000_000
+		report.SpentUSD, report.State = &usd, "ok"
+	}
+	return report, true
 }
 
 // NewKeyHandlers creates key admin handlers.
@@ -232,6 +272,10 @@ func (h *KeyHandlers) ImportKeys(w http.ResponseWriter, r *http.Request) {
 			models.WriteError(w, models.ErrBadRequest("invalid_key", fmt.Sprintf("keys[%d]: %v", i, err)))
 			return
 		}
+		if key.KeyType == "internal" && !h.authoringMeterReady {
+			models.WriteError(w, models.ErrBadRequest("authoring_meter_unavailable", "Authoring keys require authenticated request-log delivery"))
+			return
+		}
 		keys[i] = key
 	}
 
@@ -292,6 +336,9 @@ func (h *KeyHandlers) GetKey(w http.ResponseWriter, r *http.Request) {
 	if len(key.Metadata) > 0 {
 		resp["metadata"] = key.Metadata
 	}
+	if budget, ok := h.budgetReport(key); ok {
+		resp["budget"] = budget
+	}
 	json.NewEncoder(w).Encode(resp)
 }
 
@@ -312,7 +359,23 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 			Code: "config_key_not_revocable", Message: "Remove deployment keys from operator configuration"})
 		return
 	}
-	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
+	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
+
+	// A replica that does not hold the key has no credential identity to persist.
+	// It writes the key ID to the durable ID tombstone set every replica reads at
+	// admission (only for IDs of the minted random form), then sends it by ID. Only
+	// when that write succeeded does it answer key_not_held_tombstoned; otherwise
+	// it answers as for any revocation not broadcast, below. The answer stays 503,
+	// so a caller that does not know the code keeps treating it as a failure. A
+	// replica that holds the key (revoked here, even on a retry) takes the path below.
+	if !revoked {
+		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
+			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
+			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
+			return
+		}
+	}
 
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be
@@ -320,6 +383,11 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	var publishErr error
 	if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
 		publishErr = pub.PublishCredentialWithError(r.Context(), keyID, keyHash)
+		// A rotated key's previous secret is tombstoned too, so a replica that
+		// has not pulled the rotation stops accepting it now (TH-14033).
+		if publishErr == nil && prevHash != "" {
+			publishErr = pub.PublishCredentialWithError(r.Context(), keyID, prevHash)
+		}
 	} else if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
 		publishErr = pub.PublishWithError(r.Context(), keyID)
 	} else if h.revocationPublisher != nil {
@@ -343,7 +411,32 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"revoked"}`))
 }
 
-// UpdateKey handles PUT /-/keys/{key_id}.
+// syncVersion reads the control plane's version of the key an update is for,
+// from the request's sync_version query parameter. It travels as a parameter,
+// not in the body: a gateway that predates versions refuses an unknown body
+// field but ignores an unknown parameter. With none, as from a control plane
+// that predates versions, the update is unversioned (0). One that is present
+// must be a single whole number of 1 or more.
+func syncVersion(r *http.Request) (int64, bool) {
+	values, ok := r.URL.Query()["sync_version"]
+	if !ok {
+		return 0, true
+	}
+	if len(values) != 1 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || v < 1 {
+		return 0, false
+	}
+	return v, true
+}
+
+// UpdateKey handles PUT /-/keys/{key_id}, with sync_version, the control
+// plane's version of the key, as an optional query parameter. A versioned
+// update applies only when it is newer than the version this gateway holds
+// for the key, and answers with the key as kept either way (see
+// auth.KeyStore.UpdateVersioned).
 func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
 		return
@@ -352,6 +445,11 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	keyID := r.URL.Query().Get("key_id")
 	if keyID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_key_id", "key_id is required"))
+		return
+	}
+	version, ok := syncVersion(r)
+	if !ok {
+		models.WriteError(w, models.ErrBadRequest("invalid_sync_version", "sync_version must be a whole number of 1 or more"))
 		return
 	}
 
@@ -373,7 +471,7 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	key, err := h.keyStore.UpdateVersioned(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):

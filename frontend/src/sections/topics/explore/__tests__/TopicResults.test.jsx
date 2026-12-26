@@ -1,0 +1,287 @@
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+// Row menus are covered elsewhere; a viewer sees none, unless a test lets
+// this member write.
+const access = vi.hoisted(() => ({ write: false }));
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => access.write,
+}));
+afterEach(() => {
+  access.write = false;
+});
+
+import { Results } from "../TopicViews";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const measure = {
+  id: "resolution_rate",
+  label: "Resolution rate",
+  unit: "pct",
+  higher_is_better: true,
+};
+const lens = { id: "want", name: "What users want" };
+
+const row = (id, name, sessions, value, previous, extra = {}) => {
+  const resolved = Math.round(sessions * value);
+  return {
+    id,
+    name,
+    lens: "want",
+    live: true,
+    sessions,
+    measure: { value, previous, delta: value - previous },
+    outcomes: {
+      resolved,
+      partial: 0,
+      escalated: 0,
+      unresolved: sessions - resolved,
+    },
+    chips: [],
+    daily: [],
+    sparkline: [
+      { date: "2026-11-30", value: 10 },
+      { date: "2026-12-01", value: 12 },
+    ],
+    comparison: "Previous 7 days",
+    facts: { cost: {} },
+    cells: [],
+    ...extra,
+  };
+};
+const topics = [
+  row("track", "Track an order", 47900, 0.86, 0.85),
+  row("refund", "Refund status", 12500, 0.61, 0.92, { chips: ["got_worse"] }),
+  row("cancel", "Cancel subscription", 7200, 0.29, 0.29, { chips: ["new"] }),
+  row("address", "Change delivery address", 900, 0.04, 0.05, {
+    chips: ["no_tool", "silent_failure", "grew"],
+  }),
+];
+
+const renderTable = (model, rows = topics, view = "bars") =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter>
+        <Results
+          topics={rows}
+          model={{
+            measure,
+            splits: [],
+            unit_label: { many: "Sessions" },
+            ...model,
+          }}
+          view={view}
+          lens={lens}
+          topicPath={(t) => `/topics/${t.id}`}
+          onOpen={vi.fn()}
+          handoffs={{
+            live: true,
+            busy: false,
+            whyOn: false,
+            explain: vi.fn(),
+            check: vi.fn(),
+          }}
+        />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+const rowOf = (name) =>
+  screen.getByRole("link", { name: new RegExp(`^${name}`) });
+
+describe("live topics table", () => {
+  it("shows Topic, Sessions, the bar and the measure, with no trend column", () => {
+    const { container } = renderTable({ source: "live" });
+    expect(
+      screen.getByRole("heading", { name: "What users want · 4 topics" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Topic")).toBeInTheDocument();
+    expect(screen.getByText("Sessions")).toBeInTheDocument();
+    expect(screen.getByText("Resolution rate")).toBeInTheDocument();
+    expect(
+      container.querySelectorAll('[data-testid="topic-trend"]'),
+    ).toHaveLength(0);
+    expect(within(rowOf("Track an order")).getByText("47.9k")).toBeVisible();
+    expect(within(rowOf("Refund status")).getByText("12.5k")).toBeVisible();
+  });
+
+  it("shows a change chip only on a change of 5 points or more", () => {
+    renderTable({ source: "live" });
+    const refund = rowOf("Refund status");
+    expect(within(refund).getByText("↓ 31")).toBeInTheDocument();
+    // The chip says it got worse, so the "Got worse" chip is left out.
+    expect(within(refund).queryByText("Got worse")).toBeNull();
+    // 1 point up, 1 point down, no change: no chip.
+    for (const name of [
+      "Track an order",
+      "Change delivery address",
+      "Cancel subscription",
+    ])
+      expect(within(rowOf(name)).queryByText(/^[↑↓]/)).toBeNull();
+  });
+
+  it("keeps full colour only on the row that got worse", () => {
+    renderTable({ source: "live" });
+    expect(within(rowOf("Refund status")).getByRole("img")).not.toHaveAttribute(
+      "data-tone",
+    );
+    for (const name of [
+      "Track an order",
+      "Cancel subscription",
+      "Change delivery address",
+    ])
+      expect(within(rowOf(name)).getByRole("img")).toHaveAttribute(
+        "data-tone",
+        "calm",
+      );
+  });
+
+  it("names each chip the server sends, two at most", () => {
+    renderTable({ source: "live" });
+    const address = rowOf("Change delivery address");
+    expect(within(address).getByText("No tool")).toBeInTheDocument();
+    expect(within(address).getByText("No errors")).toBeInTheDocument();
+    expect(within(address).queryByText("Grew")).toBeNull();
+    expect(within(rowOf("Cancel subscription")).getByText("New")).toBeVisible();
+  });
+
+  it("capitalises the project's unit in its column header", () => {
+    renderTable({ source: "live", unit_label: { one: "run", many: "runs" } });
+    expect(screen.getByText("Runs")).toBeInTheDocument();
+    expect(screen.queryByText("runs")).toBeNull();
+  });
+
+  it("keeps the measure's header on one line in the table", () => {
+    renderTable({ source: "live" }, topics, "table");
+    expect(screen.getByText("Resolution rate")).toHaveAttribute(
+      "title",
+      "Resolution rate",
+    );
+  });
+
+  it("names the colours without shares, which it still reads out", async () => {
+    const unclear = row("track", "Track an order", 1000, 0.5, 0.5, {
+      outcomes: { resolved: 500, partial: 0, escalated: 0, unresolved: 300 },
+    });
+    renderTable({ source: "live" }, [unclear]);
+    const key = screen.getByRole("button", { name: "What the colours mean" });
+    expect(within(key).getByText("Resolved")).toBeInTheDocument();
+    // 200 sessions with no outcome: Unclear is in the key.
+    expect(within(key).getByText("Unclear")).toBeInTheDocument();
+    expect(within(key).queryByText(/^\d+%$/)).toBeNull();
+    expect(key).toHaveAccessibleDescription(/Resolved 50%.*Unclear 20%/);
+    fireEvent.click(key);
+    expect(await screen.findByText("Not enough to tell")).toBeInTheDocument();
+    expect(screen.queryByText("The report could not tell")).toBeNull();
+  });
+
+  it("compares each version with the topic overall, oldest first", () => {
+    const split = (value, v23, v24) =>
+      row("refund", "Refund status", 12500, value, 0.92, {
+        cells: [
+          { n: 8000, value: v24 },
+          { n: 4500, value: v23 },
+        ],
+      });
+    renderTable({ source: "live", splits: ["v2.4", "v2.3"] }, [
+      split(0.61, 0.92, 0.56),
+    ]);
+    const headers = screen
+      .getAllByText(/^(All|v2\.3|v2\.4)$/)
+      .map((node) => node.textContent);
+    expect(headers).toEqual(["All", "v2.3", "v2.4"]);
+    const refund = rowOf("Refund status");
+    expect(within(refund).getByLabelText(/^v2\.3 · 92%/)).toHaveAttribute(
+      "data-tone",
+      "better",
+    );
+    expect(
+      within(refund).getByLabelText(/^v2\.4 · 56% .* worse than All \(61%\)$/),
+    ).toHaveAttribute("data-tone", "worse");
+    expect(within(refund).getByLabelText(/^All · 61%/)).not.toHaveAttribute(
+      "data-tone",
+    );
+    for (const name of ["Better", "Same", "Worse"])
+      expect(screen.getByText(name)).toBeInTheDocument();
+    expect(screen.getByText(/^Each cell is one group\./)).toBeInTheDocument();
+  });
+
+  it("fills a group level with All like the key's Same, in the project's unit", () => {
+    const level = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      units: { one: "run", many: "runs" },
+      cells: [
+        { n: 8000, value: 0.618 },
+        { n: 4500, value: 0.56 },
+      ],
+    });
+    renderTable({ source: "live", splits: ["v2.4", "v2.3"] }, [level]);
+    const same = within(rowOf("Refund status")).getByLabelText(
+      /^v2\.4 · 62% · 8000 runs$/,
+    );
+    expect(same).toHaveAttribute("data-tone", "same");
+    expect(same).toHaveStyle({ backgroundColor: theme.palette.divider });
+  });
+
+  it("describes no colours on a measure with no better direction", () => {
+    const split = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      cells: [
+        { n: 8000, value: 0.56 },
+        { n: 4500, value: 0.92 },
+      ],
+    });
+    renderTable(
+      {
+        source: "live",
+        splits: ["v2.4", "v2.3"],
+        measure: { ...measure, higher_is_better: null },
+      },
+      [split],
+    );
+    expect(screen.queryByText(/Red is worse/)).toBeNull();
+    for (const name of ["Better", "Same", "Worse"])
+      expect(screen.queryByText(name)).toBeNull();
+  });
+
+  it("marks the row whose ⋯ menu is open", () => {
+    access.write = true;
+    renderTable({ source: "live" });
+    // Read both rows first: the open menu hides the page from role queries.
+    const refund = rowOf("Refund status").parentElement;
+    const track = rowOf("Track an order").parentElement;
+    fireEvent.click(
+      within(refund).getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(refund).toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+    });
+    expect(track).not.toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+    });
+  });
+});
+
+describe("saved report topics table", () => {
+  it("keeps its trend column, full counts and every change chip", () => {
+    const report = topics.map(({ live: _live, ...t }) => ({
+      ...t,
+      chips: t.chips.filter((c) => c === "new"),
+    }));
+    const { container } = renderTable({ source: "report" }, report);
+    expect(
+      container.querySelectorAll('[data-testid="topic-trend"]'),
+    ).toHaveLength(4);
+    const track = rowOf("Track an order");
+    expect(within(track).getByText("47,900")).toBeInTheDocument();
+    expect(within(track).getByText("↑ 1 pp")).toBeInTheDocument();
+    expect(within(track).getAllByRole("img")[0]).not.toHaveAttribute(
+      "data-tone",
+    );
+    expect(within(rowOf("Refund status")).getByText("↓ 31 pp")).toBeVisible();
+    expect(within(rowOf("Cancel subscription")).getByText("New")).toBeVisible();
+  });
+});

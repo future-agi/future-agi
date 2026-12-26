@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import { paths } from "src/routes/paths";
 import { palette } from "src/theme/palette";
 import DashboardsListView from "../DashboardsListView";
@@ -244,5 +245,76 @@ describe("DashboardsListView — keyboard access", () => {
     expect(outline?.toLowerCase()).toBe(
       `2px solid ${palette("light").border.focus}`.toLowerCase(),
     );
+  });
+
+  it("renders column headers, DD-MM-YYYY dates, and creator names next to avatars", () => {
+    render(<DashboardsListView />);
+
+    expect(screen.getByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Last Modified")).toBeInTheDocument();
+    expect(screen.getByText("Created By")).toBeInTheDocument();
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("02-11-2026")).toBeInTheDocument();
+    expect(within(alphaRow).getByText("Alice Park")).toBeInTheDocument();
+
+    const betaRow = screen.getByRole("button", { name: "Open dashboard Beta" });
+    expect(within(betaRow).getByText("04-11-2026")).toBeInTheDocument();
+    expect(within(betaRow).getByText("Bob Lee")).toBeInTheDocument();
+  });
+
+  it("leaves room for the dashboard name on a phone: no creator column, a narrower date", () => {
+    render(<DashboardsListView />);
+
+    const phone = "@media(max-width:599.95px)";
+    const row = screen.getByRole("button", { name: "Open dashboard Alpha" });
+    const creator = within(row).getByText("Alice Park").parentElement;
+    const date = within(row).getByText("02-11-2026");
+
+    for (const el of [screen.getByText("Created By"), creator]) {
+      expect(rulesOf(el).base.width).toBe("180px");
+      expect(rulesOf(el)[phone]?.display).toBe("none");
+    }
+    for (const el of [screen.getByText("Last Modified"), date]) {
+      expect(rulesOf(el).base.width).toBe("112px");
+      expect(rulesOf(el)[phone]?.width).toBe("88px");
+    }
+  });
+
+  it("renders only the creator avatar and name when updated_by differs from created_by", () => {
+    const editedByBob = {
+      ...ALPHA,
+      created_by: ALICE,
+      updated_by: BOB,
+    };
+    h.list = listResult({ data: [editedByBob] });
+    render(<DashboardsListView />);
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("Alice Park")).toBeInTheDocument();
+    expect(within(alphaRow).getByText("AP")).toBeInTheDocument();
+    expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
+    expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
+  });
+
+  it("renders Unknown without the last editor avatar when created_by is null", () => {
+    const orphanEditedByBob = {
+      ...ALPHA,
+      created_by: null,
+      updated_by: BOB,
+    };
+    h.list = listResult({ data: [orphanEditedByBob] });
+    render(<DashboardsListView />);
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("Unknown")).toBeInTheDocument();
+    expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
+    expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
   });
 });

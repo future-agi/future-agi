@@ -19,7 +19,8 @@ const passesAll = (cell) => {
   const r = cellRate(cell);
   return r !== null && r === 1;
 };
-const passCount = (cell) => trialsOf(cell).filter((t) => t === 1).length;
+const passCount = (cell) =>
+  trialsOf(cell).filter((t) => t === 1 || t === true).length;
 // Points between two rates as shown (one decimal each), so the delta reads
 // as the difference of the two numbers on screen.
 const ptsBetween = (from, to) =>

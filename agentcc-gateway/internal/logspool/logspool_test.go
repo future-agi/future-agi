@@ -148,12 +148,12 @@ func TestSizeEvictionKeepsTheEvictedSpend(t *testing.T) {
 	first := batch(t, entry("org-a", "req-1", 1.5, time.Now()))
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if n, err := s.Put(ctx, first); err != nil || n != 0 {
-		t.Fatalf("first Put = %d, %v", n, err)
+	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
+		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, time.Now()))
-	if n, err := s.Put(ctx, second); err != nil || n != 1 {
-		t.Fatalf("second Put evicted %d (%v), want 1", n, err)
+	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
+		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
 	}
 	stats, _ := s.Stats(ctx)
 	if stats.Pending != 1 {
@@ -164,6 +164,33 @@ func TestSizeEvictionKeepsTheEvictedSpend(t *testing.T) {
 	}
 }
 
+// When two batches share the same SpooledAt millisecond and the newer batch's
+// ID sorts before the older batch's ID, size eviction still evicts the older
+// batch rather than stopping early on the newly inserted batch.
+func TestSizeEvictionEvictsOtherBatchOnSameMillisecondTie(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	first := batch(t, entry("org-a", "req-1", 1.5, now))
+	first.ID = "zzzz-first"
+	first.SpooledAt = now
+	first.Seal(testKey)
+	raw, _ := json.Marshal(first)
+	s, _ := testStore(t, "monthly", int64(len(raw))+64)
+	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
+		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
+	}
+	second := batch(t, entry("org-a", "req-2", 2.0, now))
+	second.ID = "aaaa-second"
+	second.SpooledAt = now
+	second.Seal(testKey)
+	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 1 {
+		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 1)", nb, nr, err)
+	}
+	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
+		t.Fatalf("spool spend = %v, want 3.5", got)
+	}
+}
+
 // A 2xx marks the batch delivered in the removal's own script; a
 // batch marked but not removed (the lease was lost) is never counted again,
 // and a later drain removes it.
@@ -171,7 +198,7 @@ func TestDeliveredIsMarkedEvenWhenTheRemovalCannotRun(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 2.5, time.Now()))
-	if _, err := s.Put(ctx, b); err != nil {
+	if _, _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := s.Acquire(ctx)
@@ -203,7 +230,7 @@ func TestTheLeaseIsTokenFenced(t *testing.T) {
 	ctx := context.Background()
 	s, rdb := testStore(t, "monthly", 0)
 	b := batch(t, entry("org-a", "req-1", 1, time.Now()))
-	if _, err := s.Put(ctx, b); err != nil {
+	if _, _, err := s.Put(ctx, b); err != nil {
 		t.Fatal(err)
 	}
 	first, _ := s.Acquire(ctx)
@@ -238,12 +265,12 @@ func TestSnapshotFiltersThePeriodDedupesAndSkipsTamperedBatches(t *testing.T) {
 		batch(t, entry("org-a", "req-1", 1, now), entry("org-a", "req-old", 5, lastMonth)),
 		batch(t, entry("org-a", "req-1", 1, now)), // the same request, delivered again
 	} {
-		if _, err := s.Put(ctx, b); err != nil {
+		if _, _, err := s.Put(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tampered := batch(t, entry("org-a", "req-forged", 100, now))
-	if _, err := s.Put(ctx, tampered); err != nil {
+	if _, _, err := s.Put(ctx, tampered); err != nil {
 		t.Fatal(err)
 	}
 	tampered.Spend[0].Cost = 1000
@@ -319,5 +346,48 @@ func TestUpdateNeedsTheLease(t *testing.T) {
 	rdb.Del(ctx, s.leaseKey())
 	if err := lease.Update(ctx, b); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("Update under a lost lease = %v", err)
+	}
+}
+
+func TestPutReturnsEvictedBatchesAndRecords(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	first := batch(t,
+		entry("org-a", "req-1", 1.0, now),
+		entry("org-a", "req-2", 1.0, now),
+		entry("org-a", "req-3", 1.0, now),
+	)
+	rawFirst, _ := json.Marshal(first)
+	second := batch(t, entry("org-a", "req-4", 1.0, now))
+	rawSecond, _ := json.Marshal(second)
+	// Size the spool to hold only the largest single batch (first), forcing eviction when second is added.
+	maxBytes := int64(len(rawFirst)) + 32
+	if int64(len(rawSecond)) >= maxBytes {
+		maxBytes = int64(len(rawSecond)) + 32
+	}
+	s, _ := testStore(t, "monthly", maxBytes)
+
+	nb, nr, err := s.Put(ctx, first)
+	if err != nil || nb != 0 || nr != 0 {
+		t.Fatalf("first Put = (%d, %d, %v), want (0, 0, nil)", nb, nr, err)
+	}
+	nb, nr, err = s.Put(ctx, second)
+	if err != nil || nb != 1 || nr != 3 {
+		t.Fatalf("second Put = (%d batches, %d records, %v), want (1, 3, nil)", nb, nr, err)
+	}
+
+	// An events-only batch has 0 log entries: evicting it returns 1 batch, 0 records.
+	eventsOnly, skipped, err := NewBatch(testKey, now.Add(time.Millisecond), nil, []json.RawMessage{json.RawMessage(`{"kind":"audit"}`)})
+	if err != nil || skipped != 0 {
+		t.Fatalf("NewBatch(events) = %v, skipped %d", err, skipped)
+	}
+	rawEvents, _ := json.Marshal(eventsOnly)
+	s2, _ := testStore(t, "monthly", int64(len(rawSecond))+int64(len(rawEvents))-1)
+	if _, _, err := s2.Put(ctx, eventsOnly); err != nil {
+		t.Fatalf("Put(eventsOnly): %v", err)
+	}
+	nb, nr, err = s2.Put(ctx, second)
+	if err != nil || nb != 1 || nr != 0 {
+		t.Fatalf("evicting events-only batch = (%d batches, %d records, %v), want (1, 0, nil)", nb, nr, err)
 	}
 }

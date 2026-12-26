@@ -14,12 +14,14 @@ so no model manager narrows these lookups on their behalf.
 """
 
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -28,7 +30,13 @@ from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.models.choices import StatusType
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from simulate.models import AgentDefinition, RunTest, Scenarios, SimulatorAgent
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessJob,
+    RunTest,
+    Scenarios,
+    SimulatorAgent,
+)
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimTestExecution
@@ -134,11 +142,6 @@ def starts(monkeypatch):
     monkeypatch.setattr(
         "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
         False,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-        True,
         raising=False,
     )
     native = MagicMock(return_value="wf-scenario-scope")
@@ -593,3 +596,109 @@ def test_eval_mismatch_message_names_no_scenario_of_another_organization(
 
     assert scope.own_a.name in str(raised.value)
     assert scope.other_org.name not in str(raised.value)
+
+
+@pytest.fixture
+def plan_limit(monkeypatch):
+    """The organization's free allowance is used up; records each rail checked."""
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+
+    checked = []
+
+    def refuse(org_id, event_type, *args, **kwargs):
+        checked.append(event_type)
+        return CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="text_sim_tokens",
+            reason="Free plan limit reached",
+            current_usage=1_000_000,
+            limit=1_000_000,
+        )
+
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+    monkeypatch.setattr(metering, "check_usage", refuse)
+    return checked
+
+
+def _assert_plan_limit(response):
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.data
+    assert response.data["error_code"] == "FREE_TIER_LIMIT"
+    assert response.data["dimension"] == "text_sim_tokens"
+
+
+@pytest.mark.requires_ee
+def test_execute_at_the_plan_limit_starts_nothing_on_the_hosted_route(
+    scope, hosted_route, plan_limit
+):
+    response = _execute(scope, [scope.own_a.id])
+
+    _assert_plan_limit(response)
+    assert plan_limit == ["text_call"]
+    hosted_route.hosted.assert_not_called()
+    hosted_route.native.assert_not_called()
+    assert _execution_count(scope.run_test) == 0
+    assert _call_count(scope.run_test) == 0
+
+
+@pytest.mark.requires_ee
+def test_execute_of_a_repository_run_checks_the_saved_job_s_rail(
+    scope, starts, plan_limit, monkeypatch
+):
+    execution = SimTestExecution.objects.create(
+        run_test=scope.run_test,
+        status=SimTestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=1,
+        scenario_ids=[str(scope.own_a.id)],
+        agent_definition=scope.run_test.agent_definition,
+    )
+    job_id = uuid.uuid4()
+    HostedHarnessJob.no_workspace_objects.create(
+        id=job_id,
+        organization=scope.org,
+        workspace=scope.run_test.workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"execute-{job_id}",
+        request_digest=f"sha256:{'0' * 64}",
+        schema_version="1.4",
+        payload={},
+        state=HostedHarnessJob.State.COMPLETED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        run_test=scope.run_test,
+        test_execution=execution,
+    )
+    rails = []
+    # The saved contract says voice although the registered agent is TEXT.
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness._resolve_scenario_modality",
+        lambda job, scenario: rails.append(job.id) or "voice",
+    )
+    dispatch = MagicMock()
+    monkeypatch.setattr(
+        "simulate.views.run_test._dispatch_repository_harness_rerun", dispatch
+    )
+
+    response = _execute(scope, [scope.own_a.id])
+
+    _assert_plan_limit(response)
+    assert rails == [job_id]
+    assert plan_limit == ["voice_call"]
+    dispatch.assert_not_called()
+    assert _execution_count(scope.run_test) == 1
+
+
+@pytest.mark.requires_ee
+def test_prompt_simulation_at_the_plan_limit_starts_nothing(
+    scope, prompt_run, prompt_executor, plan_limit
+):
+    response = _execute_prompt(scope, prompt_run, [scope.own_a.id])
+
+    _assert_plan_limit(response)
+    assert plan_limit == ["text_call"]
+    prompt_executor.return_value.execute_test.assert_not_called()
+    assert _execution_count(prompt_run) == 0

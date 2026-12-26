@@ -2,8 +2,10 @@
 
 import uuid
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -18,7 +20,6 @@ from simulate.models import (
     SimulatorAgent,
 )
 from simulate.models import TestExecution as SimulationTestExecution
-
 
 # ============================================================================
 # Shared helpers
@@ -263,6 +264,103 @@ class TestRunTestChatExecute:
             id=result["execution_id"]
         ).exists()
 
+    @pytest.mark.requires_ee
+    def test_chat_execute_at_the_plan_limit_creates_no_execution(
+        self, auth_client, organization, workspace, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        seeded = _seed_chat_stack(organization, workspace)
+        run_test = seeded["run_test"]
+        checked = []
+
+        def refuse(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="text_sim_tokens",
+                reason="Free plan limit reached",
+            )
+
+        monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", refuse)
+
+        response = auth_client.post(
+            self.URL.format(run_test_id=run_test.id), {}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+        assert checked == ["text_call"]
+        assert not SimulationTestExecution.objects.filter(run_test=run_test).exists()
+
+    def test_a_long_sdk_chat_run_is_not_taken_for_an_expired_reservation(
+        self, auth_client, organization, workspace
+    ):
+        """The clean-up jobs run beside an SDK's run from its creation on: the
+        run keeps waiting for its chats, and keeps going for hours."""
+        from simulate.services import stranded_runs_sweep
+        from simulate.tasks.chat_sim import monitor_test_execution_for_chat
+
+        seeded = _seed_chat_stack(organization, workspace)
+        run_test = seeded["run_test"]
+        run_test.agent_version = seeded["agent_definition"].create_version(
+            description="v1",
+            commit_message="initial",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        run_test.save(update_fields=["agent_version"])
+        started = auth_client.post(
+            self.URL.format(run_test_id=run_test.id), {}, format="json"
+        )
+        execution = SimulationTestExecution.objects.get(
+            id=started.json()["result"]["execution_id"]
+        )
+
+        # The monitor's tick between the SDK's first two requests.
+        with patch("tfc.temporal.drop_in.decorator.close_old_connections"):
+            monitor_test_execution_for_chat(str(execution.id))
+        execution.refresh_from_db()
+        assert execution.status == SimulationTestExecution.ExecutionStatus.PENDING
+
+        batch = auth_client.post(
+            f"/simulate/test-executions/{execution.id}/chat/call-executions/batch/",
+            {},
+            format="json",
+        )
+        assert batch.status_code == status.HTTP_200_OK
+        call_id = batch.json()["result"]["call_execution_ids"][0]
+        CallExecution.objects.filter(id=call_id).update(
+            status=CallExecution.CallStatus.ONGOING, started_at=timezone.now()
+        )
+
+        # What initiate_chat writes: one UPDATE that leaves updated_at alone.
+        long_ago = timezone.now() - timedelta(hours=3)
+        for run_status in (
+            SimulationTestExecution.ExecutionStatus.RUNNING,
+            SimulationTestExecution.ExecutionStatus.EVALUATING,
+        ):
+            SimulationTestExecution.no_workspace_objects.filter(id=execution.id).update(
+                status=run_status, created_at=long_ago, updated_at=long_ago
+            )
+            with patch.object(
+                stranded_runs_sweep,
+                "test_execution_workflow_running",
+                return_value=False,
+            ):
+                reservations = (
+                    stranded_runs_sweep.sweep_orphaned_execution_reservations()
+                )
+                stranded = stranded_runs_sweep.sweep_stranded_test_executions()
+
+            assert reservations["terminalized"] == 0
+            assert stranded["failed"] == 0
+            execution.refresh_from_db()
+            assert execution.status == run_status
+            assert execution.error_reason is None
+
     def test_chat_execute_unknown_run_test_returns_404(self, auth_client):
         response = auth_client.post(
             self.URL.format(run_test_id=uuid.uuid4()),
@@ -459,6 +557,58 @@ class TestChatCallExecutionsBatch:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "No remaining call executions" in str(response.content)
         assert not CallExecution.objects.filter(test_execution=test_execution).exists()
+
+    @pytest.mark.parametrize(
+        ("settled", "reopened"),
+        [("completed", "running"), ("failed", "running"), ("cancelled", "cancelled")],
+    )
+    def test_the_next_page_of_chats_can_start_in_a_run_the_first_page_settled(
+        self, auth_client, organization, workspace, settled, reopened
+    ):
+        test_execution, seeded = self._seed_test_execution(organization, workspace)
+        scenarios = [
+            Scenarios.objects.create(
+                name=f"Page scenario {index}",
+                description="Chat scenario",
+                source="test",
+                scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+                organization=organization,
+                workspace=workspace,
+                agent_definition=seeded["agent_definition"],
+                simulator_agent=seeded["simulator_agent"],
+                status=StatusType.COMPLETED.value,
+            )
+            for index in range(11)
+        ]
+        test_execution.scenario_ids = [str(scenario.id) for scenario in scenarios]
+        test_execution.save(update_fields=["scenario_ids"])
+        url = self.URL.format(test_execution_id=test_execution.id)
+
+        first = auth_client.post(url, {}, format="json").json()["result"]
+        # The SDK stops asking once nothing more is announced.
+        assert first["has_more"] is True
+        test_execution.refresh_from_db()
+        assert test_execution.status == (
+            SimulationTestExecution.ExecutionStatus.PENDING
+        )
+
+        ended_at = timezone.now() - timedelta(minutes=1)
+        SimulationTestExecution.objects.filter(id=test_execution.id).update(
+            status=settled, completed_at=ended_at, error_reason="Ended too early"
+        )
+        second = auth_client.post(url, {}, format="json").json()["result"]
+        assert second["has_more"] is False
+        assert (
+            len(first["call_execution_ids"]) + len(second["call_execution_ids"]) == 11
+        )
+        test_execution.refresh_from_db()
+        assert test_execution.status == reopened
+        # A run that goes on has not ended, so nothing says why it did.
+        stays_ended = settled == reopened
+        assert test_execution.completed_at == (ended_at if stays_ended else None)
+        assert test_execution.error_reason == (
+            "Ended too early" if stays_ended else None
+        )
 
     def test_chat_call_executions_batch_unauthenticated_is_rejected(self, api_client):
         response = api_client.post(

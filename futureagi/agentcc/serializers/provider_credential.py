@@ -24,6 +24,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+from agentcc.services.provider_key_hint import strip_key_hint
 from integrations.services.credentials import CredentialManager
 from model_hub.utils.custom_model_credentials import (
     valid_google_service_account_endpoints,
@@ -104,7 +105,7 @@ class AgentccProviderCredentialSerializer(serializers.ModelSerializer):
         # A row saved before secrets were refused there can hold one in
         # extra_config; it is never shown.
         data["extra_config"] = mask_secret_keys(
-            data.get("extra_config"), MASKED_PLACEHOLDER
+            strip_key_hint(data.get("extra_config")), MASKED_PLACEHOLDER
         )
         return data
 
@@ -180,7 +181,9 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     extra_config = serializers.DictField(required=False, default=dict)
 
     def validate_extra_config(self, value):
-        reason = extra_config_secret_error(value) or extra_config_value_error(value)
+        # Value checks first: they refuse text UTF-8 cannot hold before the
+        # secret check names any key path.
+        reason = extra_config_value_error(value) or extra_config_secret_error(value)
         if reason:
             raise serializers.ValidationError(reason)
         return value
@@ -188,6 +191,10 @@ class AgentccProviderCredentialCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         # Checked as sent: the field trims each value, and an older mask can
         # end in a space or line break that the trimmed value has lost.
+        if format_reason := cohere_compatibility_format_error(
+            attrs.get("api_format"), attrs.get("base_url")
+        ):
+            raise serializers.ValidationError({"api_format": format_reason})
         reason = new_credentials_error(
             sent_credentials(self.initial_data, attrs),
             attrs["provider_name"],
@@ -215,9 +222,9 @@ def holds_saved_credentials(instance):
 
     A row whose credentials cannot be read counts as holding one, and so does
     one that holds a secret-named value in extra_config (saved before those
-    were refused there).
+    were refused there). The key hint kept there is not a secret.
     """
-    if secret_keys_in(instance.extra_config):
+    if secret_keys_in(strip_key_hint(instance.extra_config)):
         return True
     data = saved_credentials(instance)
     if data is None:
@@ -805,13 +812,47 @@ _FIXED_PREFIX_LISTING_PROVIDERS = frozenset(
 )
 
 
+COHERE_COMPATIBILITY_FORMAT_ERROR = (
+    "Cohere's /compatibility/v1 endpoint uses the OpenAI-compatible API; "
+    "set api_format to 'openai' or use Cohere's native base URL."
+)
+
+
+def _is_cohere_compatibility_url(base_url):
+    """Whether ``base_url`` targets Cohere's OpenAI-compatible endpoint.
+
+    Host-agnostic matching is intentional so proxies fronting Cohere's
+    ``/compatibility/v1`` path are validated the same way.
+    """
+    if not base_url:
+        return False
+    try:
+        path = (urlsplit(str(base_url).strip()).path or "").rstrip("/").lower()
+    except ValueError:
+        return False
+    return path == "/compatibility/v1" or path.endswith("/compatibility/v1")
+
+
+def cohere_compatibility_format_error(api_format, base_url):
+    """Refuse pairing native ``cohere`` format with ``/compatibility/v1``."""
+    if _normalized_api_format(api_format) == "cohere" and _is_cohere_compatibility_url(
+        base_url
+    ):
+        return COHERE_COMPATIBILITY_FORMAT_ERROR
+    return None
+
+
 def _gateway_api_format(instance):
     """The API format the gateway uses for ``instance`` (override.go).
 
     When ``api_format`` is blank, the gateway infers it from ``provider_name``
-    via ``inferAPIFormat``, defaulting to ``"openai"``.
+    and ``base_url`` via ``EffectiveAPIFormat``, defaulting to ``"openai"``.
+    A Cohere ``/compatibility/v1`` URL always resolves to ``"openai"``.
     """
     api_format = _normalized_api_format(instance.api_format)
+    base_url = getattr(instance, "base_url", None) or ""
+    if _is_cohere_compatibility_url(base_url) and api_format.lower() in ("", "cohere"):
+        return "openai"
     if api_format:
         return api_format
     provider_name = getattr(instance, "provider_name", None) or ""
@@ -1096,13 +1137,28 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
         # secret-named key a row saved earlier. It means "keep" (the view puts
         # the saved value back), so only a secret sent in plain text is
         # refused.
-        reason = extra_config_secret_error(with_saved_secrets(value, None))
-        reason = reason or extra_config_value_error(value)
+        # Value checks run first so text UTF-8 cannot hold is refused before
+        # the secret check names any key path.
+        reason = extra_config_value_error(value)
+        reason = reason or extra_config_secret_error(with_saved_secrets(value, None))
         if reason:
             raise serializers.ValidationError(reason)
         return value
 
     def validate(self, attrs):
+        if "api_format" in attrs or "base_url" in attrs:
+            effective_format = attrs.get(
+                "api_format",
+                self.instance.api_format if self.instance is not None else "",
+            )
+            effective_base_url = attrs.get(
+                "base_url",
+                self.instance.base_url if self.instance is not None else "",
+            )
+            if format_reason := cohere_compatibility_format_error(
+                effective_format, effective_base_url
+            ):
+                raise serializers.ValidationError({"api_format": format_reason})
         # A masked value a read returned (this one or an older one) is not
         # saved as a key, whatever else the dict carries. Bedrock and Vertex
         # keys count as a new key, as they do in update-provider. The check is
@@ -1145,3 +1201,25 @@ class AgentccProviderCredentialUpdateSerializer(serializers.Serializer):
                         "with a valid explicit base URL. Add an API key before changing it."
                     )
         return attrs
+
+
+PROVIDER_CONNECTION_TEST_OUTCOMES = (
+    "connected",
+    "refused",
+    "timeout",
+    "error",
+    "not_tested",
+)
+
+
+class ProviderConnectionTestResultSerializer(serializers.Serializer):
+    """What a saved credential's connection test found; never a key or model."""
+
+    outcome = serializers.ChoiceField(choices=PROVIDER_CONNECTION_TEST_OUTCOMES)
+    message = serializers.CharField(allow_blank=True)
+    code = serializers.CharField(allow_null=True)
+
+
+class ProviderConnectionTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ProviderConnectionTestResultSerializer()

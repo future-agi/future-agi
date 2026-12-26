@@ -16,9 +16,15 @@ from rest_framework.response import Response
 
 from mcp_server.api_executor import DjangoAPIExecutor
 from mcp_server.generated_registry import GeneratedToolRegistry
+from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.response_limits import MAX_RESPONSE_BYTES, bounded_response
 from mcp_server.tests.test_tool_generation import CATALOG_PATH, CONTRACT_PATH
 from mcp_server.tool_generation import generate_tool_manifest
+from mcp_server.usage_helpers import get_enabled_tools
+from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+from tfc import ee_gating
+from tfc.ee_gating import EEFeature, FeatureUnavailable
+from tracer.views.feed._permissions import ErrorFeedLicenseRequired
 
 OPERATIONS = [
     ("list_error_clusters", "GET", "/tracer/feed/issues/"),
@@ -30,6 +36,12 @@ OPERATIONS = [
     ),
     ("list_error_cluster_traces", "GET", "/tracer/feed/issues/{cluster_id}/traces/"),
 ]
+ERROR_FEED_NAMES = {name for name, _, _ in OPERATIONS}
+OPTIMIZATION_NAMES = {
+    "list_optimization_runs",
+    "get_optimization_run",
+    "create_optimization_run",
+}
 
 
 @pytest.fixture(scope="module")
@@ -132,3 +144,107 @@ def test_cluster_evidence_pages_are_capped_below_the_rest_bound(
     assert not validator.is_valid(maximum + 1)
     # The ceiling must not reject the default the view applies on its own.
     assert validator.is_valid(schema["default"])
+
+
+def test_entitled_views_declare_matching_catalog_entitlements(registry):
+    """Error Feed and Optimization tools must carry the exact EE entitlement
+    checked by their underlying REST viewsets."""
+    checked_error_feed = set()
+    checked_optimization = set()
+    for tool in registry.list_all():
+        concrete = tool.request["path"]
+        for field in tool.request["parameters"].get("path", ()):
+            concrete = concrete.replace("{" + field + "}", str(uuid4()))
+        try:
+            view = resolve(concrete).func
+        except Exception:
+            continue
+        cls = getattr(view, "cls", None) or getattr(view, "view_class", None)
+        if cls is None:
+            continue
+        if issubclass(cls, ErrorFeedLicenseRequired):
+            assert tool.entitlement == EEFeature.ERROR_FEED.value
+            checked_error_feed.add(tool.name)
+        if issubclass(cls, DatasetOptimizationViewSet):
+            assert tool.entitlement == EEFeature.OPTIMIZATION.value
+            checked_optimization.add(tool.name)
+
+    assert checked_error_feed == ERROR_FEED_NAMES
+    assert checked_optimization == OPTIMIZATION_NAMES
+
+
+def _enable_groups(mcp_connection, *groups):
+    cfg = MCPToolGroupConfig._base_manager.get(connection=mcp_connection)
+    updated = list(dict.fromkeys([*cfg.enabled_groups, *groups]))
+    MCPToolGroupConfig._base_manager.filter(pk=cfg.pk).update(enabled_groups=updated)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "denied_feature,hidden_names,visible_names",
+    [
+        (EEFeature.ERROR_FEED.value, ERROR_FEED_NAMES, OPTIMIZATION_NAMES),
+        (EEFeature.OPTIMIZATION.value, OPTIMIZATION_NAMES, ERROR_FEED_NAMES),
+        (None, set(), ERROR_FEED_NAMES | OPTIMIZATION_NAMES),
+    ],
+)
+def test_feature_denial_hides_only_its_own_tools(
+    mcp_connection, monkeypatch, denied_feature, hidden_names, visible_names
+):
+    _enable_groups(mcp_connection, "error_feed", "optimization")
+
+    def check(feature, **_):
+        if denied_feature is not None and feature == denied_feature:
+            raise FeatureUnavailable(feature)
+
+    monkeypatch.setattr("mcp_server.usage_helpers.check_ee_feature", check)
+    enabled = get_enabled_tools(mcp_connection)
+
+    assert not (hidden_names & enabled)
+    assert visible_names <= enabled
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "denied_feature,tool_name,params",
+    [
+        (EEFeature.ERROR_FEED.value, "list_error_clusters", {}),
+        (EEFeature.OPTIMIZATION.value, "list_optimization_runs", {}),
+    ],
+)
+def test_unentitled_direct_tool_call_is_blocked_before_dispatch(
+    mcp_connection, auth_client, monkeypatch, denied_feature, tool_name, params
+):
+    _enable_groups(mcp_connection, "error_feed", "optimization")
+
+    def check(feature, **_):
+        if feature == denied_feature:
+            raise FeatureUnavailable(feature)
+
+    def fail_dispatch(*_, **__):
+        pytest.fail("REST dispatch should not run for an unentitled tool")
+
+    monkeypatch.setattr("mcp_server.usage_helpers.check_ee_feature", check)
+    monkeypatch.setattr(DjangoAPIExecutor, "execute", fail_dispatch)
+
+    response = auth_client.post(
+        "/mcp/internal/tool-call/",
+        {"tool_name": tool_name, "params": params},
+        format="json",
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+def test_unlicensed_self_hosted_hides_error_feed_but_keeps_optimization(
+    mcp_connection, monkeypatch
+):
+    _enable_groups(mcp_connection, "error_feed", "optimization")
+    monkeypatch.setattr(ee_gating, "_try_capability_service", lambda *_, **__: False)
+    monkeypatch.setattr(ee_gating, "is_oss", lambda: True)
+
+    enabled = get_enabled_tools(mcp_connection)
+
+    assert not (ERROR_FEED_NAMES & enabled)
+    assert OPTIMIZATION_NAMES <= enabled

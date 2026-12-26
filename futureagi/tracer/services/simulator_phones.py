@@ -18,6 +18,8 @@ SIMULATOR_PHONE_NUMBERS: tuple[str, ...] = (
 
 _EXTRA_SIMULATOR_PHONE_SETTINGS = (
     "PSTN_CALLER_NUMBER",
+    # Caller id of hosted phone runs on the Telnyx carrier (TELEPHONY_PROVIDER).
+    "PSTN_CALLER_NUMBER_TELNYX",
     "SIP_OUTBOUND_FROM_NUMBER",
 )
 

@@ -187,6 +187,19 @@ export default function LinkProjectModal({
         variant="no-results"
         icon="solar:link-linear"
         title={HANDOFF_COPY.noAgent}
+        description={HANDOFF_COPY.noAgentBody}
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            component={RouterLink}
+            href={buildEnvironmentTarget}
+            onClick={onClose}
+          >
+            {HANDOFF_COPY.buildEnvironment}
+          </Button>
+        }
       />
     );
   } else {
@@ -229,7 +242,8 @@ export default function LinkProjectModal({
       open
       onClose={onClose}
       title={HANDOFF_COPY.linkTitle}
-      // With nothing to link, Close is the only way out.
+      // With nothing to link, the footer's one button is Close, as a
+      // secondary button: the empty state's Build environment leads on.
       actionBtnTitle={
         alreadyLinked
           ? HANDOFF_COPY.buildEnvironment
@@ -240,6 +254,7 @@ export default function LinkProjectModal({
               : HANDOFF_COPY.linkAndContinue
       }
       hideCancelBtn={none}
+      actionBtnProps={none ? { variant: "outlined", color: "inherit" } : {}}
       // The picked agent's current link must be known before it moves.
       isValid={alreadyLinked || none || Boolean(picked && detail.isSuccess)}
       isLoading={!alreadyLinked && link.isPending}

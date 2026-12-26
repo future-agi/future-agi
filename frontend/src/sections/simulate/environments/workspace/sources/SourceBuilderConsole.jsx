@@ -188,9 +188,9 @@ export default function SourceBuilderConsole({
         // narrow chat column.
         <Alert severity="error">
           {state.error}
-          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, ml: -1 }}>
+          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
             {state.kbFileMissing ? (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 onClick={() => {
                   pending.current = null;
@@ -201,7 +201,7 @@ export default function SourceBuilderConsole({
                 {KB_FILE_MISSING_COPY.chooseAnother}
               </Button>
             ) : (
-              <Button size="small" onClick={prepare}>
+              <Button variant="outlined" size="small" onClick={prepare}>
                 Retry
               </Button>
             )}
@@ -226,7 +226,7 @@ export default function SourceBuilderConsole({
       reviewId === id ? (
         editor(id)
       ) : (
-        <Button disabled={Boolean(reviewId)} onClick={() => setReviewId(id)}>
+        <Button variant="outlined" disabled={Boolean(reviewId)} onClick={() => setReviewId(id)}>
           View attached source review
         </Button>
       );
@@ -324,7 +324,7 @@ function ChatFileRows({ names, reading }) {
             "& + &": { borderTop: 1, borderColor: "divider" },
           }}
         >
-          <Iconify icon="solar:file-text-linear" width={16} />
+          <Iconify icon="solar:file-text-linear" width={14} />
           <Typography
             variant="body2"
             sx={{ flex: 1, overflowWrap: "anywhere" }}

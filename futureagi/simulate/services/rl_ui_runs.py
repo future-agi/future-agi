@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -102,9 +103,13 @@ class UiTarget:
     env_name: str
     target_key: str
     run_target_key: str
-    roster: dict[str, str]
+    roster: Mapping[str, str] | rl_sessions._CorpusRosterProtocol
     playable: Any = None
     ready_sessions: Any = None
+    # {lock id: its roster} of locks other than the active one, read once per request.
+    past_rosters: dict[uuid.UUID, Mapping[str, str]] = field(
+        default_factory=dict, compare=False
+    )
 
 
 def _environment_target(
@@ -125,7 +130,7 @@ def _environment_target(
         or environment_name(environment),
         target_key=f"lock:{lock.id}" if lock is not None else f"env:{environment.id}",
         run_target_key=f"env:{environment.id}",
-        roster=dict(playable.roster) if playable is not None else {},
+        roster=playable.roster if playable is not None else {},
         playable=playable,
     )
 
@@ -179,7 +184,7 @@ def resolve_ui_target(
             env_name=playable.public_name,
             target_key=f"release:{suite.id}",
             run_target_key=f"release:{suite.id}",
-            roster=dict(playable.roster),
+            roster=playable.roster,
             playable=playable,
             ready_sessions=ready_sessions,
         )
@@ -382,6 +387,8 @@ def _eval_summary(ev: RlEvaluation) -> dict[str, Any]:
         "pass_rate": view["pass_rate"],
         "ci95": view["pass_rate_wilson_95"],
         "coverage_too_low": view["coverage_too_low"],
+        "harnesses": view.get("harnesses") or [],
+        "per_harness": view.get("per_harness"),
     }
 
 
@@ -447,6 +454,9 @@ def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, 
         "pass_rate": view["pass_rate"],
         "ci95": view["pass_rate_wilson_95"],
         "coverage_too_low": view["coverage_too_low"],
+        "harnesses": view.get("harnesses") or [],
+        "per_harness": view.get("per_harness"),
+        "mean_reward": view.get("mean_reward"),
         "started_at": (ev.started_at or ev.created_at).isoformat(),
         "ended_at": ev.ended_at.isoformat() if ev.ended_at else None,
     }
@@ -480,6 +490,41 @@ def _by_round_points(points: list[_AttemptPoint]) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def catalog_metadata_for_target(target: UiTarget) -> dict[str, Any]:
+    """Read-only license and backed-count metadata for a resolved RL UI target.
+
+    Reads ``RlCatalogEntry`` / pinned manifest without recomputing task counts or writing DB rows.
+    Only enriches system/builtin or digest-matched releases; arbitrary org-owned environments
+    never inherit ALK license badges or counts by name collision.
+    """
+    from simulate.services import rl_catalog_seed
+
+    suite = target.suite_release
+    suite_digest = getattr(suite, "digest", None) or None
+    is_system = suite is not None and getattr(suite, "organization_id", None) is None
+    candidate_name = (
+        (getattr(suite, "name", None) or target.env_name or None) if is_system else None
+    )
+    meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=candidate_name,
+        suite_digest=suite_digest,
+        is_system=is_system,
+    )
+    if meta is not None:
+        return meta
+    return {
+        "license_spdx": None,
+        "license_label": None,
+        "commercial_use": None,
+        "backed_task_count": None,
+        "upstream_total_tasks": None,
+        "evaluation_only": None,
+        "domain": None,
+        "module": None,
+        "attribution": None,
+    }
 
 
 def lock_ref(lock: HarnessLockedVersion | None) -> dict[str, Any] | None:
@@ -1028,6 +1073,8 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
                 "pass_rate": view["pass_rate"],
                 "ci95": view["pass_rate_wilson_95"],
                 "coverage_too_low": view["coverage_too_low"],
+                "harnesses": view.get("harnesses") or [],
+                "per_harness": view.get("per_harness"),
             }
             for ev in e["evals"]
             for view in (rl_evaluations.evaluation_view(ev),)
@@ -1190,6 +1237,8 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
     }
     if body.get("agent_prompt"):
         eval_body["agent_prompt"] = body["agent_prompt"]
+    if body.get("harness"):
+        eval_body["harness"] = body["harness"]
 
     ev, _ = rl_evaluations.start_evaluation(
         eval_body,
@@ -1376,10 +1425,20 @@ def compare_runs(
         }
 
     stats_by_item = [_scenario_stats(c["points"]) for c in compared]
-    train_scenarios = sorted(
-        {k for k, split in target.roster.items() if split == TaskSplit.TRAIN}
-        | {k for st in stats_by_item for k in st}
-    )
+    if isinstance(target.roster, rl_sessions._CorpusRosterProtocol):
+        train_scenarios = sorted(
+            {
+                k
+                for st in stats_by_item
+                for k in st
+                if target.roster.get(k) == TaskSplit.TRAIN
+            }
+        )
+    else:
+        train_scenarios = sorted(
+            {k for k, split in target.roster.items() if split == TaskSplit.TRAIN}
+            | {k for st in stats_by_item for k in st}
+        )
     titles = _scenario_title_map(target)
     counts = {"better": 0, "worse": 0, "same": 0, "too_few": 0}
     scenarios_out: list[dict[str, Any]] = []

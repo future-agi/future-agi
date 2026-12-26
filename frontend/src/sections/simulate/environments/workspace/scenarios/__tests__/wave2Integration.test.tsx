@@ -193,9 +193,12 @@ let mockSuitesState: Array<{
 }> = [];
 
 const axios = (await import("src/utils/axios")).default;
-const { listScenarios, amendScenarios, archiveScenario } = await import(
-  "src/api/simulate-environments/scenarios"
-);
+const {
+  listScenarios,
+  amendScenarios,
+  archiveScenario,
+  getRunningScenarioValidation,
+} = await import("src/api/simulate-environments/scenarios");
 const { queryScenarioFixture, resetScenarioFixture } = await import(
   "src/api/simulate-environments/_fixtures/scenariosFixtures"
 );
@@ -548,5 +551,54 @@ describe("Wave 2 ScenariosStep full integration", () => {
       }),
     );
     await waitFor(() => expect(archiveScenario).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("Benchmark-imported environments in ScenariosStep", () => {
+  const BENCHMARK_ENV = {
+    ...VERSIONED_ENV,
+    benchmarkRelease: { isLocked: true, repeats: 0 },
+  };
+
+  it("keeps quality review in Needs review but drops the not-proved count and the validation poll", async () => {
+    renderWithClient(
+      <ScenariosStep
+        env={BENCHMARK_ENV}
+        envState={envStateFor(API_ROWS)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[2].name);
+    expect(screen.getByText("Graded by the benchmark")).toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /^(Needs review|Quality review)/,
+      }),
+    );
+    expect(
+      await screen.findByTestId("needs-review-row-quality-review"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("1 to rewrite")).toBeNull();
+    expect(getRunningScenarioValidation).not.toHaveBeenCalled();
+  });
+
+  it("still polls a running validation for a versioned environment that is not a benchmark", async () => {
+    renderWithClient(
+      <ScenariosStep
+        env={VERSIONED_ENV}
+        envState={envStateFor(API_ROWS)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[2].name);
+    await waitFor(() =>
+      expect(getRunningScenarioValidation).toHaveBeenCalledWith(
+        VERSIONED_ENV.id,
+      ),
+    );
   });
 });

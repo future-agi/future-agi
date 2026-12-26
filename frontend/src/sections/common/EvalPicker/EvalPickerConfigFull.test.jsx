@@ -8,6 +8,7 @@ import EvalPickerConfigFull from "./EvalPickerConfigFull";
 
 const { capturedProps } = vi.hoisted(() => ({
   capturedProps: {
+    dataset: null,
     tracing: null,
     simulation: null,
     llmPrompt: null,
@@ -25,7 +26,10 @@ vi.mock("src/sections/evals/components/TracingTestMode", () => {
 });
 
 vi.mock("src/sections/evals/components/DatasetTestMode", () => {
-  const M = React.forwardRef(() => <div />);
+  const M = React.forwardRef((props, _ref) => {
+    capturedProps.dataset = props;
+    return <div />;
+  });
   M.displayName = "DatasetTestModeMock";
   return { default: M, JsonValueTree: () => <div /> };
 });
@@ -118,7 +122,7 @@ const {
   stableVersions,
   stableCreateVersion,
   stableCompositeDetail,
-  stableUnionKeys,
+  stableChildInputs,
 } = vi.hoisted(() => ({
   stableEvalDetail: {
     data: {
@@ -137,7 +141,15 @@ const {
   stableVersions: { data: { versions: [] } },
   stableCreateVersion: { mutateAsync: async () => ({}) },
   stableCompositeDetail: { data: null },
-  stableUnionKeys: [],
+  stableChildInputs: {
+    keys: [],
+    required: [],
+    unknown: false,
+    hasData: true,
+    isLoading: false,
+    isError: false,
+    retry: () => {},
+  },
 }));
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
@@ -155,7 +167,7 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
-  useCompositeChildrenInputs: () => ({ keys: stableUnionKeys }),
+  useCompositeChildrenInputs: () => stableChildInputs,
 }));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
@@ -457,7 +469,9 @@ describe("pinned decision binding hydration", () => {
 
   it("resets to an explicitly chosen version and does not reapply the saved binding on refetch", async () => {
     const evalData = savedBinding();
-    const view = renderConfigFull({ evalData });
+    // A host that runs the picked version.
+    const source = "simulation";
+    const view = renderConfigFull({ source, evalData });
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Authored bad"),
     );
@@ -471,7 +485,7 @@ describe("pinned decision binding hydration", () => {
         usage_count: 3,
       })),
     };
-    view.rerender(configFullTree({ evalData }));
+    view.rerender(configFullTree({ source, evalData }));
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Version two bad"),
     );
@@ -602,6 +616,33 @@ describe("EvalPickerConfigFull — task preview time window", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("EvalPickerConfigFull — dataset test of a built-in evaluator", () => {
+  const originalDetail = stableEvalDetail.data;
+  beforeEach(() => {
+    capturedProps.dataset = null;
+  });
+  afterEach(() => {
+    stableEvalDetail.data = originalDetail;
+  });
+
+  // The dataset test offers no ranked run for a built-in evaluator.
+  it.each([
+    { source: "dataset", owner: "system", builtIn: true },
+    { source: "custom", owner: "system", builtIn: true },
+    { source: "dataset", owner: "user", builtIn: false },
+    { source: "custom", owner: "user", builtIn: false },
+  ])(
+    "says built-in: $builtIn for a $owner evaluator on $source",
+    async ({ source, owner, builtIn }) => {
+      stableEvalDetail.data = { ...DEFAULT_DETAIL, owner };
+      renderConfigFull({ source });
+      await waitFor(() =>
+        expect(capturedProps.dataset?.isSystemEval).toBe(builtIn),
+      );
+    },
+  );
 });
 
 describe("EvalPickerConfigFull — model hydration on edit", () => {
@@ -1079,5 +1120,244 @@ describe("EvalPickerConfigFull — saved eval name in edit mode", () => {
       expect(input).toBeDisabled();
       unmount();
     }
+  });
+});
+
+describe("EvalPickerConfigFull — judge model params", () => {
+  const originalDetail = stableEvalDetail.data;
+  const JUDGE_DETAIL = {
+    ...DEFAULT_DETAIL,
+    model: "gpt-4o-mini",
+    instructions: "Judge {{input}} for toxicity",
+    required_keys: ["input"],
+    config: {
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: "Judge {{input}} for toxicity" }],
+    },
+  };
+
+  beforeEach(() => {
+    capturedProps.tracing = null;
+    capturedProps.llmPrompt = null;
+    stableEvalDetail.data = { ...JUDGE_DETAIL };
+  });
+
+  afterEach(() => {
+    stableEvalDetail.data = originalDetail;
+  });
+
+  const editorReady = async (model = "gpt-4o-mini") => {
+    await waitFor(() => expect(capturedProps.llmPrompt?.model).toBe(model));
+  };
+
+  const clickAdd = async () => {
+    await act(async () =>
+      capturedProps.tracing.onReadyChange(true, { input: "output" }),
+    );
+    // Reopening a saved eval labels the button "Update Evaluation".
+    await userEvent.click(
+      screen.getByRole("button", { name: /^(Add|Update) Evaluation$/ }),
+    );
+  };
+
+  it("omits model_params from the save payload when never touched", async () => {
+    const onSave = vi.fn();
+    renderConfigFull({ onSave });
+    await editorReady();
+
+    await clickAdd();
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("model_params");
+  });
+
+  it("carries applied model params into the save payload, preserving zero", async () => {
+    const onSave = vi.fn();
+    renderConfigFull({ onSave });
+    await editorReady();
+
+    act(() => {
+      capturedProps.llmPrompt.onModelParamsChange({
+        temperature: 0,
+        max_tokens: 256,
+      });
+    });
+
+    await clickAdd();
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].model_params).toEqual({
+      temperature: 0,
+      max_tokens: 256,
+    });
+  });
+
+  it("clears model_params from the payload when the override is removed", async () => {
+    const onSave = vi.fn();
+    renderConfigFull({ onSave });
+    await editorReady();
+
+    act(() => {
+      capturedProps.llmPrompt.onModelParamsChange({ temperature: 0.2 });
+    });
+    act(() => {
+      capturedProps.llmPrompt.onModelParamsChange(null);
+    });
+
+    await clickAdd();
+
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("model_params");
+  });
+
+  it("drops model_params when the judge switches to a built-in model", async () => {
+    const onSave = vi.fn();
+    renderConfigFull({ onSave });
+    await editorReady();
+
+    act(() => {
+      capturedProps.llmPrompt.onModelParamsChange({ temperature: 0 });
+    });
+    act(() => {
+      capturedProps.llmPrompt.onModelChange("turing_large");
+    });
+    await editorReady("turing_large");
+
+    await clickAdd();
+
+    expect(onSave.mock.calls[0][0].model).toBe("turing_large");
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty("model_params");
+  });
+
+  it("hydrates saved run_config.model_params in edit mode and re-emits on save", async () => {
+    const onSave = vi.fn();
+    renderConfigFull({
+      onSave,
+      evalData: {
+        ...DEFAULT_EVAL_DATA,
+        run_config: { model_params: { temperature: 0 } },
+      },
+    });
+    await editorReady();
+
+    // The editor receives the saved values (falsy zero included) …
+    await waitFor(() =>
+      expect(capturedProps.llmPrompt.modelParams).toEqual({ temperature: 0 }),
+    );
+
+    // … and an untouched save round-trips them.
+    await clickAdd();
+    expect(onSave.mock.calls[0][0].model_params).toEqual({ temperature: 0 });
+  });
+
+  it("hydrates model_params from the drawer edit shape (filtered run_config + flattened config)", async () => {
+    // EvaluationDrawer.openEditForSavedEval hands the picker:
+    //  - evalData.run_config: the backend's build_run_config_view — a
+    //    FILTERED defaults view that strips unknown keys like model_params;
+    //  - evalData.config: required_keys + the RAW config.run_config blob
+    //    spread flat (this is where model_params actually survives).
+    // Keys the judge call does not send (top_p) are not kept.
+    const onSave = vi.fn();
+    renderConfigFull({
+      onSave,
+      evalData: {
+        ...DEFAULT_EVAL_DATA,
+        run_config: { agent_mode: "agent", pass_threshold: 0.5 },
+        config: {
+          required_keys: [],
+          agent_mode: "agent",
+          model_params: { temperature: 0, top_p: 0.9 },
+        },
+      },
+    });
+    await editorReady();
+
+    await waitFor(() =>
+      expect(capturedProps.llmPrompt.modelParams).toEqual({ temperature: 0 }),
+    );
+
+    await clickAdd();
+    expect(onSave.mock.calls[0][0].model_params).toEqual({ temperature: 0 });
+  });
+});
+
+
+describe("EvalPickerConfigFull — composite child weight visibility", () => {
+  afterEach(() => {
+    stableCompositeDetail.data = null;
+    stableEvalDetail.data.template_type = "single";
+    stableEvalDetail.data.eval_type = "llm";
+  });
+
+  const renderComposite = (compositeDetailData) => {
+    Object.assign(stableEvalDetail.data, {
+      template_type: "composite",
+      eval_type: "composite",
+    });
+    stableCompositeDetail.data = compositeDetailData;
+    return render(
+      <EvalPickerProvider
+        source="task"
+        sourceId="task-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+      >
+        <EvalPickerConfigFull
+          evalData={{
+            id: "tpl-comp-1",
+            templateId: "tpl-comp-1",
+            name: "safety_gate_composite",
+            template_type: "composite",
+            eval_type: "composite",
+          }}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+  };
+
+  it("hides child weight inputs for min (safety gate) aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "min",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.getByText("#2 PII Check")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+    expect(screen.queryByLabelText("Weight for PII Check")).toBeNull();
+  });
+
+  it("hides child weight inputs when aggregation is disabled", async () => {
+    renderComposite({
+      aggregation_enabled: false,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+  });
+
+  it("shows child weight inputs for weighted_avg aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 2 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByLabelText("Weight for Toxicity")).toHaveValue(2);
+    expect(screen.getByLabelText("Weight for PII Check")).toHaveValue(1);
   });
 });

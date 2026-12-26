@@ -131,7 +131,7 @@ const BasicDetailsForm = ({ control, errors }) => {
           marks={generateNMarks(0, 1)}
           inputSectionStyles={{
             "& .slider-label": {
-              fontSize: "12px",
+              fontSize: "11px",
             },
           }}
         />

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderWithRouter } from "src/utils/test-utils";
 import SkillsLibraryView from "./SkillsLibraryView";
 import NewSkillDialog from "./NewSkillDialog";
@@ -8,48 +9,25 @@ import ImportSkillsDialog from "./ImportSkillsDialog";
 import ArchivedSkillsView from "./ArchivedSkillsView";
 import { enqueueSnackbar } from "notistack";
 import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
+import { savedFiltersKey } from "./libraryFilters";
 
 const api = vi.hoisted(() => ({
-  isViewer: false,
-  canAdmin: true,
-  restoreReady: false,
-  canArchive: true,
-  list: vi.fn(),
-  templates: vi.fn(),
-  create: vi.fn(),
-  archive: vi.fn(),
-  assistEnabled: true,
-  canMove: true,
-  preview: vi.fn(),
-  importSkills: vi.fn(),
-  download: vi.fn(),
-  refetch: vi.fn(),
-  limits: vi.fn(),
+  isViewer: false, canAdmin: true, restoreReady: false, canArchive: true, list: vi.fn(), templates: vi.fn(), create: vi.fn(), archive: vi.fn(),
+  assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(), limits: vi.fn(),
+  // The organization, workspace and user the library belongs to, whether that scope names a signed-in user yet, and
+  // the agents for the Used by filter.
+  scopeKey: "scope-a", scopeReady: true, agents: vi.fn(),
 }));
-vi.mock("src/api/skills/runtime", () => ({
-  useLibraryRuntime: () => ({
-    data: { rows: [] },
-    isPending: false,
-    isError: false,
-    fetchStatus: "idle",
-  }),
-}));
+const AGENT_ID = "00000000-1111-2222-3333-444444444444";
+// One list for every render, as a loaded query keeps its data.
+const AGENTS = [{ id: AGENT_ID, name: "Reader" }];
+vi.mock("src/api/skills/runtime", () => ({ useLibraryRuntime: () => ({ data: { rows: [] }, isPending: false, isError: false, fetchStatus: 'idle' }) }));
 vi.mock("src/api/skills", () => ({
   // The generated contract decides whether the archive confirm promises a way back.
   archivedSkillsReady: () => api.restoreReady,
   useSkillsList: api.list,
-  useSkill: () => ({
-    data: {
-      ...skill,
-      labels: skill.labels.map((label) => ({ ...label, canMove: api.canMove })),
-      protectedLabelNames: ["production"],
-      permissions: {
-        canArchive: api.canArchive,
-        canManageLabelProtection: api.canMove,
-      },
-      releaseRevision: 3,
-    },
-  }),
+  useLibraryAgents: (search, open) => api.agents(search, open),
+  useSkill: () => ({ data: { ...skill, labels: skill.labels.map((label) => ({ ...label, canMove: api.canMove })), protectedLabelNames: ["production"], permissions: { canArchive: api.canArchive, canManageLabelProtection: api.canMove }, releaseRevision: 3 } }),
   useSkillTemplates: api.templates,
   useCreateSkill: () => ({ mutateAsync: api.create, isPending: false }),
   useArchiveSkill: () => ({ mutateAsync: api.archive, isPending: false }),
@@ -59,15 +37,31 @@ vi.mock("src/api/skills", () => ({
   downloadSkillsZip: api.download,
   getSkillErrorCode: (error) => error.code,
 }));
-vi.mock("../utils/access", () => ({
-  useSkillsAccess: () => ({
-    ready: true,
-    isViewer: api.isViewer,
-    canWrite: !api.isViewer,
-    canAdmin: api.canAdmin,
-  }),
+vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: api.isViewer, canWrite: !api.isViewer, canAdmin: api.canAdmin, scopeKey: api.scopeKey, scopeReady: api.scopeReady }) }));
+// The real Filter panel behind a double that keeps the props it got last, so
+// a test can read which element the panel opens next to.
+const panelProps = vi.hoisted(() => ({ last: null }));
+vi.mock("src/components/filter/FilterPanel", async (importOriginal) => {
+  const actual = await importOriginal();
+  const Panel = actual.default;
+  return {
+    ...actual,
+    default: function RecordedFilterPanel(props) {
+      panelProps.last = props;
+      return <Panel {...props} />;
+    },
+  };
+});
+// Only the toast is replaced. The Filter panel's imports reach the app snackbar, whose styles wrap notistack's own components.
+vi.mock("notistack", async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
+// Ask AI's answer, and the field list the panel last gave it.
+const ai = vi.hoisted(() => ({ parse: vi.fn(), schema: [] }));
+vi.mock("src/hooks/use-ai-filter", () => ({
+  useAIFilter: (schema) => {
+    ai.schema = schema;
+    return { parseQuery: ai.parse, loading: false, error: null };
+  },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 // CTX5 rewrites the restore dialog's own copy in parallel, so this lane tests the view against a stand-in.
 // The stand-in runs the real operation hook, so the retained key and retry behave as they do in the dialog.
 vi.mock("../contexts/ContextSafetyDialog", async () => {
@@ -180,12 +174,16 @@ const bundle = (key, status = "new", warnings = 0, errors = 0) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.isViewer = false;
-  api.canAdmin = true;
-  api.restoreReady = false;
-  api.canArchive = true;
-  api.canMove = true;
-  api.assistEnabled = true;
+  // Filters saved from the chips row would come back in every later test.
+  window.localStorage.clear();
+  api.isViewer = false; api.canAdmin = true; api.restoreReady = false; api.canArchive = true;
+  api.canMove = true; api.assistEnabled = true; api.scopeKey = "scope-a"; api.scopeReady = true;
+  // As with the real hook, agents arrive only once the panel, or a link, asks for them.
+  api.agents.mockImplementation((_search, open) => ({
+    data: open ? AGENTS : undefined,
+    isFetching: false,
+    isError: false,
+  }));
   api.list.mockReturnValue(listResult());
   api.templates.mockReturnValue({
     data: templates,
@@ -212,11 +210,74 @@ beforeEach(() => {
   api.limits.mockReturnValue({ data: undefined });
 });
 
+// An answer with no rows; the workspace stats still come back.
+const emptyPage = (more = {}) => listResult({ results: [], count: 0, ...more });
+
+// FilterButton's panel runs React Query hooks even while it is closed.
+const libraryUi = () => (
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <SkillsLibraryView />
+  </QueryClientProvider>
+);
 function renderLibrary(search = "") {
-  return renderWithRouter(<SkillsLibraryView />, {
-    route: `/dashboard/skills${search}`,
-  });
+  return renderWithRouter(libraryUi(), { route: `/dashboard/skills${search}` });
 }
+const url = () => new URLSearchParams(window.location.search);
+const searchBox = () => screen.getByRole("textbox", { name: "Search skills" });
+const chip = (column) => document.querySelector(`[data-filter-chip-column="${column}"]`);
+const removeChip = (column) => fireEvent.click(chip(column).querySelector(".MuiChip-deleteIcon"));
+// The chips row's "+" (the panel's own Add filter has no aria-label), found
+// whether or not a closing panel still hides the page from the accessibility tree.
+const chipsPlus = () => document.querySelector('button[aria-label="Add filter"]');
+// The open panel is modal and hides the rest of the page from the accessibility tree.
+const filterButton = () => screen.getByRole("button", { name: /^Filter/, hidden: true });
+// Tracing's red dot on the Filter pill, there while any filter is set.
+const filterDot = () => filterButton().querySelector(".MuiBadge-dot:not(.MuiBadge-invisible)");
+// Ask AI in the open panel: the page's own example, a sentence and Enter. The mocked answer comes at once.
+const AI_PLACEHOLDER = "Ask AI — e.g. 'skills tagged billing whose latest test failed'";
+const askAi = (text) => {
+  const box = screen.getByPlaceholderText(AI_PLACEHOLDER);
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+};
+// The field the panel last described to Ask AI.
+const aiField = (field) => ai.schema.find((item) => item.field === field);
+// Escape inside the panel closes it and applies anything still pending. While
+// a row's value list is open, the first Escape closes only that list.
+const closePanel = (inside) => fireEvent.keyDown(inside, { key: "Escape" });
+const pickProperty = (id) => {
+  fireEvent.click(screen.getByRole("button", { name: "Property" }));
+  fireEvent.click(document.querySelector(`[data-filter-property-option="${id}"]`));
+};
+// A choice row's value box, which opens its value list.
+const valueTrigger = (field) => document.querySelector(`[data-filter-value-trigger="${field}"]`);
+// A choice row's value list: open it, optionally type to get "+ Specify", then pick.
+// The list stays open after the pick.
+const pickValue = (field, value, { typed = false } = {}) => {
+  fireEvent.click(valueTrigger(field));
+  if (typed) fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value } });
+  fireEvent.click(document.querySelector(`[data-filter-value-option="${value}"]`));
+};
+// The Query tab: one step types, takes the highlighted option and waits for
+// the next phase's placeholder.
+const openQueryTab = () => {
+  fireEvent.click(filterButton());
+  fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+};
+const queryStep = async (typed, nextPlaceholder) => {
+  const input = screen.getByRole("combobox");
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: typed } });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(input).toHaveAttribute("placeholder", nextPlaceholder));
+  return input;
+};
+const queryTokens = () => [...document.querySelectorAll(".MuiAutocomplete-root .MuiChip-root")];
+const queryValueStatus = () => document.querySelector("[data-query-value-status]");
+// Below sm: every max-width media query matches, as on a phone.
+const phoneScreen = () =>
+  vi.stubGlobal("matchMedia", (query) => ({ matches: /max-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
 
 function renderCreate(onClose = vi.fn()) {
   return renderWithRouter(<NewSkillDialog open onClose={onClose} />, {
@@ -255,6 +316,35 @@ async function renderImport() {
 }
 
 describe("Skills library", () => {
+  it("shows each Langfuse lock note in its own preview row", async () => {
+    const notes = [
+      "Langfuse lock matched (v3). File contents unverified.",
+      "Langfuse lock entry missing for this path.",
+      "Langfuse lock mismatch. Check the skill name and pinned version.",
+      "Langfuse lockfile invalid.",
+    ];
+    const bundles = notes.map((message, index) => {
+      const item = bundle(`skill-${index}`);
+      item.checks.items.push({
+        code: "langfuse_lock",
+        severity: "info",
+        message,
+      });
+      item.checks.summary.infos = 1;
+      return item;
+    });
+    api.preview.mockResolvedValueOnce({ bundles, rejected: [], skipped: [] });
+    await renderImport();
+    notes.forEach((note, index) => {
+      const checkbox = screen.getByRole("checkbox", {
+        name: `Select skill-${index}`,
+      });
+      expect(checkbox.closest("tr")).toHaveTextContent(note);
+      expect(screen.getAllByText(note)).toHaveLength(1);
+    });
+    expect(api.importSkills).not.toHaveBeenCalled();
+  });
+
   it("renders rows, production and unpublished versions, and workspace-wide metrics", () => {
     api.list.mockReturnValue(
       listResult({
@@ -317,27 +407,114 @@ describe("Skills library", () => {
     ).toHaveTextContent("Support policy");
   });
 
-  it("keeps workspace metrics when search returns no results and clears only filters", () => {
+  it("keeps workspace metrics when search returns no results and clears the search and filters", () => {
     api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-    renderLibrary(
-      "?search=missing&tag=support&label=production&page=3&sort=name&order=asc&keep=yes",
-    );
-    expect(
-      screen.getByText("No skills match these filters."),
-    ).toBeInTheDocument();
+    renderLibrary("?search=missing&tag=support&label=production&page=3&sort=name&order=asc&keep=yes");
+    expect(screen.getByText('No skills match "missing"')).toBeInTheDocument();
+    expect(screen.getByText("Try a different search or clear the filters.")).toBeInTheDocument();
     expect(screen.getByText(/719 fetches in 7 days/)).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Write from scratch" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Write from scratch" })).not.toBeInTheDocument();
+    expect(searchBox()).toHaveValue("missing");
     fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
-    expect(
-      new URLSearchParams(window.location.search).get("search"),
-    ).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("page")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
-    expect(new URLSearchParams(window.location.search).get("sort")).toBe(
-      "name",
-    );
+    for (const key of ["search", "page", "tag", "label"]) expect(url().get(key)).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    expect(url().get("sort")).toBe("name");
+    expect(searchBox()).toHaveValue("");
+    expect(chip("tag")).toBeNull();
+  });
+
+  it("has one toolbar row: the search box and Filter", () => {
+    renderLibrary();
+    expect(searchBox()).toHaveAttribute("placeholder", "Search skills");
+    // Tracing's Filter pill: the word alone, and no dot while nothing is set.
+    expect(filterButton()).toHaveAccessibleName("Filter");
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
+    expect(filterButton()).toHaveAttribute("aria-expanded", "false");
+    expect(filterDot()).toBeNull();
+    // The pill is the button's own look; the panel never gets it.
+    expect(panelProps.last).not.toHaveProperty("appearance");
+    // Every filter is a row in the Filter panel, so no other control sits beside the box.
+    const field = (name) => screen.queryByRole("textbox", { name }) ?? screen.queryByRole("combobox", { name });
+    for (const name of ["Show", "Used by agent", "Tag", "Label", "Frontmatter key", "Match", "Value", "Sort", "Sort by", "Search file text"]) expect(field(name)).toBeNull();
+    for (const name of ["More filters", "Search files", "Clear filters"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Search inside files/ })).toBeNull();
+    // No badge while rows load, and no chips row while nothing is set.
+    expect(screen.queryByText("Updating…")).toBeNull();
+    expect(chip("tag")).toBeNull();
+  });
+
+  it("marks the filters from a link with the pill's dot, and names their count", () => {
+    renderLibrary(`?tag=support&used_by_agent_id=${AGENT_ID}`);
+    // As on Tracing the pill reads "Filter" alone; its name keeps the count.
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
+    expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+    expect(filterDot()).not.toBeNull();
+  });
+
+  it("opens the panel on Ask AI and Basic | Query, as Tracing does, with an example from this page", () => {
+    renderLibrary();
+    fireEvent.click(filterButton());
+    expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByPlaceholderText(AI_PLACEHOLDER)).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Basic" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Query" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Property" })).toBeInTheDocument();
+    // Ask AI works from the panel's own fields, not from Tracing's trace data.
+    expect(panelProps.last).toMatchObject({ showAi: true, aiGrounding: "schema", aiPlaceholder: AI_PLACEHOLDER });
+  });
+
+  it("offers each field, and the frontmatter keys together, as one Query token at a time, and Tag again for its own list", async () => {
+    renderLibrary("?tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=" + AGENT_ID);
+    fireEvent.click(filterButton());
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const fieldOptions = () => [...document.querySelectorAll("[data-query-field-options-list] li")].map((item) => item.textContent);
+    const offered = (name) => fieldOptions().some((text) => text.startsWith(name));
+    fireEvent.focus(screen.getByRole("combobox"));
+    await waitFor(() => expect(fieldOptions().length).toBeGreaterThan(0));
+    // The License and Used by rows are tokens here, so no frontmatter key and
+    // no second agent is offered for another token. The Tag token is a list,
+    // so Tag is offered again: its next tag joins that token.
+    for (const name of ["Owner (metadata.owner)", "License", "Compatibility", "Allowed tools", "Used by"]) expect(offered(name)).toBe(false);
+    for (const name of ["Tag", "Label", "Latest test"]) expect(offered(name)).toBe(true);
+  });
+
+  it("adds a tag from the Query tab to the one Tag token, any of which matches, from page 1", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["support", "finance"] }] }));
+    renderLibrary("?tag=support&page=2&keep=yes");
+    openQueryTab();
+    await queryStep("Tag", "pick operator...");
+    const input = await queryStep("equals", "type or pick value...");
+    // A tag no skill on the page has, typed.
+    fireEvent.change(input, { target: { value: "billing" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(url().getAll("tag")).toEqual(["support", "billing"]));
+    expect(url().get("keep")).toBe("yes");
+    await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support", "billing"], page: 1 }));
+    // Still one Tag token, as the one Tag row; nothing was refused.
+    const tagTokens = queryTokens().filter((token) => token.textContent.startsWith("Tag "));
+    expect(tagTokens).toHaveLength(1);
+    expect(tagTokens[0]).toHaveTextContent("Tag equals support – billing");
+    expect(screen.queryByText(/was not added/)).toBeNull();
+    // Its × takes the whole list.
+    fireEvent.click(tagTokens[0].querySelector(".MuiChip-deleteIcon"));
+    await waitFor(() => expect(url().getAll("tag")).toEqual([]));
+  });
+
+  it("takes several typed tags on the Tag row while the page has no tags to suggest", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: [] }] }));
+    renderLibrary("?keep=yes");
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    // The value list, not a text box, so "+ Specify" can take one tag after another.
+    expect(screen.queryByPlaceholderText("Enter text...")).toBeNull();
+    pickValue("tag", "billing", { typed: true });
+    await waitFor(() => expect(url().getAll("tag")).toEqual(["billing"]));
+    // The applied tag is now a suggestion; the row is still the same value list.
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value: "finance" } });
+    fireEvent.click(document.querySelector('[data-filter-value-option="finance"]'));
+    await waitFor(() => expect(url().getAll("tag")).toEqual(["billing", "finance"]));
+    expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["billing", "finance"], page: 1 });
+    expect(url().get("keep")).toBe("yes");
   });
 
   it("renders a recoverable error without a misleading empty state", () => {
@@ -348,53 +525,42 @@ describe("Skills library", () => {
     expect(api.refetch).toHaveBeenCalledOnce();
   });
 
-  it.each(["loading", "error", "empty"])(
-    "allows the %s state through the URL",
-    (state) => {
-      renderLibrary(`?state=${state}`);
-      const text = {
-        loading: "Loading skills",
-        error: "Couldn't load skills.",
-        empty: "Give your agents a shared library",
-      };
-      if (state === "loading")
-        expect(screen.getByLabelText(text[state])).toBeInTheDocument();
-      else expect(screen.getByText(text[state])).toBeInTheDocument();
-      expect(
-        screen.queryByRole("link", { name: "support-policy" }),
-      ).not.toBeInTheDocument();
-    },
-  );
-
-  it("parses URL filters and resets the page when search changes", () => {
-    renderLibrary(
-      "?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes",
-    );
-    expect(api.list).toHaveBeenLastCalledWith({
-      search: "",
-      tag: "support",
-      label: "staging",
-      sort: "name",
-      order: "asc",
-      page: 4,
-      pageSize: 50,
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: "Search skills" }), {
-      target: { value: "refund" },
-    });
-    expect(api.list).toHaveBeenLastCalledWith({
-      search: "refund",
-      tag: "support",
-      label: "staging",
-      sort: "name",
-      order: "asc",
-      page: 1,
-      pageSize: 50,
-    });
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
+  it.each(["loading", "error", "empty"])("allows the %s state through the URL", (state) => {
+    renderLibrary(`?state=${state}`);
+    if (state === "loading") {
+      // The only loader: DataTable's skeleton rows, under the real column headers.
+      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
+      expect(screen.getByText("Name", { selector: ".MuiDataGrid-columnHeaderTitle" })).toBeInTheDocument();
+    } else {
+      const copy = { error: "Couldn't load skills.", empty: "Give your agents a shared library" };
+      expect(screen.getByText(copy[state])).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("link", { name: "support-policy" })).not.toBeInTheDocument();
   });
 
-  it("filters by a tag found only beyond the first 25 skills", () => {
+  it("parses URL filters and writes the search after a pause, from page 1", async () => {
+    renderLibrary("?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes");
+    // Tag and label go to the list as lists, any of whose values matches.
+    expect(api.list).toHaveBeenLastCalledWith({ search: "", tag: ["support"], label: ["staging"], sort: "name", order: "asc", page: 4, pageSize: 50 });
+    fireEvent.change(searchBox(), { target: { value: "refund " } });
+    // Typing alone sends nothing.
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", page: 4 }));
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: ["support"], label: ["staging"], sort: "name", order: "asc", page: 1, pageSize: 50 }),
+    { timeout: 2000 });
+    expect(url().get("search")).toBe("refund");
+    expect(url().get("keep")).toBe("yes");
+    // The typed text is kept as typed.
+    expect(searchBox()).toHaveValue("refund ");
+  });
+
+  it("fills the box from a link", () => {
+    renderLibrary("?search=support-policy");
+    expect(searchBox()).toHaveValue("support-policy");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ search: "support-policy" });
+  });
+
+  it("filters by any tag from the Filter panel's Tag row, from page 1, and shows it as a chip", async () => {
     const workspaceSkills = Array.from({ length: 26 }, (_, index) => ({
       ...skill,
       id: `skill-${index}`,
@@ -403,7 +569,7 @@ describe("Skills library", () => {
     }));
     api.list.mockImplementation(({ tag, page, pageSize }) => {
       const matches = workspaceSkills.filter(
-        (item) => !tag || item.tags.includes(tag),
+        (item) => !tag.length || tag.some((one) => item.tags.includes(one)),
       );
       return listResult({
         results: matches.slice((page - 1) * pageSize, page * pageSize),
@@ -411,89 +577,242 @@ describe("Skills library", () => {
         totalPages: Math.ceil(matches.length / pageSize),
       });
     });
-    renderLibrary();
-    expect(
-      screen.queryByRole("link", { name: "skill-25" }),
-    ).not.toBeInTheDocument();
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    fireEvent.keyDown(filter, { key: "ArrowDown" });
-    expect(
-      screen.queryByRole("option", { name: "finance" }),
-    ).not.toBeInTheDocument();
-    fireEvent.change(filter, { target: { value: "finance" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tag: "finance", page: 1 }),
-    );
+    renderLibrary("?search=skill&keep=yes");
+    // The one finance skill is the 26th, past the first page.
+    expect(screen.queryByRole("link", { name: "skill-25" })).not.toBeInTheDocument();
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    // The value list suggests this page's tags; "+ Specify" takes any other.
+    pickValue("tag", "finance", { typed: true });
+    // The panel has no Apply button: a picked value applies at once.
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ["finance"], search: "skill", page: 1 })));
+    expect(url().get("tag")).toBe("finance");
+    expect(url().get("keep")).toBe("yes");
+    // The first Escape closes the value list, the second the panel.
+    closePanel(valueTrigger("tag"));
+    closePanel(valueTrigger("tag"));
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
     expect(screen.getByRole("link", { name: "skill-25" })).toBeInTheDocument();
-    expect(filter).toHaveValue("finance");
+    expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*finance/);
+    expect(filterButton()).toHaveAccessibleName("Filter, 1 active");
+    expect(filterDot()).not.toBeNull();
   });
 
-  it("switches between disjoint tag results and resets pagination without clearing other filters", () => {
-    api.list.mockImplementation(({ tag }) =>
-      listResult({
-        results: [{ ...skill, tags: [tag] }],
-        count: 26,
-        totalPages: 3,
-      }),
-    );
-    renderLibrary(
-      "?tag=support&search=policy&label=production&page=2&page_size=10&keep=yes",
-    );
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    fireEvent.change(filter, { target: { value: "security" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        tag: "security",
-        search: "policy",
-        label: "production",
-        page: 1,
-        pageSize: 10,
-      }),
-    );
-    expect(new URLSearchParams(window.location.search).get("page")).toBeNull();
-    expect(new URLSearchParams(window.location.search).get("keep")).toBe("yes");
-    fireEvent.change(filter, { target: { value: "support" } });
-    fireEvent.keyDown(filter, { key: "Enter" });
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tag: "support", page: 1 }),
-    );
-    expect(filter).toHaveValue("support");
+  it("suggests the page's tags in the Tag row", () => {
+    renderLibrary();
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    fireEvent.click(valueTrigger("tag"));
+    const option = document.querySelector('[data-filter-value-option="support"]');
+    expect(option).not.toBeNull();
+    // A skill list takes several tags, any of which matches.
+    expect(option).toHaveAttribute("role", "checkbox");
   });
 
-  it("keeps an off-page tag selected with no results and allows any tag on blur", async () => {
-    const user = userEvent.setup();
-    api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-    renderLibrary("?search=missing&tag=finance&page=3");
-    const filter = screen.getByRole("combobox", { name: "Tag" });
-    expect(filter).toHaveValue("finance");
-    await user.click(filter);
-    await user.clear(filter);
-    await user.type(filter, "security");
-    await user.tab();
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tag: "security", search: "missing", page: 1 }),
-    );
-    await user.click(filter);
-    // JSDOM misses MUI's higher-specificity parent-focus visibility rule.
-    // Browser coverage separately checks this control is visible and clickable.
-    await user.click(screen.getByLabelText("Clear"));
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tag: "", search: "missing", page: 1 }),
-    );
-    expect(filter).toHaveValue("");
+  it("filters by two tags on the one Tag row, any of which matches, and shows them on one chip", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["support", "finance"] }] }));
+    renderLibrary("?page=2&keep=yes");
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    // The value list stays open after a pick, so a second pick adds to the first.
+    pickValue("tag", "support");
+    fireEvent.click(document.querySelector('[data-filter-value-option="finance"]'));
+    await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support", "finance"], page: 1 }));
+    // The URL repeats the key once per tag.
+    expect(url().getAll("tag")).toEqual(["support", "finance"]);
+    expect(url().get("keep")).toBe("yes");
+    closePanel(valueTrigger("tag"));
+    closePanel(valueTrigger("tag"));
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+    // One chip, as Tracing's "is one of", and one active filter.
+    expect(chip("tag")).toHaveTextContent(/Tag\s*is one of\s*support, finance/);
+    expect(filterButton()).toHaveAccessibleName("Filter, 1 active");
   });
 
-  it("still lets users choose a suggested tag", () => {
+  it("reads two tags and two labels from a link, one chip each, and the chip's × takes its whole list", () => {
+    renderLibrary("?tag=support&tag=finance&label=production&label=staging&keep=yes");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support", "finance"], label: ["production", "staging"], page: 1 });
+    expect(chip("tag")).toHaveTextContent(/Tag\s*is one of\s*support, finance/);
+    expect(chip("label")).toHaveTextContent(/Label\s*is one of\s*production, staging/);
+    expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+    removeChip("tag");
+    expect(url().getAll("tag")).toEqual([]);
+    expect(url().getAll("label")).toEqual(["production", "staging"]);
+    expect(url().get("keep")).toBe("yes");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [], label: ["production", "staging"] });
+  });
+
+  it("shows a link's two tags in one Query token", () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["support", "finance"] }] }));
+    renderLibrary("?tag=support&tag=finance");
+    openQueryTab();
+    const tagTokens = queryTokens().filter((token) => token.textContent.startsWith("Tag "));
+    expect(tagTokens).toHaveLength(1);
+    expect(tagTokens[0]).toHaveTextContent(/support/);
+    expect(tagTokens[0]).toHaveTextContent(/finance/);
+  });
+
+  it("opens a two-tag chip with both tags on its row, and leaves the link as it was", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["support", "finance"] }] }));
+    renderLibrary("?tag=support&tag=finance&label=production&label=staging");
+    const link = window.location.search;
+    fireEvent.click(chip("tag"));
+    await waitFor(() => expect(valueTrigger("tag")).toHaveTextContent(/support/));
+    expect(valueTrigger("tag")).toHaveTextContent(/finance/);
+    expect(valueTrigger("label")).toHaveTextContent(/production/);
+    expect(valueTrigger("label")).toHaveTextContent(/staging/);
+    fireEvent.click(valueTrigger("tag"));
+    expect(document.querySelector('[data-filter-value-option="support"]')).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelector('[data-filter-value-option="finance"]')).toHaveAttribute("aria-checked", "true");
+    closePanel(valueTrigger("tag"));
+    closePanel(valueTrigger("tag"));
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+    // Opening and closing the panel changes nothing: the rows go back to the same link.
+    expect(window.location.search).toBe(link);
+  });
+
+  it("takes a typed tag that differs from a suggestion only in case, as the server matches tags exactly", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["Finance"] }] }));
+    renderLibrary();
+    fireEvent.click(filterButton());
+    pickProperty("tag");
+    fireEvent.click(valueTrigger("tag"));
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value: "finance" } });
+    // The suggestion stays, and "+ Specify" offers the typed case beside it.
+    expect(document.querySelector('[data-filter-value-option="Finance"]')).not.toBeNull();
+    const typed = document.querySelector('[data-filter-value-option="finance"]');
+    expect(typed).toHaveTextContent("+ Specify: finance");
+    fireEvent.click(typed);
+    await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["finance"], page: 1 }));
+    expect(url().get("tag")).toBe("finance");
+  });
+
+  it("keeps a Query tag in the case it was typed, as the Tag row does", async () => {
+    api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: ["Finance"] }] }));
+    renderLibrary();
+    openQueryTab();
+    await queryStep("Tag", "pick operator...");
+    // The suggestion "Finance" is listed, and typed text is a tag of its own.
+    // Tag's one operator is the list operator, which the panel words as
+    // "equals", as on a Tracing string row.
+    const input = await queryStep("equals", "type or pick value...");
+    fireEvent.change(input, { target: { value: "finance" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["finance"] }));
+    expect(url().get("tag")).toBe("finance");
+  });
+
+  it("removes one chip, keeping the other filters and the search", () => {
+    renderLibrary(`?search=policy&tag=support&label=staging&used_by_agent_id=${AGENT_ID}&page=2&keep=yes`);
+    expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*support/);
+    expect(chip("label")).toHaveTextContent(/Label\s*=\s*staging/);
+    removeChip("tag");
+    expect(chip("tag")).toBeNull();
+    expect(url().get("tag")).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    // Sent again from page 1, with the label, the search and the agent unchanged.
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: [], label: ["staging"], search: "policy", usedByAgentId: AGENT_ID, page: 1 }));
+  });
+
+  it("clears every filter and the agent from the chips row, and keeps the search box", () => {
+    renderLibrary(`?search=policy&tag=support&frontmatter_key=license&frontmatter_value=mit&used_by_agent_id=${AGENT_ID}&sort=name`);
+    fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+    for (const key of ["tag", "frontmatter_key", "frontmatter_value", "used_by_agent_id"]) expect(url().get(key)).toBeNull();
+    expect(url().get("search")).toBe("policy");
+    expect(url().get("sort")).toBe("name");
+    expect(searchBox()).toHaveValue("policy");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
+    expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+  });
+
+  it("opens the Filter panel from a chip and from +", async () => {
+    renderLibrary("?tag=support");
+    fireEvent.click(chip("tag"));
+    expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+    // The panel's Tag row holds the tag from the URL.
+    await waitFor(() => expect(valueTrigger("tag")).toHaveTextContent("support"));
+    closePanel(valueTrigger("tag"));
+    await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+    expect(url().get("tag")).toBe("support");
+    fireEvent.click(chipsPlus());
+    expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("anchors the panel at the chip or + that opened it, and under Filter otherwise", async () => {
+    renderLibrary("?tag=support&label=staging");
+    const anchor = () => panelProps.last.anchorEl;
+    const close = async () => {
+      closePanel(screen.getByRole("tab", { name: "Basic" }));
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+    };
+    // A chip opens the panel next to itself.
+    fireEvent.click(chip("tag"));
+    expect(panelProps.last.open).toBe(true);
+    expect(anchor()).toBe(chip("tag"));
+    await close();
+    // So does the chips row's "+".
+    const plus = chipsPlus();
+    fireEvent.click(plus);
+    expect(panelProps.last.open).toBe(true);
+    expect(anchor()).toBe(plus);
+    await close();
+    // The Filter button passes no anchor, so the panel opens under it.
+    fireEvent.click(filterButton());
+    expect(panelProps.last.open).toBe(true);
+    expect(anchor()).toBe(filterButton());
+    await close();
+    // Removing a chip forgets the chip the panel last opened at.
+    fireEvent.click(chip("label"));
+    expect(anchor()).toBe(chip("label"));
+    await close();
+    removeChip("label");
+    expect(anchor()).toBe(filterButton());
+    // So does the chips row's Clear.
+    fireEvent.click(chip("tag"));
+    expect(anchor()).toBe(chip("tag"));
+    await close();
+    fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+    expect(anchor()).toBe(filterButton());
+  });
+
+  it("sorts from the Name, Created and Updated headers and shows no sort for the default order", () => {
     renderLibrary("?page=2");
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Tag" }), {
-      key: "ArrowDown",
+    const columnHeader = (title) => screen.getByText(title, { selector: ".MuiDataGrid-columnHeaderTitle" }).closest('[role="columnheader"]');
+    // Newest update first is the default; it marks no header, and the table has no Sort select.
+    expect(columnHeader("Updated")).not.toHaveAttribute("aria-sort", "descending");
+    expect(screen.queryByRole("combobox", { name: "Sort" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Sort by" })).toBeNull();
+    fireEvent.click(columnHeader("Name"));
+    expect(url().get("sort")).toBe("name");
+    expect(url().get("order")).toBe("asc");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "name", order: "asc", page: 1 }));
+    expect(columnHeader("Name")).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(columnHeader("Created"));
+    expect(url().get("sort")).toBe("created");
+    expect(url().get("order")).toBe("asc");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "created", order: "asc", page: 1 }));
+  });
+
+  describe("on a phone", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("sorts the cards from a Sort by select", () => {
+      phoneScreen();
+      renderLibrary("?page=2");
+      const sortBy = () => screen.getByRole("combobox", { name: "Sort by" });
+      // The cards have no headers; the select names the default order.
+      expect(sortBy()).toHaveTextContent("Recently updated");
+      fireEvent.mouseDown(sortBy());
+      // Named as the product's other sorts are: "A to Z".
+      expect(screen.getByRole("option", { name: "Name A to Z" })).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: "Name Z to A" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("option", { name: "Newest first" }));
+      expect(url().get("sort")).toBe("created");
+      expect(url().get("order")).toBe("desc");
+      expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "created", order: "desc", page: 1 }));
+      expect(sortBy()).toHaveTextContent("Newest first");
     });
-    fireEvent.click(screen.getByRole("option", { name: "support" }));
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tag: "support", page: 1 }),
-    );
   });
 
   it("normalizes malformed pagination and moves between server pages", () => {
@@ -657,61 +976,36 @@ describe("Skills library", () => {
     );
   });
 
-  it("sends a complete frontmatter filter, resets the page on change and clears it with the other filters", () => {
-    api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-    renderLibrary(
-      "?frontmatter_key=metadata.owner&frontmatter_op=contains&frontmatter_value=ali&page=3&keep=yes",
-    );
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        frontmatterKey: "metadata.owner",
-        frontmatterOp: "contains",
-        frontmatterValue: "ali",
-        page: 3,
-      }),
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), {
-      target: { value: "bob" },
-    });
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        frontmatterKey: "metadata.owner",
-        frontmatterOp: "contains",
-        frontmatterValue: "bob",
-        page: 1,
-      }),
-    );
-    expect(
-      screen.getByText("No skills match these filters."),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
-    const url = new URLSearchParams(window.location.search);
-    expect(url.get("frontmatter_key")).toBeNull();
-    expect(url.get("frontmatter_op")).toBeNull();
-    expect(url.get("frontmatter_value")).toBeNull();
-    expect(url.get("keep")).toBe("yes");
-    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+  it("sends a frontmatter filter from the URL, names it as a chip and clears all three params with its ×", () => {
+    api.list.mockReturnValue(emptyPage());
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=contains&frontmatter_value=ali&page=3&keep=yes");
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "ali", page: 3 }));
+    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*contains\s*ali/);
+    expect(screen.getByText("No skills match your filters")).toBeInTheDocument();
+    removeChip("fm:metadata.owner");
+    // The key, operator and value go together, and the list starts again from page 1.
+    for (const name of ["frontmatter_key", "frontmatter_op", "frontmatter_value", "page"]) expect(url().has(name)).toBe(false);
+    expect(url().get("keep")).toBe("yes");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
   });
 
-  it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])(
-    "does not send the invalid frontmatter key %j and says why",
-    (key) => {
-      renderLibrary(
-        `?frontmatter_key=${encodeURIComponent(key)}&frontmatter_value=alice`,
-      );
-      expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty(
-        "frontmatterKey",
-      );
-      expect(
-        screen.getByRole("textbox", { name: "Frontmatter key" }),
-      ).toHaveAttribute("aria-invalid", "true");
-      expect(
-        screen.getByText(
-          "Use letters, digits, _ and -, with dots between nested keys.",
-        ),
-      ).toBeInTheDocument();
-    },
-  );
+  it("reads a missing owner as Owner is null and sends is_not_set without a value", () => {
+    // A presence match takes no value, so the one left in the link is dropped.
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=is_not_set&frontmatter_value=old");
+    const request = api.list.mock.lastCall[0];
+    expect(request).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_not_set" });
+    expect(request).not.toHaveProperty("frontmatterValue");
+    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is null/);
+  });
+
+  it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])("neither sends nor shows the invalid frontmatter key %j", (key) => {
+    renderLibrary(`?frontmatter_key=${encodeURIComponent(key)}&frontmatter_value=alice`);
+    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    // No chip names it, and Filter counts nothing.
+    expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+    expect(filterButton()).toHaveAccessibleName("Filter");
+    expect(filterDot()).toBeNull();
+  });
 
   it("names too many frontmatter search terms on the search field instead of offering a retry", () => {
     api.list.mockReturnValue({
@@ -739,38 +1033,1029 @@ describe("Skills library", () => {
   it("waits for a value before sending a frontmatter match", () => {
     renderLibrary("?frontmatter_key=metadata.owner");
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
-    expect(
-      screen.getByRole("textbox", { name: "Frontmatter key" }),
-    ).not.toHaveAttribute("aria-invalid", "true");
-    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), {
-      target: { value: "alice" },
-    });
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        frontmatterKey: "metadata.owner",
-        frontmatterOp: "equals",
-        frontmatterValue: "alice",
-      }),
-    );
+    // A chip would claim a filter that was never sent.
+    expect(chip("fm:metadata.owner")).toBeNull();
   });
 
-  it("disables the value for is set and sends no value", () => {
-    renderLibrary("?frontmatter_key=review&frontmatter_value=old");
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Match" }));
-    fireEvent.click(screen.getByRole("option", { name: "is set" }));
-    expect(screen.getByRole("textbox", { name: "Value" })).toBeDisabled();
-    expect(api.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        frontmatterKey: "review",
-        frontmatterOp: "is_set",
-      }),
-    );
-    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty(
-      "frontmatterValue",
-    );
-    expect(
-      new URLSearchParams(window.location.search).get("frontmatter_value"),
-    ).toBeNull();
+  it("offers a key from the URL outside the built-in list as its own panel row", async () => {
+    renderLibrary("?frontmatter_key=team.lead&frontmatter_op=starts_with&frontmatter_value=Ops");
+    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "team.lead", frontmatterOp: "starts_with", frontmatterValue: "Ops" });
+    expect(chip("fm:team.lead")).toHaveTextContent(/Frontmatter: team\.lead\s*starts with\s*Ops/);
+    fireEvent.click(filterButton());
+    const panelRow = (await screen.findByDisplayValue("Ops")).closest(".MuiStack-root");
+    expect(within(panelRow).getByText("Frontmatter: team.lead")).toBeInTheDocument();
+    expect(within(panelRow).getByRole("combobox")).toHaveTextContent("starts with");
+  });
+
+  describe("a frontmatter key typed into the property search", () => {
+    const searchProperties = (text) => {
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), { target: { value: text } });
+    };
+    const typedOption = () => document.querySelector("[data-filter-property-typed]");
+
+    it("filters by any key, with the same params the old Frontmatter key row sent", async () => {
+      renderLibrary("?page=2&keep=yes");
+      fireEvent.click(filterButton());
+      searchProperties("team.lead");
+      // Offered the way Tracing offers an exact attribute.
+      expect(typedOption()).toHaveAttribute("data-filter-property-option", "fm:team.lead");
+      expect(typedOption()).toHaveTextContent("Use frontmatter key: team.lead");
+      fireEvent.click(typedOption());
+      const box = screen.getByPlaceholderText("Enter text...");
+      const row = box.closest(".MuiStack-root");
+      expect(within(row).getByText("Frontmatter: team.lead")).toBeInTheDocument();
+      // A text key starts on equals, as the built-in keys do.
+      expect(within(row).getByRole("combobox")).toHaveTextContent("equals");
+      fireEvent.change(box, { target: { value: "Ops" } });
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "team.lead", frontmatterOp: "equals", frontmatterValue: "Ops", page: 1 }));
+      expect(url().get("frontmatter_key")).toBe("team.lead");
+      expect(url().get("keep")).toBe("yes");
+      // Every operator of the built-in keys, here starts with.
+      fireEvent.mouseDown(within(row).getByRole("combobox"));
+      fireEvent.click(screen.getByRole("option", { name: "starts with" }));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "team.lead", frontmatterOp: "starts_with", frontmatterValue: "Ops" }));
+      closePanel(box);
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(chip("fm:team.lead")).toHaveTextContent(/Frontmatter: team\.lead\s*starts with\s*Ops/);
+    });
+
+    it("offers nothing extra for a built-in key or a key the server would refuse", () => {
+      renderLibrary();
+      fireEvent.click(filterButton());
+      searchProperties("license");
+      // The listed License row answers the search instead.
+      expect(typedOption()).toBeNull();
+      expect(document.querySelector('[data-filter-property-option="fm:license"]')).not.toBeNull();
+      // So it does in another case, and a field's own name means that field.
+      for (const [text, listed] of [["License", "fm:license"], ["tag", "tag"]]) {
+        fireEvent.change(screen.getByPlaceholderText("Search properties..."), { target: { value: text } });
+        expect(typedOption()).toBeNull();
+        expect(document.querySelector(`[data-filter-property-option="${listed}"]`)).not.toBeNull();
+      }
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), { target: { value: "bad key" } });
+      expect(typedOption()).toBeNull();
+      expect(screen.getByText("No properties found")).toBeInTheDocument();
+    });
+
+    it("offers the frontmatter keys, and each other filter, on one row at a time", async () => {
+      renderLibrary("?tag=support&frontmatter_key=license&frontmatter_value=mit");
+      fireEvent.click(filterButton());
+      await screen.findByDisplayValue("mit");
+      fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+      // The request takes one frontmatter match, and the Tag row holds every
+      // tag, so a second row offers neither, typed keys included; everything
+      // else stays.
+      searchProperties("");
+      for (const id of ["fm:metadata.owner", "fm:license", "fm:compatibility", "fm:allowed-tools", "tag"])
+        expect(document.querySelector(`[data-filter-property-option="${id}"]`)).toBeNull();
+      for (const id of ["label", "used_by_agent_id", "latest_test"])
+        expect(document.querySelector(`[data-filter-property-option="${id}"]`)).not.toBeNull();
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), { target: { value: "team.lead" } });
+      expect(typedOption()).toBeNull();
+    });
+
+    it("keeps a linked key's row holding the frontmatter keys after its value is cleared", async () => {
+      renderLibrary("?frontmatter_key=team.lead&frontmatter_value=Ops");
+      fireEvent.click(filterButton());
+      const box = await screen.findByDisplayValue("Ops");
+      // With no value the key leaves the URL, so the panel no longer lists it.
+      fireEvent.change(box, { target: { value: "" } });
+      await waitFor(() => expect(url().get("frontmatter_key")).toBeNull());
+      // Its row is still there and still holds the group: a new row offers
+      // no frontmatter key, typed keys included, so no match is dropped.
+      fireEvent.click(screen.getByRole("button", { name: "Add filter" }));
+      searchProperties("");
+      for (const id of ["fm:metadata.owner", "fm:license", "fm:compatibility", "fm:allowed-tools"])
+        expect(document.querySelector(`[data-filter-property-option="${id}"]`)).toBeNull();
+      expect(document.querySelector('[data-filter-property-option="tag"]')).not.toBeNull();
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), { target: { value: "owner" } });
+      expect(typedOption()).toBeNull();
+    });
+  });
+
+  describe("File text in the Filter panel", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    const fileChip = () => chip("content_search");
+    const fileTextOption = () => document.querySelector('[data-filter-property-option="content_search"]');
+    // Opens the panel, adds a File text row and types into it.
+    const typeFileText = (text) => {
+      fireEvent.click(filterButton());
+      pickProperty("content_search");
+      const box = screen.getByPlaceholderText("Enter text...");
+      fireEvent.change(box, { target: { value: text } });
+      return box;
+    };
+
+    it("offers a File text row only when the build turns file search on", () => {
+      const off = renderLibrary();
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      expect(fileTextOption()).toBeNull();
+      off.unmount();
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      expect(fileTextOption()).not.toBeNull();
+    });
+
+    it("searches inside files from the File text row, from page 1, and keeps the phrase out of the URL", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary("?page=3&sort=name&page_size=50");
+      const box = typeFileText("handoff");
+      // The panel has no Apply button: a complete row applies by itself after a short pause.
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", page: 1 }));
+      expect(window.location.search).toBe("?sort=name&page_size=50");
+      closePanel(box);
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      // The chip repeats the phrase, so PostHog neither captures nor replays it.
+      expect(fileChip().closest(".ph-no-capture")).not.toBeNull();
+      expect(screen.getByText("File text search looks in each skill's latest published version.")).toBeInTheDocument();
+      removeChip("content_search");
+      expect(fileChip()).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+    });
+
+    it("keeps the File text box out of session replay, and only that box", async () => {
+      const blocked = "[data-sentry-block], .ph-no-capture";
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      const view = renderLibrary();
+      const box = typeFileText("handoff");
+      // The panel is portalled out of the page, so the box carries both
+      // recorders' block marks itself.
+      expect(box.closest("[data-sentry-block]")).not.toBeNull();
+      expect(box.closest(".ph-no-capture")).not.toBeNull();
+      // A Query token can hold the phrase, so the Query input carries both marks too.
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      const queryInput = screen.getByRole("combobox");
+      expect(queryInput.closest("[data-sentry-block]")).not.toBeNull();
+      expect(queryInput.closest(".ph-no-capture")).not.toBeNull();
+      view.unmount();
+      // A frontmatter value is not file text; its box records as before.
+      renderLibrary("?frontmatter_key=license&frontmatter_value=mit");
+      fireEvent.click(filterButton());
+      expect((await screen.findByDisplayValue("mit")).closest(blocked)).toBeNull();
+    });
+
+    it("records the Query input as before in a build without file search", () => {
+      renderLibrary();
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      expect(screen.getByRole("combobox").closest("[data-sentry-block], .ph-no-capture")).toBeNull();
+    });
+
+    it("clears the file phrase with the chips row's Clear, with the other filters", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary("?tag=support");
+      fireEvent.click(filterButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+      pickProperty("content_search");
+      const box = screen.getByPlaceholderText("Enter text...");
+      fireEvent.change(box, { target: { value: "handoff" } });
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", tag: ["support"] }));
+      closePanel(box);
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(fileChip()).not.toBeNull();
+      fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [] });
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+    });
+
+    it("sends no phrase shorter than 3 characters", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      const box = typeFileText("ab");
+      // Longer than the panel's pause before a row applies.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(fileChip()).toBeNull();
+      fireEvent.change(box, { target: { value: "abc" } });
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "abc" }));
+    });
+
+    it("drops the file phrase when the workspace or user changes", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      const view = renderLibrary();
+      typeFileText("handoff");
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" }));
+      // Another scope remounts the library, and the phrase lived only in memory.
+      api.scopeKey = "scope-b";
+      view.rerender(libraryUi());
+      expect(fileChip()).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+    });
+
+    it("opens the Filter panel from the file chip, with the phrase in its row", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      const box = typeFileText("handoff");
+      await waitFor(() => expect(fileChip()).not.toBeNull());
+      closePanel(box);
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      fireEvent.click(fileChip());
+      expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+      expect(await screen.findByDisplayValue("handoff")).toBeInTheDocument();
+    });
+
+    it("keeps the search box a name search while file search is on", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      fireEvent.keyDown(searchBox(), { key: "Enter" });
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ search: "handoff" }), { timeout: 2000 });
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      expect(fileChip()).toBeNull();
+      // The box never holds a file phrase, so PostHog may capture it like any other search.
+      expect(searchBox().closest(".ph-no-capture")).toBeNull();
+    });
+  });
+
+  describe("Evidence filters in the panel", () => {
+    afterEach(() => setSkillTracesOverride(null));
+    const propertyOption = (id) => document.querySelector(`[data-filter-property-option="${id}"]`);
+
+    it("filters by a failed latest test from the panel, from page 1", async () => {
+      renderLibrary("?page=2");
+      fireEvent.click(filterButton());
+      pickProperty("latest_test");
+      pickValue("latest_test", "failed");
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ latestTestFailed: true, page: 1 }));
+      expect(url().get("latest_test_failed")).toBe("true");
+      expect(chip("latest_test")).toHaveTextContent(/Latest test\s*=\s*Failed/);
+    });
+
+    it("names the evidence values in Query tokens as the chips do", () => {
+      setSkillTracesOverride(true);
+      renderLibrary("?latest_test_failed=true&regressed_after_last_label_move=true");
+      openQueryTab();
+      const tokenText = queryTokens().map((token) => token.textContent);
+      expect(tokenText.some((text) => /^Latest test .* Failed$/.test(text))).toBe(true);
+      expect(tokenText.some((text) => /^Last production change .* Made it worse$/.test(text))).toBe(true);
+      // Never the raw values ("is failed", "is worse").
+      for (const text of tokenText) expect(text).not.toMatch(/ is (failed|worse)$/);
+    });
+
+    it("reads a regression link as production made worse, with no label chip", () => {
+      setSkillTracesOverride(true);
+      renderLibrary("?regressed_after_last_label_move=true");
+      expect(api.list.mock.lastCall[0]).toMatchObject({ label: ["production"], regressedAfterLastLabelMove: true });
+      // The regression chip stands in for the production label it brings with it.
+      expect(chip("last_production_change")).toHaveTextContent(/Last production change\s*=\s*Made it worse/);
+      expect(chip("label")).toBeNull();
+    });
+
+    it("never sends a regression beside several labels, which the server refuses: the labels stand", () => {
+      setSkillTracesOverride(true);
+      renderLibrary("?regressed_after_last_label_move=true&label=production&label=staging");
+      const request = api.list.mock.lastCall[0];
+      expect(request).toMatchObject({ label: ["production", "staging"] });
+      expect(request).not.toHaveProperty("regressedAfterLastLabelMove");
+      expect(chip("last_production_change")).toBeNull();
+      expect(chip("label")).toHaveTextContent(/Label\s*is one of\s*production, staging/);
+    });
+
+    it("drops the regression row once the Label row holds a second label, and says so", async () => {
+      const note = "Last production change was left off: it needs Label to be production alone.";
+      setSkillTracesOverride(true);
+      renderLibrary("?regressed_after_last_label_move=true");
+      fireEvent.click(chip("last_production_change"));
+      fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+      pickProperty("label");
+      // production alone keeps the regression; production and staging do not.
+      pickValue("label", "production");
+      await waitFor(() => expect(url().getAll("label")).toEqual(["production"]));
+      expect(url().get("regressed_after_last_label_move")).toBe("true");
+      expect(screen.queryByText(note)).toBeNull();
+      fireEvent.click(document.querySelector('[data-filter-value-option="staging"]'));
+      await waitFor(() => expect(url().getAll("label")).toEqual(["production", "staging"]));
+      expect(url().get("regressed_after_last_label_move")).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("regressedAfterLastLabelMove");
+      // The row is still in the panel, so the page says why it does not apply.
+      expect(screen.getByText(note)).toHaveAttribute("role", "status");
+      // production alone again: the regression applies and the note goes.
+      fireEvent.click(document.querySelector('[data-filter-value-option="staging"]'));
+      await waitFor(() => expect(url().get("regressed_after_last_label_move")).toBe("true"));
+      expect(screen.queryByText(note)).toBeNull();
+    });
+
+    it("ends the regression note when a chip is removed", async () => {
+      const note = "Last production change was left off: it needs Label to be production alone.";
+      setSkillTracesOverride(true);
+      renderLibrary("?regressed_after_last_label_move=true&tag=support");
+      fireEvent.click(chip("last_production_change"));
+      fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+      pickProperty("label");
+      pickValue("label", "staging");
+      await waitFor(() => expect(url().getAll("label")).toEqual(["staging"]));
+      expect(screen.getByText(note)).toBeInTheDocument();
+      closePanel(valueTrigger("label"));
+      closePanel(valueTrigger("label"));
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      // Still there once the panel is closed, until the filters change elsewhere.
+      expect(screen.getByText(note)).toBeInTheDocument();
+      removeChip("tag");
+      expect(screen.queryByText(note)).toBeNull();
+    });
+
+    it("offers the load-based rows only while skill traces are on", () => {
+      const loadRows = ["last_production_change", "not_loaded_days"];
+      setSkillTracesOverride(false);
+      const off = renderLibrary();
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      for (const id of loadRows) expect(propertyOption(id)).toBeNull();
+      off.unmount();
+      setSkillTracesOverride(true);
+      renderLibrary();
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      for (const id of loadRows) expect(propertyOption(id)).not.toBeNull();
+    });
+
+    it("names a label from a link in a chip", () => {
+      renderLibrary("?label=staging");
+      expect(chip("label")).toHaveTextContent(/Label\s*=\s*staging/);
+    });
+
+    it("neither sends nor shows a link's load and regression params while skill traces are off", () => {
+      setSkillTracesOverride(false);
+      renderLibrary("?regressed_after_last_label_move=true&no_runtime_load_days=7");
+      const request = api.list.mock.lastCall[0];
+      expect(request).not.toHaveProperty("noRuntimeLoadDays");
+      expect(request).not.toHaveProperty("regressedAfterLastLabelMove");
+      // No chip, and no count or dot on Filter.
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+      expect(filterButton()).toHaveAccessibleName("Filter");
+      expect(filterDot()).toBeNull();
+    });
+
+    it.each([
+      ["latest_test_failed=true", "No skill's latest test failed."],
+      ["regressed_after_last_label_move=true&label=production", "No skill got worse after its last production change."],
+      ["no_runtime_load_days=7", "Every skill fetched by an app that reports loads was loaded in the last 7 days."],
+      ["no_runtime_load_days=14", "Every skill fetched by an app that reports loads was loaded in the last 14 days."],
+    ])("says what an empty %s means", (link, title) => {
+      setSkillTracesOverride(true);
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary(`?${link}`);
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Clear filters/i })).toBeInTheDocument();
+    });
+
+    it("waits on the skeleton, not an empty state, while an empty previous answer stands in", () => {
+      setSkillTracesOverride(true);
+      api.list.mockReturnValue({ ...emptyPage(), isFetching: true, isPlaceholderData: true });
+      renderLibrary("?regressed_after_last_label_move=true&label=production");
+      // That empty answer was for an earlier request, so nothing yet says this one is empty.
+      expect(screen.queryByText("No skill got worse after its last production change.")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Clear filters/i })).toBeNull();
+      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
+    });
+  });
+
+  describe("Used by in the panel", () => {
+    it("asks for agents only once the panel opens", () => {
+      renderLibrary();
+      expect(api.agents).toHaveBeenLastCalledWith("", false);
+      fireEvent.click(filterButton());
+      expect(api.agents).toHaveBeenLastCalledWith("", true);
+    });
+
+    it("sends an agent picked in the panel from page 1 and names it in a chip that opens the panel", async () => {
+      renderLibrary("?page=2");
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      pickValue("used_by_agent_id", AGENT_ID);
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID, page: 1 }));
+      expect(url().get("used_by_agent_id")).toBe(AGENT_ID);
+      // The first Escape closes the value list, the second the panel.
+      closePanel(valueTrigger("used_by_agent_id"));
+      closePanel(valueTrigger("used_by_agent_id"));
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
+      fireEvent.click(chip("used_by_agent_id"));
+      expect(filterButton()).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(valueTrigger("used_by_agent_id")).not.toBeNull());
+      closePanel(valueTrigger("used_by_agent_id"));
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      removeChip("used_by_agent_id");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+    });
+
+    it("searches agents on the server from the value list, so an agent past the first page can be picked", async () => {
+      const opsAgent = { id: "11111111-2222-4333-8444-555555555555", name: "Ops agent" };
+      const OPS = [opsAgent];
+      // The first page of agents leaves the ops agent out; a search finds it.
+      api.agents.mockImplementation((search, open) => ({
+        data: open ? (search === "ops" ? OPS : AGENTS) : undefined,
+        isFetching: false,
+        isError: false,
+      }));
+      renderLibrary("?page=2");
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      expect(document.querySelector(`[data-filter-value-option="${opsAgent.id}"]`)).toBeNull();
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value: "ops" } });
+      // One request per pause in typing, with the typed name.
+      await waitFor(() => expect(api.agents).toHaveBeenLastCalledWith("ops", true), { timeout: 2000 });
+      fireEvent.click(document.querySelector(`[data-filter-value-option="${opsAgent.id}"]`));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: opsAgent.id, page: 1 }));
+      closePanel(valueTrigger("used_by_agent_id"));
+      closePanel(valueTrigger("used_by_agent_id"));
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      // The search ends with the panel, and the chip keeps the agent's name.
+      expect(api.agents).toHaveBeenLastCalledWith("", true);
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Ops agent/);
+    });
+
+    it("says while agents load, when none match and when they can't load", async () => {
+      const NONE = [];
+      api.agents.mockImplementation((search, open) => ({
+        data: open ? (search ? NONE : AGENTS) : undefined,
+        isFetching: false,
+        isError: false,
+      }));
+      const view = renderLibrary();
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value: "zzz" } });
+      const valueList = () => document.querySelector("[data-filter-value-options-list]");
+      await waitFor(() => expect(valueList()).toHaveTextContent("No matching agents"), { timeout: 2000 });
+      // Never "enter an exact value": the row takes only a listed agent.
+      expect(valueList()).not.toHaveTextContent(/exact value/);
+      expect(valueTrigger("used_by_agent_id")).not.toHaveTextContent(/exact value/);
+      view.unmount();
+      api.agents.mockImplementation((_search, open) => ({ data: undefined, isFetching: open, isError: false }));
+      const loading = renderLibrary();
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      expect(valueTrigger("used_by_agent_id")).toHaveTextContent("Loading...");
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      expect(screen.getByText("Loading values…")).toBeInTheDocument();
+      loading.unmount();
+      const refetch = vi.fn();
+      api.agents.mockImplementation((_search, open) => ({ data: undefined, isFetching: false, isError: open, refetch }));
+      renderLibrary();
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      expect(valueTrigger("used_by_agent_id")).toHaveTextContent("Couldn't load agents.");
+      // The list says so with the read message and Retry of Tracing's value lists.
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      const errorList = document.querySelector("[data-filter-value-options-list]");
+      expect(errorList).toHaveTextContent("Suggestions are temporarily unavailable. Retry.");
+      // The row takes only a listed agent, so the message asks for no exact value.
+      expect(errorList).not.toHaveTextContent(/exact value/);
+      fireEvent.click(within(errorList).getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalled();
+    });
+
+    // Used by, then "is", in the Query tab.
+    const toUsedByValue = async (nextPlaceholder) => {
+      openQueryTab();
+      await queryStep("Used by", "pick operator...");
+      return queryStep("is", nextPlaceholder);
+    };
+
+    it("takes no typed agent in the Query tab while none are listed, and says why under the input", async () => {
+      const NONE = [];
+      api.agents.mockImplementation((_search, open) => ({ data: open ? NONE : undefined, isFetching: false, isError: false }));
+      renderLibrary();
+      const input = await toUsedByValue("pick value...");
+      fireEvent.change(input, { target: { value: "Reader" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      // No token, so nothing reaches the URL or the request.
+      expect(queryTokens()).toHaveLength(0);
+      expect(input).toHaveValue("Reader");
+      expect(queryValueStatus()).toHaveTextContent("No agents yet");
+      expect(url().get("used_by_agent_id")).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+    });
+
+    it("says while agents load or can't load under the Query input, with Retry", async () => {
+      api.agents.mockImplementation((_search, open) => ({ data: undefined, isFetching: open, isError: false }));
+      const loading = renderLibrary();
+      await toUsedByValue("loading values...");
+      expect(queryValueStatus()).toHaveTextContent("Loading values…");
+      loading.unmount();
+      const refetch = vi.fn();
+      api.agents.mockImplementation((_search, open) => ({ data: undefined, isFetching: false, isError: open, refetch }));
+      renderLibrary();
+      await toUsedByValue("pick value...");
+      expect(queryValueStatus()).toHaveTextContent("Suggestions are temporarily unavailable. Retry.");
+      expect(queryValueStatus()).not.toHaveTextContent(/exact value/);
+      fireEvent.click(within(queryValueStatus()).getByRole("button", { name: "Retry" }));
+      expect(refetch).toHaveBeenCalled();
+    });
+
+    it("edits a Used by Query token by the agent's name, never its id", () => {
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      openQueryTab();
+      const token = queryTokens().find((item) => item.textContent.startsWith("Used by"));
+      expect(token).toHaveTextContent(/Reader$/);
+      fireEvent.click(token);
+      expect(screen.getByRole("combobox")).toHaveValue("Reader");
+      expect(screen.getByRole("combobox")).not.toHaveValue(AGENT_ID);
+    });
+
+    it("shows the loader on the first load only, keeping the agents on screen while they load again", () => {
+      api.agents.mockImplementation((_search, open) => ({ data: open ? AGENTS : undefined, isFetching: open, isError: false }));
+      renderLibrary();
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      expect(screen.queryByText("Loading values…")).toBeNull();
+      expect(document.querySelector(`[data-filter-value-option="${AGENT_ID}"]`)).not.toBeNull();
+    });
+
+    it("says a workspace has no agents yet before anything is searched, with a linked agent listed under the words", async () => {
+      const NONE = [];
+      api.agents.mockImplementation((_search, open) => ({ data: open ? NONE : undefined, isFetching: false, isError: false }));
+      const empty = renderLibrary();
+      fireEvent.click(filterButton());
+      pickProperty("used_by_agent_id");
+      expect(valueTrigger("used_by_agent_id")).toHaveTextContent("No agents yet");
+      empty.unmount();
+      // A link's agent is still listed, and picked, under the words.
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      fireEvent.click(filterButton());
+      await waitFor(() => expect(valueTrigger("used_by_agent_id")).not.toBeNull());
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      const valueList = document.querySelector("[data-filter-value-options-list]");
+      expect(valueList).toHaveTextContent("No agents yet");
+      expect(document.querySelector(`[data-filter-value-option="${AGENT_ID}"]`)).toHaveAttribute("aria-checked", "true");
+    });
+
+    it("lists only what a search found, and keeps the linked agent's name on its row", async () => {
+      const NONE = [];
+      api.agents.mockImplementation((search, open) => ({ data: open ? (search ? NONE : AGENTS) : undefined, isFetching: false, isError: false }));
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      fireEvent.click(filterButton());
+      await waitFor(() => expect(valueTrigger("used_by_agent_id")).toHaveTextContent("Reader"));
+      fireEvent.click(valueTrigger("used_by_agent_id"));
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), { target: { value: "zzz" } });
+      const valueList = () => document.querySelector("[data-filter-value-options-list]");
+      await waitFor(() => expect(valueList()).toHaveTextContent("No matching agents"), { timeout: 2000 });
+      // The picked agent does not match the search, so it is not listed...
+      expect(document.querySelector(`[data-filter-value-option="${AGENT_ID}"]`)).toBeNull();
+      // ...and its row still reads by name, not by id.
+      expect(valueTrigger("used_by_agent_id")).toHaveTextContent("Reader");
+      expect(valueTrigger("used_by_agent_id")).not.toHaveTextContent(AGENT_ID);
+    });
+
+    it("names a linked agent once the agents load", () => {
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
+      expect(api.agents).toHaveBeenLastCalledWith("", true);
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
+    });
+
+    it("names a linked agent by the start of its id until the agents load", () => {
+      api.agents.mockReturnValue({ data: undefined, isFetching: true, isError: false });
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Agent 00000000/);
+    });
+
+    it("says an agent alone uses no skills yet", () => {
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
+      expect(screen.getByText("Reader doesn't use any skills yet.")).toBeInTheDocument();
+    });
+
+    it("does not send a malformed agent id", () => {
+      renderLibrary("?used_by_agent_id=not-an-id");
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("usedByAgentId");
+      expect(chip("used_by_agent_id")).toBeNull();
+    });
+  });
+
+  describe("file matches and unsearched files", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    // The library over a single list answer.
+    const showAnswer = (data, search = "") => {
+      api.list.mockReturnValue(listResult(data));
+      return renderLibrary(search);
+    };
+
+    it.each([false, true])("renders a content match as text and says when it is not the production version (mobile=%s)", (mobile) => {
+      if (mobile) phoneScreen();
+      showAnswer({
+        count: 2,
+        results: [
+          { ...skill, contentMatches: [{ path: "guide.md", version: 2, snippet: "<b>handoff</b>" }] },
+          { ...skill, id: "skill-2", name: "shift-notes", contentMatches: [{ path: "SKILL.md", version: 3, snippet: "owner: handoff-team" }] },
+        ],
+      });
+      // Production serves v2, so only the v3 match is called newer. Markup in a snippet stays plain text.
+      const served = screen.getByText("guide.md (v2): <b>handoff</b>");
+      const newer = screen.getByText("SKILL.md (v3 · latest, not in production yet): owner: handoff-team");
+      // File contents stay out of PostHog autocapture and replay.
+      for (const line of [served, newer]) expect(line).toHaveClass("ph-no-capture");
+    });
+
+    it("says how many skills' files went unsearched, above the empty result it can explain", () => {
+      showAnswer({ results: [], count: 0, contentSearchWithheld: 2 }, "?tag=support");
+      const unsearched = screen.getByText("Files in 2 skills weren't searched.");
+      expect(unsearched).toHaveAttribute("role", "status");
+      const noMatches = screen.getByText("No skills match your filters");
+      expect(unsearched.compareDocumentPosition(noMatches)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    it("counts one unsearched skill in the singular", () => {
+      showAnswer({ contentSearchWithheld: 1 });
+      expect(screen.getByText("Files in 1 skill weren't searched.")).toBeInTheDocument();
+    });
+
+    it.each([[0], [undefined]])("shows no unsearched-files notice when the count is %s", (count) => {
+      showAnswer({ contentSearchWithheld: count });
+      expect(screen.queryByText(/weren't searched/)).toBeNull();
+    });
+  });
+
+  it.each([
+    ["content_search_too_large", "Too many skills to search inside files.", "Pick an agent or add a filter, then search again."],
+    ["runtime_read_too_large", "Too many skills to check at once.", "Pick an agent or add a filter, then try again."],
+    ["runtime_read_budget_exceeded", "Too many skills to check at once.", "Pick an agent or add a filter, then try again."],
+  ])("asks to narrow a request the API calls too broad (%s)", (code, title, detail) => {
+    api.list.mockReturnValue({ ...listResult(), isError: true, error: { code, statusCode: 503 } });
+    renderLibrary();
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.getByText(detail)).toBeInTheDocument();
+    // The API would refuse the same request again, so there is no Retry.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    for (const text of ["Couldn't load skills.", "No skills match your filters"]) expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByText(/weren't searched/)).toBeNull();
+  });
+
+  it("keeps the rows on screen, dimmed, while the next request loads", () => {
+    // The first page's answer stands in while the second page loads.
+    api.list.mockReturnValue({ ...listResult({ count: 30, totalPages: 2 }), isFetching: true, isPlaceholderData: true });
+    renderLibrary("?page=2");
+    expect(screen.getByRole("link", { name: "support-policy" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading")).toBeInTheDocument();
+    expect(screen.queryByText("Updating…")).toBeNull();
+    // An answer for another page can't show that this page is gone.
+    expect(screen.queryByText("This page is no longer available")).toBeNull();
+  });
+
+  it("sends Owner is not null from the panel as is_set, with no value", async () => {
+    renderLibrary("?frontmatter_key=metadata.owner&frontmatter_value=old&keep=yes");
+    fireEvent.click(filterButton());
+    const ownerRow = (await screen.findByDisplayValue("old")).closest(".MuiStack-root");
+    expect(within(ownerRow).getByText("Owner (metadata.owner)")).toBeInTheDocument();
+    fireEvent.mouseDown(within(ownerRow).getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "is not null" }));
+    // A presence check takes no value, so the row loses its text box.
+    expect(within(ownerRow).queryByPlaceholderText("Enter text...")).toBeNull();
+    await waitFor(() => expect(url().get("frontmatter_op")).toBe("is_set"));
+    expect(url().get("frontmatter_key")).toBe("metadata.owner");
+    expect(url().get("frontmatter_value")).toBeNull();
+    expect(url().get("keep")).toBe("yes");
+    const request = api.list.mock.lastCall[0];
+    expect(request).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_set" });
+    expect(request).not.toHaveProperty("frontmatterValue");
+    // Chips are read back from the URL, so this one names what was sent. The
+    // URL changes before the transition that re-renders the strip commits.
+    await waitFor(() => expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is not null/));
+  });
+
+  describe("the property picker's categories", () => {
+    afterEach(() => {
+      setSkillTracesOverride(null);
+      vi.unstubAllEnvs();
+    });
+    // A sidebar entry's count, labelled as Tracing labels it; its parent is the entry itself.
+    const propertyCount = (category) => screen.getByLabelText(`${category} property count`);
+    const listed = () => [...document.querySelectorAll("[data-filter-property-option]")].map((option) => option.getAttribute("data-filter-property-option"));
+
+    it("sorts the properties into Tracing's category sidebar, with a count for each", () => {
+      setSkillTracesOverride(true);
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      // This screen names the categories and gives each a Solar icon.
+      expect(panelProps.last.categoryLabels).toEqual({ skill: "Skill", frontmatter: "Frontmatter", evidence: "Evidence", files: "Files" });
+      expect(Object.keys(panelProps.last.categoryIcons)).toEqual(["skill", "frontmatter", "evidence", "files"]);
+      for (const icon of Object.values(panelProps.last.categoryIcons)) expect(icon).toMatch(/^solar:[a-z0-9-]+-linear$/);
+      fireEvent.click(filterButton());
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      expect(["All", "Skill", "Frontmatter", "Evidence", "Files"].map((category) => propertyCount(category).textContent)).toEqual(["11", "3", "4", "3", "1"]);
+      // Each property names its category, as Tracing's rows do.
+      expect(document.querySelector('[data-filter-property-option="used_by_agent_id"]')).toHaveAttribute("data-filter-property-category", "skill");
+      expect(document.querySelector('[data-filter-property-option="fm:license"]')).toHaveAttribute("data-filter-property-category", "frontmatter");
+      // A category lists its own properties only.
+      fireEvent.click(propertyCount("Evidence").parentElement);
+      expect(listed()).toEqual(["latest_test", "last_production_change", "not_loaded_days"]);
+      fireEvent.click(propertyCount("Files").parentElement);
+      expect(listed()).toEqual(["content_search"]);
+      fireEvent.click(propertyCount("All").parentElement);
+      expect(listed()).toHaveLength(11);
+    });
+  });
+
+  describe("Ask AI in the panel", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    // One answer row as the backend's field-list mode returns it.
+    const answer = (field, value) => ({ field, operator: "is", value });
+
+    it("turns a sentence into the tag and latest-test filters, from page 1, with the panel's own fields", async () => {
+      ai.parse.mockResolvedValue([answer("tag", "billing"), answer("latest_test", "failed")]);
+      renderLibrary("?page=2&keep=yes");
+      fireEvent.click(filterButton());
+      askAi("skills tagged billing whose latest test failed");
+      await waitFor(() => expect(url().get("tag")).toBe("billing"));
+      expect(url().get("latest_test_failed")).toBe("true");
+      expect(url().get("keep")).toBe("yes");
+      expect(url().get("page")).toBeNull();
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["billing"], latestTestFailed: true, page: 1 }));
+      // One request with the sentence alone: no trace project and no trace-value lookup.
+      expect(ai.parse).toHaveBeenCalledTimes(1);
+      expect(ai.parse.mock.lastCall[0]).toBe("skills tagged billing whose latest test failed");
+      expect(ai.parse.mock.lastCall[1]?.smart).toBeFalsy();
+      // The Tag row's suggestions are only this page's tags, so Ask AI may name any tag.
+      expect(aiField("tag")).not.toHaveProperty("choices");
+      // The answer applies like any panel change, and the panel closes on it.
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*billing/);
+      expect(chip("latest_test")).toHaveTextContent(/Latest test\s*=\s*Failed/);
+    });
+
+    it("finds an agent named in the sentence through the listed agents' ids", async () => {
+      ai.parse.mockResolvedValue([answer("used_by_agent_id", AGENT_ID)]);
+      renderLibrary();
+      fireEvent.click(filterButton());
+      // The listed agents go to Ask AI as their ids, each with its name, so a
+      // name comes back as the id the list API takes.
+      expect(aiField("used_by_agent_id").choices).toContain(AGENT_ID);
+      expect(aiField("used_by_agent_id").choice_labels).toMatchObject({ [AGENT_ID]: "Reader" });
+      askAi("skills the Reader agent uses");
+      await waitFor(() => expect(url().get("used_by_agent_id")).toBe(AGENT_ID));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID, page: 1 }));
+      await waitFor(() => expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/));
+    });
+
+    it("keeps every label of an answer that names several, on the one Label row", async () => {
+      ai.parse.mockResolvedValue([{ field: "label", operator: "is", value: ["production", "staging"] }]);
+      renderLibrary();
+      fireEvent.click(filterButton());
+      // Label offers its fixed values and the list operator.
+      expect(aiField("label")).toMatchObject({ operators: ["in"], choices: ["production", "staging"] });
+      askAi("skills in production or staging");
+      await waitFor(() => expect(url().getAll("label")).toEqual(["production", "staging"]));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ label: ["production", "staging"], page: 1 }));
+      await waitFor(() => expect(chip("label")).toHaveTextContent(/Label\s*is one of\s*production, staging/));
+    });
+
+    it("keeps every tag of an answer that names several while the page has no tags to suggest", async () => {
+      api.list.mockReturnValue(listResult({ results: [{ ...skill, tags: [] }] }));
+      ai.parse.mockResolvedValue([{ field: "tag", operator: "is", value: ["billing", "support"] }]);
+      renderLibrary();
+      fireEvent.click(filterButton());
+      askAi("skills tagged billing or support");
+      await waitFor(() => expect(url().getAll("tag")).toEqual(["billing", "support"]));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["billing", "support"], page: 1 }));
+      // Nothing was left out, so the panel closes on the answer.
+      expect(screen.queryByText(/only billing was added/)).toBeNull();
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      expect(chip("tag")).toHaveTextContent(/Tag\s*is one of\s*billing, support/);
+    });
+
+    it("never describes the File text row to Ask AI", () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      renderLibrary();
+      // Its phrase can quote private file text.
+      expect(aiField("tag")).toBeDefined();
+      expect(aiField("content_search")).toBeUndefined();
+    });
+  });
+
+  describe("Save on the chips row", () => {
+    afterEach(() => {
+      setSkillTracesOverride(null);
+      vi.unstubAllEnvs();
+    });
+    // Saved per screen and per organization, workspace and user (the scope key).
+    const KEY = savedFiltersKey("scope-a");
+    const saved = () => JSON.parse(window.localStorage.getItem(KEY));
+    const saveButton = () => screen.getByRole("button", { name: "Save", hidden: true });
+    // Lets a restore that was going to happen write the URL before a test says it did not.
+    const settle = () => act(async () => {});
+
+    it("saves the filters, hides the chips until they change, and starts a link with no filters from them", async () => {
+      const first = renderLibrary(`?search=policy&tag=support&used_by_agent_id=${AGENT_ID}&sort=name&page=2`);
+      fireEvent.click(saveButton());
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Filters saved", { variant: "success" });
+      // Only the filter params: never the search box, the sort or the page.
+      expect(saved()).toEqual({ tag: ["support"], used_by_agent_id: AGENT_ID });
+      // As on Tracing the chips row hides, and the pill still marks the filters.
+      await waitFor(() => expect(chip("tag")).toBeNull());
+      expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+      // The hidden row took the focused Save with it, so the Filter pill has the focus.
+      expect(filterButton()).toHaveFocus();
+      expect(url().get("tag")).toBe("support");
+      first.unmount();
+      // A link that names no filter starts from the saved ones and keeps its own params.
+      renderLibrary("?search=refund&keep=yes&page=3");
+      await waitFor(() => expect(url().get("tag")).toBe("support"));
+      expect(url().get("used_by_agent_id")).toBe(AGENT_ID);
+      expect(url().get("search")).toBe("refund");
+      expect(url().get("keep")).toBe("yes");
+      // Like any filter change, from page 1.
+      expect(url().get("page")).toBeNull();
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support"], usedByAgentId: AGENT_ID, search: "refund", page: 1 }));
+      expect(chip("tag")).toBeNull();
+      expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+      // Their first change brings the chips row back.
+      fireEvent.click(filterButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+      pickProperty("label");
+      pickValue("label", "staging");
+      await waitFor(() => expect(url().get("label")).toBe("staging"));
+      await waitFor(() => expect(chip("label")).toHaveTextContent(/Label\s*=\s*staging/));
+      expect(chip("tag")).not.toBeNull();
+    });
+
+    it("never replaces a link's own filters, and the chips row's Clear forgets the saved ones", () => {
+      window.localStorage.setItem(KEY, JSON.stringify({ tag: "support" }));
+      const view = renderLibrary("?label=staging");
+      expect(url().get("tag")).toBeNull();
+      expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [], label: ["staging"] });
+      expect(chip("label")).not.toBeNull();
+      fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      view.unmount();
+      renderLibrary("?keep=yes");
+      expect(url().get("tag")).toBeNull();
+      expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [], label: [] });
+    });
+
+    it("saves two tags and two labels as lists, and starts a link with no filters from all of them", async () => {
+      const first = renderLibrary("?tag=support&tag=finance&label=production&label=staging");
+      fireEvent.click(saveButton());
+      expect(saved()).toEqual({ tag: ["support", "finance"], label: ["production", "staging"] });
+      await waitFor(() => expect(chip("tag")).toBeNull());
+      first.unmount();
+      renderLibrary("?keep=yes");
+      // Each value goes back to the URL as a key of its own, as in the link that was saved.
+      await waitFor(() => expect(url().getAll("tag")).toEqual(["support", "finance"]));
+      expect(url().getAll("label")).toEqual(["production", "staging"]);
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support", "finance"], label: ["production", "staging"], page: 1 }));
+      // They are the saved filters, so the chips row stays hidden.
+      expect(chip("tag")).toBeNull();
+      expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+    });
+
+    it("starts from a tag saved before tags took lists", async () => {
+      window.localStorage.setItem(KEY, JSON.stringify({ tag: "support", label: "staging" }));
+      renderLibrary("?keep=yes");
+      await waitFor(() => expect(url().getAll("tag")).toEqual(["support"]));
+      expect(url().getAll("label")).toEqual(["staging"]);
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["support"], label: ["staging"] }));
+      expect(chip("tag")).toBeNull();
+    });
+
+    it("forgets the saved filters with the empty list's Clear filters, since the chips row is hidden", async () => {
+      window.localStorage.setItem(KEY, JSON.stringify({ tag: "missing" }));
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary();
+      await waitFor(() => expect(url().get("tag")).toBe("missing"));
+      expect(chip("tag")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Clear filters/i }));
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      expect(url().get("tag")).toBeNull();
+    });
+
+    it("keeps the saved filters to the organization, workspace and user that saved them", () => {
+      const view = renderLibrary("?tag=support");
+      fireEvent.click(saveButton());
+      expect(saved()).toEqual({ tag: ["support"] });
+      view.unmount();
+      api.scopeKey = "scope-b";
+      renderLibrary("?keep=yes");
+      expect(url().get("tag")).toBeNull();
+      expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [] });
+    });
+
+    it("keeps nothing for a scope with no signed-in user", async () => {
+      // The key such a scope would have, were it given one.
+      const nobody = '["org-a","workspace-a",null]';
+      window.localStorage.setItem(`skills.library.filters:${nobody}`, JSON.stringify({ tag: "support" }));
+      api.scopeKey = nobody;
+      const view = renderLibrary("?keep=yes");
+      await settle();
+      expect(url().get("tag")).toBeNull();
+      view.unmount();
+      // A link's filters still show their chips, with no Save to store them for no one.
+      renderLibrary("?tag=billing");
+      expect(chip("tag")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
+    });
+
+    it("neither restores nor saves until the Skills scope names its user", async () => {
+      window.localStorage.setItem(KEY, JSON.stringify({ tag: "support" }));
+      api.scopeReady = false;
+      const view = renderLibrary("?keep=yes");
+      await settle();
+      expect(url().get("tag")).toBeNull();
+      view.unmount();
+      renderLibrary("?tag=billing");
+      expect(chip("tag")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
+      expect(saved()).toEqual({ tag: "support" });
+    });
+
+    it("forgets the saved filters when the panel's Clear all empties it, so the next visit starts with none", async () => {
+      const view = renderLibrary("?tag=support");
+      fireEvent.click(saveButton());
+      expect(saved()).toEqual({ tag: ["support"] });
+      await waitFor(() => expect(chip("tag")).toBeNull());
+      // The chips row is hidden, so the panel's own Clear all is the way to clear them.
+      fireEvent.click(filterButton());
+      fireEvent.click(document.querySelector('[data-filter-panel-action="clear"]'));
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+      await waitFor(() => expect(url().get("tag")).toBeNull());
+      view.unmount();
+      renderLibrary("?keep=yes");
+      await settle();
+      expect(url().get("tag")).toBeNull();
+      expect(api.list.mock.lastCall[0]).toMatchObject({ tag: [] });
+      expect(window.localStorage.getItem(KEY)).toBeNull();
+    });
+
+    it("restores every saved filter while skill traces are off, and applies the one that needs them once they are on", async () => {
+      setSkillTracesOverride(false);
+      window.localStorage.setItem(KEY, JSON.stringify({ tag: "billing", no_runtime_load_days: "7" }));
+      renderLibrary("?keep=yes");
+      // Both go to the URL, as a link's would; with the flag off only the tag applies.
+      await waitFor(() => expect(url().get("tag")).toBe("billing"));
+      expect(url().get("no_runtime_load_days")).toBe("7");
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["billing"], page: 1 }));
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("noRuntimeLoadDays");
+      expect(filterButton()).toHaveAccessibleName("Filter, 1 active");
+      // The flag turns on later, as PostHog's answer can: the day count applies, and nothing was lost.
+      act(() => setSkillTracesOverride(true));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ tag: ["billing"], noRuntimeLoadDays: 7 }));
+      expect(filterButton()).toHaveAccessibleName("Filter, 2 active");
+      // They are still the saved filters, so the chips row stays hidden, and the entry is as it was saved.
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+      expect(saved()).toEqual({ tag: "billing", no_runtime_load_days: "7" });
+    });
+
+    it("restores a saved set of skill-traces filters alone, which apply once the flag is on", async () => {
+      setSkillTracesOverride(false);
+      window.localStorage.setItem(KEY, JSON.stringify({ regressed_after_last_label_move: "true" }));
+      renderLibrary();
+      await waitFor(() => expect(url().get("regressed_after_last_label_move")).toBe("true"));
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("regressedAfterLastLabelMove");
+      act(() => setSkillTracesOverride(true));
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ label: ["production"], regressedAfterLastLabelMove: true }));
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+    });
+
+    it("stores no file phrase, and offers no Save for a phrase alone", async () => {
+      vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
+      const view = renderLibrary("?tag=support");
+      fireEvent.click(filterButton());
+      fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
+      pickProperty("content_search");
+      const box = screen.getByPlaceholderText("Enter text...");
+      fireEvent.change(box, { target: { value: "handoff" } });
+      await waitFor(() => expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", tag: ["support"] }));
+      closePanel(box);
+      await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
+      fireEvent.click(saveButton());
+      expect(saved()).toEqual({ tag: ["support"] });
+      expect(window.localStorage.getItem(KEY)).not.toContain("handoff");
+      view.unmount();
+      // A phrase is no filter param, so it alone leaves Save nothing to keep.
+      window.localStorage.removeItem(KEY);
+      renderLibrary("?keep=yes");
+      fireEvent.click(filterButton());
+      pickProperty("content_search");
+      fireEvent.change(screen.getByPlaceholderText("Enter text..."), { target: { value: "handoff" } });
+      await waitFor(() => expect(chip("content_search")).not.toBeNull());
+      expect(screen.queryByRole("button", { name: "Save", hidden: true })).toBeNull();
+    });
+
+    it("says so, and keeps the chips row, when the browser won't store the filters", () => {
+      renderLibrary("?tag=support");
+      const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+      try {
+        fireEvent.click(saveButton());
+        expect(enqueueSnackbar).toHaveBeenCalledWith("Couldn't save filters in this browser.", { variant: "error" });
+        expect(enqueueSnackbar).not.toHaveBeenCalledWith("Filters saved", expect.anything());
+        expect(chip("tag")).not.toBeNull();
+      } finally {
+        setItem.mockRestore();
+      }
+    });
   });
 });
 
@@ -1182,16 +2467,11 @@ it("does not block ordinary uploads when the selected production move is forbidd
 
 it("supports the filtered-empty state preview without presenting a first-run library", () => {
   api.list.mockReturnValue(listResult());
-  renderLibrary("?state=filtered-empty");
-  expect(
-    screen.getByText("No skills match these filters."),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "New skill", exact: true }),
-  ).toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "Create your first skill" }),
-  ).not.toBeInTheDocument();
+  renderLibrary('?state=filtered-empty');
+  expect(screen.getByText('No skills match your filters')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Clear filters' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'New skill', exact: true })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Create your first skill' })).not.toBeInTheDocument();
 });
 
 describe("library access presentation", () => {
@@ -1269,8 +2549,8 @@ it.each([
     expect.objectContaining({
       page: 1,
       search: "policy",
-      tag: "support",
-      label: "production",
+      tag: ["support"],
+      label: ["production"],
       sort: "name",
       order: "asc",
     }),

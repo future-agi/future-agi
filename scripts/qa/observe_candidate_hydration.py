@@ -58,6 +58,39 @@ def requested_attribute_keys(request):
     return list(dict.fromkeys(value))
 
 
+def hydrate_trajectory_content(reader, content, *, state, surface, phases):
+    """Rebuild deduplicated content rows in place, as the public lists do.
+
+    Runs only while ``state`` (the read state the content SQL was built
+    under) projects the trajectory pointers; the items are read through the
+    same read-only executor. A side whose full content cannot be read refuses
+    the page: its stored preview is never merged, compared or hashed as
+    content. Items that are not visible yet raise the typed
+    ``TrajectoryHydrationUnavailable``.
+    """
+    if not content or not state.projects_pointers:
+        return content
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        content_unavailable_sides,
+        hydrate_span_dicts,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import analytics_items_query
+
+    fetch = analytics_items_query(reader)
+
+    def items(sql, params):
+        result = fetch(sql, params)
+        phases.append({"name": "trajectory_items", "rows": len(result)})
+        return result
+
+    hydrate_span_dicts(
+        content, items, attr_key="attributes_extra", state=state, surface=surface
+    )
+    if any(content_unavailable_sides(row) for row in content):
+        raise replay.ReplayError("REPLAY_TRAJECTORY_CONTENT_UNAVAILABLE")
+    return content
+
+
 def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
     """Return the same selected identities with verified current content.
 
@@ -65,12 +98,20 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
     as the public page rejects hydration drift; it is never filled with fake
     empty values. Raw content stays in process and only its hash enters the
     replay ledger.
+
+    The content SQL is built under one read state, which also hydrates its
+    rows: a deduplicated span is rebuilt from its stored items, as the public
+    lists do, and content that cannot be rebuilt refuses the page instead of
+    passing its preview off as content. That state is the one the caller
+    pinned; the replay runner pins one probed on its own connection, since
+    the app's default probe would ask an endpoint the runner never reads.
     """
     if entity not in {"traces", "spans"}:
         raise replay.ReplayError("REPLAY_HYDRATION_ENTITY_UNSUPPORTED")
     if payload.get("query_complete") is not True:
         return payload
     from tracer.services.clickhouse.v2.span_selectors import merge_content_rows
+    from tracer.services.clickhouse.v2.trajectory_hydration import read_state_snapshot
 
     rows = [dict(row) for row in payload.get("table", [])]
     phases = []
@@ -104,8 +145,15 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
 
             identities = [builder.bounded_filter_row_identity(row) for row in rows]
             ids = list(dict.fromkeys(str(row["id"]) for row in rows))
-            content = execute(
-                "content", builder.build_content_query(ids, span_identities=identities)
+            # The pointers are read only while the store is readable; otherwise
+            # this is the statement without them.
+            with read_state_snapshot() as state:
+                content_query = builder.build_content_query(
+                    ids, span_identities=identities, include_trajectory=True
+                )
+            content = execute("content", content_query)
+            hydrate_trajectory_content(
+                reader, content, state=state, surface="replay_spans", phases=phases
             )
             if not _merge_span_page_content(
                 rows, content, builder=builder, keys=CONTENT_KEYS
@@ -120,11 +168,16 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
 
             identities = builder.content_root_identities_for_rows(rows)
             ids = list(dict.fromkeys(str(row["trace_id"]) for row in rows))
-            content = execute(
-                "content", builder.build_content_query(ids, root_identities=identities)
-            )
+            with read_state_snapshot() as state:
+                content_query = builder.build_content_query(
+                    ids, root_identities=identities, include_trajectory=True
+                )
+            content = execute("content", content_query)
             if not builder.content_root_rows_match(rows, content):
                 raise replay.ReplayError("REPLAY_CONTENT_IDENTITY_OR_VERSION_DRIFT")
+            hydrate_trajectory_content(
+                reader, content, state=state, surface="replay_traces", phases=phases
+            )
             merge_content_rows(
                 rows,
                 content,

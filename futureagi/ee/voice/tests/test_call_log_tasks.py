@@ -203,4 +203,5 @@ def test_ingest_call_logs_task_delegates_to_helper(call_execution):
         verify_ssl=False,
         call_id=None,
         api_key=None,
+        raise_on_error=True,
     )

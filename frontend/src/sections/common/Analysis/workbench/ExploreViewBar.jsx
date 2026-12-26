@@ -69,7 +69,7 @@ export default function ExploreViewBar({ tab, onTab, onPrint, onMatch }) {
         aria-label="More Explore actions"
         onClick={(e) => setAnchor(e.currentTarget)}
       >
-        <Iconify icon="mdi:dots-horizontal" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -83,7 +83,7 @@ export default function ExploreViewBar({ tab, onTab, onPrint, onMatch }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:printer-outline" width={18} />
+            <Iconify icon="solar:printer-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Print or save as PDF
@@ -103,7 +103,7 @@ export default function ExploreViewBar({ tab, onTab, onPrint, onMatch }) {
             }
           >
             <ListItemIcon>
-              <Iconify icon="mdi:key-link" width={18} />
+              <Iconify icon="solar:link-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               Compare with a run on another dataset…

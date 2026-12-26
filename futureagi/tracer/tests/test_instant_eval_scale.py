@@ -124,7 +124,9 @@ def billed(monkeypatch):
     """Instant eval billed as Cloud bills it. The tests of other setups, and
     of where the rate comes from, put the real helper back."""
     monkeypatch.setattr(
-        instant_eval_scale, "credits_per_answer", lambda: CLOUD_CREDITS_PER_ANSWER
+        instant_eval_scale,
+        "credits_per_answer",
+        lambda org_id=None: CLOUD_CREDITS_PER_ANSWER,
     )
 
 
@@ -203,6 +205,21 @@ def _start(auth_client, project, configs, **body):
         },
         format="json",
     )
+
+
+@pytest.mark.django_db
+def test_start_accepts_only_public_saved_questions(
+    auth_client, observe_project, yes_no, fake_view, started
+):
+    from tracer.models.why import RESCORE_CONFIG_KEY
+
+    yes_no.config[RESCORE_CONFIG_KEY] = {"side": "old"}
+    yes_no.save(update_fields=["config"])
+    response = _start(auth_client, observe_project, [yes_no])
+    assert response.status_code == 400
+    assert "Those questions aren't saved" in response.content.decode()
+    assert not InstantEvalRun.objects.exists()
+    assert not started
 
 
 def _answer(
@@ -1008,6 +1025,42 @@ def test_an_exported_excerpt_that_starts_like_a_formula_is_quoted(
 
 
 @pytest.mark.django_db
+def test_an_excerpt_whose_input_could_not_be_read_is_stored_empty_and_flagged(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """``read_facets`` gives an empty, flagged excerpt for a row whose source
+    input is gone; the run stores it so, and every other row as it was."""
+    read = fake_view.facets
+
+    def facets(*args, **kwargs):
+        out = read(*args, **kwargs)
+        for row_id, f in out.items():
+            if int(uuid.UUID(row_id)) % 2 == 0:
+                f.update(excerpt="", excerpt_unavailable=True)
+        return out
+
+    monkeypatch.setattr(rows_service, "read_facets", facets)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=12).json()[
+        "result"
+    ]
+    task = EvalTask.objects.get(id=result["task_id"])
+    resolve_desired_rows(task)
+    stored = {
+        row_id: (excerpt, unavailable)
+        for row_id, excerpt, unavailable in InstantEvalRow.objects.filter(
+            task_id=task.id
+        ).values_list("row_id", "excerpt", "excerpt_unavailable")
+    }
+    assert len(stored) == 12
+    for row_id, (excerpt, unavailable) in stored.items():
+        k = int(uuid.UUID(row_id))
+        assert unavailable is (k % 2 == 0), row_id
+        assert excerpt == ("" if k % 2 == 0 else f"message {k}"), row_id
+    flags = [unavailable for _, unavailable in stored.values()]
+    assert any(flags) and not all(flags)
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "method, endpoint",
     [
@@ -1442,6 +1495,7 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
     checked credits for. A paused or stalled run is resumed first, which
     checks credits for every row it reads."""
     task = _half_answered_run(auth_client, observe_project, yes_no, status_)
+    EvalTask.objects.filter(pk=task.pk).update(failure_reason="READ_BUDGET")
     monkeypatch.setattr(instant_eval_scale, "_workflow_gone", lambda task: True)
     calls = _credit_cap(monkeypatch)
     before = len(started)
@@ -1461,6 +1515,9 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
 
     resumed = _control(auth_client, observe_project, task, "resume")
     assert resumed.status_code == status.HTTP_200_OK, resumed.json()
+    task.refresh_from_db()
+    assert task.status == EvalTaskStatus.PENDING
+    assert task.failure_reason is None
     # The four rows never read, at 0.06 credits an answer.
     assert calls == [("jev_evaluator", 0.24)]
     assert len(started) == before + 1
@@ -1769,6 +1826,34 @@ def test_hash_sample_sql_orders_by_hash_and_continues_after_the_cursor(monkeypat
     assert "cityHash64(toString(session_id))" in seen["sql"]
     assert "WHERE h > %(ie_after)s ORDER BY h, rid LIMIT %(ie_n)s" in seen["sql"]
     assert seen["params"] == {"x": 1, "ie_n": 1000, "ie_after": 42}
+
+
+@pytest.mark.parametrize(
+    ("unit", "guard"),
+    [
+        # Looks the window's deleted spans up.
+        ("traces", "is_deleted = 1"),
+        ("spans", "is_deleted = 1"),
+        # Reads the newest version of every root.
+        ("sessions", "FROM spans FINAL"),
+    ],
+)
+def test_the_count_and_the_pick_leave_out_deleted_rows(monkeypatch, unit, guard):
+    seen = []
+    monkeypatch.setattr(rows_service, "_ch", lambda sql, params: seen.append(sql) or [])
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"],
+        },
+    }
+    project_id = "00000000-0000-4000-8000-000000000042"
+    population = rows_service.count_population(project_id, unit, [window])
+    rows_service.pick_rows(project_id, unit, population.filters, n=5, after=None)
+    assert len(seen) == 2
+    assert all(guard in sql for sql in seen)
 
 
 def test_excerpts_find_the_user_message_in_cut_off_chat_json():
@@ -2257,6 +2342,52 @@ def test_the_credits_left_limit_the_estimate_and_refuse_the_start(
 
 
 @pytest.mark.django_db
+def test_used_up_developer_credits_offer_adding_credits_or_upgrading(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """The Developer plan includes no monthly AI credits: once its sign-up and
+    added credits are used up, billing refuses with a limit of 0. That is
+    credits running out, not a paused budget or an unpaid invoice."""
+    from ee.usage.schemas.events import CheckResult, UpgradeCTA
+
+    refusal = CheckResult(
+        allowed=False,
+        error_code="DEVELOPER_CREDITS_EXHAUSTED",
+        reason="Developer plan allowance (0) and credits are exhausted.",
+        dimension="ai_credits",
+        current_usage=1000.0,
+        limit=0.0,
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage", plan="team"
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda org_id, event_type, amount=0: refusal,
+    )
+    message = (
+        "This run needs about 1.2 credits; your credits are used up. "
+        "Add credits or upgrade your plan in billing to run it."
+    )
+    estimate = _estimate(auth_client, observe_project)
+    check = estimate["credit_check"]
+    assert check["allowed"] is False
+    assert check["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert check["blocked"] is False
+    assert check["credits_left"] == 0.0
+    assert check["message"] == message
+    assert not any(c["allowed"] for c in estimate["choices"])
+
+    refused = _start(auth_client, observe_project, [yes_no], sample_size=20)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    detail = refused.json()["result"]
+    assert detail["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert detail["credits_left"] == 0.0
+    assert detail["message"] == message
+    assert detail["sample_size"] is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("code", "http", "words"),
     [
@@ -2524,6 +2655,26 @@ def test_the_credits_are_what_jev_is_charged(
         "result"
     ]
     assert result["credits_estimate"] == pytest.approx(20 * charged)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_an_old_plan_sees_and_is_checked_for_what_it_pays(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """At today's 1.0 markup an answer is sent at 0.05 credits; the consumer books 0.06
+    on a plan from before Pricing V2, the price v1.68.0 showed."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+
+    _billing(monkeypatch, markup="1.0")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: False)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+    assert estimate["credits_per_answer"] == pytest.approx(0.06)
+    assert estimate["credits_estimate"] == pytest.approx(20 * 2 * 0.06)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=20).json()[
+        "result"
+    ]
+    assert result["credits_estimate"] == pytest.approx(20 * 0.06)
 
 
 @pytest.mark.requires_ee

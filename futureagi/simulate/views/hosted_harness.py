@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import OperationalError
 from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -40,6 +41,8 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_manifest,
     ingest_result_receipt,
+    ingestion_busy_error,
+    is_ingestion_lock_timeout_error,
 )
 from simulate.services.hosted_harness_ingress import (
     create_ingress_proxy_url,
@@ -65,7 +68,14 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
-            return Response(exc.as_dict(), status=exc.status_code)
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        if isinstance(exc, OperationalError) and is_ingestion_lock_timeout_error(exc):
+            busy = ingestion_busy_error()
+            return Response(
+                busy.as_dict(), status=busy.status_code, headers=busy.headers()
+            )
         if isinstance(exc, ValidationError):
             return Response(
                 {
@@ -95,7 +105,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
         if payload["operation"] == "check":
             decision = check_harness_usage(self._attempt, payload["action"])
             return Response(decision, status=200 if decision["allowed"] else 402)
-        return Response(record_harness_usage(self._attempt, payload))
+        return Response(record_harness_usage(self._attempt, payload, guest=True))
 
     @validated_request(
         request_serializer=HarnessEventBatchSerializer,
@@ -118,6 +128,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
             self._attempt,
             request.validated_data,
             digest_body=request.data,
+            repair_existing=False,
         )
         return Response({"accepted": True, "duplicate": not created})
 
@@ -148,6 +159,18 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
         receive that bearer and therefore cannot expose arbitrary sandbox ports themselves.
         """
 
+        # Refused before anything else: a provider without public ingress never has one.
+        from simulate.services.hosted_sandbox import (
+            sandbox_provider_name,
+            sandbox_supports_public_ingress,
+        )
+
+        if not sandbox_supports_public_ingress():
+            raise HostedHarnessError(
+                "ingress_unsupported",
+                f"public callbacks are not supported on {sandbox_provider_name()} sandboxes",
+                status_code=501,
+            )
         attempt = self._attempt
         if not attempt.provider_ref:
             raise HostedHarnessError(

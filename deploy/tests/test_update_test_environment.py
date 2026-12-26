@@ -62,7 +62,7 @@ class UnitTemporaryAncestryTests(unittest.TestCase):
             env={**os.environ, "HOME": str(home or self.directory), "TMPDIR": "/tmp",
                  "PATH": str(self.bin) + os.pathsep + os.defpath,
                  "FIXTURE_RESULT": str(self.result), "FIXTURE_EXIT": str(exit_code),
-                 "CHUNK": "1", "CHUNKS": "3"},
+                 "CHUNK": "1", "CHUNKS": "4"},
             capture_output=True, text=True, timeout=10,
         )
 
@@ -77,7 +77,7 @@ class UnitTemporaryAncestryTests(unittest.TestCase):
                 self.assertEqual(record["mode"], 0o700)
                 # The leg runs its chunk's modules (update_unit_chunks.py).
                 durations = json.loads(update_unit_chunks.DURATIONS.read_text())
-                chunk = update_unit_chunks.plan(update_unit_chunks.modules(), durations, 3)[0]
+                chunk = update_unit_chunks.plan(update_unit_chunks.modules(), durations, 4)[0]
                 self.assertEqual(record["argv"], ["-m", "unittest", "-v", *chunk])
                 self.assertFalse(parent.exists(), "the CI-owned temp directory leaked")
 

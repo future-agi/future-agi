@@ -63,7 +63,11 @@ export interface CaptureCoverage {
 }
 export interface TracePage {
   result: {
-    table: { trace_id: string; total_tokens: number; cost: number | null }[];
+    table: {
+      trace_id: string; total_tokens: number; cost: number | null;
+      // Price availability, apart from the amount.
+      cost_status?: 'known' | 'unknown'; price_known?: boolean;
+    }[];
     trace_capture_coverage?: Record<string, Record<string, CaptureCoverage>>;
     metadata: { total_rows: number; total_rows_is_lower_bound?: boolean };
   };
@@ -342,15 +346,9 @@ export async function shot(page: Page, testInfo: TestInfo, name: string): Promis
   await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 }
 
-// AG Grid's unlicensed CI image emits these exact five lines. Keep all counts in
-// the report; other console errors, page errors and HTTP failures are failures.
-const licenseLines = new Set([
-  '****************************************************************************************************************************',
-  '************************************************ AG Grid Enterprise License ************************************************',
-  '************************************************** License Key Not Found ***************************************************',
-  '* All AG Grid Enterprise features are unlocked for trial.                                                                  *',
-  '* If you want to hide the watermark please email info@ag-grid.com for a trial license key.                                 *',
-]);
+// Keep all counts in the report; console errors, page errors and HTTP failures
+// are failures. A keyless image runs AG Grid Community, so it logs no licence
+// banner either.
 export function browserErrors(page: Page, testInfo: TestInfo): () => Promise<void> {
   const errors = {
     page: [] as string[],
@@ -371,7 +369,7 @@ export function browserErrors(page: Page, testInfo: TestInfo): () => Promise<voi
   return async () => {
     await testInfo.attach('browser-observations', { body: JSON.stringify(errors), contentType: 'application/json' });
     expect(errors.page).toEqual([]);
-    expect(errors.console.filter((m) => !licenseLines.has(m))).toEqual([]);
+    expect(errors.console).toEqual([]);
     expect(errors.http).toEqual([]);
     // Browser navigation legitimately cancels obsolete in-flight requests.
     expect(errors.requests.filter((r) => r.error !== 'net::ERR_ABORTED')).toEqual([]);

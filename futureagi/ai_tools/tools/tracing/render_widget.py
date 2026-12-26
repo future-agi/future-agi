@@ -39,7 +39,7 @@ class WidgetPosition(PydanticBaseModel):
 class WidgetConfig(PydanticBaseModel):
     id: Optional[str] = Field(
         default=None,
-        description="Widget ID. Auto-generated if not provided. Use same ID to update.",
+        description="Existing widget ID for update/remove. Generated for new widgets.",
     )
     type: str = Field(
         description=f"Widget type. One of: {', '.join(VALID_WIDGET_TYPES)}"
@@ -105,20 +105,24 @@ class WidgetConfig(PydanticBaseModel):
     )
 
 
+class WidgetReference(PydanticBaseModel, extra="forbid"):
+    id: str = Field(description="ID of the existing widget to remove.")
+
+
 class RenderWidgetInput(PydanticBaseModel):
     action: Literal["add", "update", "replace_all", "remove"] = Field(
         default="add",
         description=(
             "Action to perform: "
             "'add' appends widget (or replaces if same ID), "
-            "'update' merges config into existing widget, "
+            "'update' changes only the supplied widget fields, "
             "'replace_all' replaces entire canvas, "
             "'remove' deletes widget by ID"
         ),
     )
-    widget: Optional[WidgetConfig] = Field(
+    widget: WidgetConfig | WidgetReference | None = Field(
         default=None,
-        description="Widget configuration. Required for add/update/remove.",
+        description="Widget configuration for add/update, or an existing ID for remove.",
     )
     widgets: Optional[List[WidgetConfig]] = Field(
         default=None,
@@ -151,10 +155,20 @@ class RenderWidgetTool(BaseTool):
 
     def execute(self, params: RenderWidgetInput, context: ToolContext) -> ToolResult:
         action = params.action
+        if action in ("update", "remove") and (
+            params.widget is None or not (params.widget.id or "").strip()
+        ):
+            return ToolResult.validation_error(
+                f"A nonblank widget ID is required for {action}"
+            )
+        if isinstance(params.widget, WidgetReference) and action != "remove":
+            return ToolResult.validation_error(f"Widget type is required for {action}")
 
         if action == "replace_all":
             widgets_data = []
-            source = params.widgets or ([params.widget] if params.widget else [])
+            # A widget reference was refused above for every action but remove.
+            single = params.widget if isinstance(params.widget, WidgetConfig) else None
+            source = params.widgets or ([single] if single else [])
             for w in source:
                 wd = w.model_dump()
                 if not wd.get("id"):
@@ -172,17 +186,19 @@ class RenderWidgetTool(BaseTool):
         if not params.widget:
             return ToolResult.error("Widget configuration is required")
 
-        widget_data = params.widget.model_dump()
-        if not widget_data.get("id"):
+        # An update sends only the supplied fields, nested position keys
+        # included; the client merges them into the widget it holds.
+        widget_data = params.widget.model_dump(exclude_unset=action != "add")
+        if action == "add" and not widget_data.get("id"):
             widget_data["id"] = f"w-{uuid.uuid4().hex[:8]}"
 
-        if widget_data["type"] not in VALID_WIDGET_TYPES:
+        if "type" in widget_data and widget_data["type"] not in VALID_WIDGET_TYPES:
             return ToolResult.error(
                 f"Invalid widget type: {widget_data['type']}. "
                 f"Valid types: {', '.join(VALID_WIDGET_TYPES)}"
             )
 
-        if not widget_data.get("position"):
+        if action == "add" and not widget_data.get("position"):
             widget_data["position"] = {"row": 0, "col": 0, "colSpan": 12, "rowSpan": 1}
 
         return ToolResult(content=json.dumps({"action": action, "widget": widget_data}))

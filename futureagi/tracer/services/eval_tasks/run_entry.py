@@ -14,7 +14,9 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -25,6 +27,7 @@ from tracer.services.eval_tasks.entries import (
     running_entry_epoch,
     writing_onto_entry,
 )
+from tracer.services.eval_tasks.webhook import notify_eval_task_result
 
 if TYPE_CHECKING:
     pass
@@ -38,9 +41,30 @@ logger = logging.getLogger(__name__)
 # spent attempt or a clustering seed for a row it does not own.
 RECLAIMED = "reclaimed"
 
+# The task's run condition reads a result that is not there yet: the entry is
+# pending again and is claimed after a pause (``entries.hand_back_to_wait``).
+WAITING = "waiting"
+
 # Prefix of the skip reason recorded when billing refuses an entry's evaluator
 # call; billing's error code and its own message follow it.
 USAGE_LIMIT_SKIP = "usage_limit"
+
+
+def usage_limit_refusal_message(skipped_reason: str | None) -> str | None:
+    """Extract billing's refusal message from a ``USAGE_LIMIT_SKIP`` reason."""
+    if not skipped_reason:
+        return None
+    prefix = f"{USAGE_LIMIT_SKIP}:"
+    if not skipped_reason.startswith(prefix):
+        return None
+    rest = skipped_reason[len(prefix) :].strip()
+    if not rest:
+        return None
+    if ":" in rest:
+        _, message = rest.split(":", 1)
+        message = message.strip()
+        return message or None
+    return rest
 
 
 def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
@@ -54,6 +78,10 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     state; infrastructure read failures propagate to the activity's bounded
     retry policy. An entry whose evaluator call billing refuses is recorded
     ``"skipped"`` with the refusal as its reason, and nothing is evaluated.
+    So is an entry of a task whose weekly spend limit is reached, or whose
+    recorded spend this week includes an unknown cost, and one the task's run
+    condition leaves out. While that condition has no answer for the row yet,
+    the entry goes back to pending (``"waiting"``).
 
     ``feedback_id`` is set when a user's feedback asked for the recompute
     (Recalculate on a task result): the eval is then billed and logged as a
@@ -107,10 +135,34 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     # Infrastructure reads happen before the terminalizing evaluator boundary:
     # a transient PG failure loading task ownership must be retried by Temporal,
     # not recorded as a permanent eval-entry error on its first attempt.
-    task_project = (
-        EvalTask.objects.select_related("project").get(id=fresh.eval_task_id).project
-    )
+    task = EvalTask.objects.select_related("project").get(id=fresh.eval_task_id)
+    task_project = task.project
     config_hash = resolved_config_hash(config)
+
+    # The task's run condition: the result another task gave this row. First,
+    # so a row it leaves out is recorded as left out, not as held back by the
+    # spend limit.
+    held = _held_by_condition(task, fresh, config_hash)
+    if held is not None:
+        return held
+
+    # The task's own weekly spend limit, read from the costs recorded for its
+    # earlier entries (primary), before anything is billed. Task-level, so a
+    # composite is gated too. A database error propagates to the activity's
+    # retry rather than letting the entry run unchecked.
+    from tracer.services.eval_tasks.gates import running_spend, spend_gate
+
+    over_limit = spend_gate(task, reader=running_spend)
+    if over_limit:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=over_limit,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
     # Billing's pre-check, before anything is billed. It reads Redis and the
     # database, so like the reads above a billing outage propagates to the
@@ -158,7 +210,7 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
             from django.core.exceptions import ObjectDoesNotExist
 
             from tfc.utils.safe_traceback import sanitized_exception_traceback
-            from tracer.utils.eval import _run_failure_text
+            from tracer.utils.eval import _denial_metadata, _run_failure_text
 
             # The class and frame locations only: the text can quote a judge's
             # reply. A row the run could not find keeps its own text, which
@@ -169,15 +221,28 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 type(e).__name__,
                 extra={"exception_traceback": sanitized_exception_traceback(e)},
             )
+            sandbox_cause = code_sandbox_cause(e)
             reason = (
-                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+                sandbox_cause["reason"]
+                if sandbox_cause
+                else (
+                    str(e)
+                    if isinstance(e, ObjectDoesNotExist)
+                    else _run_failure_text(e)
+                )
             )
+            denial = _denial_metadata(e)
+            metadata = None
+            if denial:
+                current = fresh.output_metadata
+                metadata = {**(current if isinstance(current, dict) else {}), **denial}
             landed = mark_terminal(
                 fresh,
                 EvalEntryStatus.ERRORED,
                 config_hash=config_hash,
                 error=True,
                 error_message=reason,
+                output_metadata=metadata,
                 epoch=run_epoch,
             )
             return EvalEntryStatus.ERRORED if landed else RECLAIMED
@@ -196,12 +261,69 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         # another claim's result.
         return RECLAIMED
     if status == EvalEntryStatus.COMPLETED:
+        fresh.status = status
+        notify_eval_task_result(task, fresh, config)
         # The clustering gate reads the entry's config: hand it the one loaded
         # above from the primary, not a lazy load from a replica that may not
         # have a config created moments ago.
         fresh.custom_eval_config = config
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+def _held_by_condition(
+    task: EvalTask, entry: EvalLogger, config_hash: str
+) -> str | None:
+    """What the task's run condition makes of this entry instead of a run, or
+    None when it runs.
+
+    ``"waiting"``: the task it reads has not decided this row yet, so the entry
+    goes back to pending and is claimed again later. ``"skipped"``: the row
+    does not meet the condition, or its result is not coming.
+    """
+    # Task-like callers predating this optional field have no condition.
+    if not getattr(task, "run_condition", None):
+        return None
+    from tracer.models.observation_span import EvalRecalculation
+    from tracer.services.eval_tasks.entries import hand_back_to_wait
+    from tracer.services.eval_tasks.gates import (
+        UPSTREAM_IN_FLIGHT,
+        upstream_backoff,
+        upstream_gate,
+    )
+
+    # Recalculate replaces a result the condition already let through, and its
+    # person is waiting for the answer.
+    if EvalRecalculation.objects.filter(replacement_id=entry.id).exists():
+        return None
+    now = timezone.now()
+    wait = entry.upstream_wait if isinstance(entry.upstream_wait, dict) else {}
+    since = parse_datetime(str(wait.get("since") or "")) or now
+    reason = upstream_gate(task, entry, waited=now - since)
+    if reason == UPSTREAM_IN_FLIGHT:
+        waits = int(wait.get("waits") or 0)
+        handed_back = hand_back_to_wait(
+            entry,
+            after=upstream_backoff(waits),
+            wait={"since": since.isoformat(), "waits": waits + 1},
+        )
+        return WAITING if handed_back else RECLAIMED
+    if wait:
+        # Decided: a later requeue of this entry starts its own wait.
+        EvalLogger.objects.filter(
+            id=entry.id, status=EvalEntryStatus.RUNNING, updated_at=entry.updated_at
+        ).update(upstream_wait=None)
+    if reason is None:
+        return None
+    landed = mark_terminal(
+        entry,
+        EvalEntryStatus.SKIPPED,
+        config_hash=config_hash,
+        error=False,
+        skipped_reason=reason,
+        epoch=entry.updated_at,
+    )
+    return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
 
 def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
@@ -222,9 +344,9 @@ def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
         from ee.usage.services.metering import check_usage
     except ImportError:
         return None
-    from tracer.utils.eval import _get_api_call_type
+    from tracer.utils.eval import _tracer_eval_api_call_type
 
-    api_call_type = _get_api_call_type(
+    api_call_type = _tracer_eval_api_call_type(
         config.model or "",
         template=config.eval_template,
         runtime_config=config.config,
@@ -299,6 +421,7 @@ def _run_for_target(
         _execute_evaluation_for_session,
         _execute_evaluation_for_trace,
         _find_anchor_span,
+        _mapping_template_for,
         _process_mapping,
         _write_eval_logger,
         resolve_session_mapping_lean_first,
@@ -306,15 +429,18 @@ def _run_for_target(
     )
 
     task_id = entry.eval_task_id
-    template_id = config.eval_template_id
 
     with (
         eval_read_source("clickhouse"),
         writing_onto_entry(
             entry.id,
+            task_id=entry.eval_task_id,
             output_metadata=entry.output_metadata,
         ),
     ):
+        # The template id, or for a pinned run the template as its version
+        # saw it, so the mapping reads the optional keys of the version that runs.
+        template_id = _mapping_template_for(config)
         if entry.target_type == EvalTargetType.SPAN:
             span = get_observation_span(
                 entry.observation_span_id,

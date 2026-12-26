@@ -422,6 +422,18 @@ describe("queryReadState", () => {
     expect(getFilterValueReadMessage("degraded")).toMatch(/retry/i);
   });
 
+  it("asks for no exact value when the list takes only its own options", () => {
+    for (const state of ["error", "degraded"]) {
+      expect(getFilterValueReadMessage(state)).toBe(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      );
+      expect(getFilterValueReadMessage(state, { fixedValues: true })).toBe(
+        "Suggestions are temporarily unavailable. Retry.",
+      );
+    }
+    expect(getFilterValueReadMessage("complete", { fixedValues: true })).toBeNull();
+  });
+
   it("recognizes sampled metadata on public chart-series arrays", () => {
     const series = [
       {

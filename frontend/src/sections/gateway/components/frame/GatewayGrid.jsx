@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -212,6 +212,7 @@ export default function GatewayGrid({
         rowHeight={40}
         tooltipShowDelay={400}
         suppressCellFocus={!onRowClicked}
+        suppressNoRowsOverlay
         onGridReady={handleGridReady}
         onRowClicked={onRowClicked ? handleRowClicked : undefined}
         onCellKeyDown={

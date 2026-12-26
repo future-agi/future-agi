@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Q, QuerySet
 
+from model_hub.models.choices import CellStatus, StatusType
+
 _RUN_CONFIG_DEFAULTS: dict = {
     "agent_mode": "agent",
     "check_internet": False,
@@ -23,6 +25,19 @@ _RUN_CONFIG_DEFAULTS: dict = {
     "knowledge_bases": [],
     "tools": {},
 }
+
+
+def instance_description_from_config(config) -> str:
+    """Instance note stored beside mapping/reason_column on UserEvalMetric.config.
+
+    UserEvalMetric has no description column. The runtime config JSON already
+    persists instance-specific values, and add/edit serializers accept that
+    object as-is. Template description stays on EvalTemplate.description.
+    """
+    if not isinstance(config, dict):
+        return ""
+    raw = config.get("description", "")
+    return raw if isinstance(raw, str) else ""
 
 
 def build_run_config_view(eval_config) -> dict:
@@ -39,6 +54,43 @@ def build_run_config_view(eval_config) -> dict:
         view["summary"] = summary.get("type", _RUN_CONFIG_DEFAULTS["summary"])
     view["error_localizer_enabled"] = error_localizer_enabled(eval_config)
     return view
+
+
+def _tag_spellings(tags: Iterable[str]) -> list[str]:
+    """The lowercase spellings a stored tag may have.
+
+    The page filters by ``RED_TEAMING``; the built-in evaluators carry
+    ``Red Teaming`` and evaluators made on the page ``red_teaming``.
+    """
+    lowered = [tag.lower() for tag in tags]
+    return sorted(
+        {
+            *lowered,
+            *(tag.replace("_", " ") for tag in lowered),
+            *(tag.replace(" ", "_") for tag in lowered),
+        }
+    )
+
+
+def _lower_tags(field: str = "eval_tags"):
+    """The stored tags in lowercase, for any casing (iOS, coDe, GPT4, ...):
+    ARRAY(SELECT LOWER(u) FROM UNNEST(eval_tags) u)."""
+    from django.contrib.postgres.fields import ArrayField as PGArrayField
+    from django.db.models import Func, TextField
+
+    class _LowerArray(Func):
+        function = "ARRAY"
+        template = "%(function)s(SELECT LOWER(u) FROM UNNEST(%(expressions)s) u)"
+        output_field = PGArrayField(TextField())
+
+    return _LowerArray(field)
+
+
+def with_any_tag(queryset, tags, field: str = "eval_tags"):
+    """The rows of ``queryset`` that carry one of ``tags``, in any spelling."""
+    return queryset.annotate(_tags_lower=_lower_tags(field)).filter(
+        _tags_lower__overlap=_tag_spellings(tags)
+    )
 
 
 def normalize_search_for_name(search: str) -> Q:
@@ -335,6 +387,7 @@ def build_user_eval_list_items(
             "eval_required_keys": (template.config or {}).get("required_keys", []),
             "eval_template_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(user_eval.config),
             "config": user_eval.config or {},
             "model": run_config_raw.get("model")
             or (user_eval.config or {}).get("config", {}).get("model", ""),
@@ -475,29 +528,14 @@ def build_eval_list_queryset(
                 qs = qs.filter(combined)
 
         # Tags filter — case-insensitive by lowercasing both sides.
-        # The DB expression ARRAY(SELECT LOWER(u) FROM UNNEST(eval_tags) u)
-        # normalises stored tags at query time so any casing (iOS, coDe,
-        # GPT4, ...) matches a lowercased filter value.
+        # _tag_spellings adds the other spelling of a tag of several words.
         if _f("tags") or _f("tags_not"):
-            from django.contrib.postgres.fields import ArrayField as PGArrayField
-            from django.db.models import Func, TextField
-            from django.db.models.functions import Cast
-
-            class _LowerArray(Func):
-                function = "ARRAY"
-                template = (
-                    "%(function)s(SELECT LOWER(u) FROM UNNEST(%(expressions)s) u)"
-                )
-                output_field = PGArrayField(TextField())
-
-            qs = qs.annotate(_tags_lower=_LowerArray("eval_tags"))
+            qs = qs.annotate(_tags_lower=_lower_tags())
 
             if _f("tags"):
-                lower_filter = [t.lower() for t in _f("tags")]
-                qs = qs.filter(_tags_lower__overlap=lower_filter)
+                qs = qs.filter(_tags_lower__overlap=_tag_spellings(_f("tags")))
             if _f("tags_not"):
-                lower_not = [t.lower() for t in _f("tags_not")]
-                qs = qs.exclude(_tags_lower__overlap=lower_not)
+                qs = qs.exclude(_tags_lower__overlap=_tag_spellings(_f("tags_not")))
 
         # Template type filter (single/composite)
         if _f("template_type"):
@@ -686,3 +724,51 @@ def compute_thirty_day_data(
         current += timedelta(days=1)
 
     return chart_data, error_data, run_count
+
+
+# Column statuses an evaluation run ends with when some or all of its cells
+# errored.
+ERRORED_EVAL_COLUMN_STATUSES = (
+    StatusType.FAILED.value,
+    StatusType.PARTIAL_COMPLETED.value,
+)
+
+
+def grid_eval_column_status(metric_status, column_status):
+    """Return the grid header status for an evaluation column.
+
+    Evaluations record cell errors per row and finish the metric COMPLETED (or
+    remain ExperimentEvaluation for experiment-scoped metrics), while the column
+    itself ends FAILED when every cell errored and PARTIAL_COMPLETED when some
+    did. Once not actively running/queued/failed on the metric, surface the
+    column error state; active reruns keep showing the metric status.
+    """
+    if (
+        metric_status
+        in (
+            StatusType.COMPLETED.value,
+            StatusType.EXPERIMENT_EVALUATION.value,
+        )
+        and column_status in ERRORED_EVAL_COLUMN_STATUSES
+    ):
+        return column_status
+    return metric_status
+
+
+def get_errored_eval_cell_counts(column_ids):
+    """Return {column_id: {"total": N, "error": M}} for errored eval columns."""
+    from model_hub.models.develop_dataset import Cell
+
+    if not column_ids:
+        return {}
+    return {
+        row["column_id"]: row
+        for row in Cell.objects.filter(
+            column_id__in=column_ids, deleted=False, row__deleted=False
+        )
+        .values("column_id")
+        .annotate(
+            total=Count("id"),
+            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+        )
+    }

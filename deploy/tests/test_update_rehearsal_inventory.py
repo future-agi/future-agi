@@ -1,0 +1,367 @@
+"""The reviewed field shapes and the source reader fail closed.
+
+scripts/update_rehearsal_inventory.py holds the shape check every family's
+programs embed; deploy/tests/reference_inventory_sources.py reads the models at
+the release tags, main and this checkout. Each refusal is pinned here, and the
+shape check, rendered for each family, runs against every shape of the
+error-feed, call-snapshot, test-execution and call-execution inventories.
+"""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from deploy.tests import reference_inventory_sources as sources
+from scripts import update_rehearsal_call_snapshot_reference as call_snapshot
+from scripts import update_rehearsal_inventory as inventory
+from scripts import update_rehearsal_shipping as shipping
+from scripts import update_rehearsal_test_execution_reference as test_execution
+
+ROOT = Path(__file__).resolve().parents[2]
+# The scripts a test runs with runpy from futureagi/, where `scripts` is futureagi/scripts.
+STANDALONE_SCRIPTS = (
+    "scripts/update_rehearsal_call_snapshot_reference.py",
+    "scripts/update_rehearsal_eval_task_reference.py",
+    "scripts/update_rehearsal_investigation_reference.py",
+    "scripts/update_rehearsal_test_execution_reference.py",
+    "scripts/update_rehearsal_trace_reference.py",
+)
+
+
+class ShapeListTests(unittest.TestCase):
+    def test_check_shapes_refuses_every_malformed_inventory(self):
+        cases = {
+            "no reviewed shape for M": [{"M": {}}, {"M": None}, {"M": [("id",)]}],
+            "malformed shape for M": [
+                {"M": {"": ("id",)}},
+                {"M": {1: ("id",)}},
+                {"M": {"v1": ["id"]}},
+                {"M": {"v1": ()}},
+            ],
+            "duplicate field or shape for M": [
+                {"M": {"v1": ("id", "id")}},
+                {"M": {"v1": ("id", "a"), "v2": ("a", "id")}},
+            ],
+        }
+        for message, bad in cases.items():
+            for value in bad:
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(ValueError, "^" + message + "$"),
+                ):
+                    inventory.check_shapes(value)
+        good = {"M": {"v1": ("id",), "dev": ("id", "a")}}
+        self.assertIs(inventory.check_shapes(good), good)
+
+    def test_common_fields_needs_a_shape_and_keeps_only_shared_names(self):
+        with self.assertRaisesRegex(ValueError, "at least one reviewed shape"):
+            inventory.common_fields({})
+        self.assertEqual(
+            inventory.common_fields({"v1": ("id", "a"), "dev": ("id", "b")}), {"id"}
+        )
+
+    def test_shape_check_writes_the_family_into_each_assert_literal(self):
+        for bad in ("", "Trace", "1trace", "trace-ref", "trace'", "trace\n", None, 7):
+            with (
+                self.subTest(family=bad),
+                self.assertRaisesRegex(ValueError, "^malformed family name$"),
+            ):
+                inventory.shape_check(bad)
+        text = inventory.shape_check("trace")
+        self.assertIn("'trace_reference: field inventory drift '", text)
+        self.assertIn("'trace_reference: unwritten field without default '", text)
+        self.assertNotIn("FAMILY", text)
+        self.assertNotIn("family", text)
+
+
+def shape_check(family):
+    env = {}
+    exec(inventory.shape_check(family), env)  # noqa: S102 - the program text the families embed
+    return env["inventory_shape"]
+
+
+NOT_PROVIDED = object()
+DJANGO_FIELDS = {"django.db.models.fields": SimpleNamespace(NOT_PROVIDED=NOT_PROVIDED)}
+
+
+def field(name, null=False, default=False, db_default=NOT_PROVIDED, **flags):
+    return SimpleNamespace(
+        name=name,
+        null=null,
+        has_default=lambda: default,
+        db_default=db_default,
+        **flags,
+    )
+
+
+def model(name, fields):
+    return type(name, (), {"_meta": SimpleNamespace(concrete_fields=list(fields))})
+
+
+FAMILIES = (
+    ("error_feed", shipping.ERROR_FEED_REFERENCE_INVENTORY),
+    ("call_snapshot", call_snapshot.SNAPSHOT_INVENTORY),
+    ("test_execution", test_execution.TEST_EXECUTION_INVENTORY),
+    ("call_execution", test_execution.CALL_EXECUTION_INVENTORY),
+)
+
+
+class InventoryShapeTests(unittest.TestCase):
+    """The program-side check, on every shape of the four families named in review."""
+
+    def test_each_reviewed_shape_is_accepted_and_anything_else_refused(self):
+        with mock.patch.dict("sys.modules", DJANGO_FIELDS):
+            for family, models in FAMILIES:
+                for name, shapes in models.items():
+                    common = inventory.common_fields(shapes)
+                    check = shape_check(family)
+                    for label, names in shapes.items():
+                        with self.subTest(family=family, model=name, shape=label):
+                            # Fields outside the common set are nullable, as reviewed.
+                            fields = [field(n, null=n not in common) for n in names]
+                            self.assertEqual(check(model(name, fields), shapes), label)
+                            drift = (
+                                "^"
+                                + family
+                                + "_reference: field inventory drift "
+                                + name
+                                + "$"
+                            )
+                            with self.assertRaisesRegex(AssertionError, drift):
+                                check(
+                                    model(
+                                        name, fields + [field("unreviewed", null=True)]
+                                    ),
+                                    shapes,
+                                )
+                            kept = min(
+                                common
+                            )  # in every shape, so dropping it matches none
+                            with self.assertRaisesRegex(AssertionError, drift):
+                                check(
+                                    model(name, [f for f in fields if f.name != kept]),
+                                    shapes,
+                                )
+                            uncommon = [n for n in names if n not in common]
+                            if uncommon:
+                                required = [
+                                    field(n, null=n not in common and n != uncommon[0])
+                                    for n in names
+                                ]
+                                with self.assertRaisesRegex(
+                                    AssertionError,
+                                    "^"
+                                    + family
+                                    + "_reference: unwritten field without default "
+                                    + name
+                                    + "."
+                                    + uncommon[0]
+                                    + "$",
+                                ):
+                                    check(model(name, required), shapes)
+
+    def test_an_unwritten_field_needs_a_python_side_default(self):
+        # The seed's comparators read the model's own values back, so a field
+        # filled only by the database (db_default) would never compare equal.
+        check = shape_check("f")
+        shapes = {"v1": ("id",), "dev": ("id", "extra")}
+        with mock.patch.dict("sys.modules", DJANGO_FIELDS):
+            for ok in (
+                field("extra", null=True),
+                field("extra", default=True),
+                field("extra", auto_now=True),
+                field("extra", auto_now_add=True),
+            ):
+                with self.subTest(ok=ok):
+                    self.assertEqual(
+                        check(model("M", [field("id"), ok]), shapes), "dev"
+                    )
+            with self.assertRaisesRegex(
+                AssertionError, "unwritten field without default M.extra$"
+            ):
+                check(model("M", [field("id"), field("extra", db_default=0)]), shapes)
+
+
+class StandaloneScriptTests(unittest.TestCase):
+    def test_each_family_script_runs_with_futureagi_first_on_the_path(self):
+        # Backend CI runs these with runpy from futureagi/, whose own scripts/
+        # directory is then the `scripts` package.
+        program = "import runpy,sys\nsys.path[:0]=[sys.argv[1]]\nrunpy.run_path(sys.argv[2])\n"
+        for path in STANDALONE_SCRIPTS:
+            with self.subTest(script=path):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        program,
+                        str(ROOT / "futureagi"),
+                        str(ROOT / path),
+                    ],
+                    cwd=str(ROOT / "futureagi"),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+
+class ReleaseSelectionTests(unittest.TestCase):
+    def test_upgrade_floor_must_name_exactly_one_stable_version(self):
+        for text in (
+            "",
+            "# only a comment\n",
+            "v1.2.3\nv1.2.4\n",
+            "v1.2\n",
+            "1.2.3\n",
+            "v1.2.3-rc1\n",
+        ):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as root:
+                (Path(root) / "deploy/update").mkdir(parents=True)
+                (Path(root) / "deploy/update/upgrade-floor").write_text(text)
+                with (
+                    mock.patch.object(sources, "ROOT", Path(root)),
+                    self.assertRaisesRegex(
+                        AssertionError, "exactly one stable version"
+                    ),
+                ):
+                    sources.upgrade_floor()
+
+    def test_seedable_releases_are_the_newest_stable_tags_at_or_above_the_floor(self):
+        tags = "v1.9.0 v1.10.0 v1.10.1-rc1 v1.8.9 v1.11.0 v2.0.0rc v1.10.2 nightly"
+        with (
+            mock.patch.object(sources, "upgrade_floor", return_value="v1.9.0"),
+            mock.patch.object(sources, "_git", return_value=tags.replace(" ", "\n")),
+        ):
+            self.assertEqual(
+                sources.seedable_releases(), ["v1.11.0", "v1.10.2", "v1.10.0"]
+            )
+            self.assertEqual(
+                sources.seedable_releases(5),
+                ["v1.11.0", "v1.10.2", "v1.10.0", "v1.9.0"],
+            )
+
+    def test_no_tag_at_or_above_the_floor_fails_instead_of_skipping(self):
+        for tags in ("", "v1.8.9\nv1.10.0-rc1"):
+            with (
+                self.subTest(tags=tags),
+                mock.patch.object(sources, "upgrade_floor", return_value="v1.9.0"),
+                mock.patch.object(sources, "_git", return_value=tags),
+                self.assertRaisesRegex(AssertionError, "no stable release tag"),
+            ):
+                sources.seedable_releases()
+
+    def test_a_missing_main_fails_instead_of_skipping(self):
+        with (
+            mock.patch.object(
+                sources, "MAIN", "refs/heads/no-such-branch-for-this-test"
+            ),
+            mock.patch.object(sources, "seedable_releases", return_value=["v1.9.0"]),
+            self.assertRaisesRegex(
+                AssertionError, "no-such-branch-for-this-test is missing"
+            ),
+        ):
+            sources.source_revisions()
+
+
+class SourceReaderTests(unittest.TestCase):
+    def fields(self, source, name="M"):
+        return sources._class_fields(None, source, name)
+
+    def test_annotated_and_plain_field_assignments_both_count(self):
+        source = (
+            "from django.db import models\n"
+            "class M(models.Model):\n"
+            "    plain = models.CharField(max_length=1)\n"
+            "    typed: models.CharField = models.CharField(max_length=1)\n"
+            "    only_annotated: int\n"
+            "    key = models.UUIDField(primary_key=True)\n"
+        )
+        self.assertEqual(
+            self.fields(source), {"plain": False, "typed": False, "key": True}
+        )
+
+    def test_a_subclass_removing_an_annotated_field_drops_it(self):
+        source = (
+            "from django.db import models\n"
+            "class Base(models.Model):\n"
+            "    gone: models.CharField = models.CharField(max_length=1)\n"
+            "    kept = models.CharField(max_length=1)\n"
+            "class M(Base):\n"
+            "    gone: None = None\n"
+        )
+        self.assertEqual(self.fields(source), {"kept": False})
+
+    def test_an_unresolved_base_or_unmapped_model_fails(self):
+        with self.assertRaisesRegex(AssertionError, "unresolved base Mystery of M"):
+            self.fields("class M(Mystery):\n    a = 1\n")
+        with self.assertRaisesRegex(
+            AssertionError, "no reviewed source file for tracer.NoSuchModel"
+        ):
+            sources.field_names(None, "tracer", "NoSuchModel")
+
+    def test_every_mapped_model_is_defined_in_its_file_here(self):
+        for (app, name), path in sources.MODEL_FILES.items():
+            with self.subTest(model=app + "." + name):
+                self.assertTrue(path.startswith("futureagi/" + app + "/"), path)
+                self.assertIn(
+                    "class " + name + "(", (ROOT / path).read_text(encoding="utf-8")
+                )
+
+
+class MismatchTests(unittest.TestCase):
+    def mismatches(self, found, shapes, releases=("v1", "v2")):
+        reads = {revision: names for revision, names in found.items()}
+        with mock.patch.object(
+            sources,
+            "field_names",
+            lambda revision, app, name: frozenset(reads[revision]),
+        ):
+            return sources.inventory_mismatches(
+                {"M": shapes}, {"M": ("app", "M")}, list(releases)
+            )
+
+    def test_every_revision_and_this_checkout_must_be_a_reviewed_shape(self):
+        shapes = {"v1": ("id",), "v2": ("id", "a")}
+        self.assertEqual(
+            self.mismatches(
+                {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a"}}, shapes
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.mismatches(
+                {"v1": {"id"}, "v2": {"id", "b"}, None: {"id", "a"}}, shapes
+            ),
+            ["v2 M: unreviewed ['b'], missing []"],
+        )
+        self.assertEqual(
+            self.mismatches(
+                {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a", "c"}}, shapes
+            ),
+            ["dev M: unreviewed ['c'], missing []"],
+        )
+
+    def test_this_checkout_may_match_an_older_shape(self):
+        # A main or hotfix checkout can still have a release's shape.
+        shapes = {"v1": ("id",), "v2": ("id", "a")}
+        self.assertEqual(
+            self.mismatches({"v1": {"id"}, "v2": {"id", "a"}, None: {"id"}}, shapes), []
+        )
+
+    def test_a_shape_no_revision_has_is_stale(self):
+        shapes = {"v0": ("id", "old"), "v1": ("id",), "v2": ("id", "a")}
+        self.assertEqual(
+            self.mismatches(
+                {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a"}}, shapes
+            ),
+            ["stale shape M v0: no release, main or this checkout has it"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

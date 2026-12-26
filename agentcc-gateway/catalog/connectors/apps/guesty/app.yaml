@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "guesty"
-version: "1.0.0"
+version: "1.0.1"
 name: "Guesty"
 description: "Automate vacation rental listings, multi-channel reservations, pricing, and turnovers in Guesty."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://open-api-docs.guesty.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://open-api-docs.guesty.com/"

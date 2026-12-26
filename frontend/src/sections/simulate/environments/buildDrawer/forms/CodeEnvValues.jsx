@@ -11,10 +11,16 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
+import { isSecretEnvName } from "../buildDraft";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
-import { ENV_ACTION_LABELS, LIVEKIT_NAME, envValuesNote, livekitValuesNote } from "../../panels/preflightCopy";
+import {
+  ENV_ACTION_LABELS,
+  LIVEKIT_NAME,
+  envValuesNote,
+  livekitValuesNote,
+} from "../../panels/preflightCopy";
 import {
   choiceKey,
   choiceNeededText,
@@ -23,10 +29,10 @@ import {
   mergeChoices,
   normaliseChoices,
 } from "src/sections/agent-playground/connect/envChoices";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const shortcutSx = {
@@ -42,11 +48,25 @@ const monoInputSx = {
   "& .MuiInputBase-input": { typography: "s2", fontFamily: MONO },
 };
 
+const sourceFilesFor = (envSources, name) => {
+  const raw = envSources?.[name];
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  return [
+    ...new Set(list.map((path) => String(path ?? "").trim()).filter(Boolean)),
+  ];
+};
+
+const formatEnvSources = (files) => {
+  if (files.length <= 2) return `From ${files.join(", ")}`;
+  return `From ${files.slice(0, 2).join(", ")} +${files.length - 2} more`;
+};
+
 export default function CodeEnvValues({
   names,
   requiredNames = [],
   missingNames = [],
   rejectedNames = [],
+  reenterNames = [],
   choiceGroups = [],
   requiredChoices = [],
   values,
@@ -58,6 +78,7 @@ export default function CodeEnvValues({
   secretFiles,
   onSecretFiles,
   credentialFileMissing = false,
+  envSources = {},
 }) {
   const [pasting, setPasting] = useState(false);
   const [text, setText] = useState("");
@@ -70,6 +91,7 @@ export default function CodeEnvValues({
   const groupedSet = new Set(groups.flatMap((group) => group.names));
   const missingSet = new Set(missingNames.filter((n) => !groupedSet.has(n)));
   const rejectedSet = new Set(rejectedNames);
+  const reenterSet = new Set(reenterNames);
   const requiredSet = new Set(
     [...requiredNames, ...missingNames].filter((n) => !groupedSet.has(n)),
   );
@@ -192,7 +214,7 @@ export default function CodeEnvValues({
           variant="outlined"
           size="small"
           onClick={() => setPasting((open) => !open)}
-          startIcon={<Iconify icon="solar:clipboard-text-linear" width={12} />}
+          startIcon={<Iconify icon="solar:clipboard-text-linear" width={11} />}
           sx={shortcutSx}
         >
           {ENV_ACTION_LABELS.paste}
@@ -201,7 +223,7 @@ export default function CodeEnvValues({
           variant="outlined"
           size="small"
           onClick={() => envFileRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={11} />}
           sx={shortcutSx}
         >
           {ENV_ACTION_LABELS.upload}
@@ -235,6 +257,7 @@ export default function CodeEnvValues({
       {pasting && (
         <Box sx={{ mb: 1.25 }}>
           <TextField
+            {...replayBlockProps()}
             fullWidth
             multiline
             minRows={3}
@@ -325,7 +348,9 @@ export default function CodeEnvValues({
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
         >
           {rows.map((name, i) => {
-            const secret = SECRET_NAME.test(name);
+            const secret = isSecretEnvName(name);
+            const rowReenter =
+              reenterSet.has(name) && !String(values[name] ?? "").trim();
             const scanned = scannedSet.has(name);
             const required = requiredSet.has(name);
             const rowMissing =
@@ -339,6 +364,7 @@ export default function CodeEnvValues({
                 ? rowGroup
                 : null;
             const rowError = rowMissing || rowRejected || Boolean(rowChoice);
+            const sources = sourceFilesFor(envSources, name);
             return (
               <Box
                 key={name}
@@ -356,39 +382,54 @@ export default function CodeEnvValues({
                   spacing={{ xs: 0.5, sm: 1.5 }}
                 >
                   <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={0.5}
                     sx={{ width: { sm: KEY_W }, flexShrink: 0, minWidth: 0 }}
                   >
-                    <Typography
-                      noWrap
-                      sx={{
-                        typography: "s2",
-                        fontWeight: 600,
-                        fontFamily: MONO,
-                        minWidth: 0,
-                      }}
-                    >
-                      {name}
-                    </Typography>
-                    {required && (
-                      <Box
-                        component="span"
-                        aria-hidden="true"
-                        data-testid="required-mark"
+                    <Stack direction="row" alignItems="center" spacing={0.5}>
+                      <Typography
+                        noWrap
                         sx={{
-                          color: "status.danger.fg",
                           typography: "s2",
-                          flexShrink: 0,
+                          fontWeight: 600,
+                          fontFamily: MONO,
+                          minWidth: 0,
                         }}
                       >
-                        *
-                      </Box>
+                        {name}
+                      </Typography>
+                      {required && (
+                        <Box
+                          component="span"
+                          aria-hidden="true"
+                          data-testid="required-mark"
+                          sx={{
+                            color: "status.danger.fg",
+                            typography: "s2",
+                            flexShrink: 0,
+                          }}
+                        >
+                          *
+                        </Box>
+                      )}
+                    </Stack>
+                    {sources.length > 0 && (
+                      <Typography
+                        noWrap
+                        title={sources.join(", ")}
+                        data-testid={`env-source-${name}`}
+                        sx={{
+                          ...T12,
+                          color: "text.secondary",
+                          fontFamily: MONO,
+                          minWidth: 0,
+                        }}
+                      >
+                        {formatEnvSources(sources)}
+                      </Typography>
                     )}
                   </Stack>
                   <Box flex={1} minWidth={0}>
                     <TextField
+                      {...replayBlockProps()}
                       fullWidth
                       size="small"
                       type={secret ? "password" : "text"}
@@ -425,7 +466,7 @@ export default function CodeEnvValues({
                     {rowError && (
                       <Iconify
                         icon="solar:danger-circle-linear"
-                        width={16}
+                        width={14}
                         aria-label={rowRejected ? "Rejected" : "Missing"}
                         sx={{
                           color: "status.danger.fg",
@@ -441,13 +482,27 @@ export default function CodeEnvValues({
                       >
                         <Iconify
                           icon="solar:trash-bin-trash-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                       </IconButton>
                     )}
                   </Stack>
                 </Stack>
+                {rowReenter && !rowRejected && !rowMissing && (
+                  <Typography
+                    role="status"
+                    data-testid={`env-reenter-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "status.warning.fg",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    {`Re-enter: ${name}`}
+                  </Typography>
+                )}
                 {rowRejected && (
                   <Typography
                     role="alert"
@@ -550,7 +605,7 @@ export default function CodeEnvValues({
           variant="outlined"
           color="inherit"
           onClick={addName}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
         >
           {ENV_ACTION_LABELS.add}
         </Button>
@@ -577,6 +632,7 @@ CodeEnvValues.propTypes = {
   requiredNames: PropTypes.arrayOf(PropTypes.string),
   missingNames: PropTypes.arrayOf(PropTypes.string),
   rejectedNames: PropTypes.arrayOf(PropTypes.string),
+  reenterNames: PropTypes.arrayOf(PropTypes.string),
   choiceGroups: PropTypes.arrayOf(
     PropTypes.shape({
       names: PropTypes.arrayOf(PropTypes.string).isRequired,
@@ -601,4 +657,7 @@ CodeEnvValues.propTypes = {
   secretFiles: PropTypes.array,
   onSecretFiles: PropTypes.func,
   credentialFileMissing: PropTypes.bool,
+  envSources: PropTypes.objectOf(
+    PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
+  ),
 };

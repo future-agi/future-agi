@@ -39,6 +39,10 @@ from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.utils.websocket_notifications import (
+    EnvironmentUpdateResource,
+    schedule_environment_update,
+)
 from tfc.constants.roles import RolePermissions
 
 Owner = HarnessSourceReview.Owner
@@ -48,6 +52,23 @@ _PREPARE_DISPATCH_ERROR = "source_prepare_dispatch_failed"
 _ACCEPT_DISPATCH_ERROR = "source_accept_dispatch_failed"
 
 logger = logging.getLogger(__name__)
+
+
+def _notify_review_state(
+    organization_id: Any,
+    workspace_id: Any,
+    owner_id: Any,
+    review_id: Any,
+    state: Any,
+) -> None:
+    schedule_environment_update(
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+        resource=EnvironmentUpdateResource.SOURCE_REVIEW,
+        environment_id=owner_id,
+        review_id=review_id,
+        state=state,
+    )
 
 
 def _build_selection(owner, kind):
@@ -545,6 +566,13 @@ def _stage(
                 },
             ):
                 raise _conflict()
+            _notify_review_state(
+                row.organization_id,
+                row.workspace_id,
+                row.owner_id,
+                row.id,
+                State.NEEDS_REPAIR,
+            )
             row.refresh_from_db()
             return row
         options = {}
@@ -595,11 +623,18 @@ def _stage(
             if isinstance(exc, HostedHarnessError)
             else "source_processor_unavailable"
         )
-        reading.update(
+        if reading.update(
             state=State.NEEDS_REPAIR,
             revision=row.revision + 1,
             preview={"diagnostics": _error_diagnostics(exc, code)},
-        )
+        ):
+            _notify_review_state(
+                row.organization_id,
+                row.workspace_id,
+                row.owner_id,
+                row.id,
+                State.NEEDS_REPAIR,
+            )
         if not isinstance(exc, (HostedHarnessError, PermissionDenied)):
             raise HostedHarnessError(
                 "source_processor_unavailable",
@@ -664,7 +699,7 @@ def _fail_preparation(
         else []
     )
     added = sanitized if sanitized else [_blocking(code)]
-    HarnessSourceReview.objects.filter(
+    updated = HarnessSourceReview.objects.filter(
         pk=review_id, state=State.READING, staged_digest=digest
     ).update(
         state=State.NEEDS_REPAIR,
@@ -676,6 +711,20 @@ def _fail_preparation(
             "diagnostics": [*preview.get("diagnostics", []), *added],
         },
     )
+    if updated:
+        meta = (
+            HarnessSourceReview.objects.filter(pk=review_id)
+            .values("organization_id", "workspace_id", "owner_id")
+            .first()
+        )
+        if meta is not None:
+            _notify_review_state(
+                meta["organization_id"],
+                meta["workspace_id"],
+                meta["owner_id"],
+                review_id,
+                State.NEEDS_REPAIR,
+            )
 
 
 def dispatch_preparation(review_id, digest: str, previous: dict) -> bool:
@@ -787,6 +836,7 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
         **sources.safe_source_preview(draft, origins),
         **pending["choices"],
     }
+    next_state = State.NEEDS_REPAIR if blocking else State.READY
     if not HarnessSourceReview.objects.filter(
         pk=row.id,
         state=State.READING,
@@ -794,13 +844,16 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
         expires_at__gt=timezone.now(),
     ).update(
         basis=basis,
-        state=State.NEEDS_REPAIR if blocking else State.READY,
+        state=next_state,
         revision=row.revision + 1,
         staged_digest=row.staged_digest,
         draft_digest=draft["draft_digest"],
         preview=preview,
     ):
         raise _conflict()
+    _notify_review_state(
+        row.organization_id, row.workspace_id, row.owner_id, row.id, next_state
+    )
     blocking_diagnostics = [
         (item["code"], (item.get("span") or {}).get("source_id"))
         for item in preview.get("diagnostics", [])
@@ -876,6 +929,14 @@ def _stage_review(
                 draft_digest="",
                 preview={},
             )
+            if claimed:
+                _notify_review_state(
+                    row.organization_id,
+                    row.workspace_id,
+                    row.owner_id,
+                    row.id,
+                    State.READING,
+                )
             row.refresh_from_db()
             if not claimed:
                 return _expire(row)
@@ -1076,7 +1137,7 @@ def _end_parked_owner(row):
             else "The source review expired."
         ),
     }
-    HostedHarnessJob.no_workspace_objects.filter(
+    ended_owner = HostedHarnessJob.no_workspace_objects.filter(
         pk=row.owner_id,
         current_stage=AWAITING_REVIEW,
         state=HostedHarnessJob.State.QUEUED,
@@ -1088,6 +1149,16 @@ def _end_parked_owner(row):
         failure=failure,
         updated_at=now,
     )
+    if ended_owner:
+        schedule_environment_update(
+            organization_id=row.organization_id,
+            workspace_id=row.workspace_id,
+            resource=EnvironmentUpdateResource.HARNESS_JOB,
+            environment_id=row.owner_id,
+            job_id=row.owner_id,
+            state=state,
+            stage=state,
+        )
     if row.owner_kind == Owner.BUILD_JOB:
         _end_design_reviewed_owner(row, state, failure, now)
 
@@ -1120,6 +1191,11 @@ def _end_design_reviewed_owner(row, state, failure, now) -> None:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(owner.id)
 
 
 def close_owner_review(owner: HostedHarnessJob) -> None:
@@ -1128,12 +1204,20 @@ def close_owner_review(owner: HostedHarnessJob) -> None:
     review_id = ((owner.payload or {}).get("metadata") or {}).get("source_review_id")
     if not review_id or not _build_selection(owner, Owner.BUILD_JOB):
         return
-    HarnessSourceReview.objects.filter(
+    closed = HarnessSourceReview.objects.filter(
         pk=review_id,
         owner=owner,
         owner_kind=Owner.BUILD_JOB,
         state__in=[State.READING, State.ACCEPTING, *_REVIEWABLE],
     ).update(state=State.CANCELLED, revision=F("revision") + 1, preview={})
+    if closed:
+        _notify_review_state(
+            owner.organization_id,
+            owner.workspace_id,
+            owner.id,
+            review_id,
+            State.CANCELLED,
+        )
 
 
 def _acceptance_stale(row: HarnessSourceReview) -> bool:
@@ -1201,9 +1285,17 @@ def _expire(row: HarnessSourceReview) -> HarnessSourceReview:
     if _due(row):
         if _waits_on_design_reading(row, owner):
             return row
-        HarnessSourceReview.objects.filter(
+        expired = HarnessSourceReview.objects.filter(
             pk=row.id, revision=row.revision, expires_at=row.expires_at
         ).update(state=State.EXPIRED, revision=row.revision + 1, preview={})
+        if expired:
+            _notify_review_state(
+                row.organization_id,
+                row.workspace_id,
+                row.owner_id,
+                row.id,
+                State.EXPIRED,
+            )
         row.refresh_from_db()
         if row.state == State.EXPIRED:
             _end_parked_owner(row)
@@ -1560,7 +1652,14 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
             HarnessSourceReview.objects.filter(
                 pk=review_id, state=State.ACCEPTING, acceptance__attempt=attempt
             )
-            .only("id", "owner_id", "owner_kind", "acceptance")
+            .only(
+                "id",
+                "organization_id",
+                "workspace_id",
+                "owner_id",
+                "owner_kind",
+                "acceptance",
+            )
             .first()
         )
         if row is None:
@@ -1570,16 +1669,25 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
             HostedHarnessJob.no_workspace_objects.select_for_update().filter(
                 pk=row.owner_id
             ).first()
+        return_state = (row.acceptance or {}).get("return_state") or State.READY
         updated = bool(
             HarnessSourceReview.objects.filter(
                 pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
             ).update(
-                state=(row.acceptance or {}).get("return_state") or State.READY,
+                state=return_state,
                 acceptance_key="",
                 acceptance_digest="",
                 acceptance={"error": code},
             )
         )
+        if updated:
+            _notify_review_state(
+                row.organization_id,
+                row.workspace_id,
+                row.owner_id,
+                row.id,
+                return_state,
+            )
         if updated and row.owner_kind == Owner.BUILD_JOB:
             from simulate.services.harness_design_review import (
                 reopen_after_sources_refused,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -69,7 +70,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("gemini: invalid embedding input: %v", err))
 	}
 
-	if len(texts) == 0 {
+	if len(texts) == 0 || slices.Contains(texts, "") {
 		return nil, models.ErrBadRequest("empty_input", "gemini: embedding input must not be empty")
 	}
 
@@ -247,6 +248,9 @@ func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(req)
 	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	return sentToken(req)

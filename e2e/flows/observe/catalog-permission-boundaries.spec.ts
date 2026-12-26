@@ -277,8 +277,8 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
           probe.pg('SELECT name, organization_id, workspace_id FROM model_hub_dataset WHERE id = $1 AND NOT deleted', [s.datasetId]),
           probe.pg<{ id: string; name: string; data_type: string }>(
             'SELECT id, name, data_type FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name', [s.datasetId]),
-          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id',
-            { a: s.traces[0].traceId, b: s.traces[1].traceId }),
+          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({a:String}, {b:String}) ORDER BY id',
+            { p: s.projectId, a: s.traces[0].traceId, b: s.traces[1].traceId }),
           // observed_catalog/schema.sql: AggregatingMergeTree, NOT FINAL and not
           // physical counts. Full canonical identity includes fingerprint + bytes.
           probe.catalogCh<{ organization_id: string; workspace_id: string; project_id: string;

@@ -2,6 +2,7 @@ import { isEqual } from "lodash";
 
 const EDITABLE_FIELDS = new Set([
   "metric", "condition", "threshold", "window", "cooldown", "severity", "channels", "enabled",
+  "filters",
 ]);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 

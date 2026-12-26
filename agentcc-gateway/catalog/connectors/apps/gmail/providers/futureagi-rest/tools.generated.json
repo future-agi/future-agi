@@ -16,7 +16,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/profile"
@@ -28,7 +30,11 @@
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["emailAddress", "messagesTotal", "threadsTotal"]
+        "fields": [
+          "emailAddress",
+          "messagesTotal",
+          "threadsTotal"
+        ]
       }
     },
     {
@@ -42,7 +48,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/threads"
@@ -96,7 +104,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/threads/{id}"
@@ -110,7 +120,11 @@
           },
           "format": {
             "type": "string",
-            "enum": ["full", "metadata", "minimal"],
+            "enum": [
+              "full",
+              "metadata",
+              "minimal"
+            ],
             "default": "full",
             "description": "The format to return the messages in."
           },
@@ -122,7 +136,9 @@
             "description": "With format=metadata, the headers to return, for example From, Subject and Date."
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
@@ -149,7 +165,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/messages/{id}"
@@ -163,7 +181,12 @@
           },
           "format": {
             "type": "string",
-            "enum": ["minimal", "full", "raw", "metadata"],
+            "enum": [
+              "minimal",
+              "full",
+              "raw",
+              "metadata"
+            ],
             "default": "full",
             "description": "The format to return the message in."
           },
@@ -175,12 +198,21 @@
             "description": "With format=metadata, the headers to return, for example Message-ID, References and Subject."
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "threadId", "labelIds", "snippet", "payload", "raw"],
+        "fields": [
+          "id",
+          "threadId",
+          "labelIds",
+          "snippet",
+          "payload",
+          "raw"
+        ],
         "maxBytes": 100000
       }
     },
@@ -195,7 +227,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.labels"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.labels"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/labels"
@@ -207,7 +241,11 @@
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["labels.id", "labels.name", "labels.type"]
+        "fields": [
+          "labels.id",
+          "labels.name",
+          "labels.type"
+        ]
       }
     },
     {
@@ -221,7 +259,9 @@
         "openWorldHint": false
       },
       "posture": "auto",
-      "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.readonly"
+      ],
       "operation": {
         "method": "GET",
         "path": "/gmail/v1/users/me/drafts"
@@ -269,7 +309,9 @@
         "openWorldHint": false
       },
       "posture": "ask",
-      "scopes": ["https://www.googleapis.com/auth/gmail.compose"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.compose"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/drafts"
@@ -296,19 +338,29 @@
                   }
                 },
                 "additionalProperties": false,
-                "required": ["raw"]
+                "required": [
+                  "raw"
+                ]
               }
             },
             "additionalProperties": false,
-            "required": ["message"]
+            "required": [
+              "message"
+            ]
           }
         },
-        "required": ["body"],
+        "required": [
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "message.id", "message.threadId"]
+        "fields": [
+          "id",
+          "message.id",
+          "message.threadId"
+        ]
       }
     },
     {
@@ -322,7 +374,9 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": ["https://www.googleapis.com/auth/gmail.compose"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.compose"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/drafts/send"
@@ -340,15 +394,23 @@
               }
             },
             "additionalProperties": false,
-            "required": ["id"]
+            "required": [
+              "id"
+            ]
           }
         },
-        "required": ["body"],
+        "required": [
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "threadId", "labelIds"]
+        "fields": [
+          "id",
+          "threadId",
+          "labelIds"
+        ]
       }
     },
     {
@@ -362,7 +424,9 @@
         "openWorldHint": true
       },
       "posture": "ask",
-      "scopes": ["https://www.googleapis.com/auth/gmail.send"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.send"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/messages/send"
@@ -385,15 +449,23 @@
               }
             },
             "additionalProperties": false,
-            "required": ["raw"]
+            "required": [
+              "raw"
+            ]
           }
         },
-        "required": ["body"],
+        "required": [
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "threadId", "labelIds"]
+        "fields": [
+          "id",
+          "threadId",
+          "labelIds"
+        ]
       }
     },
     {
@@ -407,7 +479,9 @@
         "openWorldHint": false
       },
       "posture": "ask",
-      "scopes": ["https://www.googleapis.com/auth/gmail.modify"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/threads/{id}/modify"
@@ -431,16 +505,25 @@
               }
             },
             "additionalProperties": false,
-            "required": ["addLabelIds"],
+            "required": [
+              "addLabelIds"
+            ],
             "description": "The labels to add."
           }
         },
-        "required": ["id", "body"],
+        "required": [
+          "id",
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "messages.id", "messages.labelIds"]
+        "fields": [
+          "id",
+          "messages.id",
+          "messages.labelIds"
+        ]
       }
     },
     {
@@ -454,7 +537,9 @@
         "openWorldHint": false
       },
       "posture": "deny",
-      "scopes": ["https://www.googleapis.com/auth/gmail.modify"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/threads/{id}/modify"
@@ -478,16 +563,25 @@
               }
             },
             "additionalProperties": false,
-            "required": ["removeLabelIds"],
+            "required": [
+              "removeLabelIds"
+            ],
             "description": "The labels to remove."
           }
         },
-        "required": ["id", "body"],
+        "required": [
+          "id",
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "messages.id", "messages.labelIds"]
+        "fields": [
+          "id",
+          "messages.id",
+          "messages.labelIds"
+        ]
       }
     },
     {
@@ -501,7 +595,9 @@
         "openWorldHint": false
       },
       "posture": "ask",
-      "scopes": ["https://www.googleapis.com/auth/gmail.labels"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.labels"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/labels"
@@ -519,25 +615,40 @@
               },
               "labelListVisibility": {
                 "type": "string",
-                "enum": ["labelShow", "labelShowIfUnread", "labelHide"],
+                "enum": [
+                  "labelShow",
+                  "labelShowIfUnread",
+                  "labelHide"
+                ],
                 "description": "The visibility of the label in the label list in the Gmail web interface."
               },
               "messageListVisibility": {
                 "type": "string",
-                "enum": ["show", "hide"],
+                "enum": [
+                  "show",
+                  "hide"
+                ],
                 "description": "The visibility of messages with this label in the message list in the Gmail web interface."
               }
             },
             "additionalProperties": false,
-            "required": ["name"]
+            "required": [
+              "name"
+            ]
           }
         },
-        "required": ["body"],
+        "required": [
+          "body"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "name", "type"]
+        "fields": [
+          "id",
+          "name",
+          "type"
+        ]
       }
     },
     {
@@ -551,7 +662,9 @@
         "openWorldHint": false
       },
       "posture": "deny",
-      "scopes": ["https://www.googleapis.com/auth/gmail.modify"],
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ],
       "operation": {
         "method": "POST",
         "path": "/gmail/v1/users/me/threads/{id}/trash"
@@ -564,12 +677,180 @@
             "description": "Thread id from search_threads."
           }
         },
-        "required": ["id"],
+        "required": [
+          "id"
+        ],
         "additionalProperties": false,
         "x-origin": "https://gmail.googleapis.com"
       },
       "response": {
-        "fields": ["id", "messages.id", "messages.labelIds"]
+        "fields": [
+          "id",
+          "messages.id",
+          "messages.labelIds"
+        ]
+      }
+    },
+    {
+      "name": "list_filters",
+      "title": "List mailbox filters",
+      "description": "List the Gmail filters configured for the connected mailbox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.settings.basic"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/gmail/v1/users/me/settings/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://gmail.googleapis.com"
+      },
+      "response": {
+        "fields": [
+          "filter"
+        ]
+      }
+    },
+    {
+      "name": "create_filter",
+      "title": "Create a mailbox filter",
+      "description": "Create a Gmail filter with matching criteria (from, to, subject, query) and actions (addLabelIds, removeLabelIds, forward).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.settings.basic"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/gmail/v1/users/me/settings/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object",
+            "description": "The filter to create.",
+            "properties": {
+              "criteria": {
+                "type": "object",
+                "description": "Matching criteria for the filter.",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "The sender's display name or email address."
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "The recipient's display name or email address. Includes recipients in the \"to\", \"cc\", and \"bcc\" header fields. You can use simply the local part of the email address. For example, \"example\" and \"example@\" both match \"example@gmail.com\". This field is case-insensitive."
+                  },
+                  "subject": {
+                    "type": "string",
+                    "description": "Case-insensitive phrase found in the message's subject. Trailing and leading whitespace are be trimmed and adjacent spaces are collapsed."
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "Only return messages matching the specified query. Supports the same query format as the Gmail search box. For example, `\"from:someuser@example.com rfc822msgid: is:unread\"`."
+                  },
+                  "hasAttachment": {
+                    "type": "boolean",
+                    "description": "Whether the message has any attachment."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "action": {
+                "type": "object",
+                "description": "Action that the filter performs.",
+                "properties": {
+                  "addLabelIds": {
+                    "type": "array",
+                    "description": "List of labels to add to the message.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "removeLabelIds": {
+                    "type": "array",
+                    "description": "List of labels to remove from the message.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "forward": {
+                    "type": "string",
+                    "description": "Email address that the message should be forwarded to. This effectively redirects the message to the address specified in this field, maintaining the original sender in the \"From\" field."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "criteria",
+              "action"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://gmail.googleapis.com"
+      },
+      "response": {
+        "fields": [
+          "id",
+          "criteria",
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "delete_filter",
+      "title": "Delete a mailbox filter",
+      "description": "Delete a Gmail filter by its filter id from list_filters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "deny",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.settings.basic"
+      ],
+      "operation": {
+        "method": "DELETE",
+        "path": "/gmail/v1/users/me/settings/filters/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Filter id from list_filters."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://gmail.googleapis.com"
       }
     }
   ]

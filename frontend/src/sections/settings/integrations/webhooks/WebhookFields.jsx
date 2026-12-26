@@ -285,7 +285,7 @@ export default function WebhookFields({
                   component="li"
                   variant="body2"
                   key={keptLine(sub)}
-                  sx={{ fontFamily: "monospace", fontSize: 12 }}
+                  sx={{ fontFamily: "monospace", fontSize: 11 }}
                 >
                   {keptLine(sub)}
                 </Typography>
@@ -440,7 +440,7 @@ export default function WebhookFields({
 
       <Accordion disableGutters variant="outlined">
         <AccordionSummary
-          expandIcon={<Iconify icon="eva:arrow-ios-downward-fill" />}
+          expandIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
         >
           <Typography variant="subtitle2">Headers</Typography>
         </AccordionSummary>
@@ -482,13 +482,13 @@ export default function WebhookFields({
                   })
                 }
               >
-                <Iconify icon="eva:trash-2-outline" />
+                <Iconify icon="solar:trash-bin-trash-linear" />
               </IconButton>
             </Stack>
           ))}
           <Button
             size="small"
-            startIcon={<Iconify icon="eva:plus-fill" />}
+            startIcon={<Iconify icon="solar:add-linear" />}
             onClick={() =>
               set({
                 headers: [...form.headers, { name: "", value: "" }],
@@ -506,7 +506,7 @@ export default function WebhookFields({
 
       <Accordion disableGutters variant="outlined">
         <AccordionSummary
-          expandIcon={<Iconify icon="eva:arrow-ios-downward-fill" />}
+          expandIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
         >
           <Typography variant="subtitle2">Delivery</Typography>
         </AccordionSummary>

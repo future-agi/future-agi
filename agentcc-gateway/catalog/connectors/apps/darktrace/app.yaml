@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "darktrace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Darktrace Cyber AI"
 description: "Self-learning Cyber AI platform delivering autonomous network, cloud, and email threat containment."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://customerportal.darktrace.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://customerportal.darktrace.com/"

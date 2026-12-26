@@ -20,6 +20,7 @@ _RUNTIME_CONTEXT_KEYS = {
     "trace_context",
     "span_context",
     "session_context",
+    "call_context",
     "ground_truth_blocks",
 }
 

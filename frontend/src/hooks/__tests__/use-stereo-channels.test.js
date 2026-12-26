@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import useStereoChannels, {
   assistantChannelIndex,
 } from "src/hooks/use-stereo-channels";
@@ -84,6 +84,106 @@ describe("useStereoChannels", () => {
   });
 
   const assistantLevel = (result) => result.current.assistantPeaks?.[0];
+
+  it("closes once after success and releases both URLs when the recording clears", async () => {
+    URL.createObjectURL
+      .mockReturnValueOnce("blob:first")
+      .mockReturnValueOnce("blob:second");
+    const close = vi.spyOn(AudioContext.prototype, "close");
+    const { result, rerender, unmount } = renderHook(
+      (url) => useStereoChannels(url),
+      {
+        initialProps: URL_STEREO,
+      },
+    );
+    await waitFor(() => expect(assistantLevel(result)).toBeCloseTo(RIGHT));
+    expect(close).toHaveBeenCalledTimes(1);
+
+    rerender("");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:second");
+    expect(result.current.assistantUrl).toBe("");
+    rerender(URL_STEREO);
+    await waitFor(() => expect(assistantLevel(result)).toBeCloseTo(RIGHT));
+    unmount();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps the decode error even if closing also fails", async () => {
+    vi.spyOn(AudioContext.prototype, "decodeAudioData").mockRejectedValue(
+      new Error("bad recording"),
+    );
+    const close = vi
+      .spyOn(AudioContext.prototype, "close")
+      .mockRejectedValue(new Error("close failed"));
+    const { result, unmount } = renderHook(() => useStereoChannels(URL_STEREO));
+    await waitFor(() => expect(result.current.error).toBe("bad recording"));
+    expect(result.current.loading).toBe(false);
+    unmount();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("reports a context construction failure", async () => {
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          throw new Error("context unavailable");
+        }
+      },
+    );
+    const { result } = renderHook(() => useStereoChannels(URL_STEREO));
+    await waitFor(() =>
+      expect(result.current.error).toBe("context unavailable"),
+    );
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("closes on unmount without waiting for a pending decode", async () => {
+    const pending = Promise.withResolvers();
+    const decode = vi
+      .spyOn(AudioContext.prototype, "decodeAudioData")
+      .mockReturnValue(pending.promise);
+    const close = vi.spyOn(AudioContext.prototype, "close");
+    const { unmount } = renderHook(() => useStereoChannels(URL_STEREO));
+    await waitFor(() => expect(decode).toHaveBeenCalledOnce());
+    unmount();
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => pending.reject(new Error("late failure")));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a late download and closes only the superseded decode", async () => {
+    const download = Promise.withResolvers();
+    fetch.mockReturnValueOnce(download.promise);
+    const pending = Promise.withResolvers();
+    const decode = vi
+      .spyOn(AudioContext.prototype, "decodeAudioData")
+      .mockReturnValueOnce(pending.promise);
+    const close = vi.spyOn(AudioContext.prototype, "close");
+    const { result, rerender } = renderHook((url) => useStereoChannels(url), {
+      initialProps: "first.wav",
+    });
+    rerender("second.wav");
+    expect(fetch.mock.calls[0][1]?.signal.aborted).toBe(true);
+    await waitFor(() => expect(decode).toHaveBeenCalledOnce());
+    rerender(URL_STEREO);
+    expect(close).toHaveBeenCalledOnce();
+    await waitFor(() => expect(assistantLevel(result)).toBeCloseTo(RIGHT));
+    await act(async () => {
+      download.resolve({
+        ok: true,
+        arrayBuffer: async () => new ArrayBuffer(8),
+      });
+      pending.reject(new Error("superseded"));
+    });
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(result.current.error).toBeNull();
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+  });
 
   it("re-splits with the layout when it arrives for the same recording", async () => {
     const { result, rerender } = renderHook(

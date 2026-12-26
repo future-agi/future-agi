@@ -1,0 +1,53 @@
+name: docs-link-check
+
+# Checks the links newcomers follow first: README.md, CONTRIBUTING.md,
+# CONTRIBUTION_POLICY.md and the Markdown under .github/. Exclusions and their
+# reasons are in lychee.toml.
+
+on:
+  pull_request:
+    paths:
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "CONTRIBUTION_POLICY.md"
+      - ".github/**/*.md"
+      - "lychee.toml"
+      - ".github/workflows/docs-link-check.yml"
+      - ".github/scripts/test_docs_links.py"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-link-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Offline checks (no org Discussions links; this workflow covers the docs)
+        run: python3 -I .github/scripts/test_docs_links.py -v
+
+      - name: Check links
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --config lychee.toml
+            --no-progress
+            README.md
+            CONTRIBUTING.md
+            CONTRIBUTION_POLICY.md
+            './.github/**/*.md'
+          fail: true
+          jobSummary: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

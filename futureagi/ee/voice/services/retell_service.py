@@ -323,24 +323,11 @@ class RetellService(VoiceServiceBlueprint):
     # ------------------------------------------------------------------
     # Blueprint: provider-agnostic transcript data (metrics)
     # ------------------------------------------------------------------
-    async def get_normalized_transcript_data(
-        self, call_execution_id: str
+    @staticmethod
+    def normalize_transcript_data(
+        retell_data: dict[str, Any],
     ) -> NormalizedTranscriptData:
-        """Provider-agnostic transcript for ``ConversationMetricsCalculator``.
-
-        Reads the raw ``provider_call_data["retell"]
-        ["transcript_with_tool_calls"]`` rows. Times are in MILLISECONDS (the
-        calculator only sec->ms-converts LiveKit). Unlike Bland, Retell gives
-        real per-message start/end, so WPM and talk-ratio are populated.
-
-        Retell reports only aggregate ``llm_token_usage.values`` — total tokens
-        per request, with no input/output split — so the whole sum is
-        attributed to ``prompt_tokens`` and ``completion_tokens`` stays 0.
-        """
-        from simulate.models.test_execution import CallExecution
-
-        call = await CallExecution.objects.aget(id=call_execution_id)
-        retell_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
+        """Normalize a stored Retell payload dict into ``NormalizedTranscriptData``."""
         rows = retell_data.get("transcript_with_tool_calls") or []
 
         messages: list[TranscriptMessage] = []
@@ -386,6 +373,28 @@ class RetellService(VoiceServiceBlueprint):
         )
         return NormalizedTranscriptData(messages=messages, token_usage=token_usage)
 
+    async def get_normalized_transcript_data(
+        self, call_execution_id: str
+    ) -> NormalizedTranscriptData:
+        """Provider-agnostic transcript for ``ConversationMetricsCalculator``.
+
+        Reads the raw ``provider_call_data["retell"]
+        ["transcript_with_tool_calls"]`` rows. Times are in MILLISECONDS (the
+        calculator only sec->ms-converts LiveKit). Unlike Bland, Retell gives
+        real per-message start/end, so WPM and talk-ratio are populated.
+
+        Retell reports only aggregate ``llm_token_usage.values`` — total tokens
+        per request, with no input/output split — so the whole sum is
+        attributed to ``prompt_tokens`` and ``completion_tokens`` stays 0.
+        """
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        retell_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
+        if not isinstance(retell_data, dict):
+            return NormalizedTranscriptData(messages=[], token_usage={})
+        return self.normalize_transcript_data(retell_data)
+
     # ------------------------------------------------------------------
     # Blueprint: fetch + store (fetch_and_persist_call_result)
     # ------------------------------------------------------------------
@@ -397,17 +406,26 @@ class RetellService(VoiceServiceBlueprint):
         duration_seconds: float | None = None,
         end_reason: str | None = None,
         provider_data: dict | None = None,
+        *,
+        require_verified: bool = False,
     ) -> tuple[int, bool, bool]:
         """Fetch the call from Retell, store to CallExecution, save transcripts.
 
         Returns ``(message_count, has_agent_message, has_customer_message)``,
         matching the blueprint contract so the activity treats every provider
-        identically. Fails open on a fetch error: the call is still marked with
-        the status the monitor determined, so a provider blip cannot wedge the
-        workflow.
+        identically. Fails open on a fetch error unless ``require_verified`` is
+        set: the call is still marked with the status the monitor determined, so
+        cleanup paths cannot wedge the workflow.
         """
         from django.utils import timezone
 
+        from ee.voice.exceptions import (
+            CallDataFetchError,
+            PermanentCallDataFetchError,
+        )
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
         from simulate.models.test_execution import CallExecution, CallTranscript
 
         call = await CallExecution.objects.aget(id=call_execution_id)
@@ -417,13 +435,42 @@ class RetellService(VoiceServiceBlueprint):
         if provider_call_id:
             try:
                 loop = asyncio.get_running_loop()
-                raw = await loop.run_in_executor(None, self._get_call, provider_call_id)
+                fetched = await loop.run_in_executor(
+                    None, self._get_call, provider_call_id
+                )
             except Exception as e:
                 logger.warning(
                     "retell_fetch_call_data_failed",
                     call_id=call_execution_id,
                     error=str(e),
                 )
+                if require_verified:
+                    status_code = getattr(e, "status_code", None)
+                    if status_code is None:
+                        resp = getattr(e, "response", None)
+                        status_code = getattr(resp, "status_code", None)
+                    if status_code in {400, 401, 403, 404}:
+                        raise PermanentCallDataFetchError(
+                            "Retell call data unavailable."
+                        ) from None
+                    raise CallDataFetchError("Retell call data unavailable.") from None
+            else:
+                if provider_payload_matches_call_id(
+                    self.PROVIDER_KEY, fetched, provider_call_id
+                ):
+                    raw = fetched
+                else:
+                    logger.warning(
+                        "retell_call_id_mismatch",
+                        call_id=call_execution_id,
+                        expected_provider_call_id=provider_call_id,
+                    )
+                    if require_verified:
+                        raise PermanentCallDataFetchError(
+                            "Retell call data did not match the initiated call."
+                        )
+        elif require_verified:
+            raise PermanentCallDataFetchError("Retell call data unavailable.")
 
         message_count = 0
         has_agent_message = False
@@ -522,7 +569,10 @@ class RetellService(VoiceServiceBlueprint):
     # Blueprint: recordings (fetch_and_persist_call_result)
     # ------------------------------------------------------------------
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
         """Rehost Retell's recordings to S3 and meter the stored bytes.
 
@@ -538,6 +588,9 @@ class RetellService(VoiceServiceBlueprint):
         the VAPI and Bland rehosts. Each artifact is isolated so one failure
         does not drop the other.
         """
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
         from simulate.models.test_execution import CallExecution
         from simulate.temporal.utils.async_storage import (
             convert_audio_url_to_s3_async_with_size,
@@ -550,6 +603,17 @@ class RetellService(VoiceServiceBlueprint):
         retell_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
 
         result = RecordingUrls()
+        if (
+            expected_provider_call_id is not None
+            and not provider_payload_matches_call_id(
+                self.PROVIDER_KEY, retell_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "retell_recordings_skipped_for_other_call",
+                call_id=str(call_execution_id),
+            )
+            return result
 
         # Scope the S3 object to the owning project + provider so it lands under
         # call-recordings/{project}/retell/ (not unknown-project) and storage
@@ -641,6 +705,30 @@ class RetellService(VoiceServiceBlueprint):
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         retell_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
+        return self._stored_cost_breakdown(retell_data)
+
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored Retell payload of ``expected_provider_call_id``."""
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        retell_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY)
+        if not isinstance(retell_data, dict) or not provider_payload_matches_call_id(
+            self.PROVIDER_KEY, retell_data, expected_provider_call_id
+        ):
+            logger.warning(
+                "retell_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        return self._stored_cost_breakdown(retell_data)
+
+    @staticmethod
+    def _stored_cost_breakdown(retell_data: dict[str, Any]) -> CostBreakdown:
         call_cost = retell_data.get("call_cost") or {}
 
         breakdown = CostBreakdown(
@@ -701,9 +789,132 @@ class RetellService(VoiceServiceBlueprint):
         )
 
     def iter_call_logs(
-        self, url: str, verify_ssl: bool, **kwargs: Any
+        self,
+        url: str,
+        verify_ssl: bool,
+        *,
+        call_id: str | None = None,
+        api_key: str | None = None,
+        timeout: int = 60,
+        raise_on_error: bool = True,
+        **kwargs: Any,
     ) -> Iterable[dict]:
-        raise NotImplementedError(
-            "Retell's public_log_url is a plain text log, not a streamable "
-            "call-log feed."
-        )
+        """Download and parse Retell's per-call public log file into log entries."""
+        import gzip
+        import io
+        import json
+        import zlib
+        from urllib.parse import urlparse
+
+        from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+        from tfc.utils.ssrf_httpx import refuse_internal_name
+        from tracer.utils.vapi_recording import MAX_AUDIO_FILE_SIZE, CallLogFetchError
+
+        del verify_ssl, api_key, kwargs
+        if not url:
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "No provider log URL is available for this call."
+                )
+            return
+
+        try:
+            refuse_internal_name(urlparse(url).hostname or "")
+            response = safe_fetch(
+                url,
+                method="GET",
+                timeout=timeout,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+                follow_redirects=True,
+            )
+        except SsrfBlocked as exc:
+            logger.warning("retell_call_logs_blocked", call_id=call_id)
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "Provider log URL was blocked by network safety policy."
+                ) from exc
+            return
+        except Exception as exc:
+            logger.warning(
+                "retell_call_logs_fetch_failed", call_id=call_id, exc_info=True
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "Could not reach provider to fetch call logs."
+                ) from exc
+            return
+
+        if response.status_code in (401, 403):
+            logger.warning(
+                "retell_call_logs_auth_failed",
+                call_id=call_id,
+                status=response.status_code,
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                    status_code=response.status_code,
+                )
+            return
+        if response.status_code >= 400:
+            logger.warning(
+                "retell_call_logs_http_error",
+                call_id=call_id,
+                status=response.status_code,
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                    status_code=response.status_code,
+                )
+            return
+
+        raw_bytes = bytes(response.content)
+        if raw_bytes[:2] == b"\x1f\x8b":
+            try:
+                with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                    decompressed = gz.read(MAX_AUDIO_FILE_SIZE + 1)
+            except (OSError, EOFError, zlib.error) as exc:
+                if raise_on_error:
+                    raise CallLogFetchError(
+                        "Provider returned a malformed compressed call log."
+                    ) from exc
+                return
+            if len(decompressed) > MAX_AUDIO_FILE_SIZE:
+                logger.warning(
+                    "retell_call_logs_decompressed_too_large", call_id=call_id
+                )
+                if raise_on_error:
+                    raise CallLogFetchError(
+                        "Provider call log exceeded maximum supported size."
+                    )
+                return
+            raw_bytes = decompressed
+
+        text = raw_bytes.decode("utf-8", errors="replace")
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                yield parsed
+                continue
+            upper = line.upper()
+            if "ERROR" in upper or "EXCEPTION" in upper or "FAIL" in upper:
+                severity, level = "ERROR", 50
+            elif "WARN" in upper:
+                severity, level = "WARN", 40
+            elif "DEBUG" in upper:
+                severity, level = "DEBUG", 20
+            else:
+                severity, level = "INFO", 30
+            yield {
+                "body": line,
+                "severityText": severity,
+                "level": level,
+                "attributes": {"category": "retell"},
+            }

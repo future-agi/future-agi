@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import {
   useInfiniteQuery,
   useMutation,
@@ -18,8 +19,6 @@ import AnnotationsMainForm from "./AnnotationsMainForm";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AnnotationFormSchema } from "./validation";
 import logger from "src/utils/logger";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const ConfigureAnnotationsForm = ({
   onClose,
   annotationId,
@@ -430,21 +429,16 @@ const ConfigureAnnotations = ({
   annotationId,
   handleSetRenderAnnotationTable,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       // onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 99,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
-          width: "640px",
         },
       }}
       ModalProps={{
@@ -464,7 +458,7 @@ const ConfigureAnnotations = ({
         handleSetRenderAnnotationTable={handleSetRenderAnnotationTable}
         annotationId={annotationId}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -121,7 +121,8 @@ def _system_code_index() -> tuple[frozenset[str], dict[str, str]]:
         codes.extend(
             (names.get(pk, ""), code) for pk, code in _version_codes(templates)
         )
-        runs, withheld = set(), {}
+        runs: set[str] = set()
+        withheld: dict[str, str] = {}
         for name, code in codes:
             digest = _digest(code)
             if digest is None:
@@ -147,9 +148,9 @@ def _stored_builtin(template, code: object) -> str | None:
         return None
     name, config = stored
     if isinstance(config, dict) and config.get("code") == code:
-        return name
+        return str(name)
     if any(version_code == code for _, version_code in _version_codes(row)):
-        return name
+        return str(name)
     return None
 
 

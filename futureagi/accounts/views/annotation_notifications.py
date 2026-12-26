@@ -30,7 +30,7 @@ from django.utils import timezone
 from django.utils.html import escape
 from drf_yasg import openapi
 from rest_framework import status
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer, StaticHTMLRenderer
 from rest_framework.response import Response
@@ -47,6 +47,7 @@ from accounts.serializers.contracts import (
 )
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)

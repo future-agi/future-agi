@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mindee"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mindee"
 description: "Document OCR and structured extraction API for invoices, receipts, and IDs."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.mindee.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.mindee.com"

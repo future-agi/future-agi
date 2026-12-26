@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "evisort"
-version: "1.0.0"
+version: "1.0.1"
 name: "Workday Evisort"
 description: "AI contract intelligence platform extracting clauses, dates, and risks across enterprise docs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.evisort.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.evisort.com/"

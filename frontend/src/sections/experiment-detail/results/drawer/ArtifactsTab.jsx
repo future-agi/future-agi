@@ -97,7 +97,7 @@ const CollectedFiles = ({ art }) => {
               maxHeight: 240,
               overflow: "auto",
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
             }}
@@ -177,7 +177,7 @@ const ArtifactsTab = ({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="mdi:transit-connection-variant" width={16} />
+                <Iconify icon="solar:route-linear" width={14} />
               }
               onClick={() => onOpenTab("trajectory")}
             >
@@ -248,7 +248,7 @@ const ArtifactsTab = ({
                 rowGap: 0.75,
                 alignItems: "baseline",
                 fontFamily: MONO,
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               {art.end_state_diff.map((d, i) => {
@@ -256,8 +256,8 @@ const ArtifactsTab = ({
                 return (
                   <React.Fragment key={`${r.path}-${i}`}>
                     <Iconify
-                      icon={r.ok ? "mdi:check" : "mdi:close"}
-                      width={14}
+                      icon={r.ok ? "solar:check-linear" : "solar:close-linear"}
+                      width={13}
                       sx={{
                         color: r.ok ? "status.success.fg" : "status.danger.fg",
                         alignSelf: "center",
@@ -389,7 +389,7 @@ const ArtifactsTab = ({
           {art.container?.reason ? (
             <Typography
               typography="s2"
-              color={infra ? "warning.dark" : "error.main"}
+              color={infra ? "status.warning.fg" : "status.danger.fg"}
             >
               {infra
                 ? `${art.container.reason} (not counted in pass rates)`
@@ -429,7 +429,7 @@ const ArtifactsTab = ({
                   border: "1px solid",
                   borderColor: "divider",
                   fontFamily: MONO,
-                  fontSize: 12,
+                  fontSize: 11,
                   whiteSpace: "pre-wrap",
                 }}
               >

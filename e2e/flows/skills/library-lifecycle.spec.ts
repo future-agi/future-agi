@@ -1,9 +1,10 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from '../../lib/scope-actors';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { provisionActor } from '../../lib/provisioning';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { uploadSkillsArchive } from '../../lib/skills-upload';
-import { installSkillCommand, readSkillViaMcp, sha256, skillDigest } from '../../lib/skills-consumption';
+import { expectedSkillCommand, installSkillCommand, readSkillViaMcp, sha256, skillDigest } from '../../lib/skills-consumption';
 import type { SkillFile, SkillManifest } from '../../lib/skills-consumption';
 
 // frontend/src/routes/paths.js:skills; model_hub/urls_skills_hub.py.
@@ -35,12 +36,13 @@ async function selectSourceIfAvailable(page: Page) {
 
 async function editText(page: Page, value: string) {
   await selectSourceIfAvailable(page);
-  // SkillFileEditor -> FormCodeEditor/Monaco accessible input. Paste through the
-  // real clipboard; never call editor models, app state or a replacement API write.
   const editor = page.getByRole('textbox', { name: /Editor content/ });
   await expect(editor).toBeVisible({ timeout: UI_READY });
   await editor.focus();
   await editor.press('Control+a');
+  // Paste through the real clipboard. Typed text (keyboard.insertText) goes through
+  // Monaco's auto-indent, so a line after an indented one gains its indentation and
+  // the saved draft never equals the expected files.
   await page.evaluate(text => navigator.clipboard.writeText(text), value);
   await editor.press('Control+v');
 }
@@ -53,12 +55,12 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
     id: 'SKILLS-E2E-001', area: 'skills',
     userGoal: 'A developer authors, publishes, restores and consumes the exact reviewed workspace skill while production changes only through an explicit promotion',
     steps: [
-      'open an isolated Skills library and create from Support policy',
+      'sign in, open an isolated Skills library and create from Support policy',
       'edit in Monaco to trigger a synthetic secret warning, remove it and wait for autosave',
       'publish v1 with production, rename a reference and repair its link, then publish v2 without promotion',
       'compare v1 and v2, restore v1 as distinct v3, explicitly move production and inspect history',
       'preview a valid-plus-invalid ZIP and import only the valid skill',
-      'copy and execute the validated localhost install command in an owned temporary project',
+      'compare both menu copies with the Install plan, then verify the separate ZIP download in an owned temporary project',
       'reconstruct the immutable release and a separate greater-than-100-KiB UTF-8 fixture through real MCP',
       'inspect fetch usage and the populated library in light and dark themes',
     ],
@@ -68,18 +70,16 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       'v1 and v2 remain distinct immutable snapshots, publication sends the saved revision, and production stays on v1 after v2',
       'compare returns the exact added, removed, modified and unchanged path sets shown in the UI',
       'restore creates distinct v3 with the v1 digest; explicit CAS promotion records exactly the expected history and rejects a stale move',
-      'ZIP preview disables the invalid bundle and imports only the valid identity',
+      'ZIP preview reports one matched and one missing lock entry, disables the invalid bundle and imports only the valid identity',
       'installed bytes and lock identity plus real MCP reconstruction equal the immutable manifest, including the long UTF-8 fixture',
       'API, download and MCP fetch accounting increases for the minted skill without claiming execution',
     ],
   }),
-}, async ({ browser, scopeActors, scopeProbe: probe }, testInfo) => {
+}, async ({ page, request, probe }, testInfo) => {
   test.setTimeout(1_260_000); // 16 UI stages × 60s + 2 transport stages × 120s + setup/cleanup 60s.
-  // ScopeActors is test-scoped. OwnerB has one empty default workspace; ownerA
-  // also has a second workspace, which the legacy unscoped key recipe cannot select.
-  // This flow qualifies that recipe only for a single/default workspace.
-  const actor = scopeActors.ownerB;
-  const credentials = scopeActors.owners[1];
+  // This journey needs an empty library and one default workspace for the ZIP contract.
+  const actor = await provisionActor(request, `skills-${testInfo.workerIndex}`);
+  const { id: userId } = await actor.api.get<{ id: string }>('/accounts/user-info/');
   const prefix = `e2e-skills1-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const name = `${prefix}-policy`;
   const importedName = `${prefix}-imported`;
@@ -88,9 +88,9 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
   await testInfo.attach('skill-fixtures', { contentType: 'application/json', body: JSON.stringify({
     name, importedName, invalidName, largeName, organizationId: actor.organizationId, workspaceId: actor.workspaceId,
   }) });
-  const context = await scopeActors.openContext(browser, actor);
+  const context = page.context();
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const page = await context.newPage();
+  const skillsLink = page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Skills', exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   page.setDefaultTimeout(UI_READY);
   const read = async <T>(path: string, params?: Record<string, string | number>): Promise<T> => {
@@ -106,12 +106,11 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
   let v3: Version;
   let beforeUsage: Usage;
   let afterUsage: Usage;
-  let command = '';
   let manifest: SkillManifest;
 
   const saved = async (expected: SkillFile[]) => {
     await expect.poll(async () => {
-      const response = await scopeActors.send<Envelope<Draft>>(actor, 'GET', `${SKILLS}${id}/draft/`);
+      const response = await actor.api.request<Envelope<Draft>>('get', `${SKILLS}${id}/draft/`);
       if (response.status === 404) return null; // new edit has no live draft before its first autosave
       expect(response.status).toBe(200);
       return sortedFiles(response.body.result.files);
@@ -145,7 +144,9 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const initial = await read<Library>(SKILLS);
       expect(initial.results).toEqual([]);
       expect(initial.stats.total).toBe(0);
-      await page.goto(LIBRARY, { waitUntil: 'domcontentloaded' });
+      await actor.api.post('/accounts/team/users/', { org_name: `${prefix}-org` });
+      await signInThroughPage(page, actor);
+      await skillsLink.click();
       await expect(page.getByRole('button', { name: 'Create your first skill', exact: true })).toBeVisible({ timeout: UI_READY });
       await page.getByRole('button', { name: 'Create your first skill', exact: true }).click();
       const dialog = page.getByRole('dialog');
@@ -164,7 +165,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       // models/skills_hub.py:HubSkill/HubSkillDraft, no ambient tenant manager.
       const scope = await probe.pg<{ id: string; organization_id: string; workspace_id: string; created_by_id: string }>(
         'SELECT id, organization_id, workspace_id, created_by_id FROM model_hub_hubskill WHERE id = $1 AND name = $2', [id, name]);
-      expect(scope).toEqual([{ id, organization_id: actor.organizationId, workspace_id: actor.workspaceId, created_by_id: actor.userId }]);
+      expect(scope).toEqual([{ id, organization_id: actor.organizationId, workspace_id: actor.workspaceId, created_by_id: userId }]);
     }, { timeout: UI_READY });
 
     await test.step('Live checks find the synthetic secret', async () => {
@@ -195,7 +196,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const draft = await saved(v1Files);
       expect(draft.revision).toBeGreaterThan(initialDraft.revision);
       const rows = await probe.pg<{ revision: number; files: SkillFile[]; base_version: number | null }>(
-        'SELECT revision, files, base_version FROM model_hub_hubskilldraft WHERE skill_id = $1 AND user_id = $2 AND discarded_at IS NULL', [id, actor.userId]);
+        'SELECT revision, files, base_version FROM model_hub_hubskilldraft WHERE skill_id = $1 AND user_id = $2 AND discarded_at IS NULL', [id, userId]);
       expect(rows).toEqual([{ revision: draft.revision, files: draft.files, base_version: null }]);
       expect(sortedFiles(rows[0].files)).toEqual(sortedFiles(v1Files));
       await expect(page.getByRole('region', { name: 'Warnings', exact: true })).not.toBeVisible({ timeout: UI_READY });
@@ -259,7 +260,8 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
     }, { timeout: UI_READY });
 
     await test.step('Restore v1 as a distinct v3 without moving production', async () => {
-      await page.goto(`${LIBRARY}/${id}?tab=versions`);
+      await page.goBack();
+      await page.getByRole('tab', { name: 'Versions', exact: true }).click();
       await page.getByRole('button', { name: 'Actions for v1', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Restore as new version', exact: true }).click();
       const dialog = page.getByRole('dialog');
@@ -290,9 +292,9 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       expect(response.request().postDataJSON()).toMatchObject({ version: 3, expected_version: 1 });
       await expect(dialog).not.toBeVisible({ timeout: UI_READY });
       const release = await read<{ release_revision: number }>(`${SKILLS}${id}/`);
-      const stale = await scopeActors.send<{ code: string; detail: { current_version: number; release_revision: number } }>(actor, 'PUT', `${SKILLS}${id}/labels/production/`, {
+      const stale = await actor.api.request<{ code: string; detail: { current_version: number; release_revision: number } }>('put', `${SKILLS}${id}/labels/production/`, { data: {
         version: 2, expected_version: 1, expected_release_revision: release.release_revision,
-      });
+      } });
       expect(stale.status).toBe(409);
       // v11/governance.py reports protected pointer mismatches as release_conflict.
       // The current aggregate revision still matches: this is the pointer CAS.
@@ -306,15 +308,19 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       expect(history.results.map(event => [event.from_version, event.to_version])).toEqual([[1, 3], [null, 1]]);
       const events = await probe.pg<{ from_version: number | null; to_version: number; actor_id: string }>(
         'SELECT from_version, to_version, actor_id FROM model_hub_hubskilllabelevent WHERE skill_id = $1 AND label = $2 ORDER BY created_at', [id, 'production']);
-      expect(events).toEqual([{ from_version: null, to_version: 1, actor_id: actor.userId }, { from_version: 1, to_version: 3, actor_id: actor.userId }]);
+      expect(events).toEqual([{ from_version: null, to_version: 1, actor_id: userId }, { from_version: 1, to_version: 3, actor_id: userId }]);
       await page.getByRole('button', { name: 'Close label history' }).click();
     }, { timeout: UI_READY });
 
     await test.step('Preview the ZIP and disable the invalid bundle', async () => {
-      await page.goto(LIBRARY);
+      await skillsLink.click();
       await page.getByRole('button', { name: 'Import', exact: true }).click();
       const dialog = page.getByRole('dialog');
       const archive = await uploadSkillsArchive(dialog.locator('input[type=file]:not([webkitdirectory])'), {
+        'langfuse-skills.lock': JSON.stringify({
+          lockVersion: 1,
+          skills: [{ path: importedName, name: importedName, selector: { label: 'production' }, version: 3 }],
+        }),
         [`${importedName}/SKILL.md`]: `---\nname: ${importedName}\ndescription: Use when a synthetic import exercise needs a reviewed support policy.\n---\n# Synthetic policy\nAsk a human to review exceptions.\n`,
         [`${invalidName}/SKILL.md`]: `---\nname: ${invalidName}\n---\n# Missing description\n`,
       });
@@ -326,6 +332,14 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       const preview = (await response.json()).result;
       expect(preview.bundles.map((bundle: { name: string; status: string }) => [bundle.name, bundle.status]).sort())
         .toEqual([[importedName, 'new'], [invalidName, 'invalid']].sort());
+      await test.step('Verify each Langfuse lock note in the API and preview row', async () => {
+        for (const [skill, note] of [[importedName, 'matched (v3)'], [invalidName, 'entry missing']]) {
+          const bundle = preview.bundles.find((item: { name: string }) => item.name === skill);
+          expect(bundle.checks.items).toContainEqual(expect.objectContaining({ code: 'langfuse_lock', message: expect.stringContaining(note) }));
+          const row = dialog.getByRole('row').filter({ has: page.getByRole('checkbox', { name: `Select ${skill}`, exact: true }) });
+          await expect(row).toContainText(note, { timeout: UI_READY });
+        }
+      });
       await expect(dialog.getByRole('checkbox', { name: `Select ${invalidName}`, exact: true })).toBeDisabled({ timeout: UI_READY });
       await expect(dialog.getByRole('checkbox', { name: `Select ${importedName}`, exact: true })).toBeChecked({ timeout: UI_READY });
     }, { timeout: UI_READY });
@@ -345,22 +359,46 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       expect(rows).toEqual([{ name: importedName, latest_version_number: 1 }]);
     }, { timeout: UI_READY });
 
-    await test.step('Copy the production install command and capture fetch baseline', async () => {
-      await page.goto(`${LIBRARY}/${id}?tab=use`);
-      // This flow qualifies the frozen ZIP command (including its exact lock
-      // and download count), not the read-only SDK plan on the Install tab.
-      await page.getByRole('button', {name:'Skill actions', exact:true}).click();
-      await page.getByRole('menuitem', {name:'Copy install command', exact:true}).click();
-      command = await page.evaluate(() => navigator.clipboard.readText());
-      expect(command.includes(credentials.apiKey)).toBe(false);
+    await test.step('Compare both shortcuts with the full production CLI plan', async () => {
+      // journey: only the clipboard exposes the complete plan, including the workspace exports.
+      const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+      const menuCopy = async (button: string) => {
+        await page.getByRole('button', { name: button, exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Copy install command', exact: true }).click();
+        await expect.poll(async () => (await clipboard()).includes('fi.skills plan')).toBe(true);
+        const value = await clipboard();
+        expect(value.includes(actor.apiKey) || value.includes(actor.secretKey)).toBe(false);
+        expect(/FI_API_KEY|FI_SECRET_KEY|unzip/.test(value)).toBe(false);
+        return value;
+      };
+      const row = await menuCopy(`Actions for ${name}`);
+      await page.getByRole('cell').getByRole('link', { name, exact: true }).click();
+      await page.getByRole('tab', { name: 'Install', exact: true }).click();
+      const project = page.getByRole('textbox', { name: 'Project directory' });
+      // Replace the previous copy with the project path so a no-op cannot pass.
+      await project.selectText();
+      await project.press('Control+c');
+      await expect.poll(async () => (await clipboard()) === '.').toBe(true);
+      await page.getByRole('button', { name: 'Copy plan command' }).click();
+      await expect(page.getByText('Copied the complete plan command.')).toBeVisible();
+      const plan = await clipboard();
+      expect(plan.includes(`fi.skills plan --name '${name}' --label 'production'`)).toBe(true);
+      expect(plan.includes(`FI_CONTEXT_ORGANIZATION_ID='${actor.organizationId}'`)).toBe(true);
+      expect(plan.includes(`FI_CONTEXT_WORKSPACE_ID='${actor.workspaceId}'`)).toBe(true);
+      expect(plan.includes('fi.skills inspect')).toBe(true);
+      expect(row === plan).toBe(true);
+      await project.selectText();
+      await project.press('Control+c');
+      await expect.poll(async () => (await clipboard()) === '.').toBe(true);
+      expect(await menuCopy('Skill actions') === plan).toBe(true);
       beforeUsage = await read<Usage>(`${SKILLS}${id}/usage/`, { days: 7 });
       manifest = await read<SkillManifest>(`${SKILLS}resolve/`, { name }); // neither selector means production
       expect(manifest.version_id).toBe(v3.id);
       expect(manifest.digest).toBe(v1.digest);
     }, { timeout: UI_READY });
 
-    await test.step('Install the copied command and verify exact bytes and lock', async () => {
-      const installed = await installSkillCommand(command, E2E.apiUrl, credentials, manifest);
+    await test.step('Verify the ZIP download, exact bytes and lock independently', async () => {
+      const installed = await installSkillCommand(expectedSkillCommand(E2E.apiUrl, name), E2E.apiUrl, actor, manifest);
       expect(installed.versionId).toBe(v3.id);
       expect(installed.digest).toBe(v1.digest);
       expect(sortedFiles(installed.files)).toEqual(sortedFiles(v1Files));
@@ -369,7 +407,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
     }, { timeout: 120_000 });
 
     await test.step('Reconstruct the release and long UTF-8 fixture through real MCP', async () => {
-      const reconstructed = await readSkillViaMcp(E2E.apiUrl, credentials, name);
+      const reconstructed = await readSkillViaMcp(E2E.apiUrl, actor, name);
       expect(reconstructed.manifest.version_id).toBe(v3.id);
       expect(sortedFiles(reconstructed.files)).toEqual(sortedFiles(v1Files));
       afterUsage = await read<Usage>(`${SKILLS}${id}/usage/`, { days: 7 });
@@ -383,7 +421,7 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
       });
       await testInfo.attach('long-file-fixture', { body: JSON.stringify({ skillId: seeded.result.skill.id,
         version: seeded.result.version, sha256: sha256(content), bytes: Buffer.byteLength(content) }), contentType: 'application/json' });
-      const long = await readSkillViaMcp(E2E.apiUrl, credentials, largeName);
+      const long = await readSkillViaMcp(E2E.apiUrl, actor, largeName);
       expect(long.manifest.version_id).toBe(seeded.result.version.id);
       expect(long.files).toEqual([{ path: 'SKILL.md', content }]);
       expect(long.chunks).toBeGreaterThan(1);
@@ -405,14 +443,10 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
     }, { timeout: UI_READY });
 
     await test.step('Populated library shows the exact synthetic skills in light and dark', async () => {
-      await page.goto(LIBRARY);
+      await skillsLink.click();
       const library = await read<Library>(SKILLS);
       expect(library.results.map(skill => skill.name).sort()).toEqual([name, importedName, largeName].sort());
       for (const mode of ['light', 'dark'] as const) {
-        await page.evaluate(themeMode => {
-          const settings = JSON.parse(localStorage.getItem('settings') || '{}');
-          localStorage.setItem('settings', JSON.stringify({ ...settings, themeMode }));
-        }, mode);
         await page.emulateMedia({ colorScheme: mode });
         await page.reload();
         await expect(page.getByRole('cell').getByRole('link')).toHaveText([largeName, importedName, name], { timeout: UI_READY });
@@ -423,6 +457,5 @@ test('SKILLS-E2E-001: author, restore and consume the reviewed workspace skill',
     if (testInfo.status !== testInfo.expectedStatus) {
       await testInfo.attach('skills-failure', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
     }
-    await context.close();
   }
 });

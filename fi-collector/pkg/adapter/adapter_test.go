@@ -352,3 +352,32 @@ func TestDeriveHotKeys_UserCost(t *testing.T) {
 		t.Fatalf("CostUserSet must be false without cost attrs")
 	}
 }
+
+// The Postgres copy drops NUL characters from jsonb keys, so a key split by
+// them is stored inside the file-read namespace and is matched as stored.
+func TestIsFileReadKeyMatchesAKeyAsStored(t *testing.T) {
+	for _, key := range []string{
+		"fi.skill.files_read",
+		"fi.skill.files\x00_read.path",
+		"\x00fi.skill.files_read.ordinal",
+		"fi.skill.files_read\x00",
+	} {
+		if !IsFileReadKey(key) {
+			t.Errorf("IsFileReadKey(%q) = false, want true", key)
+		}
+	}
+	if IsFileReadKey("fi.skill.load.root_file") {
+		t.Error("IsFileReadKey matched a key outside the namespace")
+	}
+}
+
+func TestSplitDropsAFileReadKeySplitByNUL(t *testing.T) {
+	attrs := pcommon.NewMap()
+	attrs.PutStr("fi.skill.files\x00_read.path", "private-value")
+	attrsString := map[string]string{}
+	overflow := map[string]any{}
+	Split(attrs, attrsString, map[string]float64{}, map[string]uint8{}, overflow)
+	if len(attrsString) != 0 || len(overflow) != 0 {
+		t.Fatalf("a NUL-split file-read key was kept: %v %v", attrsString, overflow)
+	}
+}

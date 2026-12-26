@@ -9,7 +9,7 @@ import { defaultMessage } from "src/sections/omega/shared/omegaStates";
 import { paths } from "src/routes/paths";
 
 import { useCanManageDeployments } from "../../code/manageRole";
-import { deploymentsOffHint } from "../lib/engineHint";
+import { DEPLOY_ENGINE_GUIDE, deploymentsOffHint } from "../lib/engineHint";
 import { isRateLimited } from "../lib/rateLimit";
 import StatePanel from "./StatePanel";
 
@@ -166,6 +166,7 @@ export function errorCopy(
       // The set-up step for owners and admins, whom to ask for anyone else
       // (lib/engineHint.jsx).
       hint: deploymentsOffHint(error, { canManage }),
+      setup: canManage,
     };
   }
   if (state === OMEGA_STATE.UNAVAILABLE) {
@@ -220,6 +221,19 @@ export default function DeploymentErrorState({
             data-testid="deployment-sign-in"
           >
             Sign in
+          </Button>
+        ) : copy.setup ? (
+          <Button
+            component="a"
+            href={DEPLOY_ENGINE_GUIDE}
+            target="_blank"
+            rel="noopener noreferrer"
+            size="small"
+            variant="contained"
+            color="primary"
+            data-testid="deploy-engine-setup"
+          >
+            Set up
           </Button>
         ) : copy.reload ? (
           <Button

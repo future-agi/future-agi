@@ -9,6 +9,7 @@ from ee.voice.services.voice_engine import VoiceServiceBlueprint
 from simulate.temporal.utils.async_storage import (
     DOWNLOAD_TIMEOUT,
     MAX_AUDIO_FILE_SIZE,
+    convert_audio_url_to_s3_async_with_size,
     convert_audio_url_to_s3_sync,
     download_audio_from_url_async,
 )
@@ -20,6 +21,7 @@ from tfc.utils.ssrf_httpx import (
     pinned_async_client,
     pinned_client,
 )
+from tfc.utils.storage_client import storage_endpoint_address
 
 
 class _DummyVoiceEngine(VoiceServiceBlueprint):
@@ -115,6 +117,7 @@ def test_voice_engine_url_reachable_uses_guarded_head_and_bounded_get_fallback()
         method="HEAD",
         timeout=5,
         follow_redirects=True,
+        refuse_address=storage_endpoint_address,
     )
 
     with patch(
@@ -129,6 +132,10 @@ def test_voice_engine_url_reachable_uses_guarded_head_and_bounded_get_fallback()
     assert fetch_fallback.call_args_list[1].kwargs["method"] == "GET"
     assert fetch_fallback.call_args_list[1].kwargs["headers"] == {"Range": "bytes=0-0"}
     assert fetch_fallback.call_args_list[1].kwargs["max_bytes"] == 64 * 1024
+    assert (
+        fetch_fallback.call_args_list[1].kwargs["refuse_address"]
+        is storage_endpoint_address
+    )
 
     with patch(
         "tfc.utils.ssrf_guard.safe_fetch",
@@ -153,6 +160,9 @@ def test_sync_audio_rehost_refuses_private_addresses_without_connecting(blocked_
     storage_client = Mock()
     storage_client.stat_object.side_effect = Exception("not found")
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch("requests.get") as mock_requests_get,
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
@@ -184,6 +194,9 @@ def test_sync_audio_rehost_uses_safe_fetch_and_handles_body_too_large():
     storage_client.stat_object.side_effect = Exception("not found")
     wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
@@ -221,10 +234,14 @@ def test_sync_audio_rehost_uses_safe_fetch_and_handles_body_too_large():
         timeout=DOWNLOAD_TIMEOUT,
         follow_redirects=True,
         max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
     )
     mock_upload.assert_called_once()
 
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
@@ -376,3 +393,88 @@ async def test_pinned_async_client_and_audio_download_refuse_configured_address(
         )
     # Permanent SsrfBlocked fails fast on the first attempt without retrying.
     assert seen_checks == [(storage_ip, 9000)]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_async_audio_rehost_wires_storage_endpoint_refusal():
+    wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
+    with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
+        patch(
+            "simulate.temporal.utils.async_storage._is_fagi_storage_url",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.utils.async_storage._existing_rehosted_audio",
+            return_value=None,
+        ),
+        patch("tfc.utils.ssrf_guard.assert_url_host_public"),
+        patch(
+            "simulate.temporal.utils.async_storage.download_audio_from_url_async",
+            new=AsyncMock(return_value=wav_bytes),
+        ) as mock_dl,
+        patch(
+            "simulate.temporal.utils.async_storage._detected_audio_extension",
+            return_value=".wav",
+        ),
+        patch(
+            "tfc.utils.storage.upload_audio_to_s3",
+            return_value="https://storage.example/rehosted-async.wav",
+        ) as mock_upload,
+    ):
+        url, size = await convert_audio_url_to_s3_async_with_size(
+            "call-async-1",
+            "https://cdn.example/audio.wav",
+            "recording",
+            provider="retell",
+            project_id="proj-1",
+        )
+    assert (url, size) == ("https://storage.example/rehosted-async.wav", len(wav_bytes))
+    mock_dl.assert_awaited_once()
+    assert mock_dl.call_args.kwargs["pinned"] is True
+    assert mock_dl.call_args.kwargs["refuse_address"] is storage_endpoint_address
+    mock_upload.assert_called_once()
+
+
+@pytest.mark.unit
+def test_voice_and_sync_rehost_refuse_configured_storage_endpoint_without_connecting():
+    storage_ip = "93.184.216.34"
+    storage_url = f"http://{storage_ip}:9000/bucket/audio.wav"
+    engine = _DummyVoiceEngine()
+    storage_client = Mock()
+    storage_client.stat_object.side_effect = Exception("not found")
+
+    with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
+        patch(
+            "tfc.utils.storage_client._storage_endpoint_addresses",
+            return_value={(__import__("ipaddress").ip_address(storage_ip), 9000)},
+        ),
+        patch("tfc.utils.ssrf_guard._open_pinned_pool") as mock_pool,
+        patch(
+            "simulate.temporal.utils.async_storage._is_fagi_storage_url",
+            return_value=False,
+        ),
+        patch(
+            "tfc.utils.storage_client.get_storage_client",
+            return_value=storage_client,
+        ),
+        patch("tfc.utils.storage.upload_audio_to_s3") as mock_upload,
+    ):
+        assert engine._is_url_reachable(storage_url) is False
+        url, size = convert_audio_url_to_s3_sync(
+            "call-storage-1",
+            storage_url,
+            "recording",
+            provider="retell",
+            project_id="proj-1",
+        )
+
+    assert (url, size) == (storage_url, 0)
+    mock_pool.assert_not_called()
+    mock_upload.assert_not_called()

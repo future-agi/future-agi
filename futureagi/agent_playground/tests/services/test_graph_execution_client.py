@@ -6,14 +6,19 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from django.db import transaction
 
-from agent_playground.models import GraphExecution
-from agent_playground.models.choices import GraphExecutionStatus, NodeType
+from agent_playground.models import GraphExecution, NodeExecution
+from agent_playground.models.choices import (
+    GraphExecutionStatus,
+    NodeExecutionStatus,
+    NodeType,
+)
 from agent_playground.models.node import Node
 from agent_playground.services.engine import GraphAnalyzer
 from agent_playground.utils.cascade_delete import cascade_soft_delete_graph
 from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground import client
 from tfc.temporal.agent_playground.client import (
+    GraphExecutionDeletedError,
     GraphExecutionWorkflowStartError,
     start_graph_execution,
     start_graph_execution_async,
@@ -124,12 +129,11 @@ def test_deleted_execution_does_not_leave_a_running_workflow(
     monkeypatch.setattr(
         "agent_playground.utils.cascade_delete.cancel_graph_execution", cancel
     )
+    with pytest.raises(GraphExecutionDeletedError) as exc_info:
+        start_graph_execution(str(active_graph_version.pk), {})
     if in_flight:
-        execution_id = start_graph_execution(str(active_graph_version.pk), {})
-        assert started == [execution_id]
+        assert started == [exc_info.value.graph_execution_id]
     else:
-        with pytest.raises(GraphExecutionWorkflowStartError):
-            start_graph_execution(str(active_graph_version.pk), {})
         assert not started
     assert not running
 
@@ -224,3 +228,156 @@ def test_start_graph_execution_async_marks_failed_when_temporal_start_raises(
     assert graph_execution.completed_at is not None
     assert "Failed to start graph execution workflow" in graph_execution.error_message
     assert "temporal unavailable" in graph_execution.error_message
+
+
+@pytest.mark.unit
+def test_start_graph_execution_rejects_non_positive_concurrency(
+    active_graph_version,
+):
+    """Invalid concurrency is refused before a GraphExecution is created."""
+    with pytest.raises(ValueError, match="greater than zero"):
+        start_graph_execution(
+            graph_version_id=str(active_graph_version.id),
+            input_payload={"topic": "hello"},
+            max_concurrent_nodes=0,
+        )
+
+    assert GraphExecution.no_workspace_objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_post_dispatch_db_error_does_not_mark_running_workflow_failed(
+    active_graph_version, monkeypatch
+):
+    """A transient DB read error after Temporal accepts the workflow must not mark it FAILED."""
+    checks = 0
+
+    def flaky_liveness(execution_id):
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            return True
+        raise RuntimeError("transient primary read failure")
+
+    monkeypatch.setattr(client, "_execution_is_live", flaky_liveness)
+    with patch(
+        "tfc.temporal.agent_playground.client.start_workflow_sync",
+        return_value=None,
+    ) as mock_start:
+        execution_id = start_graph_execution(
+            graph_version_id=str(active_graph_version.id),
+            input_payload={"topic": "hello"},
+        )
+
+    mock_start.assert_called_once()
+    run = GraphExecution.no_workspace_objects.get(id=execution_id)
+    assert run.status == GraphExecutionStatus.PENDING
+    assert run.error_message in ("", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_post_dispatch_db_error_async_does_not_mark_running_workflow_failed(
+    active_graph_version, monkeypatch
+):
+    """Async dispatch also keeps a running workflow intact if post-dispatch DB verification fails."""
+    checks = 0
+
+    def flaky_liveness(execution_id):
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            return True
+        raise RuntimeError("transient primary read failure")
+
+    monkeypatch.setattr(client, "_execution_is_live", flaky_liveness)
+    with patch(
+        "tfc.temporal.agent_playground.client.start_workflow_async",
+        new=AsyncMock(return_value=None),
+    ) as mock_start:
+        execution_id = asyncio.run(
+            start_graph_execution_async(
+                graph_version_id=str(active_graph_version.id),
+                input_payload={"topic": "hello"},
+            )
+        )
+
+    mock_start.assert_awaited_once()
+    run = GraphExecution.no_workspace_objects.get(id=execution_id)
+    assert run.status == GraphExecutionStatus.PENDING
+    assert run.error_message in ("", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rejected_module_setup_after_parent_delete_leaves_no_live_node_execution(
+    graph, active_graph_version, active_referenced_graph_version, monkeypatch
+):
+    """Module setup refusal rolls back RUNNING state and leaves no live row after parent delete."""
+    from django.core.exceptions import ValidationError
+
+    from tfc.temporal.agent_playground import activities
+
+    module_node = Node.no_workspace_objects.create(
+        graph_version=active_graph_version,
+        type=NodeType.SUBGRAPH,
+        name="Child Module",
+        ref_graph_version=active_referenced_graph_version,
+    )
+    parent_execution = GraphExecution.no_workspace_objects.create(
+        graph_version=active_graph_version,
+        status=GraphExecutionStatus.RUNNING,
+    )
+    topology_data = GraphAnalyzer.analyze(active_graph_version.pk).to_dict()
+
+    # Case 1: child admission rejected while parent is still live -> RUNNING rolled back, FAILED written.
+    def reject_child(*args, **kwargs):
+        raise ValidationError("module link changed")
+
+    monkeypatch.setattr(client, "_create_graph_execution", reject_child)
+    refused = activities._setup_module_execution_sync(
+        parent_graph_execution_id=str(parent_execution.id),
+        parent_graph_version_id=str(active_graph_version.id),
+        module_node_id=str(module_node.id),
+        topology_data=topology_data,
+    )
+    assert refused["status"] == "FAILED"
+    assert refused["child_graph_execution_id"] == ""
+    node_exec = NodeExecution.no_workspace_objects.get(
+        graph_execution_id=parent_execution.id,
+        node_id=module_node.id,
+    )
+    assert node_exec.status == NodeExecutionStatus.FAILED
+    assert not GraphExecution.no_workspace_objects.filter(
+        parent_node_execution__graph_execution_id=parent_execution.id,
+        deleted=False,
+    ).exists()
+
+    # Case 2: parent deleted before setup/refusal -> zero live NodeExecution or child run created.
+    NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=parent_execution.id,
+        node_id=module_node.id,
+    ).delete()
+    with transaction.atomic():
+        cascade_soft_delete_graph(graph)
+
+    after_delete = activities._setup_module_execution_sync(
+        parent_graph_execution_id=str(parent_execution.id),
+        parent_graph_version_id=str(active_graph_version.id),
+        module_node_id=str(module_node.id),
+        topology_data=topology_data,
+    )
+    assert after_delete["status"] == "FAILED"
+    assert not NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=parent_execution.id,
+        node_id=module_node.id,
+        deleted=False,
+    ).exists()
+
+    direct_refusal = activities._refuse_module_node(
+        str(parent_execution.id), str(module_node.id)
+    )
+    assert direct_refusal["status"] == "FAILED"
+    assert not NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=parent_execution.id,
+        node_id=module_node.id,
+        deleted=False,
+    ).exists()

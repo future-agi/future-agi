@@ -51,6 +51,7 @@ const SandboxedRenderer = ({
   viewer,
   asOfVersion,
   pendingDelete,
+  canEdit,
 }) => {
   const frame = useRef(null);
   const changeSet = useChangeSet(datasetId);
@@ -59,7 +60,12 @@ const SandboxedRenderer = ({
   const [fit, setFit] = useState({ px: RENDERER_HEIGHT.start, auto: true });
   const px = frameHeight(fit, height);
   const [lines, setLines] = useState([]);
-  const reason = controlsDisabledReason({ viewer, asOfVersion, pendingDelete });
+  const reason = controlsDisabledReason({
+    viewer,
+    asOfVersion,
+    pendingDelete,
+    canEdit,
+  });
   const reasonRef = useRef(reason);
   reasonRef.current = reason;
   const bridge = useMemo(
@@ -95,17 +101,21 @@ const SandboxedRenderer = ({
         say(res.refused);
         return;
       }
+      const cur = cells?.[res.column.id];
+      // The field already reads that: nothing would be pending.
+      if (cur && String(cur.value ?? "") === String(res.value ?? "")) return;
       const op = {
         op: "update_cell",
         id: layoutOpId(),
         row_id: payload.id,
         column_id: res.column.id,
         value: res.value,
-        before: cells?.[res.column.id]?.original,
+        before: cur?.original,
         source: { kind: "layout", layout_id: layout.id, name: layout.name },
       };
       const plan = undoPlan(changeSet.ops, op);
-      changeSet.addOp(op);
+      // Refused changes say so themselves; nothing is pending then.
+      if (changeSet.addOp(op) === false) return;
       const label =
         rowLabel ?? (payload.number ? `Row ${payload.number}` : "This row");
       notify(
@@ -176,13 +186,15 @@ SandboxedRenderer.propTypes = {
   viewer: PropTypes.bool,
   asOfVersion: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   pendingDelete: PropTypes.bool,
+  canEdit: PropTypes.bool,
 };
 
 export default SandboxedRenderer;
 
 /**
  * The renderer behind its first-run question: someone else's renderer runs
- * only after the user says so (remembered per layout on this browser).
+ * only after the user says so (remembered per layout and code on this
+ * browser).
  */
 export const RendererSlot = ({ view, trusted, onTrust, ...props }) => {
   if (needsRunConsent(view, trusted))
@@ -252,7 +264,7 @@ export const RendererEditor = ({ draft, onDraft }) => {
               }
               options={{
                 minimap: { enabled: false },
-                fontSize: 12,
+                fontSize: 11,
                 wordWrap: "on",
                 scrollBeyondLastLine: false,
               }}
@@ -289,7 +301,9 @@ export const RendererEditor = ({ draft, onDraft }) => {
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="mdi:delete-outline" width={16} />}
+              startIcon={
+                <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+              }
               onClick={() => onDraft(setRenderer(draft, null))}
             >
               Remove
@@ -299,7 +313,7 @@ export const RendererEditor = ({ draft, onDraft }) => {
       ) : (
         <Button
           size="small"
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() =>
             onDraft(
               setRenderer(draft, {

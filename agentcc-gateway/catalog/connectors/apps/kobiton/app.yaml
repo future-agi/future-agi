@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kobiton"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kobiton"
 description: "Control Kobiton real mobile device clouds, uploaded IPA/APK apps, Appium sessions, and device locks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.kobiton.com/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.kobiton.com/docs/"

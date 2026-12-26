@@ -28,26 +28,48 @@ import {
   invalidateAutomationRuleDestination,
   useAnnotationQueuesList,
 } from "src/api/annotation-queues/annotation-queues";
+import {
+  rememberRuleRun,
+  ruleRunProblem,
+  useRuleRunProblem,
+} from "src/api/annotation-queues/rule-run-problem";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
-import {
-  RuleFilterSection,
-  RuleScopePicker,
-} from "src/sections/annotations/queues/view/create-rule-dialog";
+import { RuleFilterSection } from "src/sections/annotations/queues/view/create-rule-dialog";
 import RuleDestinationFields, {
   defaultDestination,
+  destinationFromRule,
+  destinationPayload,
   destinationReady,
 } from "src/sections/annotations/queues/view/rule-destination-fields";
 import {
   buildConditionsForRule,
   defaultFiltersForSource,
+  getSubmittableFilters,
   ruleConditionsToFilters,
 } from "src/sections/annotations/queues/utils/automation-rule-utils";
-import { TRIGGER_FREQUENCY_OPTIONS } from "src/sections/annotations/queues/constants";
+import {
+  TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
+} from "src/sections/annotations/queues/constants";
+import { fDateTime } from "src/utils/format-time";
+
+// AutomationRule.destination (model_hub/models/annotation_queues.py).
+const DESTINATION_LABELS = {
+  queue: "Annotation queue",
+  dataset: "Dataset",
+  webhook: "Webhook",
+  add_tags: "Tags on traces",
+};
+
+const cadenceLabel = (rule) =>
+  TRIGGER_FREQUENCY_OPTIONS.find(
+    (option) => option.value === (rule.trigger_frequency || "manual"),
+  )?.label ?? rule.trigger_frequency;
 
 const paths = {
   list: (projectId) => endpoints.project.automationRules(projectId),
@@ -70,27 +92,37 @@ function RuleEditor({ projectId, rule, onCancel, onSaved }) {
       ? ruleConditionsToFilters(rule)
       : defaultFiltersForSource("observation_span"),
   );
-  const [destination, setDestination] = useState({
-    ...defaultDestination,
-    destination: rule?.destination || "dataset",
-    sampling_rate: rule?.sampling_rate ?? 100,
-    dataset: rule?.dataset || null,
-    column_span_mapping: rule?.column_span_mapping || [],
-  });
+  const [destination, setDestination] = useState(
+    rule
+      ? destinationFromRule(rule)
+      : { ...defaultDestination, destination: "dataset" },
+  );
   const [queueId, setQueueId] = useState(rule?.queue || "");
   const [queueSearch, setQueueSearch] = useState("");
   const queues = useAnnotationQueuesList(
-    { search: queueSearch, page_size: 100 },
+    { search: queueSearch, limit: 100 },
     { enabled: destination.destination === "queue" },
   );
-  const queueOptions = queues.data?.results || [];
+  // A rule adds single items, which a pairwise queue does not take.
+  const queueOptions = (queues.data?.results || []).filter(
+    (queue) => !isPairwiseQueue(queue),
+  );
   const sourceScope = { project: projectId, is_default: false };
+  const noun = sourceType === "trace" ? "trace" : "span";
   const save = useMutation({
+    meta: { errorHandled: true },
     mutationFn: () => {
+      const toQueue = destination.destination === "queue";
       const payload = {
-        name,
-        ...destination,
-        queue: destination.destination === "queue" ? queueId : null,
+        name: name.trim(),
+        ...destinationPayload(destination),
+        // A rule made in a queue stays in that queue's list when it is edited
+        // here; one that stops filling its queue leaves it.
+        ...(toQueue
+          ? { queue: queueId }
+          : !rule || rule.destination === "queue"
+            ? { queue: null }
+            : {}),
         source_type: sourceType,
         trigger_frequency: cadence,
         conditions: buildConditionsForRule(
@@ -136,12 +168,6 @@ function RuleEditor({ projectId, rule, onCancel, onSaved }) {
             <MenuItem value="trace">Traces</MenuItem>
             <MenuItem value="observation_span">Spans</MenuItem>
           </TextField>
-          <RuleScopePicker
-            sourceType={sourceType}
-            scope={scope}
-            setScope={setScope}
-            queue={sourceScope}
-          />
           <RuleDestinationFields
             value={destination}
             onChange={setDestination}
@@ -181,6 +207,11 @@ function RuleEditor({ projectId, rule, onCancel, onSaved }) {
             label="Trigger"
             size="small"
             value={cadence}
+            helperText={
+              cadence === "manual"
+                ? "Runs only when you choose Run now."
+                : `Runs ${cadence} by itself while the rule is on${rule ? "" : ", the first time within an hour of saving"}.`
+            }
             onChange={(event) => setCadence(event.target.value)}
           >
             {TRIGGER_FREQUENCY_OPTIONS.map((option) => (
@@ -198,6 +229,12 @@ function RuleEditor({ projectId, rule, onCancel, onSaved }) {
             setScope={setScope}
             queue={sourceScope}
           />
+          <Typography variant="s2" color="text.secondary">
+            {getSubmittableFilters(filters).length === 0
+              ? `Without a condition, every ${noun} of this project matches. `
+              : ""}
+            {`${noun[0].toUpperCase()}${noun.slice(1)}s already in the project count too. A run that finds more than 10,000 ${destination.destination === "queue" ? "" : "new "}matches adds nothing.`}
+          </Typography>
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -229,9 +266,21 @@ RuleEditor.propTypes = {
 
 export default function ProjectAutomationRules({ projectId }) {
   const [open, setOpen] = useState(false);
+  if (
+    typeof endpoints.project?.automationRules !== "function" ||
+    typeof endpoints.project?.automationRule !== "function" ||
+    typeof endpoints.project?.automationRuleRun !== "function"
+  ) {
+    return null;
+  }
   return (
     <>
-      <Button size="small" color="inherit" onClick={() => setOpen(true)}>
+      <Button
+        size="small"
+        color="inherit"
+        onClick={() => setOpen(true)}
+        sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+      >
         Automation rules
       </Button>
       {open && (
@@ -243,6 +292,23 @@ export default function ProjectAutomationRules({ projectId }) {
     </>
   );
 }
+
+function LastRunProblem({ ruleId }) {
+  const problem = useRuleRunProblem(ruleId);
+  if (!problem) return null;
+  return (
+    <Typography
+      component="div"
+      variant="s3"
+      color={
+        problem.variant === "warning" ? "status.warning.fg" : "text.secondary"
+      }
+    >
+      {`Run now: ${problem.short}`}
+    </Typography>
+  );
+}
+LastRunProblem.propTypes = { ruleId: PropTypes.string.isRequired };
 
 function ProjectAutomationDialog({ projectId, onClose }) {
   const [editing, setEditing] = useState(undefined);
@@ -256,12 +322,14 @@ function ProjectAutomationDialog({ projectId, onClose }) {
     queryFn: async () =>
       (
         await axios.get(paths.list(projectId), {
-          params: { page, page_size: 25 },
+          params: { page, limit: 25 },
         })
       ).data,
+    meta: { errorHandled: true },
   });
   const refresh = () => client.invalidateQueries({ queryKey: key });
   const mutate = useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ rule, action }) => {
       if (action === "delete")
         return axios.delete(paths.detail(projectId, rule.id));
@@ -274,10 +342,20 @@ function ProjectAutomationDialog({ projectId, onClose }) {
     onSuccess: (response, variables) => {
       if (variables.action === "run") {
         invalidateAutomationRuleDestination(client, variables.rule);
-        enqueueSnackbar(`${response.data.added ?? 0} items routed`, {
-          variant: "success",
-        });
+        const added = response.data?.added ?? 0;
+        const routed = `${added} ${added === 1 ? "item" : "items"} routed`;
+        const problem = ruleRunProblem(response.data, variables.rule);
+        rememberRuleRun(client, variables.rule.id, problem);
+        if (problem)
+          enqueueSnackbar(`${routed}. ${problem.message}`, {
+            variant: problem.variant,
+            autoHideDuration: 8000,
+          });
+        else enqueueSnackbar(routed, { variant: "success" });
       }
+      // The last rule of a later page is gone, and that page with it.
+      if (variables.action === "delete" && rows.length === 1 && page > 1)
+        setPage(page - 1);
       setDeleting(null);
       refresh();
     },
@@ -317,8 +395,10 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           <>
             <DialogContent>
               <Typography variant="s1" color="text.secondary">
-                Route matching traces or spans to a queue or dataset. New rules
-                run hourly by default.
+                Send matching traces or spans to a queue, dataset or webhook, or
+                tag the traces. Nothing runs until you save a rule. Rules that
+                are on run by themselves as often as listed; the server checks
+                once an hour.
               </Typography>
               {rules.isLoading ? (
                 <ContentSkeleton variant="panel" />
@@ -348,6 +428,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                         {[
                           "Name",
                           "Destination",
+                          "Runs",
                           "Sampling",
                           "Items routed",
                           "Enabled",
@@ -366,9 +447,21 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                         >
                           <TableCell>{rule.name}</TableCell>
                           <TableCell>
-                            {rule.destination === "dataset"
-                              ? "Dataset"
-                              : "Annotation queue"}
+                            {DESTINATION_LABELS[rule.destination] ??
+                              rule.destination}
+                          </TableCell>
+                          <TableCell>
+                            {cadenceLabel(rule)}
+                            <Typography
+                              component="div"
+                              variant="s3"
+                              color="text.secondary"
+                            >
+                              {rule.last_triggered_at
+                                ? `Last run ${fDateTime(rule.last_triggered_at)}`
+                                : "No completed run yet"}
+                            </Typography>
+                            <LastRunProblem ruleId={rule.id} />
                           </TableCell>
                           <TableCell>{rule.sampling_rate ?? 100}%</TableCell>
                           <TableCell>{rule.routed_count ?? 0}</TableCell>
@@ -393,7 +486,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                                 setMenu({ anchor: event.currentTarget, rule })
                               }
                             >
-                              <Iconify icon="solar:menu-dots-bold" width={16} />
+                              <Iconify icon="solar:menu-dots-bold" width={14} />
                             </IconButton>
                           </TableCell>
                         </TableRow>
@@ -402,22 +495,27 @@ function ProjectAutomationDialog({ projectId, onClose }) {
                   </Table>
                 </>
               )}
-              <Stack
-                direction="row"
-                spacing={1}
-                justifyContent="flex-end"
-                sx={{ pt: 1 }}
-              >
-                <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
-                  Previous
-                </Button>
-                <Button
-                  disabled={!rules.data?.next}
-                  onClick={() => setPage(page + 1)}
+              {page > 1 || rules.data?.next ? (
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  justifyContent="flex-end"
+                  sx={{ pt: 1 }}
                 >
-                  Next
-                </Button>
-              </Stack>
+                  <Button
+                    disabled={page === 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    disabled={!rules.data?.next}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Next
+                  </Button>
+                </Stack>
+              ) : null}
             </DialogContent>
             <DialogActions>
               <Button onClick={close}>Close</Button>
@@ -437,7 +535,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           Edit
         </MenuItem>
@@ -449,7 +547,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:play-linear" width={16} />
+            <Iconify icon="solar:play-linear" width={14} />
           </ListItemIcon>
           Run now
         </MenuItem>
@@ -460,7 +558,7 @@ function ProjectAutomationDialog({ projectId, onClose }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           Delete
         </MenuItem>

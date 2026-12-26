@@ -26,6 +26,7 @@ import AnnotationsPageLayout from "../../view/annotations-page-layout";
 import AnnotationQueueTable from "../annotation-queue-table";
 import AnnotationQueueEmpty from "../annotation-queue-empty";
 import CreateQueueDrawer from "../create-queue-drawer";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
@@ -111,6 +112,7 @@ export default function AnnotationQueuesView() {
       name: `Copy of ${queue.name}`,
       status: "draft",
       _isDuplicate: true,
+      _sourceQueueId: queue.id,
     });
     setDrawerOpen(true);
   }, []);
@@ -136,12 +138,12 @@ export default function AnnotationQueuesView() {
       onSuccess: () => {
         const queueId = archiveQueue.id;
         // Soft archive — explicit Undo button so users who clicked the
-        // wrong queue can recover instantly. The default-queue
-        // restore-on-recreate happens server-side too, but this is the
-        // explicit one-click path.
+        // wrong queue can recover instantly. The server also restores a
+        // default queue when a queue manager opens its source, but not for
+        // anyone else, so do not promise that it comes back by itself.
         enqueueSnackbar(
           archiveQueue.is_default
-            ? "Default queue archived. Rules paused; will restore on next visit."
+            ? "Default queue archived. Rules and new annotations stop until a queue manager restores it."
             : "Queue archived. Rules paused.",
           {
             variant: "info",
@@ -209,7 +211,7 @@ export default function AnnotationQueuesView() {
           variant="outlined"
           size="small"
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-          startIcon={<SvgColor width={16} src="/assets/icons/agent/docs.svg" />}
+          startIcon={<SvgColor width={14} src="/assets/icons/agent/docs.svg" />}
           onClick={() => {
             window.open(
               "https://docs.futureagi.com/docs/sdk/annotation-queues/",
@@ -260,15 +262,20 @@ export default function AnnotationQueuesView() {
             ))}
           </TextField>
           <Box sx={{ flex: 1 }} />
-          <Button
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={handleCreateNew}
-            disabled={!canWrite}
+          <ViewerLock
+            locked={Boolean(role) && !canWrite}
+            title="Viewers can't create annotation queues. Ask a workspace admin for Member access."
           >
-            Create Queue
-          </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-linear" />}
+              onClick={handleCreateNew}
+              disabled={!canWrite}
+            >
+              Create Queue
+            </Button>
+          </ViewerLock>
         </>
       }
     >
@@ -311,7 +318,7 @@ export default function AnnotationQueuesView() {
               Automation rules will pause and items will be hidden, but
               everything stays recoverable.
               {archiveQueue?.is_default
-                ? " Visiting the project page again will restore this queue automatically."
+                ? " This is a default queue, so nobody can add annotations from its project, dataset or agent until a queue manager restores it."
                 : " You can restore from the archived tab any time."}
             </Typography>
           </>

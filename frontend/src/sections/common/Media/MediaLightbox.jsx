@@ -4,13 +4,7 @@
 // this layer (MUI Dialog) and focus returns to the opener. Copy URL.
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CopyButton from "src/sections/common/ux/CopyButton";
@@ -111,7 +105,13 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         direction="row"
         alignItems="center"
         gap={1}
-        sx={{ px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
+        sx={{
+          pl: 2,
+          pr: 7,
+          py: 1,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
       >
         <Typography
           typography="s1"
@@ -137,7 +137,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom <= 1}
             >
-              <Iconify icon="mdi:magnify-minus-outline" width={18} />
+              <Iconify icon="solar:magnifier-zoom-out-linear" width={16} />
             </IconButton>
             <Button
               size="small"
@@ -159,7 +159,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
             >
-              <Iconify icon="mdi:magnify-plus-outline" width={18} />
+              <Iconify icon="solar:magnifier-zoom-in-linear" width={16} />
             </IconButton>
           </Stack>
         ) : null}
@@ -171,16 +171,15 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
             href={item.url}
             target="_blank"
             rel="noreferrer"
-            startIcon={<Iconify icon="mdi:open-in-new" width={16} />}
+            startIcon={
+              <Iconify icon="solar:square-top-down-linear" width={14} />
+            }
             sx={{ typography: "s2" }}
           >
             Open in new tab
           </Button>
         ) : null}
         <CopyButton value={item.url} tooltip="Copy URL" />
-        <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
-        </IconButton>
       </Stack>
       <Stack
         direction="row"
@@ -191,7 +190,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
       >
         {many ? (
           <IconButton aria-label="Previous" onClick={() => go(-1)}>
-            <Iconify icon="mdi:chevron-left" width={24} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={22} />
           </IconButton>
         ) : null}
         {item.kind === "image" ? (
@@ -232,7 +231,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         )}
         {many ? (
           <IconButton aria-label="Next" onClick={() => go(1)}>
-            <Iconify icon="mdi:chevron-right" width={24} />
+            <Iconify icon="solar:alt-arrow-right-linear" width={22} />
           </IconButton>
         ) : null}
       </Stack>

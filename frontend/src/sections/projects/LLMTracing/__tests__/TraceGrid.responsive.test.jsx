@@ -103,7 +103,7 @@ it.each([390, 1440])(
       expect(visible).toEqual(
         width === 390
           ? ["trace_name", "status", "latency"]
-          : ["trace_name", "input", "output", "status", "latency"],
+          : ["bookmark", "trace_name", "input", "output", "status", "latency"],
       );
     });
     expect(setColumns).not.toHaveBeenCalled();

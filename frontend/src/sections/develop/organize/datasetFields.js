@@ -78,8 +78,10 @@ export const DATASET_FIELDS = Object.freeze([
     quality: true,
     significant: true,
   },
-  { id: "baseline", label: "Baseline", word: "baseline", type: "number" },
-  { id: "best", label: "Best", word: "best", type: "number" },
+  // The mean score of the pinned baseline run, and of the best finished run, on
+  // the dataset's main evaluation: 0 to 1, typed and shown as a percentage.
+  { id: "baseline", label: "Baseline", word: "baseline", type: "percent" },
+  { id: "best", label: "Best", word: "best", type: "percent" },
 ]);
 
 export const METADATA_PREFIX = "metadata.";

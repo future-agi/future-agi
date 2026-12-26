@@ -1,0 +1,339 @@
+"""Explore view ``silent`` (E19, F166, F167): topics where users struggle
+(re-ask, correct the agent, leave early, ask for a person) while almost no
+error is logged.
+
+Live only: a report sample records no behaviour, so the bridge answers
+``cannot_draw``. Reads are grouped Postgres queries over the store's
+assignments and facts; nothing calls a model.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tracer.services.topics import measures
+from tracer.services.topics.explore.trends import (
+    BRIDGE,
+    SHORT,
+    WANT,
+    answer,
+    fold,
+    lens_name,
+    pct,
+    previous_window,
+    result,
+    row_lens,
+    shown_topics,
+    strong,
+    topic_config,
+    topic_index,
+    unit_of,
+)
+
+TITLE = "Struggles with no error"
+SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
+# The signals as the Measure menu names them (measures.py), in session words;
+# compute() passes the project's own ("Left mid-call" on calls).
+SIGNAL_LABELS = measures.signal_labels(None, "sessions")
+# Heads the topics after the quiet ones, which lead the list.
+OTHERS_LABEL = "Other topics"
+MIN_N = 30
+MAX_ERROR_RATE = 0.005
+LIFT = 1.5
+LIFT_POINTS = 0.05
+BASIC_SHARE = 0.8
+NO_TOOL_SHARE = 0.5
+BASIC_NOTE = "Behaviour isn't read in basic mode"
+FIELDS = ("n", "err", "no_tool", "basic", *SIGNALS)
+
+
+def _rate(part, whole) -> float:
+    return (part or 0) / whole if whole else 0.0
+
+
+def signal_noun(label: str) -> str:
+    """A signal's menu label as the answer line says it ("Left mid-call" is
+    "left mid-call"), so the answer, the scope tag and the Signal menu name
+    one signal the same way."""
+    return label[:1].lower() + label[1:]
+
+
+def is_silent(stats: dict, signal: str, averages: dict) -> bool:
+    """n ≥ 30, errors under 0.5%, and the signal at least 1.5× the project
+    average and 5 points above it."""
+    n = stats.get("n") or 0
+    if n < MIN_N or _rate(stats.get("err"), n) >= MAX_ERROR_RATE:
+        return False
+    avg = _rate(averages.get(signal), averages.get("n"))
+    return _rate(stats.get(signal), n) >= max(LIFT * avg, avg + LIFT_POINTS)
+
+
+def is_expected(topic: dict | None, signal: str) -> bool:
+    """Asking for a person is the right outcome on a hand-off topic, so it
+    is never a quiet failure there."""
+    return bool(topic and topic.get("expected_handoff")) and signal == "asked_human"
+
+
+def _silent_rows(stats_by_topic: dict, topics: dict, signal: str, averages: dict):
+    return [
+        tid
+        for tid, stats in stats_by_topic.items()
+        if tid in topics
+        and not is_expected(topics[tid], signal)
+        and is_silent(stats, signal, averages)
+    ]
+
+
+def default_signal(stats: dict, topics: dict, averages: dict) -> str:
+    """The signal with the most silent rows across want and short, ties in
+    SIGNALS order, else re-asked (explore.js:357-361)."""
+    best, best_count = "reasked", 0
+    for signal in SIGNALS:
+        count = sum(
+            len(
+                _silent_rows(
+                    stats.get(lens, {}), topics.get(lens, {}), signal, averages
+                )
+            )
+            for lens in (WANT, SHORT)
+        )
+        if count > best_count:
+            best, best_count = signal, count
+    return best
+
+
+def shape_silent(
+    *,
+    stats: dict[str, dict[str, dict]],
+    previous: dict[str, dict[str, dict]],
+    averages: dict,
+    topics: dict[str, dict[str, dict]],
+    requested_lens: str,
+    signal: str | None,
+    lens_names: dict[str, str],
+    signal_labels: dict[str, str] | None = None,
+) -> dict:
+    """The silent result. ``stats`` and ``previous`` are {lens: {topic_id:
+    {n, err, no_tool, basic, <signals>}}} for want and short, this window and
+    the one before; ``averages`` holds the same counts over every fact;
+    ``topics`` is {lens: {topic_id: {name, expected_handoff}}};
+    ``signal_labels`` names the signals in the project's words. Pure.
+
+    Every topic is listed (errors set against the signal), the quiet ones
+    first: ``extra.silent_count`` says how many lead, and the rest go under
+    ``extra.others_label``."""
+    labels = {**SIGNAL_LABELS, **(signal_labels or {})}
+    rl = row_lens(requested_lens)
+    other = WANT if rl == SHORT else SHORT
+    chosen = signal if signal in SIGNALS else default_signal(stats, topics, averages)
+
+    def silent_in(lens, sig):
+        return _silent_rows(stats.get(lens, {}), topics.get(lens, {}), sig, averages)
+
+    used, borrowed = rl, None
+    if not silent_in(rl, chosen) and silent_in(other, chosen):
+        used, borrowed = other, other
+
+    see_topic = None
+    if not silent_in(WANT, chosen) and not silent_in(SHORT, chosen):
+        for lens in (other, rl):
+            for sig in SIGNALS:
+                hits = silent_in(lens, sig)
+                if sig == chosen or not hits:
+                    continue
+                in_lens = stats[lens]
+
+                def hit_rate(
+                    t: str, rows: dict[str, dict] = in_lens, s: str = sig
+                ) -> float:
+                    return _rate(rows[t].get(s), rows[t]["n"])
+
+                best = max(hits, key=hit_rate)
+                row = in_lens[best]
+                see_topic = {
+                    "lens": lens,
+                    "lens_name": lens_names.get(lens, lens),
+                    "topic_id": best,
+                    "name": topics[lens][best].get("name") or "",
+                    "signal": sig,
+                    "signal_label": labels[sig],
+                    "rate": _rate(row.get(sig), row.get("n")),
+                }
+                break
+            if see_topic:
+                break
+
+    avg_err = _rate(averages.get("err"), averages.get("n"))
+    avg_sig = _rate(averages.get(chosen), averages.get("n"))
+    rows: list[dict[str, Any]] = []
+    for tid, row in stats.get(used, {}).items():
+        topic = topics.get(used, {}).get(tid)
+        n = row.get("n") or 0
+        if topic is None or not n:
+            continue
+        prev = previous.get(used, {}).get(tid) or {}
+        err_rate = _rate(row.get("err"), n)
+        expected = is_expected(topic, chosen)
+        rows.append(
+            {
+                "topic_id": tid,
+                "name": topic.get("name") or "",
+                "sessions": n,
+                "errors": row.get("err") or 0,
+                "error_rate": err_rate,
+                "signal": chosen,
+                "signal_rate": _rate(row.get(chosen), n),
+                "previous_signal_rate": (
+                    _rate(prev.get(chosen), prev.get("n")) if prev.get("n") else None
+                ),
+                "no_errors": err_rate < MAX_ERROR_RATE,
+                "silent": not expected and is_silent(row, chosen, averages),
+                "expected": expected,
+                "no_tool": _rate(row.get("no_tool"), n) >= NO_TOOL_SHARE,
+            }
+        )
+
+    def lift(item):
+        return item["signal_rate"] / avg_sig if avg_sig else item["signal_rate"]
+
+    normal = sorted(
+        (r for r in rows if not r["expected"]),
+        key=lambda r: (not r["silent"], -lift(r), r["name"].lower()),
+    )
+    expected_rows = sorted(
+        (r for r in rows if r["expected"]), key=lambda r: (-lift(r), r["name"].lower())
+    )
+    items = normal + expected_rows
+    silent_count = sum(1 for r in normal if r["silent"])
+
+    used_name = lens_names.get(used, used)
+    lead = next((r for r in normal if r["silent"]), None)
+    note = None
+    state = "ok"
+    if lead:
+        answer_ = answer(
+            [
+                strong(lead["name"]),
+                " · ",
+                strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
+                " · 0 errors",
+            ],
+            value=lead["signal_rate"],
+            tone="bad",
+        )
+    else:
+        answer_ = answer([f"None quiet in {used_name}"])
+        state = "weak"
+    if not items:
+        state = "cannot_draw"
+        answer_ = answer(["Nothing read in this window"])
+    basic_share = _rate(averages.get("basic"), averages.get("n"))
+    if averages.get("n") and basic_share >= BASIC_SHARE:
+        state = "weak" if items else state
+        note = BASIC_NOTE
+
+    return result(
+        title=TITLE,
+        answer_=answer_,
+        scope_tag=f"{used_name} · {labels[chosen]}",
+        state=state,
+        note=note,
+        items=items,
+        extra={
+            "signal": chosen,
+            "avg_error_rate": avg_err,
+            "avg_signal_rate": avg_sig,
+            "borrowed_from_lens": borrowed,
+            "see_topic": see_topic,
+            "row_lens": used,
+            "requested_lens": rl,
+            "signals": [
+                {"id": s, "label": labels[s], "default": s == chosen} for s in SIGNALS
+            ],
+            "silent_count": silent_count,
+            "others_label": (
+                OTHERS_LABEL if silent_count and len(items) > silent_count else None
+            ),
+        },
+    )
+
+
+def counts(prefix: str = "") -> dict:
+    """The annotations every silent query uses. ``prefix`` is "fact__" on
+    assignments and "" on facts."""
+    from django.db.models import Count, Q
+
+    out = {
+        "n": Count("id"),
+        "err": Count("id", filter=Q(**{f"{prefix}metrics__error_count__gt": 0})),
+        "no_tool": Count("id", filter=Q(**{f"{prefix}no_tool": True})),
+        "basic": Count("id", filter=Q(**{f"{prefix}reading_mode": "basic"})),
+    }
+    for signal in SIGNALS:
+        key = f"{prefix}signals__{signal}"
+        out[signal] = Count("id", filter=Q(**{key: 1}) | Q(**{key: True}))
+    return out
+
+
+def _per_topic(store, project, lens, window, unit_ids, index) -> dict[str, dict]:
+    rows = (
+        store.assignments(
+            project, lens, window=window, unit_ids=unit_ids, include_other=False
+        )
+        .order_by()
+        .values("topic_id")
+        .annotate(**counts("fact__"))
+    )
+    return fold(rows, index, FIELDS)
+
+
+def compute(
+    project,
+    *,
+    lens,
+    window,
+    compare,
+    measure_id,
+    unit_ids,
+    topic_id,
+    params,
+    source,
+) -> dict:
+    """E19 ``silent``. Reads ``params["signal"]``."""
+    if source == BRIDGE:
+        return result(
+            title=TITLE,
+            answer_=answer(["Turn on Topics to see quiet struggles"]),
+            state="cannot_draw",
+        )
+    from tracer.services.topics import store
+
+    config = topic_config(project)
+    before = previous_window(window)
+    stats, previous, topics, names = {}, {}, {}, {}
+    for lens_id in (WANT, SHORT):
+        index = topic_index(project, lens_id)
+        stats[lens_id] = _per_topic(store, project, lens_id, window, unit_ids, index)
+        previous[lens_id] = _per_topic(store, project, lens_id, before, unit_ids, index)
+        topics[lens_id] = shown_topics(index)
+        names[lens_id] = lens_name(project, lens_id, config)
+    averages = (
+        store.facts(project, unit=unit_of(config), window=window, unit_ids=unit_ids)
+        .order_by()
+        .aggregate(**counts(""))
+    )
+    out = shape_silent(
+        stats=stats,
+        previous=previous,
+        averages=averages,
+        topics=topics,
+        requested_lens=lens,
+        signal=(params or {}).get("signal"),
+        lens_names=names,
+        signal_labels=measures.signal_labels(project, unit_of(config)),
+    )
+    if topic_id:
+        out["items"] = [i for i in out["items"] if i["topic_id"] == str(topic_id)]
+        out["extra"]["silent_count"] = sum(1 for i in out["items"] if i["silent"])
+        out["extra"]["others_label"] = None
+    return out

@@ -400,11 +400,23 @@ export function cellIndex(ops) {
   return out;
 }
 
-/** The N2 `operations` body: local fields (`id`, `at`, `before`) stripped. */
+/**
+ * The N2 `operations` body without the local fields: `id`, `at`, `before`, and
+ * `restore`, which only words a status change. The server refuses a save with
+ * a field it does not know, or an operation on more than MAX_OP_ROWS rows, so
+ * a change of more rows goes as several operations of the one save.
+ */
+const MAX_OP_ROWS = 10_000;
 export function toOperations(ops) {
-  return ops.map((o) => {
-    const { id: _id, at: _at, before: _before, ...rest } = o;
-    return rest;
+  return ops.flatMap((o) => {
+    const { id: _id, at: _at, before: _before, restore: _restore, ...rest } = o;
+    const ids = rest.row_ids;
+    if (!(ids?.length > MAX_OP_ROWS)) return [rest];
+    const parts = Math.ceil(ids.length / MAX_OP_ROWS);
+    return Array.from({ length: parts }, (_, i) => ({
+      ...rest,
+      row_ids: ids.slice(i * MAX_OP_ROWS, (i + 1) * MAX_OP_ROWS),
+    }));
   });
 }
 

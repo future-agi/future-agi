@@ -86,10 +86,20 @@ Around the loop, **[Build](#build)** gives you Prompts, Agent Playground, Knowle
 
 **1. Get your keys.** [Create a free Cloud account](https://app.futureagi.com/auth/jwt/register?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_cloud), or run it on your machine with Docker (Compose v2.24+, 2 vCPUs and 4 GB for Docker):
 
+macOS / Linux / WSL:
+
 ```bash
 git clone https://github.com/future-agi/future-agi.git
 cd future-agi
-./bin/install          # Windows (PowerShell): .\bin\install.ps1
+./bin/install
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/future-agi/future-agi.git
+cd future-agi
+.\bin\install.ps1
 ```
 
 The installer writes this install's secrets to `.env`, prompts for your initial admin account, pulls the images (about 800 MB) and runs first-boot database migrations (typically 10–15 minutes, up to 20 minutes on minimum hardware). When the installer finishes, sign in at <http://localhost:3000>.
@@ -362,7 +372,7 @@ The core is Apache 2.0. Code in directories named `ee/` is under the [Future AGI
 
 ### Telemetry
 
-Self-hosted installs send deployment telemetry, **on by default**: one registration that includes the **email addresses and email domains of the install's owner, admin and staff accounts**, then usage counts on a schedule. **No traces, prompts, completions, datasets or API keys, ever.** To opt out, install with `./bin/install --no-telemetry` or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` (`config.telemetry=false` on Helm). An opted-out install still sends one registration without email addresses; block `api.futureagi.com` to send nothing. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
+Self-hosted installs can send deployment telemetry. Docker Compose installs leave it off unless you opt in by setting `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env`; on Helm, `config.telemetry` turns it on or off. When it is on, it sends one registration with the instance id, version and deployment type, adding the **email addresses and email domains of the install's owner, admin and staff accounts** only if you also opt in to that with `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true` (Helm: `config.telemetryShareAdminEmails=true`), then usage counts on a schedule and content-free journey events: `deployment_booted`, `telemetry_registered`, `user_created`, `user_logged_in`, `api_key_created` and `actor_request_completed`, one for each request made with a sign-in (session or token), an API key, or an agent or MCP client header (`X-Agent-Id`, `X-MCP-Client`). A request event carries the route template (not the raw path), method, status, duration, auth method, actor type, a pseudonymous actor id, organization and workspace ids, and source. Recording an event starts a best-effort send; events not yet sent are retried every 60 seconds by default (`FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS`, 30 to 900). **No traces, prompts, completions, datasets or API keys, ever.** To turn it off, install with `./bin/install --no-telemetry`, set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`, or set `config.telemetry=false` on Helm. `DO_NOT_TRACK` and `FUTURE_AGI_ANALYTICS=false` in `.env` also turn it off. When it is off, nothing is sent, not even a registration. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
 
 ## Support
 
@@ -384,7 +394,7 @@ Support channels:
 
 Contributions are welcome:
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr).
 - Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/future-agi/future-agi/discussions).
 - See what's next on the [public roadmap](https://futureagi.com/roadmap?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=roadmap), in [releases](https://github.com/future-agi/future-agi/releases) and in the [changelog](CHANGELOG.md).
 

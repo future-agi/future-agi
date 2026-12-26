@@ -13,6 +13,13 @@ const KEEP = {
   config: { blocked_tools: " lookup " },
 };
 
+// The Org config editor hands the section over as stored when nobody touched
+// it: with the empty `checks` a rule's switch leaves, that is no removal.
+it("reads an untouched section with an empty checks map as unchanged", () => {
+  const saved = { checks: {}, rules: [clone(KEEP)] };
+  expect(guardrailsForSave(clone(saved), saved)).toBe(saved);
+});
+
 describe.each(["rules", "checks"])("stored %s array saves", (field) => {
   it.each(["enabled", "config", "confidence_threshold"])(
     "overlays only edited %s on the effective alias entry",
@@ -98,11 +105,19 @@ it.each([[], {}])(
   },
 );
 
+// A checks map shadows every rule. A checks list shadows a rule of one of its
+// own names; a rule of another name runs beside the list (config_push
+// combines them) and is kept (rulesBesideChecksList.test.js).
 it.each(["list", "map"])(
   "removing the last %s check cannot reactivate shadowed rules",
   (shape) => {
     const saved = {
-      rules: [{ name: "keyword-blocklist", enabled: true }],
+      rules: [
+        {
+          name: shape === "list" ? "mcp-security" : "keyword-blocklist",
+          enabled: true,
+        },
+      ],
       checks:
         shape === "list" ? [clone(KEEP)] : { "mcp-security": clone(KEEP) },
     };

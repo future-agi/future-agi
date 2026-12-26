@@ -857,7 +857,7 @@ describe("SQL review regressions", () => {
     expect(editorState.actionDispose).not.toHaveBeenCalled();
     expect(editorState.options.automaticLayout).toBe(true);
     expect(editorState.options.scrollBeyondLastLine).toBe(false);
-    expect(editorState.options.fontSize).toBe(14);
+    expect(editorState.options.fontSize).toBe(13);
     expect(editorState.action.keybindings).toEqual([2051]);
     expect(screen.getByText("Ctrl+Space for suggestions")).toBeVisible();
   });

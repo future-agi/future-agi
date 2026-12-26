@@ -34,7 +34,7 @@ export function AskFailure({
           data-testid={testId}
           action={
             error && !notice && retryable ? (
-              <Button color="inherit" size="small" onClick={onRetry}>
+              <Button variant="outlined" color="inherit" size="small" onClick={onRetry}>
                 Check again
               </Button>
             ) : undefined
@@ -68,7 +68,7 @@ export function AskRefusal({ testId, refusal, onRetry }) {
       data-testid={testId}
       action={
         isTransientCode(refusal.code) ? (
-          <Button color="inherit" size="small" onClick={onRetry}>
+          <Button variant="outlined" color="inherit" size="small" onClick={onRetry}>
             Check again
           </Button>
         ) : undefined

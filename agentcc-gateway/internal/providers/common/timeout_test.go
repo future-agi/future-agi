@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"testing"
+	"time"
 )
 
 type timeoutErr struct{}
@@ -37,7 +38,7 @@ func TestReadTimedOut(t *testing.T) {
 		{"wrapped cancellation", live, fmt.Errorf("body: %w", context.Canceled), false, false, "read: request canceled"},
 		{"ordinary error", live, errors.New("short body"), false, false, "read: upstream connection failed"},
 		// TimedOut historically treats any done context as a call timeout; neither read helper does.
-		{"ordinary error on canceled context", canceled, errors.New("short body"), false, true, "read: upstream connection failed"},
+		{"ordinary error on canceled context", canceled, errors.New("short body"), false, false, "read: upstream connection failed"},
 	}
 
 	for _, tc := range tests {
@@ -61,8 +62,10 @@ func TestReadTimedOut(t *testing.T) {
 }
 
 func TestTimedOut(t *testing.T) {
-	done, cancel := context.WithCancel(context.Background())
-	cancel()
+	done, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	canceled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
 
 	var netErr net.Error = timeoutErr{}
 
@@ -73,6 +76,7 @@ func TestTimedOut(t *testing.T) {
 		want bool
 	}{
 		{"the request deadline expired", done, errors.New("whatever"), true},
+		{"the caller canceled the request", canceled, context.Canceled, false},
 		{"a client timeout, ctx still live", context.Background(), &url.Error{Op: "Post", Err: netErr}, true},
 		{"a bare deadline error", context.Background(), context.DeadlineExceeded, true},
 		{"an i/o deadline error", context.Background(), os.ErrDeadlineExceeded, true},

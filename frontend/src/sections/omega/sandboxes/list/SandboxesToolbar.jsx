@@ -51,6 +51,9 @@ export default function SandboxesToolbar({
   onQuery,
   states,
   onStates,
+  labels = [],
+  labelOptions = [],
+  onLabels,
   counts,
   shown,
   total,
@@ -60,17 +63,32 @@ export default function SandboxesToolbar({
   onSort,
   sortMenu = false,
 }) {
-  const filtered = Boolean(query.trim()) || states.length > 0;
+  const filtered =
+    Boolean(query.trim()) || states.length > 0 || labels.length > 0;
   // A state with no rows gets no chip, unless it is the one filtering.
   const offered = STATE_FILTERS.filter(
     (state) => counts[state] > 0 || states.includes(state),
   );
+  const offeredLabels = [...labelOptions];
+  for (const activeTag of labels) {
+    if (!offeredLabels.some((opt) => opt.tag === activeTag)) {
+      offeredLabels.push({ tag: activeTag, count: 0 });
+    }
+  }
   const toggle = (state) =>
     onStates(
       states.includes(state)
         ? states.filter((item) => item !== state)
         : [...states, state],
     );
+  const toggleLabel = (tag) => {
+    if (!onLabels) return;
+    onLabels(
+      labels.includes(tag)
+        ? labels.filter((item) => item !== tag)
+        : [...labels, tag],
+    );
+  };
   return (
     <ListToolbar
       useFlexGap
@@ -110,6 +128,31 @@ export default function SandboxesToolbar({
           );
         })}
       </Box>
+      {offeredLabels.length > 0 && (
+        <Box
+          role="group"
+          aria-label="Filter by label"
+          data-testid="sandboxes-label-filters"
+          sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
+        >
+          {offeredLabels.map((option) => {
+            const pressed = labels.includes(option.tag);
+            return (
+              <Chip
+                key={option.tag}
+                size="small"
+                clickable
+                variant={pressed ? "filled" : "outlined"}
+                icon={pressed ? PRESSED_ICON : undefined}
+                label={`${option.tag} (${option.count ?? 0})`}
+                onClick={() => toggleLabel(option.tag)}
+                aria-pressed={pressed}
+                data-testid={`sandboxes-label-filter-${option.tag}`}
+              />
+            );
+          })}
+        </Box>
+      )}
       {filtered && (
         <Button
           size="small"
@@ -117,6 +160,7 @@ export default function SandboxesToolbar({
           onClick={() => {
             onQuery("");
             onStates([]);
+            onLabels?.([]);
           }}
           data-testid="sandboxes-clear-filters"
         >
@@ -170,6 +214,14 @@ SandboxesToolbar.propTypes = {
   onQuery: PropTypes.func.isRequired,
   states: PropTypes.arrayOf(PropTypes.string).isRequired,
   onStates: PropTypes.func.isRequired,
+  labels: PropTypes.arrayOf(PropTypes.string),
+  labelOptions: PropTypes.arrayOf(
+    PropTypes.shape({
+      tag: PropTypes.string.isRequired,
+      count: PropTypes.number,
+    }),
+  ),
+  onLabels: PropTypes.func,
   /** Rows per state, before any filter. */
   counts: PropTypes.object.isRequired,
   shown: PropTypes.number.isRequired,

@@ -84,11 +84,23 @@ func (h *Handlers) setAgentccHeaders(w http.ResponseWriter, rc *models.RequestCo
 	h.setAgentccHeadersForProvider(w, rc, provider)
 }
 
+// setAgentccErrorHeaders is setAgentccHeaders for an error response: it
+// never writes the edge cache headers (Cache-Control, Vary, ETag), so an
+// error is never stored or revalidated at the edge.
+func (h *Handlers) setAgentccErrorHeaders(w http.ResponseWriter, rc *models.RequestContext) {
+	provider, _ := h.servingProvider(rc)
+	h.setAgentccHeadersInternal(w, rc, provider, false)
+}
+
 // setAgentccHeadersForProvider is setAgentccHeaders for provider, the
 // instance that served. Chat retries can switch between base and org
 // instances with the same ID, so chat passes the successful instance rather
 // than reconstructing it from routing metadata.
 func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
+	h.setAgentccHeadersInternal(w, rc, provider, len(rc.Errors) == 0)
+}
+
+func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, includeEdgeCache bool) {
 	h.observeHook(hookSetAgentccHeaders, rc)
 	w.Header().Set("x-agentcc-provider", rc.Provider)
 	// Which key paid for the call: the org's own provider key (byok) or Future
@@ -116,6 +128,17 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 		w.Header().Set("x-agentcc-cache", status)
 	} else if rc.Flags.CacheHit {
 		w.Header().Set("x-agentcc-cache", "hit")
+	}
+	if includeEdgeCache {
+		if v := rc.Metadata["edge_cache_control"]; v != "" {
+			w.Header().Set("Cache-Control", v)
+		}
+		if v := rc.Metadata["edge_cache_vary"]; v != "" {
+			addVaryHeader(w.Header(), v)
+		}
+		if v := rc.Metadata["edge_cache_etag"]; v != "" {
+			w.Header().Set("ETag", v)
+		}
 	}
 	if rc.Flags.GuardrailTriggered {
 		w.Header().Set("x-agentcc-guardrail-triggered", "true")
@@ -155,11 +178,7 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 	if v, ok := rc.Metadata["managed_credits_remaining"]; ok {
 		w.Header().Set("x-agentcc-managed-credits-remaining", v)
 	}
-	if v, ok := rc.Metadata["auto_model"]; ok {
-		w.Header().Set("x-agentcc-auto-model", v)
-		w.Header().Set("x-agentcc-auto-tier", rc.Metadata["auto_task_tier"])
-		w.Header().Set("x-agentcc-auto-reason", rc.Metadata["auto_reason"])
-	}
+	setAutoDiagnosticHeaders(w.Header(), rc)
 
 	// Credit headers for managed keys.
 	if v, ok := rc.Metadata["credits_used"]; ok {
@@ -182,6 +201,14 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 
 	rc.ApplyResponseHeaders(w.Header())
 	setChargeEvidenceHeaders(w, rc)
+}
+
+func setAutoDiagnosticHeaders(h http.Header, rc *models.RequestContext) {
+	if v, ok := rc.Metadata["auto_model"]; ok && v != "" {
+		h.Set("x-agentcc-auto-model", v)
+		h.Set("x-agentcc-auto-tier", rc.Metadata["auto_task_tier"])
+		h.Set("x-agentcc-auto-reason", rc.Metadata["auto_reason"])
+	}
 }
 
 // Guardrail outcome headers (contract K3): on an answer a check triggered on
@@ -224,4 +251,31 @@ func setGuardrailOutcomeHeaders(h http.Header, rc *models.RequestContext) {
 
 func latencyString(d time.Duration) string {
 	return strconv.FormatInt(d.Milliseconds(), 10)
+}
+
+func addVaryHeader(headers http.Header, value string) {
+	existingTokens := make(map[string]struct{})
+	for _, existing := range headers.Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			if token := strings.ToLower(strings.TrimSpace(part)); token != "" {
+				existingTokens[token] = struct{}{}
+			}
+		}
+	}
+	var toAdd []string
+	for _, part := range strings.Split(value, ",") {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		lower := strings.ToLower(token)
+		if _, seen := existingTokens[lower]; seen {
+			continue
+		}
+		existingTokens[lower] = struct{}{}
+		toAdd = append(toAdd, token)
+	}
+	if len(toAdd) > 0 {
+		headers.Add("Vary", strings.Join(toAdd, ", "))
+	}
 }

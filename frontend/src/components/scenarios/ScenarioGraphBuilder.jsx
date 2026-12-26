@@ -22,7 +22,7 @@ const ScenarioGraphBuilder = () => {
     >
       <SvgColor
         src={`/assets/icons/navbar/ic_evaluate.svg`}
-        sx={{ width: "36px", height: "36px", color: "text.disabled" }}
+        sx={{ width: "32px", height: "32px", color: "text.disabled" }}
       />
       <Box
         sx={{

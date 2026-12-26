@@ -17,6 +17,7 @@ from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialUpdateSerializer,
 )
+from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.provider_key_hint import strip_key_hint
 from integrations.services.credentials import CredentialManager
 
@@ -29,11 +30,17 @@ CASES = json.loads(
 
 
 @pytest.fixture
-def gateway():
+def gateway(organization):
     """The gateway client config_push sends to, recording every push."""
     client = MagicMock()
-    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
-        yield client
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=client
+        ):
+            yield client
+    finally:
+        clear_last_bulk_sync()
 
 
 def _pushed_providers(gateway, organization):

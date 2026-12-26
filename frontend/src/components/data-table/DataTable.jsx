@@ -34,6 +34,8 @@ const NO_LAYOUT = { columns: [], catalog: [] };
 // gets the app's overlay bars (0 px on macOS), and would lay the columns out
 // 8 px too wide for a scroller that draws these bars.
 const SCROLLBAR_SIZE = 8;
+// The frozen-left edge colour, set on the root as the table scrolls sideways.
+const PIN_LEFT_EDGE_VAR = "--fa-pin-left-edge";
 
 /** `ids` reordered: the known ids take the slots known ids held, in
  * `order`; unknown ids keep their place. Pure. */
@@ -47,6 +49,11 @@ function reorderKnown(ids, order) {
 import EmptyContent from "src/components/empty-content";
 import { HOVER_CHECK_WIDTH } from "./constants";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  CLASSIC_TABLE_HEADER_HEIGHT,
+  useClassicDensity,
+} from "src/theme/classic-density";
 
 /**
  * DataTable — thin wrapper on MUI X DataGrid (already in the project).
@@ -116,8 +123,8 @@ export default function DataTable({
   columnVisibility,
   onColumnVisibilityChange,
   emptyMessage = "No data found",
-  rowHeight = ROW_HEIGHT.default,
-  headerHeight = TABLE_HEADER_HEIGHT.default,
+  rowHeight: rowHeightProp,
+  headerHeight: headerHeightProp,
   enableSelection = false,
   // Additive (R3 P1): row class (active/focus ring), right-click per row,
   // a custom empty overlay node and the grid's accessible name.
@@ -158,6 +165,14 @@ export default function DataTable({
   pinnedRight,
 }) {
   const theme = useTheme();
+  // Inside <ClassicDensity> (projects list) rows, headers and text keep the
+  // pre-density sizes.
+  const classic = useClassicDensity();
+  const rowHeight =
+    rowHeightProp ?? (classic ? CLASSIC_ROW_HEIGHT : ROW_HEIGHT).default;
+  const headerHeight =
+    headerHeightProp ??
+    (classic ? CLASSIC_TABLE_HEADER_HEIGHT : TABLE_HEADER_HEIGHT).default;
   const lay = layout ?? NO_LAYOUT;
   const rootRef = useRef(null);
   const layoutById = useMemo(
@@ -254,7 +269,7 @@ export default function DataTable({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
-                  fontSize: "13px",
+                  fontSize: classic ? "13px" : "12px",
                   fontWeight: 500,
                   color: "text.secondary",
                 }}
@@ -307,7 +322,7 @@ export default function DataTable({
     return order.map((f) => byField.get(f));
     // hm.open is stable; the menu reads the latest layout itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columns, layout, layoutById, menuOn]);
+  }, [columns, layout, layoutById, menuOn, classic]);
 
   // Sort model — convert our format to MUI format
   const sortModel = useMemo(() => {
@@ -549,6 +564,12 @@ export default function DataTable({
       const left = scroller?.scrollLeft ?? 0;
       const max = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
       root.style.setProperty("--fa-scroll-left", `${left}px`);
+      // The frozen columns' edge shows only once rows slide under them; at
+      // rest it read as a stray divider before the next column.
+      root.style.setProperty(
+        PIN_LEFT_EDGE_VAR,
+        left > 0 ? theme.palette.divider : "transparent",
+      );
       root.style.setProperty(
         "--fa-scroll-right",
         `${Math.min(0, left - Math.max(0, max))}px`,
@@ -596,6 +617,7 @@ export default function DataTable({
     muiColumns,
     pinRightField,
     scrollerMounts,
+    theme.palette.divider,
   ]);
   const pinSx = useMemo(() => {
     const out = {};
@@ -637,7 +659,9 @@ export default function DataTable({
     Object.entries(pinLefts).forEach(([f, left]) => {
       const sel = `[data-field="${f}"]`;
       const edge =
-        f === last ? { boxShadow: `1px 0 0 ${theme.palette.divider}` } : {};
+        f === last
+          ? { boxShadow: `1px 0 0 var(${PIN_LEFT_EDGE_VAR}, transparent)` }
+          : {};
       out[`& .MuiDataGrid-cell${sel}`] = {
         position: "sticky",
         left: `${left}px`,
@@ -851,7 +875,7 @@ export default function DataTable({
           // Design system table: headers 11/500 in fg.tertiary, values 12/18.
           "& .MuiDataGrid-columnHeaderTitle": {
             fontSize: strongHeader ? "12px" : "11px",
-            lineHeight: "16px",
+            lineHeight: classic ? "16px" : "14px",
             fontWeight: 500,
             color: strongHeader
               ? theme.palette.text.secondary
@@ -869,7 +893,7 @@ export default function DataTable({
           "& .MuiDataGrid-cell": {
             borderBottom: "1px solid",
             borderColor: "divider",
-            fontSize: "12px",
+            fontSize: classic ? "12px" : "11px",
             cursor: onRowClick ? "pointer" : "default",
             // Keep pointer focus quiet; delegated controls own their ring.
             "&:not(:focus-visible)": { outline: "none" },

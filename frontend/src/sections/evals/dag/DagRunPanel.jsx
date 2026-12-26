@@ -16,11 +16,12 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
+import { dagRefusalOf } from "../types/dagEditorModel";
 import useDagInputs from "./useDagInputs";
 
 // The server runs at most this many rows a run.
 export const RUN_ROWS = 20;
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 
 /** The run request body, or the reasons it cannot be sent yet. Pure. */
 export function runRequestOf({ datasetId, vars, mapping }) {
@@ -79,9 +80,7 @@ export default function DagRunPanel({ templateId, dag, dirty = false }) {
         queryKey: ["w7-dag-paths", templateId],
       });
     } catch (e) {
-      setError(
-        e?.response?.data?.errors?.join(" · ") ?? e?.message ?? "Run failed",
-      );
+      setError(dagRefusalOf(e, "Run failed"));
     } finally {
       setBusy(false);
     }

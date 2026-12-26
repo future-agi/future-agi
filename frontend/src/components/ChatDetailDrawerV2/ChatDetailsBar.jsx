@@ -13,9 +13,13 @@ import TagChip from "src/components/traceDetail/TagChip";
 import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import VoiceActionsDropdown, {
   VOICE_ACTIONS,
 } from "src/components/VoiceDetailDrawerV2/VoiceActionsDropdown";
+import { chatValues } from "./chatRow";
 import { DRAWER_MODULE, TAG_INVALIDATION_QUERY_KEYS } from "./constants";
 
 // Chat top bar — chip strip + actions dropdown + inline tags row.
@@ -24,7 +28,7 @@ import { DRAWER_MODULE, TAG_INVALIDATION_QUERY_KEYS } from "./constants";
 // Action ids that operate on the trace record (and therefore require
 // `data.trace_id` to be a real tracer trace — CallExecution ids would
 // 404). Mirrors the gating in `VoiceDetailDrawerV2/CallDetailsBar.jsx`.
-const TRACE_GATED_ACTION_IDS = new Set(["tags", "dataset"]);
+const TRACE_GATED_ACTION_IDS = new Set(["tags"]);
 
 /**
  * Responsive metric chip. The value cell gets a `min-width: 0` + ellipsis
@@ -57,9 +61,9 @@ const MetricChip = ({ label, value }) => {
           borderRadius: "4px",
           minWidth: 64,
           maxWidth: "100%",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
-          lineHeight: "16px",
+          lineHeight: "14px",
         }}
       >
         <Box component="span" sx={{ flexShrink: 0, whiteSpace: "nowrap" }}>
@@ -113,6 +117,8 @@ const formatCost = (cost) => formatExactMoney(cost, { missing: null });
 const InlineTagsRow = ({ tags = [], traceId }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -138,7 +144,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -147,6 +153,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          readOnly={isViewer}
           onRemove={() => saveTags(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             saveTags(
@@ -179,15 +186,18 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           />
         </Box>
       ) : (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
-          sx={{ color: "text.secondary" }}
-        >
-          tag
-        </Button>
+        <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={isViewer}
+            onClick={() => setIsAdding(true)}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
+            sx={{ color: "text.secondary" }}
+          >
+            tag
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );
@@ -274,13 +284,15 @@ const ChatDetailsBar = ({ data, onAction }) => {
         <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.75 }}>
           <VoiceActionsDropdown
             onAction={onAction}
-            // Trace-gated actions (tags, dataset) are hidden when there's
-            // no real trace_id so the menu doesn't render dead clicks.
-            actions={
-              data?.trace_id
-                ? VOICE_ACTIONS
-                : VOICE_ACTIONS.filter((a) => !TRACE_GATED_ACTION_IDS.has(a.id))
-            }
+            // Tags are hidden when there's no real trace_id so the menu
+            // doesn't render dead clicks. A dataset row comes from the trace
+            // or from the chat's own messages. The menu itself switches off
+            // what a Viewer can't do.
+            actions={VOICE_ACTIONS.filter((a) => {
+              if (a.id === "dataset")
+                return Boolean(data?.trace_id || chatValues(data?.transcript));
+              return data?.trace_id || !TRACE_GATED_ACTION_IDS.has(a.id);
+            })}
           />
         </Stack>
       )}

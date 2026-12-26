@@ -149,6 +149,9 @@ def test_build_visual_evidence_projects_rlds_without_fabricating_counts() -> Non
             }
         },
         scenario=None,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id="org-1")
+        ),
     )
     with patch(
         "simulate.services.hosted_harness_ingestion.artifact_read_url",
@@ -210,6 +213,7 @@ def test_hosted_harness_ingestion_normalizes_rlds_and_rejects_per_call_cua_certi
         object_key="harness-trial-media/org/job/abc123",
         sha256="abc123",
         content_type="application/vnd.apache.parquet",
+        size=128,
     )
     _ingest_hosted_visual_artifacts([rlds_art], meta)
     assert meta["alk_visual_artifacts"]["rlds_trajectory"]["format"] == "parquet"

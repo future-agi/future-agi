@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
+    AWSOnboardingExchangeView,
     aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
@@ -16,6 +17,9 @@ from accounts.views.gcp_marketplace import (
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
+from accounts.views.omega_observe_target import OmegaObserveTargetView
+from accounts.views.omega_session import OmegaSessionExchangeView
+from accounts.views.omega_trigger_admission import OmegaTriggerAdmissionView
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
     SwitchOrganizationView,
@@ -52,7 +56,17 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos import SosRedeemView
+from accounts.views.step_up import (
+    StepUpPasskeyOptionsView,
+    StepUpPasskeyVerifyView,
+    StepUpPasswordView,
+    StepUpSSOCallbackView,
+    StepUpSSOStartView,
+    StepUpStatusView,
+)
 from accounts.views.two_factor_views import (
+    OrgTwoFactorAffectedKeysView,
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
     RecoveryCodesView,
@@ -103,6 +117,7 @@ auth_urls = [
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
+    path("sos/redeem/", SosRedeemView.as_view(), name="sos-redeem"),
 ]
 
 signup_urls = [
@@ -327,6 +342,11 @@ aws_marketplace_urls = [
         name="aws-marketplace-verify-token",
     ),
     path(
+        "aws-marketplace/onboarding-exchange/",
+        AWSOnboardingExchangeView.as_view(),
+        name="aws-marketplace-onboarding-exchange",
+    ),
+    path(
         "aws-marketplace/signup/", aws_marketplace_signup, name="aws-marketplace-signup"
     ),
     path(
@@ -363,6 +383,29 @@ config_urls = [
 
 # 2FA Management
 two_factor_urls = [
+    path("step-up/status/", StepUpStatusView.as_view(), name="step_up_status"),
+    path("step-up/password/", StepUpPasswordView.as_view(), name="step_up_password"),
+    path(
+        "step-up/passkey/options/",
+        StepUpPasskeyOptionsView.as_view(),
+        name="step_up_passkey_options",
+    ),
+    path(
+        "step-up/passkey/",
+        StepUpPasskeyVerifyView.as_view(),
+        name="step_up_passkey",
+    ),
+    path(
+        "step-up/passkey/verify/",
+        StepUpPasskeyVerifyView.as_view(),
+        name="step_up_passkey_verify",
+    ),
+    path("step-up/sso/start/", StepUpSSOStartView.as_view(), name="step_up_sso_start"),
+    path(
+        "step-up/sso/callback/",
+        StepUpSSOCallbackView.as_view(),
+        name="step_up_sso_callback",
+    ),
     path("2fa/status/", TwoFactorStatusView.as_view(), name="2fa_status"),
     path("2fa/totp/setup/", TOTPSetupView.as_view(), name="2fa_totp_setup"),
     path("2fa/totp/confirm/", TOTPConfirmView.as_view(), name="2fa_totp_confirm"),
@@ -428,10 +471,37 @@ org_2fa_urls = [
         OrgTwoFactorPolicyView.as_view(),
         name="org_2fa_policy",
     ),
+    path(
+        "organization/2fa-policy/affected-keys/",
+        OrgTwoFactorAffectedKeysView.as_view(),
+        name="org_2fa_affected_keys",
+    ),
+]
+
+# Omega session exchange: a one-request Omega assertion for the Console and the
+# Omega gateway. Trigger admission is Omega EE's signed check of a trigger's owner;
+# the Observe-target lookup is for a workspace-pinned personal API key.
+omega_session_urls = [
+    path(
+        "omega/session-exchange/",
+        OmegaSessionExchangeView.as_view(),
+        name="omega_session_exchange",
+    ),
+    path(
+        "omega/trigger-admission/",
+        OmegaTriggerAdmissionView.as_view(),
+        name="omega_trigger_admission",
+    ),
+    path(
+        "omega/observe-target/",
+        OmegaObserveTargetView.as_view(),
+        name="omega_observe_target",
+    ),
 ]
 
 urlpatterns = (
-    auth_urls
+    omega_session_urls
+    + auth_urls
     + signup_urls
     + user_urls
     + keys_urls

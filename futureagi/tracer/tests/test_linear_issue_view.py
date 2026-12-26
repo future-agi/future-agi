@@ -764,3 +764,97 @@ def test_a_support_session_cannot_create_a_linear_issue(user, organization, work
     assert _used_keys(http_post) == [TOKEN_A]
     cluster.refresh_from_db()
     assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("_error_feed_entitled")
+def test_no_workspace_admin_teams_list_matches_cluster_issue_creation(
+    user, organization, workspace
+):
+    # Default workspace connects first (TOKEN_A); sibling connects later (TOKEN_B).
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    sibling = _sibling_workspace(organization, user)
+    _linear_connection(organization, sibling, user, TOKEN_B)
+    cluster_default = _feed_cluster(organization, workspace, "E-ALIGN-A")
+    cluster_sibling = _feed_cluster(organization, sibling, "E-ALIGN-B")
+
+    # Without cluster_id or resolved workspace, teams list prefers the default workspace
+    # connection so it matches issue creation for default-workspace clusters.
+    teams_resp, teams_post = _get_teams(user, organization, None)
+    assert teams_resp.status_code == 200
+    assert teams_resp.data["result"]["connected"] is True
+    assert _used_keys(teams_post) == [TOKEN_A]
+    team_id_default = teams_resp.data["result"]["teams"][0]["id"]
+    assert team_id_default == f"team-{TOKEN_A}"
+
+    create_req = APIRequestFactory().post(
+        f"/tracer/feed/issues/{cluster_default.cluster_id}/create-linear-issue/",
+        {"team_id": team_id_default},
+        format="json",
+    )
+    create_resp, create_post = _call_view(
+        CreateLinearIssueView,
+        create_req,
+        user,
+        organization,
+        None,
+        cluster_id=cluster_default.cluster_id,
+    )
+    assert create_resp.status_code == 200
+    assert _used_keys(create_post) == [TOKEN_A]
+
+    # With cluster_id, teams list resolves the cluster's own workspace connection.
+    req = APIRequestFactory().get(
+        "/tracer/feed/integrations/linear/teams/",
+        {"cluster_id": cluster_sibling.cluster_id},
+    )
+    sib_teams_resp, sib_teams_post = _call_view(
+        LinearTeamsView, req, user, organization, None
+    )
+    assert sib_teams_resp.status_code == 200
+    assert _used_keys(sib_teams_post) == [TOKEN_B]
+    team_id_sibling = sib_teams_resp.data["result"]["teams"][0]["id"]
+    assert team_id_sibling == f"team-{TOKEN_B}"
+
+    sib_create_req = APIRequestFactory().post(
+        f"/tracer/feed/issues/{cluster_sibling.cluster_id}/create-linear-issue/",
+        {"team_id": team_id_sibling},
+        format="json",
+    )
+    sib_create_resp, sib_create_post = _call_view(
+        CreateLinearIssueView,
+        sib_create_req,
+        user,
+        organization,
+        None,
+        cluster_id=cluster_sibling.cluster_id,
+    )
+    assert sib_create_resp.status_code == 200
+    assert _used_keys(sib_create_post) == [TOKEN_B]
+
+
+@pytest.mark.django_db
+def test_rca_comment_returns_false_on_lookup_db_error_and_restores_context(
+    user, organization, workspace
+):
+    from django.db import DatabaseError
+
+    cluster = _linked_cluster_with_rca(organization, workspace, "E-RCA-DB-ERR")
+    sibling = _sibling_workspace(organization, user)
+
+    with patch.object(
+        TraceErrorGroup.objects, "filter", side_effect=DatabaseError("db down")
+    ):
+        assert post_rca_comment_to_linked_issue(str(cluster.pk)) is False
+
+    clear_workspace_context()
+    set_workspace_context(workspace=sibling, organization=organization, user=user)
+    try:
+        with patch(
+            "tracer.views.feed.linear_issue_view._linear_connection_in_scope",
+            side_effect=DatabaseError("lookup failed"),
+        ):
+            assert post_rca_comment_to_linked_issue(str(cluster.pk)) is False
+        assert get_current_workspace() == sibling
+    finally:
+        clear_workspace_context()

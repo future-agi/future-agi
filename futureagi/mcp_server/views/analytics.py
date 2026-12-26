@@ -58,13 +58,15 @@ def _bounded_latency_percentiles(usage_qs) -> tuple[float, float]:
 def _query_usage_buckets(usage_qs, *, hourly: bool) -> list[dict]:
     """Return SQL-aggregated time buckets without loading raw usage rows."""
     trunc_expr = TruncHour("called_at") if hourly else TruncDay("called_at")
+    executed_filter = ~Q(response_status="rate_limited")
     rows = (
         usage_qs.annotate(bucket=trunc_expr)
         .values("bucket")
         .annotate(
-            call_count=Count("id"),
+            call_count=Count("id", filter=executed_filter),
             error_count=Count("id", filter=Q(response_status="error")),
-            avg_latency_ms=Avg("latency_ms"),
+            rate_limited_count=Count("id", filter=Q(response_status="rate_limited")),
+            avg_latency_ms=Avg("latency_ms", filter=executed_filter),
         )
         .order_by("bucket")
     )
@@ -73,6 +75,7 @@ def _query_usage_buckets(usage_qs, *, hourly: bool) -> list[dict]:
             "timestamp": row["bucket"],
             "call_count": row["call_count"],
             "error_count": row["error_count"],
+            "rate_limited_count": row.get("rate_limited_count") or 0,
             "avg_latency_ms": round(row["avg_latency_ms"] or 0, 1),
         }
         for row in rows
@@ -134,10 +137,12 @@ class MCPAnalyticsSummaryView(APIView):
             called_at__gte=since,
         )
 
+        executed_filter = ~Q(response_status="rate_limited")
         agg = usage_qs.aggregate(
-            total_calls=Count("id"),
-            avg_latency_ms=Avg("latency_ms"),
+            total_calls=Count("id", filter=executed_filter),
+            avg_latency_ms=Avg("latency_ms", filter=executed_filter),
             error_count=Count("id", filter=Q(response_status="error")),
+            rate_limited_count=Count("id", filter=Q(response_status="rate_limited")),
         )
 
         total_sessions = MCPSession.objects.filter(
@@ -151,8 +156,10 @@ class MCPAnalyticsSummaryView(APIView):
 
         total = agg["total_calls"] or 0
         error_count = agg["error_count"] or 0
+        rate_limited_count = agg.get("rate_limited_count") or 0
         error_rate = (error_count / total * 100) if total > 0 else 0.0
-        p50_latency_ms, p95_latency_ms = _bounded_latency_percentiles(usage_qs)
+        executed_qs = usage_qs.exclude(response_status="rate_limited")
+        p50_latency_ms, p95_latency_ms = _bounded_latency_percentiles(executed_qs)
         buckets = _query_usage_buckets(usage_qs, hourly=days <= 2)
 
         return Response(
@@ -166,6 +173,7 @@ class MCPAnalyticsSummaryView(APIView):
                     "p95_latency_ms": p95_latency_ms,
                     "error_count": error_count,
                     "error_rate": round(error_rate, 2),
+                    "rate_limited_count": rate_limited_count,
                     "active_sessions": active_sessions,
                     "buckets": buckets,
                 },
@@ -199,6 +207,7 @@ class MCPAnalyticsToolsView(APIView):
             return error
         since = timezone.now() - timedelta(days=days)
 
+        executed_filter = ~Q(response_status="rate_limited")
         breakdown = (
             MCPUsageRecord.objects.filter(
                 organization=organization,
@@ -206,11 +215,14 @@ class MCPAnalyticsToolsView(APIView):
             )
             .values("tool_name")
             .annotate(
-                call_count=Count("id"),
-                avg_latency_ms=Avg("latency_ms"),
+                call_count=Count("id", filter=executed_filter),
+                avg_latency_ms=Avg("latency_ms", filter=executed_filter),
                 error_count=Count("id", filter=Q(response_status="error")),
+                rate_limited_count=Count(
+                    "id", filter=Q(response_status="rate_limited")
+                ),
             )
-            .order_by("-call_count")
+            .order_by("-call_count", "-rate_limited_count")
         )
 
         tools = []
@@ -224,6 +236,7 @@ class MCPAnalyticsToolsView(APIView):
                     "error_rate": round(
                         row["error_count"] / total * 100 if total else 0, 2
                     ),
+                    "rate_limited_count": row.get("rate_limited_count") or 0,
                 }
             )
 

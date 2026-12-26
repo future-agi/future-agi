@@ -27,6 +27,7 @@ STRIPE_API_BASE
     or control character is accepted.
 """
 
+import os
 import re
 import secrets
 from collections.abc import Mapping
@@ -159,3 +160,43 @@ def refuse_api_base_with_live(base: str, live: bool) -> None:
     refusal names the variable, never the value."""
     if base and live:
         raise ImproperlyConfigured(f"{API_BASE} must not be set with a live Stripe key")
+
+
+def check_stripe_webhook_secret(
+    key: object, env: Mapping[str, str] | None = None
+) -> dict[str, object]:
+    """Non-fatal status of the mode-matched Stripe webhook signing secret.
+
+    Never raises and never returns or logs secret values: reports only
+    ``configured``, ``missing``, ``disabled``, or ``invalid`` alongside the
+    expected env var name (``WEBHOOK_SECRET_TEST`` or ``WEBHOOK_SECRET_LIVE``).
+    """
+    source = os.environ if env is None else env
+    mode = stripe_key_mode(key)
+    if mode in ("disabled", "invalid"):
+        return {
+            "mode": mode,
+            "status": mode,
+            "env_var": None,
+            "ok": mode == "disabled",
+            "detail": (
+                "Stripe is disabled"
+                if mode == "disabled"
+                else "STRIPE_SECRET_KEY is not a valid server credential"
+            ),
+        }
+    env_var = WEBHOOK_SECRET_LIVE if mode == "live" else WEBHOOK_SECRET_TEST
+    configured = bool((source.get(env_var) or "").strip())
+    status = "configured" if configured else "missing"
+    detail = (
+        f"{env_var} is configured for Stripe {mode} mode"
+        if configured
+        else f"{env_var} is missing for Stripe {mode} mode"
+    )
+    return {
+        "mode": mode,
+        "status": status,
+        "env_var": env_var,
+        "ok": configured,
+        "detail": detail,
+    }

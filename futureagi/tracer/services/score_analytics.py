@@ -19,14 +19,156 @@ from typing import Any
 from django.db.models import Exists, OuterRef, Q
 
 import model_hub.services as _model_hub_services
-import model_hub.utils.annotation_queue_helpers as _queue_helpers
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
 
-stats: Any = getattr(_model_hub_services, "eval_agreement_stats", None)
-scores_in_their_own_organization: Any = getattr(
-    _queue_helpers, "scores_in_their_own_organization", None
+_eval_agreement_stats: Any
+try:
+    from model_hub.services import (
+        eval_agreement_stats as _imported_eval_agreement_stats,
+    )
+
+    _eval_agreement_stats = _imported_eval_agreement_stats
+except ImportError:
+    from types import SimpleNamespace as _SimpleNamespace
+
+    def _nonblank(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def _finite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            result = float(value)
+            return result if math.isfinite(result) else None
+        except OverflowError:
+            return None
+
+    def _scalar(value, label_type):
+        if label_type == "categorical":
+            selected = value.get("selected") if isinstance(value, dict) else value
+            if isinstance(selected, str):
+                selected = [selected]
+            if not isinstance(selected, list) or len(selected) != 1:
+                return None
+            choice = str(selected[0])
+            return choice if _nonblank(choice) else None
+        if label_type == "text":
+            text_val = value.get("text") if isinstance(value, dict) else value
+            return text_val if _nonblank(text_val) else None
+        if label_type == "thumbs_up_down":
+            thumb = value.get("value") if isinstance(value, dict) else value
+            return thumb if thumb in ("up", "down") else None
+        number = (
+            value.get("rating" if label_type == "star" else "value")
+            if isinstance(value, dict)
+            else value
+        )
+        if isinstance(number, str):
+            try:
+                number = float(number)
+            except (ValueError, OverflowError):
+                return None
+        return _finite(number)
+
+    def _numeric_mean(values):
+        if not values:
+            return None
+        try:
+            return _finite(float(sum(values) / len(values)))
+        except OverflowError:
+            return None
+
+    def _spearman(pairs):
+        def _ranks(values):
+            counts = Counter(values)
+            rank, lookup = 1, {}
+            for val in sorted(counts):
+                count = counts[val]
+                lookup[val] = rank + (count - 1) / 2
+                rank += count
+            return [lookup[val] for val in values]
+
+        if len(pairs) < 2:
+            return None
+        xs, ys = (
+            _ranks([item["judge"] for item in pairs]),
+            _ranks([item["human"] for item in pairs]),
+        )
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        dx, dy = [v - mx for v in xs], [v - my for v in ys]
+        denom = math.sqrt(sum(v * v for v in dx) * sum(v * v for v in dy))
+        return (
+            sum(a * b for a, b in zip(dx, dy, strict=True)) / denom if denom else None
+        )
+
+    def _statistics(pairs, numeric):
+        n = len(pairs)
+        if numeric:
+            return {
+                "n": n,
+                "numeric": True,
+                "accuracy": None,
+                "kappa": None,
+                "labels": [],
+                "matrix": [],
+                "per_label": [],
+                "mad": None,
+                "spearman": _spearman(pairs),
+            }
+        labels = sorted({item[side] for item in pairs for side in ("judge", "human")})
+        if len(labels) > 100:
+            raise ValueError("Too many distinct verdicts for a categorical report.")
+        counts = Counter((item["human"], item["judge"]) for item in pairs)
+        human = Counter(item["human"] for item in pairs)
+        judge = Counter(item["judge"] for item in pairs)
+        accuracy = (
+            sum(item["human"] == item["judge"] for item in pairs) / n if n else None
+        )
+        chance = (
+            sum(human[label] * judge[label] for label in labels) / (n * n) if n else 1
+        )
+        per_label = []
+        for label in labels:
+            tp = counts[label, label]
+            precision = tp / judge[label] if judge[label] else None
+            recall = tp / human[label] if human[label] else None
+            per_label.append(
+                {
+                    "label": label,
+                    "precision": precision,
+                    "recall": recall,
+                    "f1": 2 * tp / (judge[label] + human[label]),
+                    "support": human[label],
+                }
+            )
+        return {
+            "n": n,
+            "numeric": False,
+            "accuracy": accuracy,
+            "kappa": (accuracy - chance) / (1 - chance)
+            if (accuracy is not None and n and chance < 1)
+            else None,
+            "labels": labels,
+            "matrix": [[counts[h, j] for j in labels] for h in labels],
+            "per_label": per_label,
+            "mad": None,
+            "spearman": None,
+        }
+
+    _eval_agreement_stats = _SimpleNamespace(
+        nonblank=_nonblank,
+        finite=_finite,
+        scalar=_scalar,
+        numeric_mean=_numeric_mean,
+        spearman=_spearman,
+        statistics=_statistics,
+    )
+
+stats: Any = (
+    getattr(_model_hub_services, "eval_agreement_stats", None) or _eval_agreement_stats
 )
 
 SCORE_ANALYTICS_MAX_ROWS = 50_000
@@ -285,9 +427,9 @@ def _label_rows(queryset, label):
     rows = list(
         queryset.filter(label=label)
         .order_by()
-        .values_list("value", "created_at", "trace_id", "observation_span_id")[
-            : SCORE_ANALYTICS_MAX_ROWS + 1
-        ]
+        .values_list(
+            "value", "created_at", "trace_id", "observation_span_id", "source_type"
+        )[: SCORE_ANALYTICS_MAX_ROWS + 1]
     )
     if len(rows) > SCORE_ANALYTICS_MAX_ROWS:
         raise ScoreAnalyticsReadBoundExceeded(
@@ -382,17 +524,17 @@ def per_item(label, rows):
     """One value per scored item: the mean of numeric answers, or the majority
     single-choice answer (a tie, or no single-choice answer, leaves it out).
 
-    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. A span
-    score carries no trace id (``Score.clean()``) and traces live in
-    ClickHouse, so span scores pair with span scores and trace scores with
+    Items are keyed ``("trace", trace_id)`` or ``("span", span_id)``. Span
+    scores also carry their trace id as a lookup field, so the key comes from
+    ``source_type``. Span scores pair with span scores and trace scores with
     trace scores, never with each other. Session scores are not compared."""
     kind = kind_of(label.type)
     grouped = defaultdict(list)
-    for value, _, trace_id, span_id in rows:
-        if trace_id is not None:
-            key = ("trace", str(trace_id))
-        elif span_id is not None:
+    for value, _, trace_id, span_id, source_type in rows:
+        if source_type == "observation_span" and span_id is not None:
             key = ("span", str(span_id))
+        elif source_type == "trace" and trace_id is not None:
+            key = ("trace", str(trace_id))
         else:
             continue
         if kind == "numeric":

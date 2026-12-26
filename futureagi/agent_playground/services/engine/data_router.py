@@ -13,15 +13,22 @@ Schema Validation:
     The is_valid and validation_errors fields are set during save().
 """
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from agent_playground.models import ExecutionData, NodeExecution
 from agent_playground.models.choices import NodeExecutionStatus
+from agent_playground.services.engine.branching import (
+    BRANCH_NOT_TAKEN_VALUE,
+    is_dead_input,
+)
 from agent_playground.services.engine.exceptions import GraphValidationError
+from agent_playground.templates.conditional import is_conditional_node
 
 if TYPE_CHECKING:
+    from agent_playground.models import Port
     from agent_playground.services.engine.analyzer import GraphTopology
 
 
@@ -41,6 +48,20 @@ class GraphInputInjectionResult:
 
     injected_ports: list[InjectionResult]
     all_valid: bool
+
+
+def _fit_text_input(value: Any, port: "Port") -> Any:
+    """The value as its JSON text when the port takes only text.
+
+    A sub-agent's inputs are typed as text, but the step before it can answer
+    with an object, as an HTTP Request step does. Stored as an object it would be
+    invalid, and the sub-agent would end without running a step.
+    """
+    schema = port.data_schema
+    takes_text = isinstance(schema, dict) and schema.get("type") == "string"
+    if not takes_text or value is None or isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
 
 
 def inject_graph_inputs(
@@ -70,7 +91,8 @@ def inject_graph_inputs(
     """
     from agent_playground.models import GraphExecution
 
-    graph_execution = GraphExecution.no_workspace_objects.get(id=graph_execution_id)
+    # Refuses a run that is gone before anything is stored for it.
+    GraphExecution.no_workspace_objects.get(id=graph_execution_id)
 
     # Create NodeExecution records for start nodes
     node_executions: dict[UUID, NodeExecution] = {}
@@ -92,7 +114,7 @@ def inject_graph_inputs(
         has_default = port.default_value is not None
 
         if port_key in input_payload:
-            value = input_payload[port_key]
+            value = _fit_text_input(input_payload[port_key], port)
         elif has_default:
             value = port.default_value
         elif port.required:
@@ -147,6 +169,26 @@ def inject_graph_inputs(
     )
 
 
+def _is_dead_source(
+    source_port: "Port", graph_execution_id: UUID, topology: "GraphTopology"
+) -> bool:
+    upstream = NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=graph_execution_id, node_id=source_port.node_id
+    ).first()
+    if upstream is None:
+        return False
+    source_node = topology.nodes.get(source_port.node_id)
+    # The data lookup only matters for a conditional source.
+    has_data = (
+        is_conditional_node(source_node)
+        and ExecutionData.no_workspace_objects.filter(
+            node_execution__graph_execution_id=graph_execution_id,
+            port_id=source_port.id,
+        ).exists()
+    )
+    return is_dead_input(upstream, source_node, has_data)
+
+
 def collect_node_inputs(
     node_id: UUID,
     graph_execution_id: UUID,
@@ -186,6 +228,12 @@ def collect_node_inputs(
             value = _get_valid_port_data(edge.source_port_id, graph_execution_id)
             if value is None and port.default_value is not None:
                 value = port.default_value
+            if value is None:
+                source_port = topology.ports.get(edge.source_port_id)
+                if source_port is not None and _is_dead_source(
+                    source_port, graph_execution_id, topology
+                ):
+                    value = BRANCH_NOT_TAKEN_VALUE
 
         if value is not None:
             inputs[port.routing_key] = value

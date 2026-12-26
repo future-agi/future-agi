@@ -2,8 +2,10 @@
 
 ``agentcc-mcp-revisions-pull`` (every minute) brings each org's held tool
 revisions up to date with the gateway (``GET /-/mcp/revisions``) and pins the
-tools of a server that has no pins yet as the gateway first listed them
-(``agentcc.services.mcp_revisions.pull_all``).
+tools of a newly added server as the gateway first listed them. A server that
+was there before waits for an admin to open Tool revisions
+(``agentcc.services.mcp_revisions.pull_all``). A tick stops starting orgs after
+its own budget, well inside the limit below.
 """
 
 import structlog

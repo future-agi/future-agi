@@ -58,8 +58,8 @@ export default function ModelSelectionRow({
                   buttonIcon={
                     <Iconify
                       icon="solar:graph-linear"
-                      width="16px"
-                      height="16px"
+                      width="14px"
+                      height="14px"
                       sx={{ cursor: "pointer", color: "text.primary" }}
                     />
                   }
@@ -123,8 +123,8 @@ export default function ModelSelectionRow({
                 <SvgColor
                   src="/assets/prompt/slider-options.svg"
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     bgcolor: "text.primary",
                   }}
                 />

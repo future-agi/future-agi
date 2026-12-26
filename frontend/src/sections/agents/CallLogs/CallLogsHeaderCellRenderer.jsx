@@ -18,8 +18,8 @@ const CallLogsHeaderCellRenderer = ({ displayName, targetType }) => {
       <Iconify
         icon="solar:check-circle-linear"
         color="status.success.fg"
-        width={16}
-        height={16}
+        width={14}
+        height={14}
         style={{ flexShrink: 0 }}
       />
       <EvalTargetGlyph targetType={targetType} />

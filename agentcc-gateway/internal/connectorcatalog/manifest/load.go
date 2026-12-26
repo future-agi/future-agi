@@ -29,8 +29,11 @@ const maxFileBytes = 16 << 20
 // none quoting a secret.
 func LoadDir(fsys fs.FS) (*Catalog, error) {
 	l := &loader{fsys: fsys, apps: map[string]*App{}, appDirSeen: map[string]bool{},
-		generated:     map[string]*ToolsGenerated{},
-		generatedSeen: map[string]bool{}, providerDirs: map[string]string{}}
+		generated:        map[string]*ToolsGenerated{},
+		generatedSeen:    map[string]bool{},
+		toolsOverlaySeen: map[string]bool{},
+		specFixtureSeen:  map[string]bool{},
+		providerDirs:     map[string]string{}}
 	var files []walkedFile
 	for _, root := range []string{"apps", "platforms"} {
 		if _, err := fs.Stat(fsys, root); errors.Is(err, fs.ErrNotExist) {
@@ -107,30 +110,34 @@ type walkedFile struct {
 }
 
 type fileResult struct {
-	errs          []error
-	appDir        string
-	appKey        string
-	app           *App
-	provider      *Provider
-	platform      *Platform
-	providerDirK  string
-	providerDirV  string
-	generatedKey  string
-	generatedSeen bool
-	generated     *ToolsGenerated
+	errs            []error
+	appDir          string
+	appKey          string
+	app             *App
+	provider        *Provider
+	platform        *Platform
+	providerDirK    string
+	providerDirV    string
+	generatedKey    string
+	generatedSeen   bool
+	generated       *ToolsGenerated
+	toolsOverlayKey string
+	specFixtureKey  string
 }
 
 type loader struct {
-	fsys          fs.FS
-	errs          []error
-	apps          map[string]*App
-	appDirs       []string // directories under apps/ that hold any file
-	appDirSeen    map[string]bool
-	providers     []*Provider
-	platforms     []*Platform
-	generated     map[string]*ToolsGenerated // by "<app>/<provider>"
-	generatedSeen map[string]bool            // a tools.generated.json exists, parsed or not
-	providerDirs  map[string]string          // "<app>/<provider>" -> a file inside it
+	fsys             fs.FS
+	errs             []error
+	apps             map[string]*App
+	appDirs          []string // directories under apps/ that hold any file
+	appDirSeen       map[string]bool
+	providers        []*Provider
+	platforms        []*Platform
+	generated        map[string]*ToolsGenerated // by "<app>/<provider>"
+	generatedSeen    map[string]bool            // a tools.generated.json exists, parsed or not
+	toolsOverlaySeen map[string]bool            // a tools.yaml overlay exists
+	specFixtureSeen  map[string]bool            // a file under fixtures/spec/ exists
+	providerDirs     map[string]string          // "<app>/<provider>" -> a file inside it
 }
 
 func (l *loader) fail(format string, args ...any) {
@@ -148,6 +155,12 @@ func (l *loader) applyResult(r fileResult) {
 	}
 	if r.generatedSeen {
 		l.generatedSeen[r.generatedKey] = true
+	}
+	if r.toolsOverlayKey != "" {
+		l.toolsOverlaySeen[r.toolsOverlayKey] = true
+	}
+	if r.specFixtureKey != "" {
+		l.specFixtureSeen[r.specFixtureKey] = true
 	}
 	if r.generated != nil {
 		l.generated[r.generatedKey] = r.generated
@@ -196,7 +209,13 @@ func loadOneFile(fsys fs.FS, path string) fileResult {
 		return res
 	}
 	if kind == "scan" {
-		res.providerDirK, res.providerDirV = parts[1]+"/"+parts[3], path
+		key := parts[1] + "/" + parts[3]
+		res.providerDirK, res.providerDirV = key, path
+		if len(parts) == 5 && parts[4] == "tools.yaml" {
+			res.toolsOverlayKey = key
+		} else if len(parts) >= 7 && parts[4] == "fixtures" && parts[5] == "spec" {
+			res.specFixtureKey = key
+		}
 		return res
 	}
 	if !utf8.Valid(data) {
@@ -304,7 +323,11 @@ func (l *loader) assemble() *Catalog {
 		}
 	}
 	for _, p := range l.providers {
-		g := l.generated[p.App+"/"+p.ID]
+		key := p.App + "/" + p.ID
+		p.loadedFromDir = true
+		p.hasToolsOverlay = l.toolsOverlaySeen[key]
+		p.hasSpecFixture = l.specFixtureSeen[key]
+		g := l.generated[key]
 		gpath := "apps/" + p.App + "/providers/" + p.ID + "/" + GeneratedToolsFile
 		switch {
 		case p.Tools.Generated != "" && g == nil:
@@ -339,4 +362,19 @@ func (l *loader) failedApp(dir string) bool {
 func (l *loader) failedProvider(app, provider string) bool {
 	_, err := fs.Stat(l.fsys, "apps/"+app+"/providers/"+provider+".yaml")
 	return err == nil
+}
+
+// LoadBundleFS validates records reconstituted from a compiled catalog bundle
+// (which omits source-tree tools.yaml overlays and fixtures/spec/ files).
+func LoadBundleFS(fsys fs.FS) (*Catalog, error) {
+	cat, err := LoadDir(fsys)
+	if err != nil {
+		return nil, err
+	}
+	for _, app := range cat.Apps {
+		for _, p := range app.Providers {
+			p.loadedFromDir = false
+		}
+	}
+	return cat, nil
 }

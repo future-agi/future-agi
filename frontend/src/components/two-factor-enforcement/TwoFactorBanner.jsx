@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Alert, alpha, Box, Button, Typography } from "@mui/material";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
@@ -8,17 +9,25 @@ import Iconify from "src/components/iconify";
 // ----------------------------------------------------------------------
 
 const SESSION_STORAGE_KEY = "2fa-banner-dismissed";
+// Dispatched by the axios interceptor for every 403 `2fa_required`.
 const ENFORCEMENT_BLOCK_EVENT = "2fa-enforcement-block";
+// A refused page sends many events at once; one read of the user serves them.
+const USER_READ_INTERVAL_MS = 30 * 1000;
 
 // ----------------------------------------------------------------------
 
 export default function TwoFactorBanner() {
   const navigate = useNavigate();
-  const { logout, user } = useAuthContext();
+  const { pathname } = useLocation();
+  const queryClient = useQueryClient();
+  const { logout, user, refreshUser } = useAuthContext();
+  const has2fa = Boolean(user?.has_2fa_enabled ?? user?.has2faEnabled);
 
   const [graceEnds, setGraceEnds] = useState(null);
   const [blocked, setBlocked] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const lastUserRead = useRef(0);
+  const had2fa = useRef(has2fa);
 
   // Restore dismissed state from sessionStorage on mount
   useEffect(() => {
@@ -27,8 +36,7 @@ export default function TwoFactorBanner() {
     }
   }, []);
 
-  // Check user-info for org 2FA requirement (grace period) and listen for
-  // 403 enforcement-block events dispatched by the axios interceptor.
+  // Check user-info for org 2FA requirement (grace period).
   useEffect(() => {
     const org2faRequired = user?.org_2fa_required ?? user?.org2faRequired;
     const org2faGraceEndsAt =
@@ -43,14 +51,46 @@ export default function TwoFactorBanner() {
         setGraceEnds(null);
       }
     }
+  }, [user]);
 
+  // What was refused is read again. Never a page reload: the recovery codes
+  // may be on screen.
+  const endBlock = useCallback(() => {
+    setBlocked(false);
+    queryClient.invalidateQueries();
+  }, [queryClient]);
+
+  // The policy, its grace period and the second factor can all change outside
+  // this tab, so after a refusal the server says what holds now.
+  const readUser = useCallback(() => {
+    lastUserRead.current = Date.now();
+    refreshUser?.()
+      ?.then((fresh) => {
+        // Sent only while a second factor is both required and missing.
+        if (fresh && !fresh.org_2fa_required) endBlock();
+      })
+      .catch(() => {});
+  }, [refreshUser, endBlock]);
+
+  useEffect(() => {
     const handler = () => {
       setBlocked(true);
+      if (Date.now() - lastUserRead.current < USER_READ_INTERVAL_MS) return;
+      readUser();
     };
 
     window.addEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
     return () => window.removeEventListener(ENFORCEMENT_BLOCK_EVENT, handler);
-  }, [user]);
+  }, [readUser]);
+
+  // A second factor set up in this tab ends the block at once. Only a new one:
+  // a factor removed elsewhere still counts here until the user is read again,
+  // and ending the block for it would refetch and be refused without end.
+  useEffect(() => {
+    const gained = has2fa && !had2fa.current;
+    had2fa.current = has2fa;
+    if (gained && blocked) endBlock();
+  }, [blocked, has2fa, endBlock]);
 
   // ------------------------------------------------------------------
   // Handlers
@@ -62,9 +102,11 @@ export default function TwoFactorBanner() {
   }, []);
 
   const handleNavigateToSecurity = useCallback(() => {
-    setBlocked(false);
     navigate(paths.dashboard.settings.root);
-  }, [navigate]);
+    // The block may have ended meanwhile, by a factor set up on another device
+    // or by the policy being turned off; no refusal would tell this page.
+    readUser();
+  }, [navigate, readUser]);
 
   const handleLogout = useCallback(() => {
     logout();
@@ -77,12 +119,30 @@ export default function TwoFactorBanner() {
   const daysRemaining = graceEnds
     ? Math.max(0, Math.ceil((graceEnds - new Date()) / (1000 * 60 * 60 * 24)))
     : null;
+  // Inside the grace period only a few actions, such as showing a machine
+  // key, are refused; those say why themselves.
+  const inGrace = Boolean(graceEnds && graceEnds > new Date());
+  const restricted = blocked && !has2fa && !inGrace;
+
+  // ------------------------------------------------------------------
+  // Access restricted, on the page where the second factor is set up: every
+  // other request there is refused too, so an overlay would cover the setup.
+  // ------------------------------------------------------------------
+
+  if (restricted && pathname === paths.dashboard.settings.root) {
+    return (
+      <Alert severity="warning" data-testid="two-factor-setup-required">
+        Your organization requires two-factor authentication. Set up an
+        authenticator app or a passkey below to get your access back.
+      </Alert>
+    );
+  }
 
   // ------------------------------------------------------------------
   // Access restricted — full-screen blocking overlay
   // ------------------------------------------------------------------
 
-  if (blocked) {
+  if (restricted) {
     return (
       <Box
         sx={{
@@ -91,7 +151,7 @@ export default function TwoFactorBanner() {
           left: 0,
           right: 0,
           bottom: 0,
-          bgcolor: "rgba(0, 0, 0, 0.7)",
+          bgcolor: (theme) => alpha(theme.palette.common.black, 0.7),
           zIndex: 9999,
           display: "flex",
           alignItems: "center",
@@ -148,11 +208,7 @@ export default function TwoFactorBanner() {
   // Grace period banner — dismissible warning
   // ------------------------------------------------------------------
 
-  if (
-    graceEnds &&
-    !dismissed &&
-    !(user?.has_2fa_enabled ?? user?.has2faEnabled)
-  ) {
+  if (graceEnds && !dismissed && !has2fa) {
     return (
       <Alert
         severity="warning"

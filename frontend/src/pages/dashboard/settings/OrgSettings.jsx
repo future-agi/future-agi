@@ -17,6 +17,7 @@ import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import OrgTwoFactorPolicySection from "src/sections/settings/Security/OrgTwoFactorPolicySection";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import logger from "src/utils/logger";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
@@ -113,13 +114,16 @@ const OrgSettings = () => {
       keepRenamedNotice(userId, currentOrganizationId);
       window.location.reload();
     },
+    meta: { errorHandled: true },
     onError: (error) => {
       logger.error("Error updating organization name:", error);
-      const message =
-        error?.response?.data?.result ||
-        error?.response?.data?.error ||
-        "Failed to update organization name.";
-      enqueueSnackbar(message, { variant: "error" });
+      const fallback = "Failed to update organization name.";
+      // Only an answer from the server carries a reason worth showing.
+      const answered = error?.statusCode || error?.response;
+      enqueueSnackbar(
+        answered ? getRequestErrorMessage(error, fallback) : fallback,
+        { variant: "error" },
+      );
     },
   });
 

@@ -1,4 +1,3 @@
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -11,8 +10,8 @@ from ai_tools.registry import register_tool
 
 class UpdateWorkspaceInput(PydanticBaseModel):
     workspace_id: UUID = Field(description="UUID of the workspace to update")
-    name: Optional[str] = Field(default=None, description="New name for the workspace")
-    description: Optional[str] = Field(
+    name: str | None = Field(default=None, description="New name for the workspace")
+    description: str | None = Field(
         default=None, description="New description for the workspace"
     )
 
@@ -28,10 +27,12 @@ class UpdateWorkspaceTool(BaseTool):
     input_model = UpdateWorkspaceInput
 
     def execute(self, params: UpdateWorkspaceInput, context: ToolContext) -> ToolResult:
-        from django.db import IntegrityError
-
         from accounts.models.workspace import Workspace
         from accounts.services.organization_access import is_organization_admin
+        from accounts.views.workspace import (
+            WORKSPACE_NAME_MAX_LENGTH,
+            WORKSPACE_NAME_TOO_LONG,
+        )
 
         org = context.organization
         actor = context.user
@@ -58,12 +59,15 @@ class UpdateWorkspaceTool(BaseTool):
 
         changes = []
         if params.name is not None:
-            if not params.name.strip():
+            # As the settings page: a rename changes the shown name only.
+            new_name = params.name.strip()
+            if not new_name:
                 return ToolResult.validation_error("Workspace name cannot be blank.")
-            old_name = workspace.name
-            workspace.name = params.name
-            workspace.display_name = params.name
-            changes.append(("Name", f"{old_name} -> {params.name}"))
+            if len(new_name) > WORKSPACE_NAME_MAX_LENGTH:
+                return ToolResult.validation_error(f"{WORKSPACE_NAME_TOO_LONG}.")
+            old_name = workspace.display_name or workspace.name
+            workspace.display_name = new_name
+            changes.append(("Name", f"{old_name} -> {new_name}"))
 
         if params.description is not None:
             old_desc = workspace.description or "—"
@@ -72,18 +76,12 @@ class UpdateWorkspaceTool(BaseTool):
                 ("Description", f"{old_desc} -> {params.description or '—'}")
             )
 
-        try:
-            workspace.save()
-        except IntegrityError:
-            return ToolResult.error(
-                f"A workspace with the name '{params.name}' already exists in this organization.",
-                error_code="VALIDATION_ERROR",
-            )
+        workspace.save()
 
         info = key_value_block(
             [
                 ("Workspace ID", f"`{workspace.id}`"),
-                ("Name", workspace.name),
+                ("Name", workspace.display_name),
                 ("Description", workspace.description or "—"),
             ]
             + changes
@@ -94,7 +92,7 @@ class UpdateWorkspaceTool(BaseTool):
             content=content,
             data={
                 "workspace_id": str(workspace.id),
-                "name": workspace.name,
+                "name": workspace.display_name,
                 "description": workspace.description,
                 "changes": [{"field": c[0], "detail": c[1]} for c in changes],
             },

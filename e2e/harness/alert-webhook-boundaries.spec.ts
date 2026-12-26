@@ -39,6 +39,7 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   expect(read.status).toBe(200);
   expect(read.body.result.webhook_url).toBe(maskWebhookUrl(url));
   for (const [label, actor, expected] of [
+    // A row outside the actor's organization or workspace reads as missing.
     ['cross-org', actors.ownerB, 404],
     ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 404],
     ['viewer', actors.viewer, 403],

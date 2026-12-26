@@ -195,7 +195,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseError(resp.StatusCode, respBody)
+		return nil, parseError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var listen listenResponse
@@ -285,7 +285,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if readErr != nil {
 			return nil, "", common.ReadError(readErr, resp.StatusCode, "deepgram: reading speech response")
 		}
-		return nil, "", parseError(resp.StatusCode, errBody)
+		return nil, "", parseError(resp.StatusCode, errBody, p.apiKey)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -335,21 +335,18 @@ type errorResponse struct {
 	RequestID string `json:"request_id"`
 }
 
-func parseError(status int, body []byte) *models.APIError {
+func parseError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.ErrMsg != "" {
 		return &models.APIError{
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: models.RedactCredentials(errResp.ErrMsg),
+			Message: common.RedactProviderText(errResp.ErrMsg, secrets...),
 		}
 	}
 
-	message := string(body)
-	if len(message) > maxErrorBodyLength {
-		message = message[:maxErrorBodyLength] + "..."
-	}
+	message := common.ErrorExcerpt(body, maxErrorBodyLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("deepgram error (HTTP %d): %s", status, message))
 }
 

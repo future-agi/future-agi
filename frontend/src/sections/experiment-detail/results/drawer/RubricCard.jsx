@@ -24,12 +24,15 @@ function teamValueText(label, value) {
   return `${label.name} ${value}`;
 }
 
+const RATE_ELSEWHERE =
+  "Ratings are given in a review queue, not here. Start one with Review › Rubric… above the results, or open Review in queue if this run has one.";
+
 /**
  * Rubric card (§3.11 Review tab, one run in view or `Rubric` picked): the
  * labels of the run's rubric queue (default `Correct?`, `Quality`) through
- * the annotate workspace's label-input, Notes, `S` skip. Saving reviews
- * isn't available in this release: Submit & next stays on screen turned off,
- * described by the sentence that says so. No number keys.
+ * the annotate workspace's label-input, Notes, `S` skip. Ratings are saved in
+ * a review queue, not here: Submit & next stays on screen turned off,
+ * described by the sentence that says where. No number keys.
  */
 export default function RubricCard({
   run,
@@ -85,7 +88,7 @@ export default function RubricCard({
           }}
         >
           {result?.status === "error" ? (
-            <Typography typography="s2" color="error.main">
+            <Typography typography="s2" color="status.danger.fg">
               {result.error || "This run errored on this row."}
             </Typography>
           ) : !result || result.status === "missing" ? (
@@ -156,7 +159,7 @@ export default function RubricCard({
           color="text.secondary"
           sx={{ flex: 1 }}
         >
-          Saving reviews isn&apos;t available in this release.
+          {RATE_ELSEWHERE}
         </Typography>
         <Button
           size="small"

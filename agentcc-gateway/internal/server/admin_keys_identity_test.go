@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -62,5 +63,39 @@ func TestAdminRevokeCapturesCredentialIdentity(t *testing.T) {
 		if !known && ks.Authenticate("synthetic-admin-identity") == nil {
 			t.Error("unknown ID must not disable configured credential")
 		}
+	}
+}
+
+// TH-14033: revoking a rotated key publishes the secret the rotation replaced
+// too, so a replica that has not pulled the rotation stops accepting it.
+func TestAdminRevokePublishesRotatedKeysPreviousSecret(t *testing.T) {
+	ks := auth.NewKeyStore(config.AuthConfig{Enabled: true}, true)
+	key := auth.SyncedKey{ID: "key_rotated", KeyHash: auth.HashKey("synthetic-old-secret"),
+		Metadata: map[string]string{"org_id": "synthetic-org"}}
+	ks.LoadFromHashes([]auth.SyncedKey{key})
+	expires := time.Now().Add(time.Hour)
+	key.KeyHash, key.PrevKeyHash, key.PrevExpiresAt = auth.HashKey("synthetic-new-secret"), key.KeyHash, &expires
+	if ks.LoadFromHashes([]auth.SyncedKey{key}) != 1 {
+		t.Fatal("rotation push not loaded")
+	}
+
+	var published []string
+	pub := &credentialPublisherSpy{publish: func(_, hash string) error {
+		published = append(published, hash)
+		return nil
+	}}
+	h := NewKeyHandlers(ks, "synthetic-identity-admin")
+	h.SetRevocationPublisher(pub)
+	req := httptest.NewRequest(http.MethodDelete, "/-/keys/key_rotated?key_id=key_rotated", nil)
+	req.Header.Set("Authorization", "Bearer synthetic-identity-admin")
+	w := httptest.NewRecorder()
+	h.RevokeKey(w, req)
+
+	want := []string{auth.HashKey("synthetic-new-secret"), auth.HashKey("synthetic-old-secret")}
+	if w.Code != http.StatusOK || len(published) != 2 || published[0] != want[0] || published[1] != want[1] {
+		t.Fatalf("status=%d published=%v, want 200 and both hashes", w.Code, published)
+	}
+	if ks.Authenticate("synthetic-old-secret") != nil || ks.Authenticate("synthetic-new-secret") != nil {
+		t.Fatal("a secret of the revoked key still authenticates locally")
 	}
 }

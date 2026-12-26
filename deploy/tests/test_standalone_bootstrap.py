@@ -118,6 +118,10 @@ class BaseCommand:
     """Django's, for bootstrap_install's Command."""
 
 
+class ImproperlyConfigured(Exception):
+    """Django's; settings raise it to refuse a configuration."""
+
+
 class FakeStack:
     """Postgres (through Django), ClickHouse and Temporal as the bootstrap
     sees them. ``log`` is the ordered record of what the bootstrap did."""
@@ -352,6 +356,9 @@ class FakeStack:
                 post_migrate=SimpleNamespace(connect=self.post_migrate_connect),
             ),
             "django.core": package("django.core"),
+            "django.core.exceptions": package(
+                "django.core.exceptions", ImproperlyConfigured=ImproperlyConfigured
+            ),
             "django.core.management": package(
                 "django.core.management", call_command=self.call_command
             ),
@@ -653,6 +660,86 @@ class MainTest(StackTest):
             "[bootstrap] createcachetable failed (continuing): exists", self.lines()
         )
         self.assertTrue(bootstrap.READY.exists())
+
+    def test_a_failed_advisory_seed_is_retried_on_the_next_boot(self):
+        # seed_ready_environments is advisory and promises a retry on the next
+        # run. With the fingerprint written, an unchanged image would skip
+        # migrate and seeds on every later boot, so the step would never run
+        # again.
+        self.stack.command_errors["seed_ready_environments"] = RuntimeError(
+            "no egress to github.com"
+        )
+
+        bootstrap.main()
+
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertIn(
+            "[bootstrap] seed_ready_environments failed; migrate and seeds run "
+            "again on the next boot",
+            self.lines(),
+        )
+
+        # Next boot, same image: the seeds run again and now succeed.
+        del self.stack.command_errors["seed_ready_environments"]
+        self.stack.log.clear()
+        bootstrap.READY.unlink()
+        bootstrap.main()
+
+        self.assertIn("command seed_ready_environments", self.stack.log)
+        self.assertEqual(
+            bootstrap.FINGERPRINT.read_text(),
+            bootstrap.schema_fingerprint()[0] + "\n",
+        )
+
+        # And once it succeeded, an unchanged image skips them again.
+        self.stack.log.clear()
+        bootstrap.READY.unlink()
+        bootstrap.main()
+        self.assertNotIn("command seed_ready_environments", self.stack.log)
+
+    def test_a_failed_advisory_seed_clears_a_stale_fingerprint(self):
+        bootstrap.main()
+        self.assertTrue(bootstrap.FINGERPRINT.exists())
+        bootstrap.READY.unlink()
+        bootstrap.BUILD_ID.write_text("build-2")
+        self.stack.command_errors["seed_ready_environments"] = RuntimeError("down")
+
+        bootstrap.main()
+
+        # The old image's fingerprint must not survive either.
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertTrue(bootstrap.READY.exists())
+
+    def test_a_failed_migrate_or_reconcile_clears_stale_fingerprint_and_retries_on_next_boot(
+        self,
+    ):
+        bootstrap.main()
+        self.assertTrue(bootstrap.FINGERPRINT.exists())
+        bootstrap.READY.unlink()
+        bootstrap.BUILD_ID.write_text("build-2")
+        # Simulate django_migrations already updated (unapplied_migrations == empty)
+        # while a post_migrate oss_upgrade_data_reconcile repair failed on Boot 1.
+        self.stack.command_errors["migrate"] = RuntimeError(
+            "oss_upgrade_data_reconcile_failed"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "oss_upgrade_data_reconcile_failed"):
+            bootstrap.main()
+
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertFalse(bootstrap.READY.exists())
+
+        del self.stack.command_errors["migrate"]
+        self.stack.log.clear()
+        bootstrap.main()
+
+        self.assertIn("command migrate", self.stack.log)
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertEqual(
+            bootstrap.FINGERPRINT.read_text(),
+            bootstrap.schema_fingerprint()[0] + "\n",
+        )
 
     def test_a_hosted_environment_without_operator_mode_refuses_to_migrate(self):
         self.stack.authorized = False
@@ -1092,6 +1179,34 @@ class EntryPointTest(unittest.TestCase):
     def test_an_unexpected_error_prints_its_traceback_and_retries(self):
         self.stack.setup_error = KeyError("SECRET_KEY")
         self.assert_retried_with_a_traceback("KeyError: 'SECRET_KEY'")
+        # Only a configuration refusal is shown; other errors stay in the log.
+        self.assertEqual(self.status()["message"], bootstrap.PHASES["retrying"])
+
+    def test_a_refused_configuration_is_named_on_the_starting_status(self):
+        # Stripe billing on, the mode's webhook signing secret missing: the
+        # settings refusal names the variable to set.
+        key = "sk_test_" + "planted0value0for0the0redaction0check"
+        refusal = (
+            "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
+            "Stripe webhook events cannot be verified without the signing "
+            "secret for the key's mode"
+        )
+        self.env["STRIPE_SECRET_KEY"] = key
+        self.stack.setup_error = ImproperlyConfigured(f"{refusal} (got {key})")
+
+        code, out, err = self.run_script()
+
+        self.assertEqual(code, 1)
+        self.assertIn("Traceback (most recent call last)", err)
+        self.assertEqual(out.splitlines()[-1], "[bootstrap] retrying in 30s")
+        status = self.status()
+        self.assertEqual(status["phase"], "retrying")
+        self.assertIn(bootstrap.PHASES["retrying"], status["message"])
+        self.assertIn(f"Configuration error: {refusal}", status["message"])
+        self.assertIn("(got [redacted])", status["message"])
+        self.assertNotIn(key, status["message"])
+        self.assertFalse((self.data / ".bootstrap-ok").exists())
+        self.execv.assert_not_called()
 
     def test_a_step_calling_sys_exit_is_a_failed_attempt_not_an_exit(self):
         self.stack.command_errors["migrate"] = SystemExit(0)
@@ -1115,6 +1230,53 @@ class EntryPointTest(unittest.TestCase):
                 self.assertTrue((self.run_dir / "ready").exists())
         # The waiter never loads Django or touches a database.
         self.assertEqual(self.stack.log, [])
+
+
+class MigrationGuardTest(StackTest):
+    env: ClassVar[dict[str, str]] = SERVICES
+
+    def test_unknown_applied_migration_refuses_and_honors_override_and_renames(self):
+        bootstrap.main()
+        self.stack.commands.clear()
+        bootstrap.READY.unlink()
+
+        # Simulate a downgrade / DB with an unknown future migration while
+        # image fingerprint still matches the last boot.
+        self.stack.applied.add("model_hub/9999_ghost_future_migration")
+        with self.assertRaisesRegex(
+            CommandError,
+            r"model_hub/9999_ghost_future_migration.*FI_ALLOW_UNKNOWN_MIGRATIONS",
+        ):
+            bootstrap.main()
+        self.assertEqual(self.stack.commands, [])
+        self.assertFalse(bootstrap.READY.exists())
+
+        # Explicit env override allows the bootstrap to proceed.
+        with mock.patch.dict(os.environ, {"FI_ALLOW_UNKNOWN_MIGRATIONS": "true"}):
+            bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertIn(
+            "[bootstrap] WARNING: FI_ALLOW_UNKNOWN_MIGRATIONS is enabled; "
+            "allowing unknown applied migrations before migrate: "
+            "model_hub/9999_ghost_future_migration",
+            self.lines(),
+        )
+
+        # Known rename model_hub 0113 -> 0114 is allowed when 0114 exists on disk.
+        bootstrap.READY.unlink()
+        model_hub_migrations = self.tmp / "apps" / "model_hub" / "migrations"
+        model_hub_migrations.mkdir(parents=True)
+        (model_hub_migrations / "0114_backfill_eval_version_is_default.py").touch()
+        self.stack.app_configs.append(
+            SimpleNamespace(label="model_hub", path=str(model_hub_migrations.parent))
+        )
+        self.stack.on_disk.add("model_hub/0114_backfill_eval_version_is_default")
+        self.stack.applied = set(self.stack.on_disk) - {
+            "model_hub/0114_backfill_eval_version_is_default"
+        } | {"model_hub/0113_backfill_eval_version_is_default"}
+
+        bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
 
 
 if __name__ == "__main__":

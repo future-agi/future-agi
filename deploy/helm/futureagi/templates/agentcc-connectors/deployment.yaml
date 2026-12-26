@@ -72,7 +72,7 @@ spec:
           # its SSRF guard, which must see the real destination.
           env:
             - name: AGENTCC_MCP_K2_APPS_ENABLED
-              value: {{ $v.mcpFeatures.k2Apps | toString | quote }}
+              value: {{ (hasKey $v "mcpFeatures" | ternary (get ($v.mcpFeatures | default dict) "k2Apps") $v.agentccGateway.mcpFeatures.k2Apps) | toString | quote }}
             {{- with $goMemLimit }}
             # 90% of the memory limit.
             - name: GOMEMLIMIT

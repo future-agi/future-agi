@@ -86,7 +86,7 @@ func (p *Plugin) rerankCost(rc *models.RequestContext, a *models.Attempt) (float
 	if usd, source, ok := p.unitCost(a, units, func(pr unitPrices) float64 { return pr.perQuery }); ok {
 		return usd, source, true
 	}
-	if card, source, ok := p.pricer().Card(a.Provider, a.Model, endpointID(rc, a), a.CredentialType == models.CredentialManaged); ok && card.Request > 0 {
+	if card, source, ok := p.pricer().CardAt(a.Provider, a.Model, endpointID(rc, a), a.CredentialType == models.CredentialManaged, billingTime(rc)); ok && card.Request > 0 {
 		return card.Request, source, true
 	}
 	return 0, models.CostSourceUnpriced, false

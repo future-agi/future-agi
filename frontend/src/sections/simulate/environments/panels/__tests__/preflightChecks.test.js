@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { PREFLIGHT_FIELD, fieldsOfCheck } from "../preflightChecks";
+import {
+  PREFLIGHT_FIELD,
+  checkOfProbe,
+  fieldsOfCheck,
+  fixFields,
+} from "../preflightChecks";
 
 const failed = (id, missing = []) => ({ id, status: "failed", missing });
 
@@ -41,5 +46,40 @@ describe("fieldsOfCheck", () => {
       PREFLIGHT_FIELD.phone,
     ]);
     expect(fieldsOfCheck(failed("packaging"))).toEqual([]);
+    expect(fieldsOfCheck(failed("prebuild_gate"))).toEqual([
+      PREFLIGHT_FIELD.repo,
+      PREFLIGHT_FIELD.upload,
+    ]);
+  });
+
+  it("matches warn checks in checkOfProbe and prioritizes failed checks before warn checks in fixFields", () => {
+    const warnProbeCheck = {
+      id: "credentials_valid",
+      status: "warn",
+      missing: ["OPENAI_API_KEY"],
+    };
+    const warnGateCheck = { id: "prebuild_gate", status: "warn", missing: [] };
+    const failedTargetCheck = {
+      id: "provider_target",
+      status: "failed",
+      missing: [],
+    };
+
+    expect(
+      checkOfProbe({ checks: [warnProbeCheck] }, { provider: "openai" }),
+    ).toEqual(warnProbeCheck);
+    expect(fixFields({ checks: [warnGateCheck, warnProbeCheck] })).toEqual([
+      PREFLIGHT_FIELD.repo,
+      PREFLIGHT_FIELD.upload,
+      "value-to-update-OPENAI_API_KEY",
+      "value-file-OPENAI_API_KEY",
+      "env-value-OPENAI_API_KEY",
+      "agent-key-OPENAI_API_KEY",
+    ]);
+    expect(fixFields({ checks: [warnGateCheck, failedTargetCheck] })).toEqual([
+      PREFLIGHT_FIELD.agent,
+      PREFLIGHT_FIELD.repo,
+      PREFLIGHT_FIELD.upload,
+    ]);
   });
 });

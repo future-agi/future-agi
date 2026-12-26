@@ -18,11 +18,6 @@ import { useResolveSharedLink } from "src/api/shared-links";
 import TraceTreeV2 from "src/components/traceDetail/TraceTreeV2";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
 import { useAuthContext } from "src/auth/hooks";
-import {
-  formatLatency,
-  formatTokenCount,
-  formatCost,
-} from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
@@ -58,6 +53,7 @@ const SHARED_LINK_ERROR_COPY = {
   403: "Ask the person who shared this to add your email.",
   404: "This link doesn't exist or the item was deleted.",
   410: "This link was revoked or has expired.",
+  413: "This trace has more spans than a shared link can open.",
 };
 
 export default function SharedView() {
@@ -104,6 +100,10 @@ export default function SharedView() {
   const detailLimited =
     isTrace &&
     Boolean(resourceData?.detail_limited || resourceData?.detailLimited);
+  // A link serves a bounded number of spans, the earliest of a longer trace.
+  const spansTruncated =
+    isTrace &&
+    Boolean(resourceData?.spans_truncated || resourceData?.spansTruncated);
 
   const selectedSpanData = useMemo(() => {
     if (!selectedSpanId || !spans) return null;
@@ -172,6 +172,8 @@ export default function SharedView() {
     // The axios interceptor rejects with { ...body, statusCode }, not an
     // axios error. Server text is never shown, only fixed copy per status.
     const status = error?.statusCode ?? error?.response?.status;
+    // A dataset link's rows have a size limit of their own.
+    const largeRows = status === 413 && error?.code === "request_too_large";
     return (
       <>
         <Helmet>
@@ -191,10 +193,15 @@ export default function SharedView() {
                 401: "Sign in required",
                 403: "Access denied",
                 410: "Link expired",
+                413: largeRows ? "Rows too large" : "Trace too large",
                 404: "Link not found",
               }[status] || "Something went wrong"
             }
-            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+            sub={
+              largeRows
+                ? "These rows are too large for a shared link."
+                : SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."
+            }
           />
           {status === 401 && (
             <a
@@ -225,13 +232,15 @@ export default function SharedView() {
                 ? `Shared Issue — ${resourceData?.issue?.row?.error?.name || resourceId || "..."}`
                 : resourceType === "session"
                   ? `Shared Session — ${resourceId?.substring(0, 8) || "..."}`
-                : isTrace
-                  ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
-                  : resourceType === "dashboard"
-                    ? `Shared Dashboard — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
-                    : resourceType === "project"
-                      ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
-                      : "Shared Resource"}
+                  : isTrace
+                    ? `Shared Trace — ${resourceId?.substring(0, 8) || "..."}`
+                    : resourceType === "dashboard"
+                      ? resourceData?.name
+                        ? `Shared Dashboard — ${resourceData.name}`
+                        : "Shared Dashboard"
+                      : resourceType === "project"
+                        ? `Shared Project — ${resourceData?.name || resourceId?.substring(0, 8) || "..."}`
+                        : "Shared Resource"}
         </title>
       </Helmet>
 
@@ -282,7 +291,7 @@ export default function SharedView() {
             />
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.primary",
                 flexShrink: 0,
@@ -300,7 +309,7 @@ export default function SharedView() {
                         ? "Shared project"
                         : `Shared ${resourceType || "resource"}`}
             </Typography>
-            {resourceId && (
+            {resourceId && resourceType !== "dashboard" && (
               <Box
                 sx={{
                   display: "flex",
@@ -313,7 +322,7 @@ export default function SharedView() {
                   noWrap
                   title={resourceId}
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     fontFamily: "monospace",
                     color: "text.secondary",
                   }}
@@ -332,7 +341,7 @@ export default function SharedView() {
                     onClick={handleCopyId}
                     sx={{ p: 0.25, flexShrink: 0, color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:copy-linear" width={14} />
+                    <Iconify icon="solar:copy-linear" width={13} />
                   </IconButton>
                 </CustomTooltip>
               </Box>
@@ -340,7 +349,7 @@ export default function SharedView() {
           </Box>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 10,
               color: "text.secondary",
               whiteSpace: "nowrap",
               flexShrink: 0,
@@ -350,12 +359,12 @@ export default function SharedView() {
           </Typography>
         </Box>
 
-        {detailLimited && !isLoading && (
+        {(detailLimited || spansTruncated) && !isLoading && (
           <Typography
             sx={{
               px: 2,
               py: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               bgcolor: "background.default",
               borderBottom: "1px solid",
@@ -363,8 +372,9 @@ export default function SharedView() {
               flexShrink: 0,
             }}
           >
-            This trace is large, so evaluations and annotations are not included
-            on this link.
+            {spansTruncated
+              ? "This trace is long, so this link shows only its first spans."
+              : "This trace is large, so evaluations and annotations are not included on this link."}
           </Typography>
         )}
 
@@ -486,10 +496,10 @@ export default function SharedView() {
                 >
                   <Iconify
                     icon="solar:cursor-linear"
-                    width={40}
+                    width={36}
                     sx={{ mb: 1, opacity: 0.5 }}
                   />
-                  <Typography variant="body2" fontSize={12}>
+                  <Typography variant="body2" fontSize={11}>
                     Select a span to view details
                   </Typography>
                   {summary && (
@@ -504,20 +514,6 @@ export default function SharedView() {
                       <Typography variant="caption">
                         {summary.total_spans || summary.totalSpans} spans
                       </Typography>
-                      <Typography variant="caption">
-                        {formatLatency(
-                          summary.total_duration_ms || summary.totalDurationMs,
-                        )}
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatTokenCount(
-                          summary.total_tokens || summary.totalTokens,
-                        )}{" "}
-                        tokens
-                      </Typography>
-                      <Typography variant="caption">
-                        {formatCost(summary.total_cost || summary.totalCost)}
-                      </Typography>
                     </Box>
                   )}
                 </Box>
@@ -527,7 +523,10 @@ export default function SharedView() {
         ) : resourceType === "dashboard" ? (
           <SharedDashboardView dashboard={resourceData} />
         ) : resourceType === "project" ? (
-          <SharedProjectView project={resourceData} />
+          <SharedProjectView
+            project={resourceData}
+            authenticated={Boolean(authenticated)}
+          />
         ) : (
           /* Unsupported resource type — keep a bounded debug payload visible. */
           <Box sx={{ flex: 1, p: 3, overflow: "auto" }}>
@@ -536,7 +535,7 @@ export default function SharedView() {
             </Alert>
             <pre
               style={{
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "monospace",
                 whiteSpace: "pre-wrap",
               }}
@@ -550,8 +549,8 @@ export default function SharedView() {
   );
 }
 
-function SharedProjectView({ project }) {
-  const projectUrl = project?.url_path || null;
+function SharedProjectView({ project, authenticated = false }) {
+  const projectUrl = authenticated ? project?.url_path || null : null;
   const traceType = project?.trace_type || "project";
   const modelType = project?.model_type || null;
 
@@ -601,7 +600,7 @@ function SharedProjectView({ project }) {
               href={projectUrl}
               variant="contained"
               startIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={16} />
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
               }
               sx={{ flexShrink: 0 }}
             >
@@ -621,7 +620,7 @@ function SharedProjectView({ project }) {
         >
           <Box sx={{ p: 2.5 }}>
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
             >
               Project details
             </Typography>
@@ -685,7 +684,7 @@ function SharedDashboardView({ dashboard }) {
               <Typography
                 sx={{
                   mt: 0.75,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   maxWidth: 760,
                 }}
@@ -697,7 +696,7 @@ function SharedDashboardView({ dashboard }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+            icon={<Iconify icon="solar:widget-4-linear" width={14} />}
             label={`${widgetCount} ${widgetCount === 1 ? "widget" : "widgets"}`}
             sx={{ flexShrink: 0 }}
           />
@@ -714,8 +713,11 @@ function SharedDashboardView({ dashboard }) {
               gap: 2,
             }}
           >
-            {widgets.map((widget) => (
-              <DashboardWidgetPreview key={widget.id} widget={widget} />
+            {widgets.map((widget, index) => (
+              <DashboardWidgetPreview
+                key={`${widget.name || "widget"}-${index}`}
+                widget={widget}
+              />
             ))}
           </Box>
         ) : (
@@ -771,7 +773,7 @@ function DashboardWidgetPreview({ widget }) {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.primary",
                 wordBreak: "break-word",
@@ -783,7 +785,7 @@ function DashboardWidgetPreview({ widget }) {
               <Typography
                 sx={{
                   mt: 0.5,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   wordBreak: "break-word",
                 }}
@@ -815,7 +817,7 @@ function DashboardWidgetPreview({ widget }) {
         <Typography
           sx={{
             mb: 1,
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -835,7 +837,7 @@ function DashboardWidgetPreview({ widget }) {
             ))}
           </Stack>
         ) : (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             No metrics configured
           </Typography>
         )}
@@ -849,7 +851,7 @@ function WidgetStat({ label, value }) {
     <Box>
       <Typography
         sx={{
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 600,
           color: "text.disabled",
           textTransform: "none",
@@ -859,7 +861,7 @@ function WidgetStat({ label, value }) {
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.primary",
           wordBreak: "break-word",
@@ -872,7 +874,11 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  return String(value || "chart").replaceAll("_", " ");
+  const normalized = String(value || "chart")
+    .trim()
+    .toLowerCase();
+  if (normalized === "distribution") return "Distribution";
+  return normalized.replaceAll("_", " ");
 }
 
 function metricLabel(metric) {
@@ -911,6 +917,7 @@ const dashboardWidgetShape = PropTypes.shape({
 });
 
 SharedProjectView.propTypes = {
+  authenticated: PropTypes.bool,
   project: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,

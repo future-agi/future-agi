@@ -1,7 +1,8 @@
 import { matchPath } from "react-router";
 
-// Some links carry a one-time code: in the path (verification, invitation and
-// shared links) or as a query parameter (sign-in landings and callbacks).
+// Some links carry a one-time code: in the path (verification, invitation,
+// shared and outside review links) or as a query parameter (sign-in landings
+// and callbacks).
 // Analytics report such URLs by their route pattern and without those
 // parameters. The router and the address bar are not changed. PostHog events
 // use the page patterns and the secret parameters below to replace those codes
@@ -12,12 +13,14 @@ export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/invitation/set-password/:uuid/:token",
   "/auth/jwt/verify/:uuid/:token",
   "/shared/:token",
+  "/review/:token",
 ];
 
 // Query parameters that hold sign-in codes or values tied to one sign-in or
 // authorization request, removed from every address. Compared in lower case.
 // index.html keeps a copy for its Tag Manager check; a test compares the two.
 export const ONE_TIME_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -28,6 +31,7 @@ export const ONE_TIME_PARAMS = new Set([
   "onboarding_token",
   "onboarding_gcp_token",
   "aws_link_code",
+  "challenge_token",
   "code_challenge",
   "samlresponse",
   "samlrequest",
@@ -62,6 +66,7 @@ export const isOneTimeParam = (name) => {
 
 // Secrets masked inside text and URL properties sent to analytics; ONE_TIME_PARAMS stays the list removed from analytics page addresses.
 export const ONE_TIME_SECRET_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -71,6 +76,7 @@ export const ONE_TIME_SECRET_PARAMS = new Set([
   "onboarding_token",
   "onboarding_gcp_token",
   "aws_link_code",
+  "challenge_token",
   "samlresponse",
   "relaystate",
   "connect",
@@ -121,9 +127,10 @@ const MCP_OAUTH_ROUTES = Object.freeze([
 export const PAGE_PARAMS = Object.freeze([
   {
     id: "support-sign-in",
-    // The support sign-in page reads its session values from ?access=&refresh=.
+    // The support sign-in page reads a one-time ?code=; older links carried
+    // the session itself in ?access=&refresh=.
     matches: (segments) => isPath(segments, "sos"),
-    params: ["access", "refresh"],
+    params: ["access", "refresh", "code"],
   },
   {
     id: "mcp-authorization",

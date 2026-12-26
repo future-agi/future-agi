@@ -1,6 +1,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from accounts.key_scopes import KEY_SCOPE_CHOICES, SCOPE_FULL
 from accounts.models import OrgApiKey
 from tfc.utils.error_codes import get_error_message
 
@@ -40,9 +41,19 @@ class CreateSecretKeySerializer(serializers.Serializer):
     type = serializers.ChoiceField(
         choices=["user", "coding_agent", "rl_trainer"], default="user", required=False
     )
+    scope = serializers.ChoiceField(
+        choices=[value for value, _ in KEY_SCOPE_CHOICES],
+        default=SCOPE_FULL,
+        required=False,
+    )
     simulation_environment_id = serializers.UUIDField(required=False)
 
     def validate(self, attrs):
+        scope = attrs.get("scope", SCOPE_FULL)
+        if scope != SCOPE_FULL and attrs.get("type", "user") != "user":
+            raise serializers.ValidationError(
+                {"scope": "Scoped access is only supported on personal user API keys."}
+            )
         # A coding_agent key must name its environment; an rl_trainer key may, which limits it
         # to that environment's RL access; no other key type is bound.
         bound = "simulation_environment_id" in attrs

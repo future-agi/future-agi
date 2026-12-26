@@ -1,9 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer } from './simulate-seed';
+import { resolveBackendContainer, runEnvironmentScript, seedSuffix } from './simulate-seed';
 
 /**
  * Seeds an environment whose design waits for approval, in the caller's org and workspace.
@@ -27,6 +22,8 @@ const SEED_SCRIPT = `
 import json
 import os
 from types import SimpleNamespace
+
+from fixture_github_source import FIXTURE_COMMIT, fixture_github_source
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
@@ -64,11 +61,11 @@ CONTRACT = {
     ],
     "hard_constraints": ["Run check_otp before any refund", "Refunds over 25 need a manager"],
     "real_use_cases": ["Refund a damaged item", "Cancel a booking", "Change address"],
-    "reading_inputs": {"commit": "a" * 40},
+    "reading_inputs": {"commit": FIXTURE_COMMIT},
 }
 
 
-def payload():
+def payload(organization, workspace, suffix):
     refs = {
         name: {"key": f"harness-{name.lower()}", "manager": "platform-vault",
                "purpose": "target_provider", "version": "1"}
@@ -76,7 +73,7 @@ def payload():
     }
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {"kind": "github", "repository": "acme/agent", "ref": "main", "visibility": "public"},
+        "source": fixture_github_source(organization, workspace, suffix),
         "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
         "scenario_count": 3,
         "seed": 42,
@@ -111,7 +108,8 @@ def main():
         raise SystemExit("design review seed: the agent version's read contract was not stored")
 
     environment, _ = create_hosted_job(
-        organization, payload(), idempotency_key=f"e2e-design-review-seed-{suffix}", workspace=workspace,
+        organization, payload(organization, workspace, suffix),
+        idempotency_key=f"e2e-design-review-seed-{suffix}", workspace=workspace,
         state=HostedHarnessJob.State.RECEIVED,
     )
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(name=name)
@@ -135,23 +133,11 @@ export function seedDesignReview(opts: {
   name: string;
 }): DesignReviewSeed {
   const container = resolveBackendContainer();
-  const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-design-review-seed-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/design-review-seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      '-e', `SEED_NAME=${opts.name}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/design-review-seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as DesignReviewSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const suffix = seedSuffix();
+  return runEnvironmentScript(container, SEED_SCRIPT, `design-review-seed-${suffix}.pyz`, {
+    SEED_ORG_ID: opts.organizationId,
+    SEED_WORKSPACE_ID: opts.workspaceId,
+    SEED_SUFFIX: suffix,
+    SEED_NAME: opts.name,
+  }) as DesignReviewSeed;
 }

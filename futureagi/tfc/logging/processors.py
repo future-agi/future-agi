@@ -8,8 +8,10 @@ References:
     - OTel Logs Data Model: https://opentelemetry.io/docs/specs/otel/logs/data-model/
 """
 
+import hashlib
 import logging
 import os
+import re
 import threading
 
 from opentelemetry import trace
@@ -125,6 +127,43 @@ def scrub_saml_event(logger, method_name: str, event_dict: dict) -> dict:
     return scrubbed
 
 
+# Loggers of the sign-up and auth-monitoring flows and of the auth admission
+# and rate limiters in front of them. Their events must not carry
+# request-identity context because these flows handle anonymous visitors and
+# refused or throttled requests.
+AUTH_FLOW_LOGGERS = frozenset(
+    {
+        "accounts.auth_rate_limit",
+        "accounts.services.auth_security_rate",
+        "accounts.views.signup",
+        "tfc.middleware.auth_monitoring",
+    }
+)
+
+# Request context fields bound by request/telemetry middlewares that identify
+# the caller or carry raw emailed/refused paths. request_id, http_method,
+# user_id, organization_id and workspace_id remain for correlation.
+REQUEST_IDENTITY_KEYS = ("client_ip", "ip", "user_email", "http_path")
+
+
+def scrub_auth_flow_request_identity(
+    logger, method_name: str, event_dict: dict
+) -> dict:
+    """Drop request-identity context from sign-up and auth-monitoring events.
+
+    Runs after ``merge_contextvars`` and ``add_logger_name``, removing both
+    values merged from request context and values passed at the call site.
+    Other loggers keep request context unchanged.
+    """
+    del method_name
+    name = event_dict.get("logger") or getattr(logger, "name", None)
+    if name not in AUTH_FLOW_LOGGERS:
+        return event_dict
+    for key in REQUEST_IDENTITY_KEYS:
+        event_dict.pop(key, None)
+    return event_dict
+
+
 class SamlDependencyRedactFilter(logging.Filter):
     """Remove SAML dependency messages before a handler can render them."""
 
@@ -143,6 +182,89 @@ class SamlDependencyRedactFilter(logging.Filter):
         record.stack_info = None
         record.saml_dep_class = dep_class
         return True
+
+
+def drop_user_email(logger, method_name: str, event_dict: dict) -> dict:
+    """Drop ``user_email`` from log events so logs carry account ids only."""
+    del logger, method_name
+    event_dict.pop("user_email", None)
+    return event_dict
+
+
+_CLICKHOUSE_QUERY_EVENTS = frozenset(
+    {
+        "Executing ClickHouse query",
+        "ClickHouse query completed",
+        "ClickHouse query failed",
+        "Executing ClickHouse read query",
+        "ClickHouse read query completed",
+        "ClickHouse read query failed",
+    }
+)
+# Events of the ClickHouse client that carry a driver error as ``error``.
+_CLICKHOUSE_ERROR_EVENTS = frozenset(
+    {
+        "ClickHouse query failed",
+        "ClickHouse read query failed",
+        "ClickHouse insert failed",
+        "ClickHouse ping failed",
+        "CDC lag check failed",
+    }
+)
+# How the driver starts the text of an error that has a server code.
+_CLICKHOUSE_ERROR_CODE_RE = re.compile(r"Code: (\d+)\.")
+_SQL_TOKEN_RE = re.compile(r"'(?:\\.|''|[^'\\])*'|--[^\n]*|/\*[\s\S]*?\*/")
+_SQL_NUMBER_LITERAL_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
+_SQL_WHITESPACE_RE = re.compile(r"\s+")
+_SQL_TABLE_RE = re.compile(
+    r"\b(?:from|join|into)\s+`?([a-zA-Z_][a-zA-Z0-9_.]*)`?",
+    re.IGNORECASE,
+)
+
+
+def _strip_sql_comments_and_strings(query: str) -> str:
+    """Replace string literals with '?' and SQL comments with spaces in one pass."""
+    return _SQL_TOKEN_RE.sub(
+        lambda match: "?" if match.group(0).startswith("'") else " ",
+        query,
+    )
+
+
+def _drop_clickhouse_error_text(event_dict: dict) -> None:
+    """Keep only the server's error code of a driver error.
+
+    The error text can quote the statement and the values bound into it, and the
+    driver writes those values into the statement before sending it.
+    """
+    error = event_dict.pop("error", None)
+    match = _CLICKHOUSE_ERROR_CODE_RE.match(error) if isinstance(error, str) else None
+    if match:
+        event_dict.setdefault("error_code", int(match.group(1)))
+
+
+def redact_clickhouse_query_sql(logger, method_name: str, event_dict: dict) -> dict:
+    """Replace raw ClickHouse SQL text in log events with a fingerprint and tables,
+    and a driver error's text with its code."""
+    del logger, method_name
+    if event_dict.get("event") in _CLICKHOUSE_ERROR_EVENTS:
+        _drop_clickhouse_error_text(event_dict)
+    if event_dict.get("event") not in _CLICKHOUSE_QUERY_EVENTS:
+        return event_dict
+    raw_query = event_dict.get("query")
+    if not isinstance(raw_query, str):
+        return event_dict
+    event_dict.pop("query", None)
+    without_literals = _strip_sql_comments_and_strings(raw_query)
+    tables = sorted(
+        {match.group(1) for match in _SQL_TABLE_RE.finditer(without_literals)}
+    )
+    normalized = _SQL_NUMBER_LITERAL_RE.sub("?", without_literals)
+    normalized = _SQL_WHITESPACE_RE.sub(" ", normalized).strip().lower()
+    event_dict["query_fingerprint"] = hashlib.sha256(
+        normalized.encode("utf-8")
+    ).hexdigest()[:16]
+    event_dict["query_tables"] = tables
+    return event_dict
 
 
 def add_region_context(logger, method_name: str, event_dict: dict) -> dict:

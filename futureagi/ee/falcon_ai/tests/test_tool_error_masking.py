@@ -138,3 +138,225 @@ def test_execute_tool_logs_full_error_and_returns_masked_result():
     assert "private_table" not in result.content
     mock_logger.error.assert_called_once()
     assert raw_sql_err in mock_logger.error.call_args.kwargs["error"]
+
+
+def test_base_tool_run_masks_integrity_error_and_maps_internal_error():
+    from django.db import IntegrityError
+    from pydantic import BaseModel
+
+    from ai_tools.base import BaseTool, ToolContext
+
+    class _EmptyInput(BaseModel):
+        pass
+
+    class _FailingTool(BaseTool):
+        name = "failing_native_tool"
+        description = "Synthetic failing native tool."
+        category = "test"
+        input_model = _EmptyInput
+
+        def execute(self, params, context):
+            raise IntegrityError(
+                'duplicate key value violates unique constraint "uniq_ws_key"\n'
+                "DETAIL: Key (workspace_id, key)=(ws-diagnostic-123, primary_model) already exists."
+            )
+
+    ctx = ToolContext(user=MagicMock(), organization=MagicMock(), workspace=MagicMock())
+    with patch(
+        "tfc.middleware.workspace_context.workspace_context", return_value=nullcontext()
+    ):
+        result = _FailingTool().run({}, ctx)
+
+    assert result.is_error is True
+    assert result.error_code == "INTERNAL_ERROR"
+    assert "INTERNAL_ERROR" in result.content
+    for forbidden in (
+        "duplicate key",
+        "unique constraint",
+        "DETAIL",
+        "ws-diagnostic-123",
+    ):
+        assert forbidden not in result.content
+
+
+def test_base_tool_run_preserves_clean_permission_and_validation_errors():
+    from django.core.exceptions import PermissionDenied
+    from pydantic import BaseModel
+
+    from ai_tools.base import BaseTool, ToolContext
+
+    class _EmptyInput(BaseModel):
+        pass
+
+    class _DeniedTool(BaseTool):
+        name = "denied_native_tool"
+        description = "Synthetic permission-denied tool."
+        category = "test"
+        input_model = _EmptyInput
+
+        def execute(self, params, context):
+            raise PermissionDenied("Workspace write access is required.")
+
+    class _InvalidTool(BaseTool):
+        name = "invalid_native_tool"
+        description = "Synthetic validation-error tool."
+        category = "test"
+        input_model = _EmptyInput
+
+        def execute(self, params, context):
+            raise ValueError("key must not be empty")
+
+    ctx = ToolContext(user=MagicMock(), organization=MagicMock(), workspace=MagicMock())
+    with patch(
+        "tfc.middleware.workspace_context.workspace_context", return_value=nullcontext()
+    ):
+        denied = _DeniedTool().run({}, ctx)
+        invalid = _InvalidTool().run({}, ctx)
+
+    assert denied.is_error is True
+    assert denied.error_code == "PERMISSION_DENIED"
+    assert "Workspace write access is required." in denied.content
+
+    assert invalid.is_error is True
+    assert invalid.error_code == "VALIDATION_ERROR"
+    assert "key must not be empty" in invalid.content
+
+
+def test_generated_tool_invoke_masks_unexpected_exception():
+    from django.db import IntegrityError
+
+    from ai_tools.base import ToolContext
+    from ai_tools.generated import GeneratedAPITool
+
+    fake_executor = MagicMock()
+    fake_executor.execute_sync.side_effect = IntegrityError(
+        'duplicate key value violates unique constraint "uniq_gen_diag"\n'
+        "DETAIL: Key (org_id)=(org-secret-999) already exists."
+    )
+    generated_spec = SimpleNamespace(
+        name="synthetic_generated_tool",
+        description="Synthetic generated tool",
+        group="datasets",
+        parameters={},
+        required=[],
+        input_schema={"type": "object", "properties": {}},
+    )
+    tool = GeneratedAPITool(generated_spec, executor=fake_executor)
+    ctx = ToolContext(user=MagicMock(), organization=MagicMock(), workspace=MagicMock())
+
+    with patch("ai_tools.generated._ensure_urlconf_loaded_once"):
+        result = tool._invoke({}, ctx)
+
+    assert result.is_error is True
+    assert result.error_code == "INTERNAL_ERROR"
+    for forbidden in ("duplicate key", "uniq_gen_diag", "DETAIL", "org-secret-999"):
+        assert forbidden not in result.content
+
+
+@pytest.mark.asyncio
+async def test_consumer_run_agent_masks_unhandled_turn_exception():
+    from unittest.mock import AsyncMock
+
+    from ee.falcon_ai.consumers import FalconAIConsumer
+
+    consumer = FalconAIConsumer()
+    consumer.user = SimpleNamespace(id="user-1", email="test@example.com")
+    consumer.organization = SimpleNamespace(id="org-1")
+    consumer.organization_id = "org-1"
+    consumer.workspace = SimpleNamespace(id="ws-1")
+    consumer.workspace_id = "ws-1"
+    consumer.channel_layer = None
+    consumer.send_json = AsyncMock()
+    consumer.close = AsyncMock()
+
+    diagnostic_marker = "FATAL_DB_HOST_10_99_88_77_DIAGNOSTIC"
+
+    with (
+        patch(
+            "ee.falcon_ai.consumers.database_sync_to_async",
+            side_effect=lambda fn: AsyncMock(return_value=None),
+        ),
+        patch(
+            "ee.falcon_ai.consumers.ToolContext",
+            side_effect=RuntimeError(diagnostic_marker),
+        ),
+        patch("ee.falcon_ai.consumers.StreamBuffer") as mock_buffers,
+        patch(
+            "ee.falcon_ai.consumers.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+    ):
+        mock_buffers.return_value.is_stop_requested.return_value = False
+        mock_buffers.return_value.append_event.return_value = 1
+        mock_buffers.return_value.set_status = MagicMock()
+        await consumer._run_agent("00000000-0000-0000-0000-000000000001", "hello", "")
+
+    error_frames = [
+        call.args[0]
+        for call in consumer.send_json.await_args_list
+        if call.args and call.args[0].get("type") == "error"
+    ]
+    assert error_frames, "expected an error websocket frame"
+    assert diagnostic_marker not in error_frames[-1]["data"]["error"]
+    assert "internal error" in error_frames[-1]["data"]["error"].lower()
+
+
+def test_non_database_tool_error_is_masked_like_a_database_tool_error():
+    """Non-DB tool failures return the same sanitized ToolResult as DB tools."""
+    from django.core.exceptions import ValidationError
+    from django.db import OperationalError
+
+    from ee.falcon_ai import agent as agent_mod
+
+    agent = _make_agent()
+    raw = 'Traceback (most recent call last):\n  File "/srv/futureagi/secret.py"'
+
+    class _BoomDocsTool:
+        name = "search_docs"
+        uses_database = False
+
+        def __init__(self, exc):
+            self._exc = exc
+
+        def run(self, params, context):
+            raise self._exc
+
+    mock_logger = MagicMock()
+    with (
+        patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
+        patch.object(agent_mod, "logger", mock_logger),
+    ):
+        result = agent._run_non_db_tool(
+            _BoomDocsTool(RuntimeError(raw)), {}, agent.tool_context
+        )
+
+    assert result.is_error is True
+    assert result.error_code == "TOOL_EXECUTION_ERROR"
+    assert "Traceback" not in result.content
+    assert "/srv/futureagi/secret.py" not in result.content
+    mock_logger.exception.assert_called_once()
+    assert raw in mock_logger.exception.call_args.kwargs["error"]
+    assert mock_logger.exception.call_args.kwargs["error_type"] == "RuntimeError"
+
+    # DatabaseError and ValidationError map through the same sanitizer contract.
+    with (
+        patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
+        patch.object(agent_mod, "logger", MagicMock()),
+    ):
+        db_res = agent._run_non_db_tool(
+            _BoomDocsTool(OperationalError('relation "secret_tbl" missing')),
+            {},
+            agent.tool_context,
+        )
+        val_res = agent._run_non_db_tool(
+            _BoomDocsTool(ValidationError("field 'limit' must be positive")),
+            {},
+            agent.tool_context,
+        )
+
+    assert db_res.is_error is True
+    assert db_res.error_code == "DATABASE_ERROR"
+    assert "secret_tbl" not in db_res.content
+    assert val_res.is_error is True
+    assert val_res.error_code == "VALIDATION_ERROR"
+    assert "limit" in val_res.content

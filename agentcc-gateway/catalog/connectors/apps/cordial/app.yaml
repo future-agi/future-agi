@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cordial"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cordial"
 description: "Cross-channel marketing platform for enterprise retail email, SMS, push, and data supplements."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api.cordial.io/docs/v2/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.cordial.io/docs/v2/"

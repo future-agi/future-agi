@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "moodys-analytics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Moody's Analytics"
 description: "Moody's credit ratings, Orbis corporate ownership, and Expected Default Frequency analytics."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.moodysanalytics.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.moodysanalytics.com/"

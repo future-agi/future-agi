@@ -10,11 +10,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type fakeRow struct {
 	in, out float64
 	err     error
+
+	// The dated prices of the row, oldest first.
+	froms     []time.Time
+	ins, outs []float64
 }
 
 func (r fakeRow) Scan(dest ...any) error {
@@ -23,12 +29,21 @@ func (r fakeRow) Scan(dest ...any) error {
 	}
 	*(dest[0].(*float64)) = r.in
 	*(dest[1].(*float64)) = r.out
+	if len(dest) > 2 {
+		*(dest[2].(*[]time.Time)) = r.froms
+		*(dest[3].(*[]float64)) = r.ins
+		*(dest[4].(*[]float64)) = r.outs
+	}
 	return nil
 }
 
 type fakeDB struct {
 	row   fakeRow
 	calls int
+
+	// refuse, when set, answers a statement that names this table with
+	// PostgreSQL's undefined_table error.
+	refuse string
 
 	// rows, when set, answers only these exact (organization, model,
 	// workspace) query arguments; any other lookup finds no row.
@@ -44,6 +59,9 @@ func (f *fakeDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row 
 	f.calls++
 	if err := ctx.Err(); err != nil {
 		return fakeRow{err: err}
+	}
+	if f.refuse != "" && strings.Contains(sql, f.refuse) {
+		return fakeRow{err: &pgconn.PgError{Code: "42P01", Message: "relation does not exist"}}
 	}
 	if f.rows != nil {
 		var key [3]string
@@ -262,5 +280,92 @@ func TestCustomPricing_ScopedToWorkspace(t *testing.T) {
 	cp := NewCustomPricing(db, time.Hour, slog.Default())
 	if got, ok := cp.Cost(context.Background(), "org", "", "m", 1000, 0, true); ok || db.calls != 0 {
 		t.Fatalf("workspace-less lookup: got %v ok=%v after %d queries", got, ok, db.calls)
+	}
+}
+
+// A span is priced with the price in effect at its start: the latest one that
+// began by then, else the earliest. One lookup serves every instant, so a
+// price that begins while the entry is cached applies from its start.
+func TestTokenCost_CustomPriceInEffectAtSpanStart(t *testing.T) {
+	first := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	second := first.Add(2 * time.Hour)
+	db := &fakeDB{row: fakeRow{
+		in:    1,
+		out:   2,
+		froms: []time.Time{first, second},
+		ins:   []float64{1, 100},
+		outs:  []float64{2, 200},
+	}}
+	p := newTestPricer(t, db)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want float64
+	}{
+		{"before the first price", first.Add(-time.Minute), 3},
+		{"under the first price", second.Add(-time.Microsecond), 3},
+		{"at the start of the second price", second, 300},
+		{"under the second price", second.Add(time.Hour), 300},
+	} {
+		ctx := WithPricedAt(observePricingContext(), tc.at)
+		if got, ok := p.TokenCost(ctx, "org", "custom", 1_000_000, 1_000_000, "project"); !ok || !nearCost(got, tc.want) {
+			t.Errorf("%s: got %v ok=%v, want %v", tc.name, got, ok, tc.want)
+		}
+	}
+	// A span that carries no time is priced at the clock.
+	freezeClock(t, second)
+	if got, ok := p.TokenCost(observePricingContext(), "org", "custom", 1_000_000, 0, "project"); !ok || !nearCost(got, 100) {
+		t.Errorf("no span time: got %v ok=%v, want 100", got, ok)
+	}
+	if db.calls != 1 {
+		t.Errorf("want one lookup for every instant, got %d", db.calls)
+	}
+}
+
+// The arrays customPricingQuery returns decode into the entry's fields, empty
+// ones included, in both wire formats.
+func TestCustomPricing_DatedPricesDecode(t *testing.T) {
+	m := pgtype.NewMap()
+	for _, format := range []int16{pgx.BinaryFormatCode, pgx.TextFormatCode} {
+		for _, n := range []int{0, 2} {
+			froms := []time.Time{time.Unix(1_700_000_000, 0), time.Unix(1_800_000_000, 1000)}[:n]
+			rates := []float64{0.25, 100}[:n]
+			var e customEntry
+			for _, column := range []struct {
+				oid       uint32
+				sent, got any
+			}{
+				{pgtype.TimestamptzArrayOID, froms, &e.froms},
+				{pgtype.Float8ArrayOID, rates, &e.ins},
+				{pgtype.Float8ArrayOID, rates, &e.outs},
+			} {
+				raw, err := m.Encode(column.oid, format, column.sent, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Scan(column.oid, format, raw, column.got); err != nil {
+					t.Fatalf("format %d, %d prices: %v", format, n, err)
+				}
+			}
+			if len(e.froms) != n || len(e.ins) != n || len(e.outs) != n {
+				t.Fatalf("format %d: decoded %+v, want %d prices", format, e, n)
+			}
+			if n > 0 && (!e.froms[1].Equal(froms[1]) || e.outs[1] != 100) {
+				t.Fatalf("format %d: decoded %+v", format, e)
+			}
+		}
+	}
+}
+
+// A database that refuses the price history still prices by the model's own
+// rates, and the history is asked for again after errTTL.
+func TestCustomPricing_OwnRatesWithoutPriceHistory(t *testing.T) {
+	db := &fakeDB{row: fakeRow{in: 4, out: 8}, refuse: "model_hub_customaimodelprice"}
+	cp := NewCustomPricing(db, time.Hour, slog.Default())
+	if got, ok := cp.Cost(context.Background(), "org", "ws", "m", 1_000_000, 500_000, true); !ok || !nearCost(got, 8) {
+		t.Fatalf("got %v ok=%v, want 8", got, ok)
+	}
+	if e := cp.cache[cp.cacheKey("org", "ws", "m")]; time.Until(e.expires) > errTTL {
+		t.Fatalf("own rates cached for %v, want at most %v", time.Until(e.expires), errTTL)
 	}
 }

@@ -1,7 +1,6 @@
 package requestview
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -118,7 +117,7 @@ func (f *Fields) ApplyChecks() error {
 	}
 	var writes []write
 	for i := range msgs {
-		if bytes.Equal(msgs[i].Content, f.sent[i]) {
+		if sameContent(msgs[i].Content, f.sent[i]) {
 			continue
 		}
 		fl := f.fields[f.owner[i]]

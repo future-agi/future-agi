@@ -24,6 +24,7 @@ from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
+from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -136,6 +137,14 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
                 deleted=True, deleted_at=now
             )
         Trace.objects.filter(project__in=projects).update(deleted=True, deleted_at=now)
+        from tracer.services.attachments.retention import (
+            fence_projects,
+            run_deletion_hook,
+        )
+
+        # Deny attachment reads now; the lifecycle sweep then tombstones the
+        # project's occurrences and the erase drain removes the bytes.
+        run_deletion_hook(fence_projects, project_ids=project_ids)
         ObservationSpan.objects.filter(project__in=projects).update(
             deleted=True, deleted_at=now
         )
@@ -156,6 +165,11 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             AgentDefinition.no_workspace_objects.filter(
                 production_project_id__in=deleted_ids
             ).update(production_project=None, updated_at=now)
+            # A provider left on would import by project name and so create the
+            # project again. Lock order: Project, AgentDefinition, provider.
+            ObservabilityProvider.no_workspace_objects.filter(
+                project_id__in=deleted_ids, enabled=True
+            ).update(enabled=False, updated_at=now)
 
     if invalidation_groups:
         batches = [
@@ -243,7 +257,37 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
     )
     from functools import partial
 
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicCentroid,
+        TopicConfig,
+        TopicMapLayout,
+        TopicMapPoint,
+        TopicReviewItem,
+        TopicSessionFact,
+    )
     from tracer.services.analysis_retention import _forget_evidence
+
+    TopicConfig._base_manager.filter(project__in=projects).update(
+        enabled=False, status="off", deleted=True, deleted_at=now, updated_at=now
+    )
+    Topic._base_manager.filter(project__in=projects).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
+    TopicReviewItem._base_manager.filter(project__in=projects).update(
+        quotes=[], deleted=True, deleted_at=now, updated_at=now
+    )
+    # Derived data has no value once its project is retired. Remove the
+    # vectors, text extracts and map points, including previously hidden rows.
+    for model in (
+        TopicMapPoint,
+        TopicMapLayout,
+        TopicAssignment,
+        TopicCentroid,
+        TopicSessionFact,
+    ):
+        model._base_manager.filter(project__in=projects).delete()
 
     for run_id in runs.values_list("pk", flat=True).iterator(chunk_size=200):
         transaction.on_commit(partial(_forget_evidence, str(run_id)))

@@ -156,8 +156,8 @@ const LogsDrawerChild = ({
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "12px",
-                      height: "12px",
+                      width: "11px",
+                      height: "11px",
                       color: "text.disabled",
                       cursor: "pointer",
                     }}

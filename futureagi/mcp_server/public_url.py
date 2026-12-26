@@ -20,7 +20,12 @@ def mcp_public_url() -> str:
     override = os.environ.get("MCP_SERVER_BASE_URL", "").strip()
     if override:
         return override.rstrip("/")
-    url: str = getattr(settings, "MCP_SERVER_HOST", None) or sdk_api_url()
+    configured_host = getattr(settings, "MCP_SERVER_HOST", None)
+    if isinstance(configured_host, str):
+        configured_host = configured_host.strip()
+        if configured_host:
+            return configured_host.rstrip("/")
+    url: str = sdk_api_url()
     return url
 
 

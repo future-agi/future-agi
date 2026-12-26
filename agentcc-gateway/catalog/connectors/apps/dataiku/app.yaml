@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dataiku"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dataiku"
 description: "Enterprise Everyday AI platform for data preparation, flows, and ML scenarios."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://doc.dataiku.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://doc.dataiku.com"

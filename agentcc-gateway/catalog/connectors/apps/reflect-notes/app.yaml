@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "reflect-notes"
-version: "1.0.0"
+version: "1.0.1"
 name: "Reflect Notes"
 description: "Encrypted networked notes synced with calendars, daily journals, and backlinks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://reflect.academy"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://reflect.academy"

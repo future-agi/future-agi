@@ -31,7 +31,7 @@ func cacheTestServer(t *testing.T, up *httptest.Server, plugin *cacheplugin.Plug
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: "sk-agentcc-cached", Owner: "user", KeyType: "internal", Metadata: map[string]string{"org_id": "org-cache"}}}
 	tenantStore := tenant.NewStore()
-	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, DefaultTTL: orgTTL}})
+	tenantStore.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, DefaultTTL: orgTTL, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "k", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 	providerRegistry, err := providers.NewRegistry(cfg)
 	if err != nil {

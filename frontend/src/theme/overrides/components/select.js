@@ -6,8 +6,8 @@ export function select(theme) {
       styleOverrides: {
         icon: {
           right: 10,
-          width: 18,
-          height: 18,
+          width: 16,
+          height: 16,
           top: "calc(50% - 9px)",
         },
       },
@@ -19,8 +19,8 @@ export function select(theme) {
             // Outlined labels sit above the field (textfield.js), so this
             // notch padding would only nudge them sideways on focus.
             "&.MuiInputLabel-shrink.Mui-focused:not(.MuiInputLabel-outlined)": {
-              backgroundColor: theme.palette.background.paper,
-              padding: "0 5px",
+              backgroundColor: "transparent",
+              padding: "0 4px",
               borderColor:
                 theme.palette.mode === "light"
                   ? theme.palette.black[500]
@@ -34,8 +34,8 @@ export function select(theme) {
       styleOverrides: {
         icon: {
           right: 10,
-          width: 18,
-          height: 18,
+          width: 16,
+          height: 16,
           top: "calc(50% - 9px)",
         },
       },

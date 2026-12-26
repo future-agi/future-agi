@@ -16,12 +16,11 @@ vi.mock("../hooks/useBatchJobs", () => ({
 const INTRO =
   "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
 const OFF =
-  "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
+  "Batch jobs can't be submitted from the console yet. You can open an existing job by its ID, and an Owner or Admin can cancel it.";
 
-// Settings > Batch jobs says what a batch job is, and, when this deployment
-// does not offer batch submission, says so up front with both reasons (the
-// switch is off, or the gateway runs as a cluster): Submit stays on screen,
-// disabled, and an existing job can still be opened.
+// Settings > Batch jobs says what a batch job is, and, while the console
+// cannot submit one (the server says so for every deployment), says that up
+// front without blaming the deployment: an existing job can still be opened.
 describe("Batch jobs: what they are, and when submission is off", () => {
   it("says what a batch job is", () => {
     render(<BatchJobsTab config={{ batch: {} }} gatewayId="gateway-1" />);
@@ -50,9 +49,10 @@ describe("Batch jobs: what they are, and when submission is off", () => {
     expect(screen.getByText(OFF)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No batch jobs submitted in this view. Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version); you can still open a job by its ID.",
+        "No batch jobs in this view. Open an existing job by its ID.",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/deployment|cluster|Redis/)).toBeNull();
     await user.type(
       screen.getByRole("textbox", { name: "Batch job ID" }),
       "batch-earlier",

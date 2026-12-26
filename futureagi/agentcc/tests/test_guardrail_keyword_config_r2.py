@@ -8,7 +8,12 @@ import pytest
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
-from agentcc.services.config_push import _build_payload, push_org_config
+from agentcc.services.config_push import (
+    _build_payload,
+    clear_last_bulk_sync,
+    push_org_config,
+    remember_last_bulk_sync,
+)
 from agentcc.tests.test_guardrail_key_policies_round5 import URL, _key
 
 INVALID_CONFIGS = [
@@ -160,11 +165,19 @@ def test_apply_requires_atomic_correction_with_intended_keys(auth_client, organi
             assert policy.checks == [_check({"words": "restricted"})]
             assert not policy.runs_on_gateway
         client.assert_not_called()
-        response = auth_client.patch(
-            f"{URL}{policy.id}/",
-            {"checks": corrected, "scope": "key", "applied_keys": [str(target.id)]},
-            format="json",
-        )
+        remember_last_bulk_sync([organization.id])
+        try:
+            response = auth_client.patch(
+                f"{URL}{policy.id}/",
+                {
+                    "checks": corrected,
+                    "scope": "key",
+                    "applied_keys": [str(target.id)],
+                },
+                format="json",
+            )
+        finally:
+            clear_last_bulk_sync()
         assert response.status_code == 200, response.json()
         assert response.json()["result"]["gateway_synced"] is True
         policy.refresh_from_db()
@@ -284,8 +297,12 @@ def test_failed_corrective_patch_preserves_assignment_checks_and_activation(
 )
 def test_legacy_live_bad_row_reaches_real_push_serialization(organization, bad_config):
     key, policy, config = _stored(organization, config=bad_config, runs_on_gateway=True)
-    with patch("agentcc.services.config_push.get_gateway_client") as client:
-        assert push_org_config(str(organization.id), config)
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch("agentcc.services.config_push.get_gateway_client") as client:
+            assert push_org_config(str(organization.id), config)
+    finally:
+        clear_last_bulk_sync()
     payload = client.return_value.set_org_config.call_args.args[1]
     live = payload["guardrails"]["key_policies"][0]
     assert live["key_ids"] == [key.gateway_key_id]

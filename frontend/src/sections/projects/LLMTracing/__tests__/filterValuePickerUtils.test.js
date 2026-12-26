@@ -58,17 +58,26 @@ describe("usesFreeTextValue — text vs values-picker decision", () => {
 });
 
 describe("readsRemoteFilterValues — dashboard filter_values gate", () => {
-  it("skips the dashboard values API for the shared-schema source", () => {
-    expect(readsRemoteFilterValues("filter")).toBe(false);
+  it("skips the dashboard values API for non-API panel sources", () => {
+    for (const source of ["filter", "observe", "experiment", ""]) {
+      expect(readsRemoteFilterValues(source)).toBe(false);
+    }
   });
 
-  it("keeps real and missing sources on the dashboard values API", () => {
+  it("keeps supported and omitted sources on the dashboard values API", () => {
     for (const source of [
       "traces",
+      "spans",
       "sessions",
       "users",
+      "voice_calls",
+      "prompts",
+      "datasets",
       "dataset",
+      "dataset_column",
       "simulation",
+      "both",
+      "all",
       undefined,
     ]) {
       expect(readsRemoteFilterValues(source)).toBe(true);

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kong-konnect"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kong Konnect"
 description: "Manage Kong Konnect API gateway control planes, services, routes, consumers, and rate-limit plugins."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.konghq.com/konnect/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.konghq.com/konnect/api/"

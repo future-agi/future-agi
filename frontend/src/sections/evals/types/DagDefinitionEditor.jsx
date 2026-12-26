@@ -16,12 +16,20 @@ import {
 import Iconify from "src/components/iconify";
 import { useEvalsList } from "src/sections/evals/hooks/useEvalsList";
 import { numbersOf, validateDag } from "src/sections/common/EvalTypes/dagModel";
+import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
 import DagGraph from "./DagGraph";
 import DagNodeCard from "./DagNodeCard";
 import DagTestPanel from "./DagTestPanel";
 import { newNode } from "./dagEditorModel";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
+
+const BUILT_IN = {
+  pageSize: 100,
+  ownerFilter: "system",
+  sortBy: "name",
+  sortOrder: "asc",
+};
 
 export default function DagDefinitionEditor({
   dag,
@@ -34,13 +42,21 @@ export default function DagDefinitionEditor({
 }) {
   const [selected, setSelected] = useState(dag?.root ?? null);
   const [path, setPath] = useState(null);
-  const { data: list } = useEvalsList({ pageSize: 100 });
+  // The list route gives at most 100 evals a page, and there are more
+  // built-in evals than that: the author's own first, then two built-in pages.
+  const { data: own } = useEvalsList({ pageSize: 100, ownerFilter: "user" });
+  const { data: builtIn } = useEvalsList(BUILT_IN);
+  const { data: moreBuiltIn } = useEvalsList({ ...BUILT_IN, page: 1 });
   const evals = useMemo(
     () =>
-      (list?.items ?? [])
-        .filter((e) => e.eval_type !== "dag" && e.template_type !== "composite")
+      [own, builtIn, moreBuiltIn]
+        .flatMap((list) => list?.items ?? [])
+        .filter(
+          (e) =>
+            !isTypedEvalType(e.eval_type) && e.template_type !== "composite",
+        )
         .map((e) => ({ id: e.id, name: e.name })),
-    [list],
+    [own, builtIn, moreBuiltIn],
   );
   const nums = numbersOf(dag);
   const errors = validateDag(dag);
@@ -121,7 +137,7 @@ export default function DagDefinitionEditor({
                 size="small"
                 variant="outlined"
                 sx={{ typography: "caption" }}
-                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() =>
                   onChange({
                     ...dag,

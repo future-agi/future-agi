@@ -25,10 +25,6 @@ import { failsSome } from "./failedRule";
 
 export const MAX_RUNS_PER_EXPERIMENT = 12;
 export const MAX_QUICK_TEST_ROWS = 20;
-// v2.1 g4 (knob:dock:trials): up to 3 tries per row, each traced by the
-// one run engine (tries 4+ had no trace of their own).
-export const MAX_DOCK_TRIALS = 3;
-export const TRIAL_CHOICES = [1, 2, 3];
 
 // ------------------------------------------------------------- formatting
 
@@ -63,19 +59,23 @@ export const SCOPE_ORDER = [
   "row",
 ];
 
-const scored = (t) => t === 1 || t === 0 || t === "error";
+// The server sends a try's result as true / false (results_matrix), as
+// runNumbers and runStats read it.
+const passed = (t) => t === 1 || t === true;
+const missed = (t) => t === 0 || t === false || t === "error";
+const scored = (t) => passed(t) || missed(t);
 const trialsOf = (cell) =>
   Array.isArray(cell) ? cell : Array.isArray(cell?.trials) ? cell.trials : [];
 
 /** Pass rate of one cell's scored trials, or null when none was scored. */
 export function cellRate(cell) {
   const s = trialsOf(cell).filter(scored);
-  return s.length ? s.filter((t) => t === 1).length / s.length : null;
+  return s.length ? s.filter(passed).length / s.length : null;
 }
 // iterate r3 G3 (P2): `10 fail every try` in the Failed chip's breakdown.
 const failsEvery = (cell) => {
   const s = trialsOf(cell).filter(scored);
-  return s.length > 0 && s.every((t) => t === 0 || t === "error");
+  return s.length > 0 && s.every(missed);
 };
 
 /** True when a matrix row matches a URL row reference (id, `T7`, `7`, `Row 7`). */
@@ -379,7 +379,7 @@ export function unsupportedIterationReason({
   if (kind !== "prompt")
     return "Iteration currently supports prompt runs only.";
   if (quickTest)
-    return "Quick tests aren't supported yet. Choose a regular run.";
+    return "Quick tests aren't supported yet. Turn off Quick test under More.";
   if (trials !== 1)
     return "Iteration currently supports one trial. Set trials to 1.";
   if (
@@ -389,9 +389,9 @@ export function unsupportedIterationReason({
   )
     return "Only prompt messages, model and sampling settings can be changed.";
   if (then)
-    return "Running the other rows afterward isn't supported yet. Turn off verification.";
+    return 'Running the other rows afterward is not supported yet. Clear "Also verify the other rows".';
   if (carriedCount > 0 && carryOver)
-    return "Carrying previous results isn't supported yet. Turn off carry-over or select all rows.";
+    return 'Keeping the results of the other rows is not supported yet. Choose "Leave them out" or rerun all rows.';
   return null;
 }
 
@@ -408,6 +408,12 @@ export const llmNodes = (config) =>
 
 const differs = (a, b) =>
   a !== undefined && String(a ?? "") !== String(b ?? "");
+// An emptied number field asks for nothing: the parent's value stays.
+const setsNumber = (a, b) => a !== null && differs(a, b);
+
+/** The parent's max tokens; settings saved by older forms say `maxTokens`. */
+export const maxTokensOf = (config) =>
+  config?.model?.params?.max_tokens ?? config?.model?.params?.maxTokens ?? null;
 
 /**
  * The I1 `changes[]` for a draft, vs the parent's config. Unchanged fields
@@ -444,13 +450,13 @@ export function collectChanges(config, draft = {}) {
   const parentModel = c.harness?.model ?? runModelOf(c);
   if (model && differs(model.id, parentModel))
     out.push({ axis: "model", field: "id", value: model.id });
-  if (model && differs(model.temperature, c.model?.params?.temperature))
+  if (model && setsNumber(model.temperature, c.model?.params?.temperature))
     out.push({
       axis: "params",
       field: "temperature",
       value: Number(model.temperature),
     });
-  if (model && differs(model.maxTokens, c.model?.params?.max_tokens))
+  if (model && setsNumber(model.maxTokens, maxTokensOf(c)))
     out.push({
       axis: "params",
       field: "max_tokens",
@@ -700,11 +706,52 @@ const nextLetterAfter = (runs) => {
 };
 
 /**
- * Where the new run lands. `datasetRuns` = R1 runs of the dataset (listed).
- * @returns {{label: string, experimentName: string, newExperiment: boolean,
- *   sentence: string}}
+ * Where a new run of a run the server names (`#4`) lands: always in the
+ * parent's experiment (services/experiment_iterate.py), with a number it gets
+ * when it starts, so none is promised. The server compares runs only on the
+ * same rows and trials (results_selection), hence `comparable`.
  */
-export function landsAs({ parent, datasetRuns, quickTest, parentLabel }) {
+function landsAsNewRun({ name, base, parent, rowCount, leftOut, trials }) {
+  const lands = `Lands as a new run${name ? ` in "${name}"` : ""}`;
+  const parentTrials = Number(parent?.trials) || 1;
+  const row = {
+    label: null,
+    experimentName: name,
+    newExperiment: false,
+    comparable: false,
+  };
+  if (leftOut > 0 && rowCount > 0)
+    return {
+      ...row,
+      sentence: `${lands} with only ${rowCount === 1 ? "this 1 row" : `these ${rowCount} rows`}. To compare it with ${base} in full, rerun all rows.`,
+    };
+  if (parentTrials !== trials)
+    return {
+      ...row,
+      sentence: `${lands} with ${trials} ${trials === 1 ? "trial" : "trials"} per row; ${base} ran ${parentTrials}.`,
+    };
+  return {
+    ...row,
+    comparable: true,
+    sentence: `${lands}, compared with ${base}.`,
+  };
+}
+
+/**
+ * Where the new run lands. `datasetRuns` = R1 runs of the dataset (listed);
+ * `rowCount` / `leftOut` = the rows that run / stay out of the new run.
+ * @returns {{label: string|null, experimentName: string,
+ *   newExperiment: boolean, comparable?: boolean, sentence: string}}
+ */
+export function landsAs({
+  parent,
+  datasetRuns,
+  quickTest,
+  parentLabel,
+  rowCount = 0,
+  leftOut = 0,
+  trials = Number(parent?.trials) || 1,
+}) {
   const base = parentLabel ?? runLabel(parent);
   if (quickTest)
     return {
@@ -716,6 +763,8 @@ export function landsAs({ parent, datasetRuns, quickTest, parentLabel }) {
   const runs = datasetRuns ?? [];
   const expRuns = runs.filter((r) => r.experiment_id === parent?.experiment_id);
   const name = parent?.experiment_name ?? "";
+  if (ordinalOf(parent) === null)
+    return landsAsNewRun({ name, base, parent, rowCount, leftOut, trials });
   if (expRuns.length < MAX_RUNS_PER_EXPERIMENT) {
     const label = `#${ordinalOf(parent)}${nextLetterAfter(expRuns)}`;
     return {

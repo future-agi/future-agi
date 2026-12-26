@@ -121,3 +121,42 @@ def test_decision_input_too_large_does_not_evaluate_loop_in_spaced_value():
         )
         is False
     )
+
+
+def test_render_prompt_rejects_spaced_placeholder_inside_tag():
+    with pytest.raises(
+        ValueError,
+        match=r"A variable whose name contains spaces can only be used on its own",
+    ):
+        render_prompt(
+            "{% if {{User Input}} %}yes{% endif %}",
+            {"User Input": "true"},
+            "jinja",
+            _sandbox_env(),
+        )
+
+
+def test_render_prompt_rejects_spaced_placeholder_inside_expression():
+    with pytest.raises(
+        ValueError,
+        match=r"A variable whose name contains spaces can only be used on its own",
+    ):
+        render_prompt(
+            "{{ {{User Input}} | upper }}",
+            {"User Input": "hello"},
+            "jinja",
+            _sandbox_env(),
+        )
+
+
+def test_render_prompt_rejects_spaced_placeholder_inside_quoted_tag_string():
+    with pytest.raises(
+        ValueError,
+        match=r"A variable whose name contains spaces can only be used on its own",
+    ):
+        render_prompt(
+            "{% set copied = '{{User Input}}' %}{{ copied }}",
+            {"User Input": "hello"},
+            "jinja",
+            _sandbox_env(),
+        )

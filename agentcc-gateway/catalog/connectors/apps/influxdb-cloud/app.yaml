@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "influxdb-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "InfluxDB Cloud"
 description: "Manage InfluxDB Cloud time-series buckets, Flux tasks, write tokens, and Telegraf scraper configs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.influxdata.com/influxdb/cloud/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.influxdata.com/influxdb/cloud/api/"

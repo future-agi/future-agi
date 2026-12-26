@@ -42,7 +42,11 @@ passed (``retry_backoff_ms`` of its delivery count: 30 s, doubling, at most 15
 minutes). At the start of each run every org's outbox lag and dead-letter
 stream are checked (``managed_settlement_lag_exceeded``,
 ``managed_settlement_dead_letter``: one alarm per org per run), and an evicting
-Redis is warned about (``managed_settlement_redis_evictable``). After
+Redis raises ``managed_settlement_redis_evictable``. A dedicated billing Redis
+(``AGENTCC_BILLING_REDIS_URL``, or ``AGENTCC_BILLING_REDIS_REQUIRED``) that
+evicts stops the run (``BillingRedisEvictableError``); the shared ``REDIS_URL``
+fallback of a single-host install, whose Redis also holds caches, is alarmed
+about (at most once per ``ALARM_TTL_S``) and still drained. After
 each org's pass its stream is trimmed to about 7 days, never past an entry that
 is pending or not yet delivered. Last, every org the gateway found without an
 account hash (``mc:needs_push``) is re-pushed, after this run's spend is in the
@@ -64,12 +68,13 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
 
 import redis
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import InterfaceError, OperationalError, transaction
+from django.db import DataError, InterfaceError, OperationalError, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -85,14 +90,20 @@ from ee.usage.services.gateway_metered_ledger import (
 from ee.usage.services.managed_credits import (
     SHAPE_TOOL,
     InvalidSettlementRecord,
+    ManagedCreditError,
     _record_int,
     ensure_account_pushed,
     settle_spend,
     settlement_shape,
 )
+from tfc.ee_loader import is_cloud_env
 from tfc.logging.sentry import capture_message
 
 logger = structlog.get_logger(__name__)
+
+# Set once this process has said that its self-hosted install has no billing
+# Redis (_report_shared_fallback).
+_shared_fallback_warned = False
 
 GROUP = "django-settlement"
 CONSUMER = "django-drain"
@@ -143,6 +154,16 @@ DEFAULT_MARKUP_BPS = 0
 _ATTEMPT_SUFFIX = re.compile(r"^(?P<base>.+)\.\d+$")
 # The database is down or the connection was lost: retry the record later.
 _DATABASE_UNAVAILABLE = (OperationalError, InterfaceError)
+# Record-level refusals: malformed or conflicting record payloads that can never
+# succeed on retry. Other DB errors (e.g. IntegrityError, ProgrammingError,
+# InternalError) and unexpected exceptions leave the entry pending.
+_RECORD_REFUSALS = (
+    ManagedCreditError,
+    ValidationError,
+    DataError,
+    OverflowError,
+    ValueError,
+)
 
 
 def outbox_key(org_id: str) -> str:
@@ -264,15 +285,99 @@ class DrainCounts:
     push_unknown_org: int = 0
 
 
+class BillingRedisConfigError(RuntimeError):
+    """Raised when the managed-settlement billing Redis is unset or misconfigured."""
+
+
+class BillingRedisEvictableError(BillingRedisConfigError):
+    """Raised when the billing Redis uses an evicting maxmemory-policy."""
+
+
+def _normalized_redis_target(url: str) -> tuple[str, str, int, str]:
+    """Normalize a Redis URL to (scheme, host, port, db) for equivalence checks."""
+    parsed = urlsplit(url.strip())
+    scheme = parsed.scheme.lower()
+    if scheme == "unix":
+        return (scheme, "", 0, parsed.path)
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (6379 if scheme in ("redis", "rediss") else 0)
+    db = parsed.path.strip("/") or "0"
+    return (scheme, host, port, db)
+
+
+def _report_shared_fallback() -> None:
+    """Log that the drain uses ``REDIS_URL`` because no billing Redis is set.
+
+    On Cloud the setting is missing by mistake: an error on every run until it is
+    there. A self-hosted install runs one Redis on purpose: one warning per
+    process, not one per run. Cloud is what ``CLOUD_DEPLOYMENT`` names, so a Cloud
+    process whose deployment secret is wrong still logs the error.
+    """
+    global _shared_fallback_warned  # noqa: PLW0603 - said once per process
+    event = "managed_settlement_billing_redis_unconfigured_fallback"
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        logger.error(event)
+    elif not _shared_fallback_warned:
+        _shared_fallback_warned = True
+        logger.warning(event)
+
+
+def billing_redis_url() -> str:
+    """Return the dedicated billing Redis URL, or the shared one when it is unset."""
+    url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
+    shared = (getattr(settings, "REDIS_URL", "") or "").strip()
+    required = bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False))
+    if not url:
+        if required or not shared:
+            logger.error("managed_settlement_billing_redis_unconfigured")
+            raise BillingRedisConfigError(
+                "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
+            )
+        _report_shared_fallback()
+        return shared
+    allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
+    if (
+        shared
+        and _normalized_redis_target(url) == _normalized_redis_target(shared)
+        and not allow_shared
+    ):
+        logger.error("managed_settlement_billing_redis_shared")
+        raise BillingRedisConfigError(
+            "AGENTCC_BILLING_REDIS_URL must not point to Django's shared REDIS_URL."
+        )
+    return url
+
+
+def enforce_billing_redis_noeviction() -> bool:
+    """True when the billing Redis must be ``noeviction`` or the drain refuses.
+
+    Enforced for a dedicated billing Redis (``AGENTCC_BILLING_REDIS_URL`` set to a
+    target other than ``REDIS_URL``) and whenever ``AGENTCC_BILLING_REDIS_REQUIRED``
+    is on. The shared ``REDIS_URL`` fallback is not enforced: on a single-host
+    install that Redis also holds caches and evicts by design, and refusing there
+    would stop settlement altogether. Pure: no logging, never raises."""
+    if bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False)):
+        return True
+    url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
+    if not url:
+        return False
+    shared = (getattr(settings, "REDIS_URL", "") or "").strip()
+    if not shared:
+        return True
+    try:
+        return _normalized_redis_target(url) != _normalized_redis_target(shared)
+    except ValueError:
+        return True  # an unparsable URL is not the shared one
+
+
 def drain_managed_settlements(
     client: redis.Redis | None = None, *, deadline_s: float = RUN_DEADLINE_S
 ) -> dict[str, int]:
     """Run the drain once; return what it did.
 
-    ``client`` defaults to Django's Redis (``REDIS_URL``), which must be the
-    gateway's billing Redis. It needs ``decode_responses=True``. An org's pass
-    stops reading at ``deadline_s`` after its first batch; orgs not reached are
-    drained by the next run.
+    ``client`` defaults to the dedicated billing Redis (``AGENTCC_BILLING_REDIS_URL``).
+    It needs ``decode_responses=True``. An org's pass stops reading at ``deadline_s``
+    after its first batch; orgs not reached are drained by the next run.
     """
     # Each entry commits in a durable block before it is acknowledged; inside a
     # caller's transaction that block raises, so check before reading anything.
@@ -280,7 +385,7 @@ def drain_managed_settlements(
         pass
     own_client = client is None
     active_client = (
-        redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        redis.Redis.from_url(billing_redis_url(), decode_responses=True)
         if client is None
         else client
     )
@@ -301,12 +406,25 @@ def drain_managed_settlements(
 class _Run:
     """One drain run over one Redis connection."""
 
-    def __init__(self, client: redis.Redis, *, deadline: float):
+    def __init__(
+        self,
+        client: redis.Redis,
+        *,
+        deadline: float,
+        enforce_noeviction: bool | None = None,
+        replace_dead_id: str | None = None,
+    ):
         self.client = client
         self.deadline = deadline
+        self.enforce_noeviction = (
+            enforce_billing_redis_noeviction()
+            if enforce_noeviction is None
+            else enforce_noeviction
+        )
         self.counts = DrainCounts()
         self.markup_bps = expected_markup_bps()
         self._orgs: list[str] | None = None
+        self._replace_dead_id = replace_dead_id
 
     def past_deadline(self) -> bool:
         return time.monotonic() >= self.deadline
@@ -314,7 +432,12 @@ class _Run:
     # --- alarms -----------------------------------------------------------
 
     def check_redis_policy(self) -> None:
-        """An evicting Redis can drop outbox entries: warn once per run."""
+        """An evicting Redis can drop outbox entries.
+
+        A dedicated billing Redis that evicts is refused (error event, then
+        ``BillingRedisEvictableError``). The shared fallback raises the same
+        error event at most once per ``ALARM_TTL_S`` and the run goes on, so a
+        single-host install keeps settling."""
         try:
             policy = self.client.config_get("maxmemory-policy").get(
                 "maxmemory-policy", "unknown"
@@ -327,11 +450,22 @@ class _Run:
                     error_class=type(exc).__name__,
                 )
             return
-        if policy != "noeviction" and self._alarm_due(
-            f"{OUTBOX_ORGS}:alarm:redis_evictable"
-        ):
-            logger.warning(
-                "managed_settlement_redis_evictable", maxmemory_policy=policy
+        if policy == "noeviction":
+            return
+        if self.enforce_noeviction:
+            logger.error(
+                "managed_settlement_redis_evictable",
+                maxmemory_policy=policy,
+                billing_redis="dedicated",
+            )
+            raise BillingRedisEvictableError(
+                f"billing Redis maxmemory-policy must be 'noeviction', got {policy!r}"
+            )
+        if self._alarm_due(f"{OUTBOX_ORGS}:alarm:redis_evictable"):
+            logger.error(
+                "managed_settlement_redis_evictable",
+                maxmemory_policy=policy,
+                billing_redis="shared",
             )
 
     def check_alarms(self) -> None:
@@ -597,9 +731,16 @@ class _Run:
                 outbox_id=entry_id,
             )
             raise
-        except Exception as exc:  # noqa: BLE001 - dead-letter boundary per record
+        except _RECORD_REFUSALS as exc:
             self._dead_letter(org_id, entry_id, fields, _reason(exc), exc=exc)
             return
+        except Exception:
+            logger.exception(
+                "managed_settlement_record_failed",
+                org_id=org_id,
+                outbox_id=entry_id,
+            )
+            raise
         if kind == "void":
             self.counts.voids += 1
             self._ack(org_id, entry_id)
@@ -744,7 +885,10 @@ class _Run:
         pipe.xadd(
             dead_key(org_id), {**fields, DEAD_ERROR: error, DEAD_SOURCE: entry_id}
         )
-        pipe.xack(outbox_key(org_id), GROUP, entry_id)
+        if self._replace_dead_id is not None:
+            pipe.xdel(dead_key(org_id), self._replace_dead_id)
+        else:
+            pipe.xack(outbox_key(org_id), GROUP, entry_id)
         pipe.execute()
         self.counts.dead += 1
 
@@ -813,7 +957,7 @@ def retry_managed_dead_letter(org_id: str, entry_id: str, *, client=None) -> boo
         raise ValueError("invalid dead-letter stream id")
     own_client = client is None
     if own_client:
-        client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        client = redis.Redis.from_url(billing_redis_url(), decode_responses=True)
     try:
         records = client.xrange(dead_key(org_id), min=entry_id, max=entry_id, count=1)
         if not records:
@@ -827,7 +971,11 @@ def retry_managed_dead_letter(org_id: str, entry_id: str, *, client=None) -> boo
             for key, value in parked.items()
             if key not in (DEAD_ERROR, DEAD_SOURCE)
         }
-        run = _Run(client, deadline=time.monotonic() + RUN_DEADLINE_S)
+        run = _Run(
+            client,
+            deadline=time.monotonic() + RUN_DEADLINE_S,
+            replace_dead_id=entry_id,
+        )
         run._handle(org_id, source_id, fields, replay=True)
         if run.counts.dead:
             return False
@@ -849,7 +997,7 @@ _DEAD_SUM_CACHE_MAX = 1024
 
 
 def _dead_read_client():
-    url = settings.REDIS_URL
+    url = billing_redis_url()
     pool = _DEAD_POOLS.get(url)
     if pool is None:
         pool = redis.ConnectionPool.from_url(
@@ -903,10 +1051,11 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
         now = time.monotonic()
         if cached and cached[0] == stamp and now - cached[2] < _DEAD_SUM_TTL_S:
             return int(cached[1])
-        total, skipped, start = 0, 0, "-"
+        skipped, start = 0, "-"
+        seen: dict[str, int] = {}
         while True:
             page = client.xrange(key, min=start, max="+", count=BATCH)
-            for _, fields in page:
+            for stream_id, fields in page:
                 if (
                     fields.get("kind") != "spend"
                     or fields.get("v") not in ("1", "2")
@@ -920,10 +1069,14 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
                 if amount is None:
                     skipped += 1
                 else:
-                    total += amount
+                    dedupe_key = _dead_letter_dedupe_key(stream_id, fields)
+                    prev = seen.get(dedupe_key)
+                    if prev is None or amount > prev:
+                        seen[dedupe_key] = amount
             if len(page) < BATCH:
                 break
             start = f"({page[-1][0]}"
+        total = sum(seen.values())
         if skipped:
             logger.warning(
                 "managed_settlement_dead_letter_amount_unparseable",
@@ -940,6 +1093,21 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
         # The shared pool stays open for the next push.
         if own_client:
             client.close()
+
+
+def _dead_letter_dedupe_key(stream_id: str, fields: dict[str, str]) -> str:
+    """Identity key for deduplicating parked dead-letter spends."""
+    if settlement_shape(fields) == SHAPE_TOOL:
+        key = (fields.get("idempotency_key") or "").strip()
+        if key:
+            return f"tool:{key}"
+    request_id = (fields.get("request_id") or "").strip()
+    if request_id:
+        return f"request:{request_id}"
+    source_id = (fields.get(DEAD_SOURCE) or "").strip()
+    if source_id:
+        return f"outbox:{source_id}"
+    return f"stream:{stream_id}"
 
 
 def _reason(exc: Exception) -> str:

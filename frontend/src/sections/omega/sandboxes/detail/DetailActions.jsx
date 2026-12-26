@@ -23,15 +23,21 @@ import SandboxIcon from "../components/SandboxIcon";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
+  PAUSE_UNAVAILABLE_TEXT,
+  isPauseUnavailable,
   pauseErrorText,
+  pauseOffOnDeployment,
+  pauseOffered,
   resumeErrorText,
   sandboxErrorText,
 } from "../lib/offerCopy";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
- * shows only when the API's `actions.pause` says so (never worked out here). Run sandboxes get
- * none. Delete leaves for the list before anything re-reads the sandbox. From
+ * shows only when the API's `actions.pause` says so (never worked out here).
+ * When it says the deployment has pause turned off, the cause and Hibernate
+ * show where Pause would be. Run sandboxes get none. Delete leaves for the
+ * list before anything re-reads the sandbox. From
  * the confirm on it tells the page it is leaving (`onLeaving(true)`), so the
  * page never redirects on the way out, not even when its own poll reads
  * "destroyed" while the DELETE is in flight; a failed DELETE says so and
@@ -50,8 +56,13 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const pause = useSandboxMutation((client) => client.pause(sandbox.id), {
     onError: async (error) => {
       // A 409 names the state in plain words; read it back when EE did not.
+      // A pause turned off on the deployment is not a state: no read-back.
       let state;
-      if (error?.code === "conflict" && !error.detail?.state) {
+      if (
+        error?.code === "conflict" &&
+        !error.detail?.state &&
+        !isPauseUnavailable(error)
+      ) {
         state = await api
           .get(sandbox.id)
           .then((view) => view.state)
@@ -160,7 +171,19 @@ export default function DetailActions({ sandbox, onLeaving }) {
           Hibernate
         </LoadingButton>
       )}
-      {sandbox.actions?.pause === true && !paused && (
+      {sandbox.state === "active" &&
+        !paused &&
+        pauseOffOnDeployment(sandbox) && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            sx={{ maxWidth: 320 }}
+            data-testid="sandbox-pause-unavailable"
+          >
+            {PAUSE_UNAVAILABLE_TEXT}
+          </Typography>
+        )}
+      {pauseOffered(sandbox) && !paused && (
         <Box
           sx={{
             display: "flex",

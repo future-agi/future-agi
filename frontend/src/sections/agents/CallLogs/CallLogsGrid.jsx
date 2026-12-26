@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -97,7 +97,7 @@ const CustomColCellRenderer = (params) => {
         height: "100%",
       }}
     >
-      <Typography variant="body2" sx={{ fontSize: 12 }} noWrap>
+      <Typography variant="body2" sx={{ fontSize: 11 }} noWrap>
         {String(display)}
       </Typography>
     </Box>
@@ -160,7 +160,7 @@ const AgentSettingsLink = ({ projectId }) => {
           ? agentDetailPath(agent.id, "definition")
           : CONNECTED_AGENTS_PATH
       }
-      sx={{ fontSize: 12, fontWeight: 500 }}
+      sx={{ fontSize: 11, fontWeight: 500 }}
     >
       {CHECK_SETTINGS_COPY}
     </Link>
@@ -277,7 +277,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
       wrapperBorder: { width: 0 },
       wrapperBorderRadius: 0,
       rowBorder: { width: 1, color: theme.palette.divider },
-      headerFontSize: "13px",
+      headerFontSize: "12px",
       headerFontWeight: 500,
       headerBackgroundColor: "transparent",
       headerTextColor: theme.palette.text.primary,
@@ -964,7 +964,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "status.warning.fg",
               bgcolor: "status.warning.bg",
               borderBottom: "1px solid",
@@ -1021,6 +1021,8 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
               }
             }}
             onRowClicked={(params) => {
+              // A grey placeholder names no call to open.
+              if (showLoadingSkeletons) return;
               onRowClicked(params, page, pageLimit);
             }}
             onSelectionChanged={

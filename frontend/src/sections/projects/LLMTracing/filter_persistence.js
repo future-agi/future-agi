@@ -22,3 +22,26 @@ const serializeCanonical = (filters) =>
  */
 export const serializeTraceFiltersForPersistence = (filters) =>
   serializeFiltersWithSkills(filters || [], serializeCanonical);
+
+/**
+ * Remove filter indices from active `extraFilters` and clear the persisted
+ * localStorage entry when no active filters remain, so removing the last
+ * chip does not resurrect on the next mount.
+ */
+export const removeExtraFiltersAndSyncStorage = (
+  filters,
+  indices,
+  storageKey,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+) => {
+  const remove = new Set(indices);
+  const next = (filters || []).filter((_, i) => !remove.has(i));
+  if (next.length === 0 && storageKey && storage) {
+    try {
+      storage.removeItem(storageKey);
+    } catch {
+      /* noop */
+    }
+  }
+  return next;
+};

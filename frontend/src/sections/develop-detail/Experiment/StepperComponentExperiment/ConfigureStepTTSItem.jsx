@@ -1,15 +1,17 @@
 import React, { useMemo } from "react";
-import { Stack, Grid } from "@mui/material";
+import { Box, Stack, Grid } from "@mui/material";
 import PromptTTSInput from "../../RunPrompt/Components/PromptTTSInput";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import NewModelRenderWithParamsTool from "./NewModelRenderWithParamsTool";
 import { findInvalidVariables, MODEL_TYPES } from "../../RunPrompt/common";
 import PropTypes from "prop-types";
 import { useWatch } from "react-hook-form";
+import TemplateFormatSelector from "src/sections/workbench/createPrompt/Playground/TemplateFormatSelector";
 
 // A TTS / Image prompt item: the text to speak or draw and its models. No
 // tool block: a media run makes one generation per try and calls no tools
-// (options-truth L7b typed:add-tool), so none is offered.
+// (options-truth L7b typed:add-tool), so none is offered. The template format
+// (Mustache by default, as in Run Prompt) decides how {{...}} is filled.
 const ConfigureStepTTSItem = ({
   index,
   field: _field,
@@ -37,6 +39,10 @@ const ConfigureStepTTSItem = ({
     control,
     name: `promptConfig.${index}.model`,
   });
+
+  const templateFormatField = `promptConfig.${index}.configuration.template_format`;
+  const templateFormat =
+    useWatch({ control, name: templateFormatField }) || "mustache";
 
   const allInvalidVariables = useMemo(() => {
     const invalids = [];
@@ -80,7 +86,16 @@ const ConfigureStepTTSItem = ({
 
   return (
     <Stack sx={{ gap: 3, backgroundColor: "background.paper", padding: 2 }}>
+      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+        <TemplateFormatSelector
+          value={templateFormat}
+          onChange={(v) =>
+            setValue(templateFormatField, v, { shouldDirty: true })
+          }
+        />
+      </Box>
       <PromptTTSInput
+        jinjaMode={templateFormat === "jinja"}
         allColumns={allColumns}
         derivedVariables={derivedVariables}
         allInvalidVariables={allInvalidVariables}

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "together-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Together AI"
 description: "Run open-weight LLM inference, embeddings, reranking, and fine-tuning job inspection via."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://docs.together.ai/reference/complete"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.together.ai/reference/complete"

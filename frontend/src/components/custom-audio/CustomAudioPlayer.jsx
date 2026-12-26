@@ -177,7 +177,7 @@ const CustomAudioPlayer = ({
           wavesurfer.current.setVolume(isMuted ? 0 : volume);
 
           if (!signal.aborted && onAudioReady) {
-            onAudioReady();
+            onAudioReady(wavesurfer.current);
           }
         } else if (!signal.aborted) {
           // Create new instance
@@ -277,8 +277,9 @@ const CustomAudioPlayer = ({
           });
         }
 
+        // Hand the instance over so a host can drive playback from it.
         if (onAudioReady) {
-          onAudioReady();
+          onAudioReady(waveSurferInstance);
         }
       });
 
@@ -371,7 +372,7 @@ const CustomAudioPlayer = ({
       onMouseDown={(event) => event.stopPropagation()}
     >
       {showFileName && (
-        <Typography sx={{ fontSize: "12px", ml: "5px", color: "text.primary" }}>
+        <Typography sx={{ fontSize: "11px", ml: "5px", color: "text.primary" }}>
           {audioData?.fileName}
         </Typography>
       )}
@@ -391,8 +392,8 @@ const CustomAudioPlayer = ({
           >
             <Icon
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
               color="var(--text-primary)"
               style={{ pointerEvents: "none" }}
             />
@@ -423,7 +424,7 @@ const CustomAudioPlayer = ({
             variant="body2"
             sx={{
               textAlign: "center",
-              fontSize: "12px",
+              fontSize: "11px",
               ml: "5px",
               display: isLoading ? "none" : "block",
             }}
@@ -434,7 +435,7 @@ const CustomAudioPlayer = ({
                 sx={{
                   color: "var(--text-disabled)",
                   textAlign: "center",
-                  fontSize: "12px",
+                  fontSize: "11px",
                   mr: "5px",
                 }}
               >
@@ -468,8 +469,8 @@ const CustomAudioPlayer = ({
                   ? "solar:volume-cross-linear"
                   : "solar:volume-loud-linear"
               }
-              width={22}
-              height={22}
+              width={20}
+              height={20}
               color="var(--text-primary)"
               style={{ pointerEvents: "none" }}
             />

@@ -8,6 +8,8 @@ and Kubernetes/Helm rolling deploys (bootstrap_install).
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import uuid
 from pathlib import Path
@@ -37,6 +39,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 HELM_BOOTSTRAP_JOB = (
     REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "bootstrap" / "job.yaml"
 )
+HELM_POST_UPGRADE_JOB = (
+    REPO_ROOT / "deploy" / "helm" / "futureagi" / "templates" / "post-upgrade-job.yaml"
+)
+STANDALONE_RUN_BOOTSTRAP = REPO_ROOT / "deploy" / "standalone" / "bin" / "run-bootstrap"
 
 
 @pytest.mark.django_db
@@ -365,7 +371,7 @@ def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
 
 @pytest.mark.django_db
 def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
-    """Verify Helm pre-upgrade hook contract, operator authorization, and /health/ 200."""
+    """Verify Helm pre-upgrade, post-upgrade, Standalone phase, operator auth, and /health/ 200."""
     assert "reconcile_oss_upgrade_data" in OPERATOR_STARTUP_MUTATION_COMMANDS
 
     job_yaml = HELM_BOOTSTRAP_JOB.read_text()
@@ -375,9 +381,96 @@ def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
     assert '"SERVICE_TYPE" "bootstrap"' in job_yaml
     assert "bootstrap_install" in job_yaml
 
+    post_yaml = HELM_POST_UPGRADE_JOB.read_text()
+    assert "post-upgrade" in post_yaml
+    assert "argocd.argoproj.io/hook: PostSync" in post_yaml
+    assert 'argocd.argoproj.io/sync-wave: "1"' in post_yaml
+    assert '"NO_STARTUP_DB_MUTATIONS" "false"' in post_yaml
+    assert '"STARTUP_DB_MUTATION_MODE" "operator"' in post_yaml
+    assert '"SERVICE_TYPE" "bootstrap"' in post_yaml
+    assert "reconcile_oss_upgrade_data" in post_yaml
+    assert "post-rollout" in post_yaml
+    assert "seal_org_api_keys --status --check" in post_yaml
+
+    run_bootstrap = STANDALONE_RUN_BOOTSTRAP.read_text()
+    assert "FI_UPGRADE_RECONCILE_PHASE" in run_bootstrap
+    assert "all" in run_bootstrap
+
     client = Client()
     resp = client.get("/health/")
     assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_reconcile_monitor_delivery_keys_and_no_key_fail_closed(monkeypatch, settings):
+    """Verify INTEGRATION_ENCRYPTION_KEYS works for post-rollout and missing keys skip cleanly."""
+    from io import StringIO
+
+    from tfc.management.commands.reconcile_oss_upgrade_data import (
+        _is_ephemeral_integration_key,
+    )
+
+    # 1. INTEGRATION_ENCRYPTION_KEYS without INTEGRATION_ENCRYPTION_KEY is persistent, not ephemeral.
+    monkeypatch.setenv("ENV_TYPE", "local")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv(
+        "INTEGRATION_ENCRYPTION_KEYS", Fernet.generate_key().decode("ascii")
+    )
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = None
+    settings.TESTING = False
+    settings.INTEGRATION_ENCRYPTION_KEY = ""
+    settings.INTEGRATION_ENCRYPTION_KEYS = ""
+    assert _is_ephemeral_integration_key() is False
+
+    # Restore TESTING=True and seed a plaintext UserAlertMonitor row.
+    settings.TESTING = True
+    org = Organization.objects.create(name=f"Monitor Key Org {uuid.uuid4().hex[:8]}")
+    monitor = UserAlertMonitor.objects.create(
+        name="Keyed Backfill Monitor",
+        metric_type="latency",
+        organization=org,
+        threshold_operator="greater_than",
+    )
+    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
+    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"UPDATE {table} SET slack_webhook_url = %s WHERE {pk_col} = %s",
+            ["https://hooks.slack.com/services/T222/B333/plain", monitor.pk],
+        )
+
+    # 2. Missing key must fail closed with skipped_no_key rather than reporting encrypted.
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    settings.INTEGRATION_ENCRYPTION_KEY = ""
+    settings.INTEGRATION_ENCRYPTION_KEYS = ""
+    settings.INTEGRATION_ENCRYPTION_PREVIOUS_KEYS = ""
+    no_key_res = reconcile_monitor_delivery_credentials()
+    assert no_key_res["status"] == "skipped_no_key"
+    assert no_key_res["monitor_rows_encrypted"] == 0
+    assert no_key_res["pending_plaintext_rows"] >= 1
+
+    # 3. With INTEGRATION_ENCRYPTION_KEYS set, phase="post-rollout" encrypts plaintext rows idempotently.
+    key = Fernet.generate_key().decode("ascii")
+    settings.INTEGRATION_ENCRYPTION_KEYS = key
+    out = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="post-rollout", stdout=out)
+    parsed = json.loads(out.getvalue())
+    assert parsed["monitors"]["status"] == "encrypted"
+    assert parsed["monitors"]["monitor_rows_encrypted"] >= 1
+
+    with connection.cursor() as cur:
+        cur.execute(
+            f"SELECT slack_webhook_url FROM {table} WHERE {pk_col} = %s",
+            [monitor.pk],
+        )
+        stored_val = cur.fetchone()[0]
+    assert stored_val.startswith("enc:v1:")
+    assert (
+        Fernet(key.encode("ascii")).decrypt(
+            stored_val[len("enc:v1:") :].encode("ascii")
+        )
+        == b"https://hooks.slack.com/services/T222/B333/plain"
+    )
 
 
 @pytest.mark.django_db
@@ -472,3 +565,419 @@ def test_migrate_and_reconcile_preserve_ui_guardrail_secrets_for_config_push():
     }
     _inject_guardrail_credentials(checks, org.id)
     assert checks["external_partner"]["config"]["api_key"] == "partner-secret-xyz"
+
+
+@pytest.mark.django_db
+def test_failed_oss_upgrade_data_reconcile_retries_and_preserves_guardrail_secrets(
+    monkeypatch,
+):
+    """Transient DatabaseError during oss_upgrade_data_reconcile must propagate on real migrate
+    so the next boot/reconcile retries, and guardrail secrets remain intact across all phases."""
+    from io import StringIO
+    from unittest.mock import patch
+
+    from django.apps import apps as django_apps
+    from django.db import DatabaseError
+
+    from integrations.services.credentials import CredentialManager
+    from model_hub.apps import _seed_prompt_labels_after_migrate
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.models.prompt_base_template import PromptBaseTemplate
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    org = Organization.objects.create(
+        name=f"Guardrail Retry Org {uuid.uuid4().hex[:8]}"
+    )
+    blob = CredentialManager.encrypt(
+        {"external_partner": {"api_key": "partner-retry-secret-xyz"}}
+    )
+    policy = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        checks=[
+            {
+                "name": "external_partner",
+                "config": {"api_key": "__encrypted__"},
+            }
+        ],
+        encrypted_check_configs=blob,
+    )
+    dataset = Dataset.objects.create(
+        name=f"Retry Dataset {uuid.uuid4().hex[:6]}", organization=org
+    )
+    Dataset._base_manager.filter(pk=dataset.pk).update(dataset_config=None)
+
+    model_hub_cfg = django_apps.get_app_config("model_hub")
+
+    # 1. Transient DatabaseError inside reconcile_prompts must not be silently swallowed.
+    with patch.object(
+        PromptBaseTemplate,
+        "create_default_sample_templates",
+        side_effect=DatabaseError("transient connection reset"),
+    ):
+        with pytest.raises(DatabaseError, match="transient connection reset"):
+            _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+
+    # 2. Retry succeeds cleanly (via both post_migrate and explicit reconcile_oss_upgrade_data
+    # across expand/post-rollout/all) and repairs the previously pending dataset row.
+    _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {}
+
+    for phase in ("expand", "post-rollout", "all"):
+        buf = StringIO()
+        call_command("reconcile_oss_upgrade_data", phase=phase, stdout=buf)
+        assert "guardrails" not in json.loads(buf.getvalue())
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+    assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
+        "external_partner": {"api_key": "partner-retry-secret-xyz"}
+    }
+
+    # 3. Direct failure in reconcile_datasets also propagates on real migrate and retries cleanly.
+    Dataset._base_manager.filter(pk=dataset.pk).update(column_config=None)
+    monkeypatch.setattr(
+        reconcile_mod,
+        "reconcile_datasets",
+        lambda **_: (_ for _ in ()).throw(RuntimeError("transient reconcile failure")),
+    )
+    with pytest.raises(RuntimeError, match="transient reconcile failure"):
+        _seed_prompt_labels_after_migrate(sender=model_hub_cfg, using="default")
+
+    policy.refresh_from_db()
+    assert bytes(policy.encrypted_check_configs) == blob
+
+
+@pytest.mark.django_db
+def test_post_rollout_reconcile_invokes_seal_org_api_keys_check_and_fails_closed(
+    monkeypatch,
+):
+    """reconcile_oss_upgrade_data --phase post-rollout runs seal_org_api_keys --status --check and fails closed."""
+    from io import StringIO
+
+    from django.core.management.base import CommandError
+
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    seen_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def _fake_call_command(*args, **kwargs):
+        seen_calls.append((args, kwargs))
+        if args and args[0] == "seal_org_api_keys":
+            stdout = kwargs.get("stdout")
+            if stdout is not None:
+                stdout.write(
+                    json.dumps({"total": 1, "sealed": 1, "legacy_plaintext": 0})
+                )
+            return None
+        raise AssertionError(f"Unexpected call_command: {args}")
+
+    monkeypatch.setattr(
+        reconcile_mod, "_seal_command_supports_check", lambda _mod: True
+    )
+    monkeypatch.setattr(reconcile_mod, "call_command", _fake_call_command)
+
+    out = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="post-rollout", stdout=out)
+    parsed = json.loads(out.getvalue())
+    assert parsed["phase"] == "post-rollout"
+    assert parsed["org_api_keys_check"]["sealed"] == 1
+    assert any(
+        args[:4] == ("seal_org_api_keys", "--status", "--check", "--database")
+        for args, _ in seen_calls
+    )
+
+    def _failing_check(*args, **kwargs):
+        raise CommandError("OrgApiKey seal/hash check failed (legacy_plaintext=1).")
+
+    monkeypatch.setattr(reconcile_mod, "call_command", _failing_check)
+    with pytest.raises(CommandError, match="OrgApiKey seal/hash check failed"):
+        call_command(
+            "reconcile_oss_upgrade_data", phase="post-rollout", stdout=StringIO()
+        )
+
+
+@pytest.mark.django_db
+def test_post_rollout_reconcile_fails_closed_when_plaintext_org_api_key_remains(
+    monkeypatch,
+):
+    """Even without an explicit mock, post-rollout fails closed if an unsealed OrgApiKey remains under active pepper."""
+    from io import StringIO
+
+    from django.core.management.base import CommandError
+    from django.test import override_settings
+
+    from accounts.management.commands import seal_org_api_keys as seal_mod
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    monkeypatch.setattr(
+        reconcile_mod,
+        "reconcile_org_api_keys",
+        lambda **_kw: {"status": "skipped_invalid_key"},
+    )
+    monkeypatch.setattr(
+        seal_mod,
+        "inspect_status",
+        lambda **_kw: {
+            "total": 2,
+            "sealed": 1,
+            "legacy_plaintext": 1,
+            "undecryptable": 0,
+            "missing_hash": 1,
+            "rehash_needed": 0,
+            "missing_hint": 1,
+            "needs_hash_or_hint": 1,
+        },
+    )
+
+    with override_settings(
+        API_SECRET_PEPPER="a" * 64,
+        API_SECRET_PEPPERS_RETIRED="",
+    ):
+        with pytest.raises(CommandError, match="legacy_plaintext=1"):
+            call_command(
+                "reconcile_oss_upgrade_data", phase="post-rollout", stdout=StringIO()
+            )
+
+
+def _guardrail_blob_total() -> int:
+    return (
+        AgentccGuardrailPolicy._base_manager.filter(
+            encrypted_check_configs__isnull=False
+        )
+        .exclude(encrypted_check_configs=b"")
+        .count()
+    )
+
+
+@pytest.mark.django_db
+def test_reconcile_reports_unchanged_guardrail_blob_count_in_every_phase(
+    monkeypatch,
+):
+    """The summary carries a before/after guardrail blob count, and no phase changes it."""
+    from integrations.services.credentials import CredentialManager
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    warnings = []
+    monkeypatch.setattr(
+        reconcile_mod.logger,
+        "warning",
+        lambda event, **kw: warnings.append(event),
+    )
+
+    org = Organization.objects.create(name=f"Blob Count Org {uuid.uuid4().hex[:8]}")
+    blob = CredentialManager.encrypt({"partner": {"api_key": "count-secret"}})
+    AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        checks=[{"name": "partner", "config": {"api_key": "__encrypted__"}}],
+        encrypted_check_configs=blob,
+    )
+    AgentccGuardrailPolicy.objects.create(
+        organization=org, name="no-secrets", checks=[], encrypted_check_configs=None
+    )
+    expected = _guardrail_blob_total()
+    assert expected >= 1
+
+    for _ in range(2):
+        for phase in ("expand", "post-rollout", "all"):
+            summary = reconcile_mod.reconcile_all(phase=phase)
+            assert summary["guardrail_secret_blobs"] == {
+                "before": expected,
+                "after": expected,
+            }
+            assert "guardrails" not in summary
+
+    assert _guardrail_blob_total() == expected
+    assert "guardrail_secret_blobs_dropped_during_reconcile" not in warnings
+
+
+@pytest.mark.django_db
+def test_reconcile_warns_but_does_not_raise_when_a_step_drops_guardrail_blobs(
+    monkeypatch,
+):
+    """If a future step ever clears guardrail blobs, reconcile logs it loudly."""
+    from integrations.services.credentials import CredentialManager
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    warnings = []
+    monkeypatch.setattr(
+        reconcile_mod.logger,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+
+    org = Organization.objects.create(name=f"Blob Drop Org {uuid.uuid4().hex[:8]}")
+    policy = AgentccGuardrailPolicy.objects.create(
+        organization=org,
+        name="__ui_guardrails__",
+        checks=[{"name": "partner", "config": {"api_key": "__encrypted__"}}],
+        encrypted_check_configs=CredentialManager.encrypt(
+            {"partner": {"api_key": "drop-secret"}}
+        ),
+    )
+    before = _guardrail_blob_total()
+
+    real_prompts = reconcile_mod.reconcile_prompts
+
+    def wiping_prompts(*, using="default"):
+        AgentccGuardrailPolicy._base_manager.filter(pk=policy.pk).update(
+            encrypted_check_configs=None
+        )
+        return real_prompts(using=using)
+
+    monkeypatch.setattr(reconcile_mod, "reconcile_prompts", wiping_prompts)
+
+    summary = reconcile_mod.reconcile_all(phase="expand")
+
+    assert summary["guardrail_secret_blobs"] == {
+        "before": before,
+        "after": before - 1,
+    }
+    dropped = [
+        kw
+        for event, kw in warnings
+        if event == "guardrail_secret_blobs_dropped_during_reconcile"
+    ]
+    assert dropped == [{"phase": "expand", "before": before, "after": before - 1}]
+
+
+GUARDRAIL_BLOB_RUNBOOK = (
+    REPO_ROOT / "docs" / "ops" / "guardrail-credential-blob-check.md"
+)
+
+
+def _runbook_sql_blocks() -> list[str]:
+    text = GUARDRAIL_BLOB_RUNBOOK.read_text()
+    blocks = []
+    for chunk in text.split("```sql\n")[1:]:
+        blocks.append(chunk.split("\n```", 1)[0])
+    return blocks
+
+
+@pytest.mark.django_db
+def test_guardrail_blob_runbook_queries_are_read_only_and_find_lost_credentials():
+    """The operator runbook SQL flags exactly the checks whose credentials are gone."""
+    import re
+
+    from agentcc.models import AgentccOrgConfig
+    from integrations.services.credentials import CredentialManager
+
+    blocks = _runbook_sql_blocks()
+    assert len(blocks) == 2
+    for sql in blocks:
+        assert sql.lstrip().upper().startswith("SELECT")
+        assert not re.search(
+            r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT)\b",
+            sql,
+            re.IGNORECASE,
+        )
+        assert "encrypted_check_configs," not in sql.split("FROM", 1)[0]
+
+    placeholder = [{"name": "partner", "config": {"api_key": "__encrypted__"}}]
+    blob = CredentialManager.encrypt({"partner": {"api_key": "runbook-secret"}})
+
+    def make_org(label):
+        return Organization.objects.create(
+            name=f"Runbook {label} {uuid.uuid4().hex[:6]}"
+        )
+
+    lost_null = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("null"), name="__ui_guardrails__", checks=placeholder
+    )
+    lost_empty = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("empty"),
+        name="__ui_guardrails__",
+        checks=placeholder,
+        encrypted_check_configs=b"",
+    )
+    kept = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("kept"),
+        name="__ui_guardrails__",
+        checks=placeholder,
+        encrypted_check_configs=blob,
+    )
+    plain = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("plain"),
+        name="__ui_guardrails__",
+        checks=[{"name": "pii", "config": {"threshold": 0.5}}],
+    )
+    gone = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("deleted"),
+        name="__ui_guardrails__",
+        checks=placeholder,
+        deleted=True,
+    )
+    # Lookalike: underscores are LIKE wildcards, so "xx" must not match.
+    lookalike = AgentccGuardrailPolicy.objects.create(
+        organization=make_org("lookalike"),
+        name="__ui_guardrails__",
+        checks=[{"name": "partner", "config": {"api_key": "xxencryptedxx"}}],
+    )
+
+    def org_config(policy, guard_value="__encrypted__"):
+        return AgentccOrgConfig.objects.create(
+            organization=policy.organization,
+            guardrails={
+                "checks": {
+                    "partner": {
+                        "_policy": str(policy.id),
+                        "config": {"api_key": guard_value},
+                    }
+                }
+            },
+            is_active=True,
+        )
+
+    cfg_lost = org_config(lost_null)
+    org_config(kept)
+    org_config(plain, guard_value="plain-value")
+
+    with connection.cursor() as cur:
+        cur.execute(blocks[0])
+        cols = [c.name for c in cur.description]
+        rows = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+    flagged = {str(r["policy_id"]) for r in rows}
+    seeded = {str(p.id) for p in (lost_null, lost_empty, kept, plain, gone, lookalike)}
+    assert flagged & seeded == {str(lost_null.id), str(lost_empty.id)}
+    assert {
+        r["checks_with_placeholder"] for r in rows if str(r["policy_id"]) in seeded
+    } == {1}
+    assert "checks" not in cols and "encrypted_check_configs" not in cols
+
+    with connection.cursor() as cur:
+        cur.execute(blocks[1])
+        cols = [c.name for c in cur.description]
+        rows = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+    hits = {
+        (str(r["org_config_id"]), r["policy_ref"], r["policy_missing"]) for r in rows
+    }
+    seeded_cfg_ids = {
+        str(c.id)
+        for c in AgentccOrgConfig.objects.filter(
+            organization__in=[
+                lost_null.organization,
+                kept.organization,
+                plain.organization,
+            ]
+        )
+    }
+    assert {h for h in hits if h[0] in seeded_cfg_ids} == {
+        (str(cfg_lost.id), str(lost_null.id), False)
+    }
+
+    # The Django shell version in the runbook reports the same policies.
+    text = GUARDRAIL_BLOB_RUNBOOK.read_text()
+    shell_code = text.split("python manage.py shell -c '\n", 1)[1].split("\n'\n", 1)[0]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(compile(shell_code, "runbook-shell", "exec"), {})
+    printed = out.getvalue().splitlines()
+    shell_ids = {line.split()[1] for line in printed[1:]}
+    assert int(printed[0]) == len(printed) - 1
+    assert shell_ids & seeded == {str(lost_null.id), str(lost_empty.id)}
+    assert "runbook-secret" not in out.getvalue()

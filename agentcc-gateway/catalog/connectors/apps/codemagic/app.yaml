@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "codemagic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Codemagic"
 description: "Automate Codemagic Flutter, React Native, and native mobile CI builds, caches, and store releases."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.codemagic.io/rest-api/overview/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.codemagic.io/rest-api/overview/"

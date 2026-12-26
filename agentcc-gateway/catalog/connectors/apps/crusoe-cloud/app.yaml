@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "crusoe-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Crusoe Cloud"
 description: "Provision Crusoe Cloud GPU VMs, InfiniBand host partitions, shared filesystems, and VPC networks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.crusoecloud.com/reference/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.crusoecloud.com/reference/api"

@@ -29,6 +29,12 @@ import StatusBadge from "./StatusBadge";
 import IntegrationSyncHistory from "./IntegrationSyncHistory";
 import EditIntegrationDialog from "./EditIntegrationDialog";
 import DeleteIntegrationDialog from "./DeleteIntegrationDialog";
+import IntegrationsWorkspaceScope from "./IntegrationsWorkspaceScope";
+import IntegrationAdminOnly from "./IntegrationAdminOnly";
+import { useCanManageIntegrations, useCanSyncIntegrations } from "./access";
+import { useAuthContext } from "src/auth/hooks";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { backButtonSx, outlinedNeutralButtonSx } from "./styles";
 import { connectionSyncPollInterval } from "./utils";
 
@@ -57,9 +63,27 @@ function formatInterval(seconds) {
   return `${Math.round(seconds / 3600)} hr`;
 }
 
-export default function IntegrationDetail() {
+// A workspace's own page (/settings/workspace/:workspaceId/integrations/...)
+// reads and changes that workspace's connection, whichever workspace is
+// current, as the list it opens from does.
+export default function IntegrationDetailPage() {
+  const { workspaceId } = useParams();
+  if (!workspaceId) return <IntegrationDetail />;
+  return (
+    <IntegrationsWorkspaceScope>
+      <IntegrationDetail />
+    </IntegrationsWorkspaceScope>
+  );
+}
+
+function IntegrationDetail() {
   const theme = useTheme();
   const { connectionId, workspaceId } = useParams();
+  const { role } = useAuthContext();
+  const mayManage = useCanManageIntegrations();
+  // A role not known yet holds nothing back: the server has the last word.
+  const canManage = !role || mayManage;
+  const canSync = useCanSyncIntegrations();
   const navigate = useNavigate();
   const location = useLocation();
   const integrationsPath =
@@ -99,7 +123,7 @@ export default function IntegrationDetail() {
           size="small"
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           onClick={() => navigate(integrationsPath)}
           sx={{ mt: theme.spacing(1), ...backButtonSx }}
@@ -118,7 +142,7 @@ export default function IntegrationDetail() {
           size="small"
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           onClick={() => navigate(integrationsPath)}
           sx={{ mt: theme.spacing(1), ...backButtonSx }}
@@ -138,7 +162,7 @@ export default function IntegrationDetail() {
         size="small"
         variant="outlined"
         startIcon={
-          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+          <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
         }
         onClick={() => navigate(integrationsPath)}
         sx={{ mb: theme.spacing(2), ...backButtonSx }}
@@ -178,12 +202,15 @@ export default function IntegrationDetail() {
           </Box>
           <Box display="flex" alignItems="center" gap={theme.spacing(1)}>
             <StatusBadge status={connData.status} />
-            <IconButton
-              aria-label="Integration options menu"
-              onClick={(e) => setMenuAnchor(e.currentTarget)}
-            >
-              <Iconify icon="solar:menu-dots-bold" />
-            </IconButton>
+            <IntegrationAdminOnly allowed={canManage}>
+              <IconButton
+                aria-label="Integration options menu"
+                disabled={!canManage}
+                onClick={(e) => setMenuAnchor(e.currentTarget)}
+              >
+                <Iconify icon="solar:menu-dots-bold" />
+              </IconButton>
+            </IntegrationAdminOnly>
             <Menu
               anchorEl={menuAnchor}
               open={Boolean(menuAnchor)}
@@ -296,49 +323,62 @@ export default function IntegrationDetail() {
         )}
 
         <Box display="flex" gap={theme.spacing(2)}>
-          <LoadingButton
-            variant="outlined"
-            size="small"
-            loading={isSyncing}
-            onClick={() => syncNow(connectionId)}
-            disabled={
-              connData.status === "syncing" || connData.status === "backfilling"
-            }
-            startIcon={<Iconify icon="solar:refresh-bold" width={16} />}
-            sx={outlinedNeutralButtonSx}
+          <ViewerLock
+            locked={!canSync}
+            title={viewerCant("sync an integration")}
           >
-            Sync Now
-          </LoadingButton>
-          {connData.status === "active" && (
             <LoadingButton
               variant="outlined"
               size="small"
-              loading={isPausing}
-              onClick={() => pause(connectionId)}
-              startIcon={<Iconify icon="solar:pause-linear" width={16} />}
-              sx={{
-                ...outlinedNeutralButtonSx,
-                color: "text.primary",
-                "&:hover": {
-                  borderColor: "text.disabled",
-                  color: "text.primary",
-                },
-              }}
+              loading={isSyncing}
+              onClick={() => syncNow(connectionId)}
+              disabled={
+                !canSync ||
+                connData.status === "syncing" ||
+                connData.status === "backfilling"
+              }
+              startIcon={<Iconify icon="solar:refresh-bold" width={14} />}
+              sx={outlinedNeutralButtonSx}
             >
-              Pause
+              Sync Now
             </LoadingButton>
+          </ViewerLock>
+          {connData.status === "active" && (
+            <IntegrationAdminOnly allowed={canManage}>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                loading={isPausing}
+                disabled={!canManage}
+                onClick={() => pause(connectionId)}
+                startIcon={<Iconify icon="solar:pause-linear" width={14} />}
+                sx={{
+                  ...outlinedNeutralButtonSx,
+                  color: "text.primary",
+                  "&:hover": {
+                    borderColor: "text.disabled",
+                    color: "text.primary",
+                  },
+                }}
+              >
+                Pause
+              </LoadingButton>
+            </IntegrationAdminOnly>
           )}
           {connData.status === "paused" && (
-            <LoadingButton
-              variant="contained"
-              color="primary"
-              size="small"
-              loading={isResuming}
-              onClick={() => resume(connectionId)}
-              startIcon={<Iconify icon="solar:play-bold" width={16} />}
-            >
-              Resume
-            </LoadingButton>
+            <IntegrationAdminOnly allowed={canManage}>
+              <LoadingButton
+                variant="contained"
+                color="primary"
+                size="small"
+                loading={isResuming}
+                disabled={!canManage}
+                onClick={() => resume(connectionId)}
+                startIcon={<Iconify icon="solar:play-bold" width={14} />}
+              >
+                Resume
+              </LoadingButton>
+            </IntegrationAdminOnly>
           )}
         </Box>
       </Section>

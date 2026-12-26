@@ -11,6 +11,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -23,6 +24,12 @@ import {
   isDesignEnvId,
   saveDesignDrafts,
 } from "./designEnvironment";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The version history of one environment: its agent, environment and scenario
@@ -756,15 +763,40 @@ export const toVersions = (data = {}) => {
 };
 
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        (!event.environment_id || event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
+    },
+  });
+
   return useQuery({
     queryKey: environmentVersionsKey(envId),
     queryFn: () => getEnvironmentVersions(envId),
     select: toVersions,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     refetchInterval: (query) => {
-      if (awaitsCheck(query.state.data)) return PREFLIGHT_POLL_MS;
-      return awaitsMove(query.state.data) ? MOVE_POLL_MS : false;
+      const checking = awaitsCheck(query.state.data);
+      const moving = !checking && awaitsMove(query.state.data);
+      return fallbackRefetchInterval(query, {
+        active: checking || moving,
+        baseMs: checking ? PREFLIGHT_POLL_MS : MOVE_POLL_MS,
+      });
     },
     meta: { errorHandled: true },
   });
@@ -969,15 +1001,55 @@ const useLockAction = (envId, action) => {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (args) => action(envId, args),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
-      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      queryClient.invalidateQueries({
+        queryKey: lockPreviewKey(envId),
+        exact: true,
+      });
+      invalidateRlTraining(queryClient, envId);
     },
     onError: (error) => {
-      if ([404, 409, 422].includes(errorStatus(error))) {
+      const status = errorStatus(error);
+      if (!status || status >= 500) {
+        // Lost response (network error or 5xx): refetch to reconcile server state.
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      const code = error?.error || error?.response?.data?.error;
+      if (status === 409 && code === "version_conflict") {
+        // Default pair moved underneath the user: refresh Overview followers too.
         queryClient.invalidateQueries({
           queryKey: environmentVersionsKey(envId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      if ([404, 409, 422].includes(status)) {
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
       }
     },
   });
@@ -1130,18 +1202,40 @@ export const toNudges = (data) => {
 };
 
 export function useNudges(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: nudgesKey(envId),
     queryFn: () => getNudges(envId),
     select: toNudges,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     refetchInterval: (query) => {
       if (errorStatus(query.state.error) === 404) return false;
-      return Array.isArray(query.state.data) &&
-        query.state.data.some((item) => NUDGE_ACTIVE_STATES.has(item?.state))
-        ? NUDGE_ACTIVE_POLL_MS
-        : NUDGE_POLL_MS;
+      const states = Array.isArray(query.state.data)
+        ? query.state.data.map((item) => item?.state)
+        : [];
+      const hasActive = states.some((state) => NUDGE_ACTIVE_STATES.has(state));
+      const baseMs = hasActive ? NUDGE_ACTIVE_POLL_MS : NUDGE_POLL_MS;
+      // An open card is polled with the socket up too: its facts change with no
+      // update, and a chat question that holds a queued rebuild sends none here.
+      if (connected && (hasActive || states.includes("pending"))) return baseMs;
+      return fallbackRefetchInterval(query, { active: true, baseMs });
     },
     meta: { errorHandled: true },
   });
@@ -1260,15 +1354,35 @@ export const unsavedScenarioCount = (drafts, saved) => {
 // Polled only while a validation runs: the edits that change it (a chat turn, a
 // Scenarios-tab edit, a save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: draftsKey(envId),
     queryFn: ({ signal }) => getDrafts(envId, { signal }),
     select: toDrafts,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     // Only a running validation moves on its own.
     refetchInterval: (query) =>
-      query.state.data?.validation?.state === "validating" ? 5000 : false,
+      fallbackRefetchInterval(query, {
+        active: query.state.data?.validation?.state === "validating",
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }

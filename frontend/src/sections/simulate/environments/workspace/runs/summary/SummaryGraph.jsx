@@ -72,7 +72,7 @@ export default function SummaryGraph({
   const dashes = overlapDashes(series);
   const axisLabelStyle = {
     colors: theme.palette.text.secondary,
-    fontSize: "12px",
+    fontSize: "11px",
   };
 
   const base = {
@@ -130,7 +130,7 @@ export default function SummaryGraph({
             enabled: true,
             formatter: scoreLabel,
             offsetY: -18,
-            style: { fontSize: "12px", colors: [theme.palette.text.primary] },
+            style: { fontSize: "11px", colors: [theme.palette.text.primary] },
           },
           xaxis: {
             categories,

@@ -22,6 +22,16 @@ export const sharingPolicyKey = (workspaceId) => [
 ];
 export const auditKey = (params) => ["audit", params];
 
+// The server answers for the workspace a request names in its header, so a
+// request about one workspace names it, whichever workspace is current.
+const inWorkspace = (workspaceId) => ({
+  headers: { "X-Workspace-Id": workspaceId },
+});
+const auditWorkspace = (params) => {
+  const [kind, id] = String(params?.scope ?? "").split(":");
+  return kind === "workspace" && id ? inWorkspace(id) : {};
+};
+
 /** Whether this build has the audit log route; without it nothing is read. */
 export const isAuditLogConfigured = () => Boolean(endpoints.develop?.auditLog);
 
@@ -90,7 +100,7 @@ export const useAuditQuery = (params, options = {}) => {
   const url = endpoints.develop?.auditLog;
   return useQuery({
     queryKey: auditKey(params),
-    queryFn: () => axios.get(url, { params }),
+    queryFn: () => axios.get(url, { params, ...auditWorkspace(params) }),
     select: (res) => res.data,
     meta: { errorHandled: true },
     ...options,
@@ -105,7 +115,7 @@ export const useSharingPolicyQuery = (workspaceId, options = {}) => {
     : null;
   return useQuery({
     queryKey: sharingPolicyKey(workspaceId),
-    queryFn: () => axios.get(url),
+    queryFn: () => axios.get(url, inWorkspace(workspaceId)),
     select: (res) => res.data,
     meta: { errorHandled: true },
     ...options,
@@ -125,7 +135,7 @@ export const useUpdateSharingPolicy = (workspaceId) => {
         return Promise.reject(
           new Error("Workspace sharing policy endpoint is not configured."),
         );
-      return axios.put(url, body);
+      return axios.put(url, body, inWorkspace(workspaceId));
     },
     meta: { errorHandled: true },
     onSuccess: (res) => {
@@ -145,6 +155,7 @@ export const useAuditInfinite = (params, options = {}) => {
     queryFn: ({ pageParam }) =>
       axios.get(url, {
         params: { ...params, ...(pageParam ? { cursor: pageParam } : {}) },
+        ...auditWorkspace(params),
       }),
     initialPageParam: null,
     getNextPageParam: (last) => last?.data?.next_cursor ?? undefined,
@@ -168,6 +179,7 @@ export async function fetchAllAudit(params, { maxPages = Infinity } = {}) {
     // eslint-disable-next-line no-await-in-loop
     const res = await axios.get(url, {
       params: { ...filters, page_size: 100, ...(cursor ? { cursor } : {}) },
+      ...auditWorkspace(params),
     });
     const data = res?.data;
     if (

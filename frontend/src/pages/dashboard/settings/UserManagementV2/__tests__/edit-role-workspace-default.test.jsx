@@ -158,8 +158,10 @@ vi.mock("@mui/lab", () => ({
   ),
 }));
 
-const [A] = fixture.workspaces.map((workspace) => workspace.id);
+const [A, B] = fixture.workspaces.map((workspace) => workspace.id);
+const C = "00000000-0000-4000-8000-00000000000c";
 const NOTE = /can still make changes/i;
+const MIXED = /differs between workspaces/i;
 
 function person(orgLevel, wsLevel) {
   return {
@@ -171,12 +173,34 @@ function person(orgLevel, wsLevel) {
   };
 }
 
-function mount(userData) {
+// A row of the organization's member list (_get_members in
+// accounts/views/rbac_views.py): `levels` maps a workspace id to the role there.
+function memberRow(orgLevel, levels) {
+  return {
+    ...person(orgLevel, Math.max(...Object.values(levels))),
+    name: "Sam Rivera",
+    email: "sam.rivera@example.test",
+    workspaces: Object.entries(levels).map(([id, level]) => ({
+      workspace_id: id,
+      workspace_name: `Workspace ${id.slice(-1).toUpperCase()}`,
+      ws_level: level,
+      ws_role: {
+        15: "Workspace Admin",
+        8: "Workspace Admin",
+        3: "Workspace Member",
+        1: "Workspace Viewer",
+      }[level],
+    })),
+  };
+}
+
+function mount(userData, props) {
   return render(
     <AllActionForm
       openActionForm={{ action: "edit-role" }}
       onClose={vi.fn()}
       userData={userData}
+      {...props}
     />,
   );
 }
@@ -267,5 +291,121 @@ describe("Edit role: workspace role default follows the organization role", () =
     pick("Workspace role", 1);
 
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+describe("Edit role: the form starts with the access the person has", () => {
+  const { id: user_id } = person(3, 3);
+  const chosenWorkspaces = () => {
+    const { selectedOptions } = screen.getByLabelText("Workspaces");
+    return Array.from(selectedOptions, (option) => option.value);
+  };
+
+  it("shows the person's workspaces and role, and changes nothing by itself", async () => {
+    mount(memberRow(3, { [A]: 8, [B]: 8 }));
+
+    expect(chosenWorkspaces()).toEqual([A, B]);
+    expect(screen.getByLabelText("Workspace role").value).toBe("8");
+    // Without workspace_access the server leaves every workspace as it is.
+    expect(await submittedPayload()).toEqual({ user_id, org_level: 3 });
+  });
+
+  it("keeps every workspace when only the organization role changes", async () => {
+    mount(memberRow(3, { [A]: 3, [B]: 3 }));
+    pick("Organization role", 1);
+
+    expect(await submittedPayload()).toEqual({
+      user_id,
+      org_level: 1,
+      workspace_access: [
+        { workspace_id: A, level: 1 },
+        { workspace_id: B, level: 1 },
+      ],
+    });
+  });
+
+  it("puts the person's workspace role back with their organization role", async () => {
+    mount(memberRow(3, { [A]: 8 }));
+    pick("Organization role", 1);
+    expect(screen.getByLabelText("Workspace role").value).toBe("1");
+
+    pick("Organization role", 3);
+
+    expect(screen.getByLabelText("Workspace role").value).toBe("8");
+    expect(await submittedPayload()).toEqual({ user_id, org_level: 3 });
+  });
+
+  it("leaves each workspace its own role when one is added", async () => {
+    // C is beyond the first page of the workspace list.
+    mount(memberRow(3, { [A]: 8, [C]: 1 }));
+    expect(chosenWorkspaces()).toEqual([A, C]);
+    expect(screen.getByLabelText("Workspace role").value).toBe("");
+    expect(screen.getByText(MIXED)).toBeTruthy();
+    selectWorkspaces([A, B, C]);
+
+    expect((await submittedPayload()).workspace_access).toEqual([
+      { workspace_id: A, level: 8 },
+      { workspace_id: B, level: 3 },
+      { workspace_id: C, level: 1 },
+    ]);
+  });
+
+  it("applies one picked role to every workspace", async () => {
+    mount(memberRow(3, { [A]: 8, [B]: 1 }));
+    pick("Workspace role", 3);
+    expect(screen.queryByText(MIXED)).toBeNull();
+
+    expect((await submittedPayload()).workspace_access).toEqual([
+      { workspace_id: A, level: 3 },
+      { workspace_id: B, level: 3 },
+    ]);
+  });
+
+  it("removes only the workspace that was taken out", async () => {
+    mount(memberRow(3, { [A]: 8, [B]: 1 }));
+    selectWorkspaces([A]);
+
+    expect((await submittedPayload()).workspace_access).toEqual([
+      { workspace_id: A, level: 8 },
+    ]);
+  });
+
+  it("asks which workspaces a demoted Admin keeps", async () => {
+    mount(memberRow(8, { [A]: 8, [B]: 8 }));
+    pick("Organization role", 3);
+    expect(chosenWorkspaces()).toEqual([]);
+    expect(screen.getByText(/lose access to every workspace/i)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    });
+
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Please select at least one workspace",
+    );
+    expect(fixture.post).not.toHaveBeenCalled();
+  });
+
+  it("shows and sends an Admin's old workspace level (15) as Workspace Admin", async () => {
+    mount(memberRow(8, { [A]: 15 }), { workspaceId: A });
+    expect(screen.getByLabelText("Workspace role").value).toBe("8");
+
+    expect(await submittedPayload()).toEqual({
+      user_id,
+      org_level: 8,
+      ws_level: 8,
+      workspace_id: A,
+    });
+  });
+
+  it("offers a renamed workspace under its new name", () => {
+    fixture.workspaces[0].display_name = "Renamed A";
+    try {
+      mount(memberRow(3, { [A]: 3 }));
+      expect(screen.getByRole("option", { name: "Renamed A" })).toBeTruthy();
+      expect(screen.queryByRole("option", { name: "Workspace A" })).toBeNull();
+    } finally {
+      delete fixture.workspaces[0].display_name;
+    }
   });
 });

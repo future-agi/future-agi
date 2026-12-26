@@ -10,10 +10,14 @@ import {
   IconButton,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { wsRoleCellStyles, LEVELS } from "./constant";
+import {
+  MEMBER_GATEWAY_KEYS_WARNING,
+  notifyMemberRemoved,
+} from "./memberGatewayKeys";
 import { useAuthContext } from "src/auth/hooks";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -52,6 +56,7 @@ RoleChip.propTypes = {
 const WS_ROLE_OPTIONS = [
   { label: "Workspace Admin", value: LEVELS.WORKSPACE_ADMIN },
   { label: "Workspace Member", value: LEVELS.WORKSPACE_MEMBER },
+  { label: "Workspace Operator", value: LEVELS.WORKSPACE_OPERATOR },
   { label: "Workspace Viewer", value: LEVELS.WORKSPACE_VIEWER },
 ];
 
@@ -124,10 +129,14 @@ WorkspaceRoleSelect.propTypes = {
   onUpdate: PropTypes.func,
 };
 
+const ORG_REMOVAL_NOTICE =
+  "This is the user's only workspace. Removing them will also remove them from the organization entirely.";
+
 const RemoveFromWorkspaceButton = ({
   userId,
   workspaceId,
   isLastWorkspace,
+  revokesGatewayKeys,
   onRemoved,
 }) => {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -156,11 +165,9 @@ const RemoveFromWorkspaceButton = ({
       axios.delete(endpoints.rbac.memberRemove, {
         data: { user_id: userId },
       }),
-    onSuccess: () => {
+    onSuccess: (response) => {
       setConfirmOpen(false);
-      enqueueSnackbar("Member removed from organization", {
-        variant: "success",
-      });
+      notifyMemberRemoved(response);
       onRemoved?.();
     },
     onError: (error) => {
@@ -193,7 +200,7 @@ const RemoveFromWorkspaceButton = ({
           {isPending ? (
             <CircularProgress size={16} />
           ) : (
-            <Iconify icon="solar:trash-bin-minimalistic-bold" width={20} />
+            <Iconify icon="solar:trash-bin-minimalistic-bold" width={18} />
           )}
         </IconButton>
       </CustomTooltip>
@@ -202,7 +209,11 @@ const RemoveFromWorkspaceButton = ({
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title="Remove from organization?"
-        content="This is the user's only workspace. Removing them will also remove them from the organization entirely."
+        content={
+          revokesGatewayKeys
+            ? `${ORG_REMOVAL_NOTICE} ${MEMBER_GATEWAY_KEYS_WARNING}`
+            : ORG_REMOVAL_NOTICE
+        }
         action={
           <LoadingButton
             variant="contained"
@@ -224,12 +235,14 @@ RemoveFromWorkspaceButton.propTypes = {
   userId: PropTypes.string.isRequired,
   workspaceId: PropTypes.string.isRequired,
   isLastWorkspace: PropTypes.bool,
+  revokesGatewayKeys: PropTypes.bool,
   onRemoved: PropTypes.func,
 };
 
 const WorkspaceDetailPanel = (props) => {
-  const { data, api } = props;
+  const { data, api, belowGrid } = props;
   const { orgLevel, user } = useAuthContext();
+  const queryClient = useQueryClient();
   const workspaces = data?.workspaces || [];
   const targetOrgLevel = data?.org_level;
   const isTargetOrgAdmin = targetOrgLevel >= LEVELS.ADMIN;
@@ -242,13 +255,28 @@ const WorkspaceDetailPanel = (props) => {
     (actorOrgLevel >= LEVELS.OWNER || actorOrgLevel > targetOrgLevel);
 
   const handleUpdate = () => {
-    // Refresh the row to pick up new data
+    // The table answers a refresh from its few-second cache, so clear that
+    // first: the row must show the change just saved.
+    queryClient.invalidateQueries({ queryKey: ["user-detail"] });
     api?.refreshServerSide?.({});
   };
+
+  // Under the table the panel is away from its row, so it says whose it is.
+  const whose = belowGrid && (
+    <Typography
+      typography="s2"
+      fontWeight="fontWeightSemiBold"
+      color="text.primary"
+      sx={{ pb: 1 }}
+    >
+      {data?.name ? `${data.name} (${data.email})` : data?.email}
+    </Typography>
+  );
 
   if (workspaces.length === 0) {
     return (
       <Box sx={{ px: 4, py: 2 }}>
+        {whose}
         <Typography typography="s2" color="text.disabled">
           No workspace memberships
         </Typography>
@@ -258,6 +286,7 @@ const WorkspaceDetailPanel = (props) => {
 
   return (
     <Box sx={{ px: 4, py: 1.5, bgcolor: "background.default" }}>
+      {whose}
       <Box
         sx={{
           display: "grid",
@@ -362,6 +391,7 @@ const WorkspaceDetailPanel = (props) => {
                       userId={data.id}
                       workspaceId={wsId}
                       isLastWorkspace={workspaces.length === 1}
+                      revokesGatewayKeys={actorOrgLevel >= LEVELS.ADMIN}
                       onRemoved={handleUpdate}
                     />
                   ) : null}
@@ -378,6 +408,7 @@ const WorkspaceDetailPanel = (props) => {
 WorkspaceDetailPanel.propTypes = {
   data: PropTypes.object,
   api: PropTypes.object,
+  belowGrid: PropTypes.bool,
 };
 
 export default WorkspaceDetailPanel;

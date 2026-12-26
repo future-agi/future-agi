@@ -44,6 +44,9 @@ import LeaderboardTable from "./LeaderboardTable";
 import { BestLegend, EditDatasetsButton } from "./BoardParts";
 import { useHiddenDatasetNames } from "./seenDatasets";
 import LeaderboardRunDrawer from "./LeaderboardRunDrawer";
+import LeaderboardProvenance from "./LeaderboardProvenance";
+import { downloadLeaderboardCsv } from "./leaderboardExport";
+import { canCompareRuns, compareRunsHref } from "./runHref";
 import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { metricTitle } from "./metricDisplay";
 import {
@@ -61,6 +64,10 @@ import {
   useLeaderboard,
   useUpdateLeaderboard,
 } from "./useLeaderboards";
+import useCanEditLeaderboards, {
+  VIEWER_LEADERBOARD_REASON,
+} from "./useCanEditLeaderboards";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const BOARD_LINK_LABEL = "Copy link";
 
@@ -100,6 +107,7 @@ export default function LeaderboardBoard({ id }) {
   };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [openRunId, setOpenRunId] = useState(null);
+  const [selectedRunIds, setSelectedRunIds] = useState([]);
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -108,6 +116,7 @@ export default function LeaderboardBoard({ id }) {
     return () => clearTimeout(timer);
   }, [copied]);
   const phone = useIsPhone();
+  const canEdit = useCanEditLeaderboards();
   useDismissToastsOnLeave();
   const remove = useDeleteLeaderboard();
   const update = useUpdateLeaderboard();
@@ -204,9 +213,15 @@ export default function LeaderboardBoard({ id }) {
         <Stack direction="row" gap={1}>
           {!missing && <Button onClick={() => refetch()}>Retry</Button>}
           {exists && (
-            <Button color="error" onClick={() => setConfirmDelete(true)}>
-              Delete
-            </Button>
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              <Button
+                color="error"
+                disabled={!canEdit}
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete
+              </Button>
+            </ViewerLock>
           )}
         </Stack>
         <Link component={RouterLink} to="/dashboard/develop/leaderboards">
@@ -218,6 +233,37 @@ export default function LeaderboardBoard({ id }) {
   }
 
   const def = board.definition;
+  const eligibleRows = board.rows ?? [];
+  const eligibleIdSet = new Set(eligibleRows.map((r) => r.run_id));
+  const activeSelectedIds = selectedRunIds
+    .filter((rid) => eligibleIdSet.has(rid))
+    .slice(0, 2);
+  const selectedRuns = activeSelectedIds
+    .map((rid) => eligibleRows.find((r) => r.run_id === rid))
+    .filter(Boolean);
+  const toggleSelectRun = (runId) => {
+    setSelectedRunIds((prev) => {
+      const cleaned = prev.filter((rid) => eligibleIdSet.has(rid));
+      if (cleaned.includes(runId)) {
+        return cleaned.filter((rid) => rid !== runId);
+      }
+      if (cleaned.length >= 2) return cleaned;
+      if (cleaned.length === 1) {
+        const first = eligibleRows.find((r) => r.run_id === cleaned[0]);
+        const candidate = eligibleRows.find((r) => r.run_id === runId);
+        if (!canCompareRuns(first, candidate)) return cleaned;
+      }
+      return [...cleaned, runId];
+    });
+  };
+  const firstSelectedRun = selectedRuns.length === 1 ? selectedRuns[0] : null;
+  const hasCompatiblePeers = firstSelectedRun
+    ? eligibleRows.some((r) => canCompareRuns(firstSelectedRun, r))
+    : true;
+  const isMultiDatasetBoard =
+    new Set(eligibleRows.map((r) => r.dataset_id).filter(Boolean)).size > 1;
+  const currentView = viewFromParams(board.columns, params);
+  const activeMetricKey = currentView?.column ?? def.sort?.column;
   const openRun = openRunId
     ? [...board.rows, ...(board.unranked ?? [])].find(
         (r) => r.run_id === openRunId,
@@ -340,8 +386,8 @@ export default function LeaderboardBoard({ id }) {
             component="h1"
             sx={{
               ...dsTypography.title_md,
-              fontSize: 15,
-              lineHeight: "22px",
+              fontSize: 14,
+              lineHeight: "20px",
               fontWeight: 600,
               color: "text.primary",
               overflowWrap: "anywhere",
@@ -413,26 +459,30 @@ export default function LeaderboardBoard({ id }) {
           </Stack>
         </Box>
         <Stack direction="row" gap={1} flexShrink={0} alignItems="center">
-          {phone ? (
-            <IconButton
-              size="small"
-              aria-label="Edit"
-              data-testid="leaderboard-edit"
-              onClick={() => openEdit("name")}
-            >
-              <Iconify icon="solar:pen-linear" width={18} />
-            </IconButton>
-          ) : (
-            <Button
-              size="small"
-              variant="outlined"
-              data-testid="leaderboard-edit"
-              onClick={() => openEdit("name")}
-              startIcon={<Iconify icon="solar:pen-linear" width={16} />}
-            >
-              Edit
-            </Button>
-          )}
+          <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+            {phone ? (
+              <IconButton
+                size="small"
+                aria-label="Edit"
+                data-testid="leaderboard-edit"
+                disabled={!canEdit}
+                onClick={() => openEdit("name")}
+              >
+                <Iconify icon="solar:pen-linear" width={16} />
+              </IconButton>
+            ) : (
+              <Button
+                size="small"
+                variant="outlined"
+                data-testid="leaderboard-edit"
+                disabled={!canEdit}
+                onClick={() => openEdit("name")}
+                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+              >
+                Edit
+              </Button>
+            )}
+          </ViewerLock>
           {phone ? (
             <IconButton
               size="small"
@@ -440,14 +490,14 @@ export default function LeaderboardBoard({ id }) {
               onClick={share}
               data-testid="leaderboard-copy-link"
             >
-              <Iconify icon="solar:link-linear" width={18} />
+              <Iconify icon="solar:link-linear" width={16} />
             </IconButton>
           ) : (
             <Button
               size="small"
               variant="outlined"
               onClick={share}
-              startIcon={<Iconify icon="solar:link-linear" width={16} />}
+              startIcon={<Iconify icon="solar:link-linear" width={14} />}
               data-testid="leaderboard-copy-link"
             >
               {BOARD_LINK_LABEL}
@@ -460,7 +510,7 @@ export default function LeaderboardBoard({ id }) {
             data-testid="leaderboard-more-actions"
             onClick={(e) => setMenuAnchor(e.currentTarget)}
           >
-            <Iconify icon="solar:menu-dots-bold" width={18} />
+            <Iconify icon="solar:menu-dots-bold" width={16} />
           </IconButton>
           <Menu
             anchorEl={menuAnchor}
@@ -468,17 +518,38 @@ export default function LeaderboardBoard({ id }) {
             onClose={() => setMenuAnchor(null)}
           >
             <MenuItem
-              data-testid="leaderboard-delete"
+              data-testid="leaderboard-export-csv"
+              disabled={!eligibleRows.length}
               onClick={() => {
                 setMenuAnchor(null);
-                setConfirmDelete(true);
+                const { rowCount } = downloadLeaderboardCsv(board, {
+                  view: currentView,
+                });
+                boardToast(
+                  `Exported ${rowCount} ranked ${rowCount === 1 ? "run" : "runs"} to CSV`,
+                );
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
               </ListItemIcon>
-              <ListItemText>Delete</ListItemText>
+              <ListItemText>Export CSV</ListItemText>
             </MenuItem>
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              <MenuItem
+                data-testid="leaderboard-delete"
+                disabled={!canEdit}
+                onClick={() => {
+                  setMenuAnchor(null);
+                  setConfirmDelete(true);
+                }}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                </ListItemIcon>
+                <ListItemText>Delete</ListItemText>
+              </MenuItem>
+            </ViewerLock>
           </Menu>
         </Stack>
       </Stack>
@@ -503,24 +574,29 @@ export default function LeaderboardBoard({ id }) {
           )}
           <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
             {canRemoveSources && (
-              <WrappingActionButton
-                color="inherit"
-                size="small"
-                variant="outlined"
-                data-testid="leaderboard-remove-sources"
-                disabled={update.isPending}
-                onClick={removeSources}
-              >
-                {update.isPending
-                  ? "Removing…"
-                  : unavailableCopy.removeLabel ??
-                    "Remove from this leaderboard"}
-              </WrappingActionButton>
+              <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+                <WrappingActionButton
+                  color="inherit"
+                  size="small"
+                  variant="outlined"
+                  data-testid="leaderboard-remove-sources"
+                  disabled={update.isPending || !canEdit}
+                  onClick={removeSources}
+                >
+                  {update.isPending
+                    ? "Removing…"
+                    : unavailableCopy.removeLabel ??
+                      "Remove from this leaderboard"}
+                </WrappingActionButton>
+              </ViewerLock>
             )}
-            <EditDatasetsButton
-              data-testid="leaderboard-edit-sources"
-              onClick={() => openEdit("datasets")}
-            />
+            <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+              <EditDatasetsButton
+                data-testid="leaderboard-edit-sources"
+                disabled={!canEdit}
+                onClick={() => openEdit("datasets")}
+              />
+            </ViewerLock>
           </Stack>
         </Alert>
       )}
@@ -537,9 +613,74 @@ export default function LeaderboardBoard({ id }) {
       >
         {countsText}
       </Typography>
+      <LeaderboardProvenance
+        variant="board"
+        sortColumn={
+          (board.columns ?? []).find((c) => c.key === activeMetricKey) ?? null
+        }
+      />
+      {selectedRuns.length > 0 && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          flexWrap="wrap"
+          gap={1}
+          data-testid="leaderboard-compare-bar"
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderRadius: 1,
+            border: 1,
+            borderColor: "primary.main",
+            bgcolor: "action.selected",
+          }}
+        >
+          <Typography typography="s1" color="text.primary">
+            {selectedRuns.length === 2
+              ? `Comparing ${selectedRuns[0].name || selectedRuns[0].label} vs ${selectedRuns[1].name || selectedRuns[1].label}`
+              : !hasCompatiblePeers
+                ? `${selectedRuns[0].name || selectedRuns[0].label} selected — no other runs on this board share the same dataset to compare`
+                : isMultiDatasetBoard
+                  ? `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run from the same dataset to compare`
+                  : `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run to compare`}
+          </Typography>
+          <Stack direction="row" gap={1} alignItems="center">
+            {selectedRuns.length === 2 &&
+              compareRunsHref(selectedRuns[0], selectedRuns[1], {
+                metric: activeMetricKey,
+                from: `${pathname}${search}`,
+              }) && (
+                <Button
+                  component={RouterLink}
+                  to={compareRunsHref(selectedRuns[0], selectedRuns[1], {
+                    metric: activeMetricKey,
+                    from: `${pathname}${search}`,
+                  })}
+                  size="small"
+                  variant="contained"
+                  data-testid="leaderboard-compare-launch"
+                >
+                  Compare 2 runs
+                </Button>
+              )}
+            <Button
+              size="small"
+              variant="outlined"
+              data-testid="leaderboard-compare-clear"
+              onClick={() => setSelectedRunIds([])}
+            >
+              Clear
+            </Button>
+          </Stack>
+        </Stack>
+      )}
       <LeaderboardTable
         board={board}
         tagsByName={tagsByName}
+        selectedRunIds={activeSelectedIds}
+        onToggleSelectRun={toggleSelectRun}
+        compareFrom={`${pathname}${search}`}
         onOpenRun={(run) => {
           dismissBoardToasts();
           setOpenRunId(run.run_id);

@@ -45,7 +45,6 @@ from simulate.services.harness_readiness.evidence import (
     read_evidence,
     recent_runs,
 )
-from simulate.services.harness_readiness.release import current_harness_version
 from simulate.services.harness_readiness.rules import (
     answer,
     failed_actions,
@@ -60,6 +59,10 @@ from simulate.services.harness_readiness.workers import (
 )
 from simulate.services.harness_usage import require_harness_authoring
 from simulate.services.harness_versioning import validation
+from simulate.services.harness_versioning.assembly import (
+    PROVIDER_LAUNCH_NOTES,
+    current_harness_version,
+)
 from simulate.services.harness_versioning.read import (
     agent_in_lineage,
     require_versioning,
@@ -404,7 +407,9 @@ def _report_key(
 # What a run's launch notes on a certified bundle's certificate about the archive
 # it already holds (whether it has the cast, the agent source it was built from);
 # readiness never reads them.
-_LAUNCH_NOTES = frozenset({"predates_cast", "sealed_cast", "source_digest"})
+_LAUNCH_NOTES = frozenset(
+    {"predates_cast", "sealed_cast", "source_digest", *PROVIDER_LAUNCH_NOTES}
+)
 
 
 def _bundle_term(bundle: HarnessAssembledBundle | None) -> tuple[Any, ...]:

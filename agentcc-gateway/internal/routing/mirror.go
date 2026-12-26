@@ -188,6 +188,12 @@ func (m *Mirror) ExecuteAsync(req *models.ChatCompletionRequest, sourceProvider,
 
 // ExecuteAsyncChecked is ExecuteAsync with a check on the matching rule's target.
 func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck) {
+	m.ExecuteAsyncCheckedWithSecrets(req, sourceProvider, sourceModel, prod, allow)
+}
+
+// ExecuteAsyncCheckedWithSecrets is ExecuteAsyncChecked with request-scoped
+// secrets that are redacted from mirror failure logs and shadow error records.
+func (m *Mirror) ExecuteAsyncCheckedWithSecrets(req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, allow MirrorTargetCheck, secrets ...string) {
 	if m == nil || req == nil {
 		return
 	}
@@ -212,12 +218,19 @@ func (m *Mirror) ExecuteAsyncChecked(req *models.ChatCompletionRequest, sourcePr
 		)
 		return
 	}
-	m.ExecuteRuleAsync(rule, req, sourceProvider, sourceModel, prod)
+	m.ExecuteRuleAsyncWithSecrets(rule, req, sourceProvider, sourceModel, prod, secrets...)
 }
 
 // ExecuteRuleAsync sends req to rule's target provider asynchronously, as
 // ExecuteAsync does once ShouldMirror has picked rule.
 func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo) {
+	m.ExecuteRuleAsyncWithSecrets(rule, req, sourceProvider, sourceModel, prod)
+}
+
+// ExecuteRuleAsyncWithSecrets sends req to rule's target provider
+// asynchronously while redacting request-scoped secrets from failure logs and
+// shadow error records.
+func (m *Mirror) ExecuteRuleAsyncWithSecrets(rule *MirrorRule, req *models.ChatCompletionRequest, sourceProvider, sourceModel string, prod *ProductionInfo, secrets ...string) {
 	if m == nil || rule == nil || req == nil {
 		return
 	}
@@ -243,6 +256,7 @@ func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRe
 	store := m.Store
 	experimentID := rule.ExperimentID
 	promptHash := hashPrompt(req)
+	logSecrets := append([]string(nil), secrets...)
 
 	// Bound concurrent mirror goroutines. At the in-flight budget, drop this
 	// shadow request rather than spawning an unbounded number of goroutines
@@ -280,7 +294,9 @@ func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRe
 		elapsed := time.Since(start)
 
 		if err != nil {
-			safeErr := models.RedactSecrets(err.Error())
+			// The error is logged and posted with the shadow results, so it
+			// carries no credential the upstream quoted back.
+			safeErr := models.RedactSecrets(err.Error(), logSecrets...)
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,

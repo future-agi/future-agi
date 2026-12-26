@@ -709,6 +709,8 @@ const IGNORED_KEYS = [
   "agent_type",
   "total_duration",
   "is_inbound",
+  // Saved dataset rows a run skipped; the message at run start tells it, no card shows it.
+  "skipped_dataset_row_count",
 ];
 
 function calculatePercentage(value, obj) {
@@ -793,6 +795,7 @@ export const ToolEvalStatus = {
   RUNNING: "running",
   FAILED: "failed",
   COMPLETED: "completed",
+  SKIPPED: "skipped",
 };
 
 export function replaceToolOutputIdsWithNames(data) {
@@ -989,7 +992,7 @@ export const readFinalRunKpis = async (queryClient, executionId) => {
   await queryClient.fetchQuery({ ...kpis, staleTime: 0, retry: 1 });
 };
 
-const CHECKING = { disabled: true, reason: "" };
+const CHECKING = { disabled: true, reason: "", checking: true };
 
 export const useFixMyAgentBlocked = (executionId) => {
   const queryClient = useQueryClient();
@@ -1012,6 +1015,7 @@ export const useFixMyAgentBlocked = (executionId) => {
       disabled: true,
       reason:
         "The test run is still running. You can debug its failures once it finishes.",
+      checking: false,
     };
   } else if (FINISHED_RUN_STATUSES.includes(status)) {
     // Only a KPI read that landed after the grid saw the run finish holds its
@@ -1027,12 +1031,13 @@ export const useFixMyAgentBlocked = (executionId) => {
         ? {
             disabled: true,
             reason: "Couldn't load the call count. Refresh to try again.",
+            checking: false,
           }
         : CHECKING;
     }
     // The rule stops a new analysis, not the one the run already has.
     if (kpis?.has_debug_failures_analysis === true) {
-      return { disabled: false, reason: "" };
+      return { disabled: false, reason: "", checking: false };
     }
     // An older backend sends no count, and a count it did not send blocks nothing.
     const blockedReason = debugFailuresBlockedReason({
@@ -1041,13 +1046,14 @@ export const useFixMyAgentBlocked = (executionId) => {
       failingCalls: kpis?.failing_calls,
     });
     if (blockedReason) {
-      return { disabled: true, reason: blockedReason };
+      return { disabled: true, reason: blockedReason, checking: false };
     }
   }
 
   return {
     disabled: false,
     reason: "",
+    checking: false,
   };
 };
 

@@ -56,7 +56,7 @@ const Kbd = ({ children }) => (
       bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       fontFamily: "inherit",
       color: "text.secondary",
@@ -175,7 +175,7 @@ export default function LabelInput({
               borderColor: "border.default",
               bgcolor: "background.neutral",
               color: "text.secondary",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               flexShrink: 0,
             }}
@@ -361,7 +361,7 @@ const DebouncedTextInput = forwardRef(function DebouncedTextInput(
       sx={{
         "& .MuiOutlinedInput-root": {
           bgcolor: "background.paper",
-          fontSize: 12,
+          fontSize: 11,
         },
       }}
     />
@@ -416,7 +416,7 @@ function StarInput({ value, settings, onChange, focused }) {
             >
               <Iconify
                 icon={isActive ? "solar:star-bold" : "solar:star-line-duotone"}
-                width={20}
+                width={18}
                 sx={{
                   color: isActive ? "status.danger.fg" : "text.disabled",
                   transition: "color 0.12s",
@@ -427,7 +427,7 @@ function StarInput({ value, settings, onChange, focused }) {
                   sx={{
                     position: "absolute",
                     bottom: -1,
-                    fontSize: 11,
+                    fontSize: 10,
                     fontWeight: 600,
                     color: "text.disabled",
                     lineHeight: 1,
@@ -449,11 +449,11 @@ function StarInput({ value, settings, onChange, focused }) {
             color: "text.secondary",
           }}
         >
-          <Typography variant="caption" sx={{ fontSize: 12 }}>
+          <Typography variant="caption" sx={{ fontSize: 11 }}>
             Press
           </Typography>
           <Kbd>0</Kbd>
-          <Typography variant="caption" sx={{ fontSize: 12 }}>
+          <Typography variant="caption" sx={{ fontSize: 11 }}>
             for 10
           </Typography>
         </Box>
@@ -503,7 +503,7 @@ function ThumbsInput({ value, onChange, focused }) {
       >
         <Iconify
           icon="solar:like-bold"
-          width={20}
+          width={18}
           sx={{ color: isUp ? "status.success.fg" : "text.secondary" }}
         />
         <Typography
@@ -540,7 +540,7 @@ function ThumbsInput({ value, onChange, focused }) {
       >
         <Iconify
           icon="solar:dislike-bold"
-          width={20}
+          width={18}
           sx={{ color: isDown ? "status.danger.fg" : "text.secondary" }}
         />
         <Typography
@@ -759,7 +759,7 @@ function NumericInput({
           inputProps={{ min, max, step, "aria-label": name }}
           sx={{
             width: 96,
-            "& .MuiOutlinedInput-root": { fontSize: 12, color: "text.primary" },
+            "& .MuiOutlinedInput-root": { fontSize: 11, color: "text.primary" },
             "& input": { textAlign: "center", px: 0.5 },
           }}
         />
@@ -804,7 +804,7 @@ function NumericInput({
           inputProps={{ min, max, step, "aria-label": name }}
           sx={{
             width: 64,
-            "& .MuiOutlinedInput-root": { fontSize: 12, color: "text.primary" },
+            "& .MuiOutlinedInput-root": { fontSize: 11, color: "text.primary" },
             "& input": { textAlign: "center", px: 0.5 },
           }}
         />

@@ -41,7 +41,9 @@ class CommitBoundaryTests(UpdaterCase):
 
     def race(self, *, recovering, rename):
         self.build(env_text='\ufeffFUTURE_AGI_VERSION=v0.9.0\r\nMIDDLE=${FUTURE_AGI_VERSION}\r\n'
-                            'FUTURE_AGI_VERSION=v1.0.0\r\nODD="\\$X"\r\nLAST=no-newline')
+                            'FUTURE_AGI_VERSION=v1.0.0\r\nODD="\\$X"\r\n'
+                            'FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\n'
+                            'LAST=no-newline')
         if recovering:
             self.interrupt_apply()
         before = self.env_bytes()

@@ -11,7 +11,7 @@ import signal
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from tfc.temporal.common.activity_thread import OwnThreadActivityInterceptor
 from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
@@ -370,6 +370,13 @@ class Command(BaseCommand):
             # Map Celery-style queue names to Temporal queue names
             if task_queue in TASK_QUEUES:
                 task_queue = TASK_QUEUES[task_queue]
+            # backfill is dedicated-only: sync activities need activity_executor
+            # and a single process-wide Vapi rate-limit slot.
+            if task_queue == "backfill":
+                raise CommandError(
+                    "backfill queue is not supported by start_temporal_worker; "
+                    "use start_vapi_backfill_worker / start_backfill_worker"
+                )
             queues_to_poll = [task_queue]
             workflows, activities = get_workflows_and_activities_for_queue(task_queue)
 
@@ -569,6 +576,14 @@ class Command(BaseCommand):
                 worker_kwargs = create_worker_kwargs(queue_name)
                 workers.append(Worker(**worker_kwargs))
                 log.info("worker_created", queue=queue_name)
+
+            # Freeze long-lived Django/activity-registry objects out of cyclic GC
+            # so worker generation-2 collections do not stall the GIL.
+            import gc as _gc
+
+            if hasattr(_gc, "freeze"):
+                _gc.collect()
+                _gc.freeze()
 
             log.info(
                 "starting_workers",

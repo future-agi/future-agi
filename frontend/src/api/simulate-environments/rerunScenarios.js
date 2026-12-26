@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 
+import { resetRunAnalysis } from "./resetRunAnalysis";
 import { serverCallFilters, toScenarioRows } from "./runCalls";
 import {
   callDetailKeyPrefix,
@@ -82,6 +83,16 @@ function useRerunInRun(executionId, rerunType, refusal) {
         rerun_type: rerunType,
         call_execution_ids: callIds,
       }),
+    onSuccess: (response) => {
+      if (rerunType === "call_and_eval")
+        resetRunAnalysis(queryClient, executionId);
+      // The server answers 200 even when it did not re-run some calls.
+      const failed = response?.data?.failed_reruns ?? [];
+      if (failed.length)
+        enqueueSnackbar(`${failed.length} not re-run: ${failed[0].error}`, {
+          variant: "error",
+        });
+    },
     // The global handler toasts only `{ result }` errors; a run's refusal arrives
     // as `{ error, message }`, and the menu has already closed.
     onError: (error) => {
@@ -138,6 +149,7 @@ export function useResumeRun(executionId, { suppressToast = false } = {}) {
         unfinished_only: true,
         ...(opts?.maxCredits != null ? { max_credits: opts.maxCredits } : {}),
       }),
+    onSuccess: () => resetRunAnalysis(queryClient, executionId),
     // A refusal arrives as `{ error, message }`, which the global handler skips.
     onError: (error) => {
       if (suppressToast || error?.result) return;

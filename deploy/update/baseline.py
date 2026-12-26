@@ -502,7 +502,12 @@ class BaselineStore:
         elif not accepted:
             require(self._env_bytes() == observation.env_bytes, ReasonCode.CONFIGURATION_CHANGED)
         require(binding.topology == "standalone" and not binding.production, ReasonCode.UNSUPPORTED_INSTALLATION)
-        layout = topology_profile(binding.topology, binding.profiles)
+        layout = topology_profile(
+            binding.topology,
+            binding.profiles,
+            has_code_executor=(binding.topology == "standalone" and not binding.profiles
+                               and "code-executor" in obs.product_images),
+        )
         age = (self.clock() - obs.now).total_seconds()
         require(0 <= age and (accepted or cold_hold is not None or age <= 300), ReasonCode.CLOCK_SKEW)
         require(obs.owner_confirmed is True and obs.installation_fingerprint == binding.installation_fingerprint,
@@ -651,7 +656,7 @@ class BaselineStore:
     def prepare_success(self, attempt: AttemptRecord, *, expected_head: str, run_id: str,
                         target: DiscoveredRelease, observation: StructuralObservation, backup_raw: bytes,
                         render_config: Callable[[bytes], str], backup_max_age_seconds: int = 3600,
-                        cold_hold=None, backup_seal=None) -> SuccessIntent:
+                        cold_hold=None, backup_seal=None, extra_env_changes=None) -> SuccessIntent:
         """Before env mutation: retain intent, exact backup and predicted pin-only postimage.
 
         render_config must be the fixed host adapter's read-only Compose evaluation
@@ -676,13 +681,21 @@ class BaselineStore:
         now = self.clock().replace(microsecond=0)
         require(attempt.outcome == "reserved" and self.store.read_attempt(attempt.attempt_id) == attempt)
         require(attempt.target == TargetIdentity(target.version, target.manifest_hash))
-        layout = topology_profile(attempt.binding.topology, attempt.binding.profiles)
+        layout = topology_profile(
+            attempt.binding.topology,
+            attempt.binding.profiles,
+            has_code_executor=(attempt.binding.topology == "standalone" and not attempt.binding.profiles
+                               and "code-executor" in obs.product_images),
+        )
         expected = BackupExpectation(attempt.attempt_id, head.installation_fingerprint, target.manifest_hash,
                                      head.release.version, attempt.reserved_at, layout.backup_domains)
         validate_backup_proof(backup_raw, expected, now=now, max_age_seconds=backup_max_age_seconds)
         pins = tuple(Pin(name, target.version) for name in sorted({COMPONENT_VARIABLES[c] for c in layout.active_components}))
+        env_edits: Dict[str, Any] = {p.name: p.value for p in pins}
+        if extra_env_changes:
+            env_edits.update(extra_env_changes)
         post = render_changes(observation.env_bytes.decode("utf-8", "surrogateescape"),
-                              {p.name: p.value for p in pins}).encode("utf-8", "surrogateescape")
+                              env_edits).encode("utf-8", "surrogateescape")
         require(render_config(observation.env_bytes) == head.config_fingerprint, ReasonCode.CONFIGURATION_CHANGED)
         predicted_config = render_config(post)
         _hash(predicted_config)

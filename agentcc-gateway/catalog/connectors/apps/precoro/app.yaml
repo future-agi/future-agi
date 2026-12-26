@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "precoro"
-version: "1.0.0"
+version: "1.0.1"
 name: "Precoro"
 description: "Centralized procurement platform automating PR approvals, PO dispatch, 3-way matching, and budgets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.precoro.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.precoro.com/"

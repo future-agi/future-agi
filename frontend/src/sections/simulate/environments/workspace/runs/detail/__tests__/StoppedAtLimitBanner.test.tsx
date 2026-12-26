@@ -97,6 +97,45 @@ describe("StoppedAtLimitBanner", () => {
     );
   });
 
+  it("reads a run limit sent as decimal text and raises it with cents", async () => {
+    // Stored credit limits are decimals; the API can send them as "120.00".
+    const user = userEvent.setup();
+    renderBanner(
+      {
+        ...RUN_STOP_COST,
+        credits: 124,
+        max_credits: "120.00",
+        final_credits: 120,
+      } as unknown as RunCostSummaryApi,
+      { policyMaxOverride: 130 },
+    );
+
+    await user.click(screen.getByTestId("raise-limit-open-btn"));
+    const input = screen.getByTestId("raise-limit-input");
+    expect(input).toHaveValue("130");
+
+    await user.clear(input);
+    await user.type(input, "124");
+    expect(screen.getByTestId("raise-limit-error")).toHaveTextContent(
+      "Must be above 124 credits already used.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "124.555");
+    expect(screen.getByTestId("raise-limit-error")).toHaveTextContent(
+      "Enter a number of credits from 0.01, with up to 2 decimals.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "124.5");
+    expect(screen.queryByTestId("raise-limit-error")).toBeNull();
+    await user.click(screen.getByTestId("raise-limit-submit-btn"));
+    expect(resumeMutate).toHaveBeenCalledWith(
+      { maxCredits: 124.5 },
+      expect.any(Object),
+    );
+  });
+
   it("renders workspace allowance message and plain Resume for org_limit stops", async () => {
     const user = userEvent.setup();
     renderBanner({

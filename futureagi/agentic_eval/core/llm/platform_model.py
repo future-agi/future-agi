@@ -34,10 +34,7 @@ from agentic_eval.core.llm.llm import (
     Messages,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
-from model_hub.utils.model_endpoints import (
-    ModelConfigurationRefused,
-    guarded_completion,
-)
+from model_hub.utils.model_endpoints import ModelConfigurationRefused
 
 logger = structlog.get_logger(__name__)
 
@@ -100,6 +97,14 @@ def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
     )
     if content is not None:
         return content
+    import litellm
+
+    from model_hub.utils import model_endpoints
+
+    guarded_completion = getattr(
+        model_endpoints, "guarded_completion", litellm.completion
+    )
+
     response = guarded_completion(
         model=config.model_name,
         messages=messages,

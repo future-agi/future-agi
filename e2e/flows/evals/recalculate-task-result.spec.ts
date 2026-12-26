@@ -43,7 +43,8 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
             'open the eval, its Feedback tab, the feedback, Edit Feedback',
             'pick Re-calculate and re-tune and submit the feedback',
             'read the span\'s eval result in Observe'],
-    backendChecks: ['the eval task completes with one live completed entry for the span and eval in PG tracer_eval_logger, its verdict naming the span\'s first input',
+    backendChecks: ['registering the LLM span in Postgres copies it to CH on the collector row\'s sort key: the span id keeps one physical identity',
+                    'the eval task completes with one live completed entry for the span and eval in PG tracer_eval_logger, its verdict naming the span\'s first input',
                     'Recalculate answers 200 and the feedback row records action recalculate with the user\'s note',
                     'afterwards the span and eval have exactly one live entry: completed, of the same eval task, a new row whose verdict names the span\'s new input (the judge ran again)',
                     'the previous entry is retired (deleted = true), not left live beside the new one',
@@ -102,18 +103,48 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
       // Feedback and Recalculate look the span up in Postgres
       // (tracer/views/observation_span.py:submit_feedback and
       // submit_feedback_action_type), and fi-collector writes ClickHouse only.
-      // The public trace and span API registers the same ids, as an SDK on the
-      // Django ingestion path would. Bodies per tracer/views/trace.py:bulk_create
-      // and tracer/serializers/observation_span.py:ObservationSpanSerializer.
+      // The Django ingestion path registers the same span, as an SDK sending it
+      // there too would. That path also copies the stored span to ClickHouse
+      // (tracer/services/clickhouse/v2/span_writer.py), so the span carries the
+      // collector's own project, type, service.name, start time, trace id and
+      // attributes: the copy then lands on the collector row's sort key and
+      // replaces it. A copy on any other key is a second span with this id,
+      // which an eval task refuses (tracer/selectors/eval_tasks/row_resolver.py).
+      // Bodies per tracer/views/trace.py:bulk_create and
+      // tracer/views/observation_span.py:create_otel_span (tracer/utils/otel.py).
+      const version = async () => {
+        const rows = await probe.ch<{ v: string }>(
+          'SELECT toString(max(_version)) AS v FROM spans WHERE id = {s:String}', { s: spanId });
+        return BigInt(rows[0]?.v ?? '0');
+      };
+      const collectorVersion = await version();
+      // The trace first: a span that resolved to any other project would then
+      // be refused, not stored under a twin project.
       await actor.api.post('/tracer/trace/bulk_create/', {
         traces: [{ id: seeded.traceId, project: projectId, name: 'e2e.root' }],
       });
-      await actor.api.post('/tracer/observation-span/', {
-        id: spanId, project: projectId, trace: seeded.traceId, name: 'e2e.llm-call',
-        observation_type: 'llm',
-        start_time: new Date(Date.now() - 60_000).toISOString(),
-        end_time: new Date().toISOString(),
-      });
+      const registered = await actor.api.post<{ result: { ids: string[] } }>(
+        '/tracer/observation-span/create_otel_span/', [{
+          // The collector creates the project of a resource without a type as observe.
+          project_name: projectName, project_type: 'observe',
+          // The dashed form, as ClickHouse holds it.
+          trace_id: seeded.traceId,
+          span_id: spanId, parent_id: seeded.spanIds[0], name: 'e2e.llm-call',
+          // Integer nanoseconds (JSON numbers), the collector's own timestamps.
+          start_time: Number(ids.startTimeUnixNano), end_time: Number(ids.endTimeUnixNano),
+          attributes: { 'fi.span.kind': 'llm', [MAPPED_ATTRIBUTE]: firstAnswer },
+          resource: { attributes: { 'service.name': projectName, project_name: projectName } },
+          events: [], status: 'OK',
+        }]);
+      expect(registered.result.ids).toEqual([spanId]);
+      // The copy reached ClickHouse, on the collector's key: one span, one
+      // identity, still carrying the first answer.
+      await expect.poll(async () => (await version()) > collectorVersion, POLL.SPAN_VISIBLE).toBe(true);
+      const [{ n: identities }] = await probe.ch<{ n: string }>(
+        `SELECT uniqExact(project_id, observation_type, service_name, start_time, trace_id) AS n
+           FROM spans WHERE id = {s:String} AND is_deleted = 0`, { s: spanId });
+      expect(Number(identities), 'physical identities of the LLM span id').toBe(1);
+      expect(await answerInCh(spanId)).toBe(firstAnswer);
     });
 
     const { templateId, configId } = await test.step('configure an LLM judge that resolves to the mock', async () => {

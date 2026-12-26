@@ -167,6 +167,8 @@ class SlackService(BaseIntegrationService):
         channel_id: str,
         text: str,
         blocks: list[dict] | None = None,
+        *,
+        thread_ts: str | None = None,
     ) -> dict:
         """Post an alert and return the Slack channel and message timestamp."""
         if not text or len(text) > 40000:
@@ -182,6 +184,8 @@ class SlackService(BaseIntegrationService):
         }
         if blocks is not None:
             payload["blocks"] = blocks
+        if thread_ts:
+            payload["thread_ts"] = thread_ts
         body = slack_api(
             "chat.postMessage", credentials.get("bot_token", ""), payload=payload
         )

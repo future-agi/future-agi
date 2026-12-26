@@ -56,7 +56,7 @@ function ChipCell({ getValue }) {
       {config.icon && (
         <SvgColor
           src={config.icon}
-          sx={{ width: 16, height: 16, color: "text.primary" }}
+          sx={{ width: 14, height: 14, color: "text.primary" }}
         />
       )}
       <Typography variant="caption" sx={{ fontWeight: 500 }}>
@@ -77,14 +77,14 @@ function CreatedAtCell({ value }) {
 
   if (!value) {
     return (
-      <Typography variant="body2" sx={{ fontSize: 12, color: "text.disabled" }}>
+      <Typography variant="body2" sx={{ fontSize: 11, color: "text.disabled" }}>
         -
       </Typography>
     );
   }
   try {
     return (
-      <Typography variant="body2" sx={{ fontSize: 12 }}>
+      <Typography variant="body2" sx={{ fontSize: 11 }}>
         {formatDistanceToNow(new Date(value), { addSuffix: true })}
       </Typography>
     );
@@ -218,7 +218,7 @@ function Scenarios() {
         size: 140,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ?? "-"}
           </Typography>
         ),
@@ -320,7 +320,7 @@ function Scenarios() {
                       variant="contained"
                       color="primary"
                       size="small"
-                      startIcon={<Iconify width={16} icon="solar:add-linear" />}
+                      startIcon={<Iconify width={14} icon="solar:add-linear" />}
                       disabled={
                         isError ||
                         !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][

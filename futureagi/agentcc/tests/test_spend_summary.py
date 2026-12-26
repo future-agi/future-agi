@@ -3,7 +3,9 @@ Tests for the spend-summary endpoint used by the gateway to seed
 budget counters on startup.
 """
 
+from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +13,9 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
+from agentcc.services.deployment_grants import spend_of
+from agentcc.services.retention import purge_expired_request_logs
 
 ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
@@ -244,8 +248,6 @@ class TestSpendSummary:
         self, admin_client, organization, workspace, db
     ):
         """Logs outside the current period are not counted."""
-        from datetime import timedelta
-
         old_time = timezone.now() - timedelta(days=60)
         AgentccRequestLog.objects.create(
             organization=organization,
@@ -260,3 +262,734 @@ class TestSpendSummary:
         response = admin_client.get("/agentcc/spend-summary/?period=daily")
         data = response.json()
         assert data["result"]["orgs"] == {}
+
+    def test_expired_log_still_counts_and_a_resent_duplicate_does_not(
+        self, admin_client, organization, workspace, now
+    ):
+        """Retention takes a log off the log pages, not its cost out of a budget,
+        whichever job marked it. A request stored twice by a resend counts once,
+        before its kept row expires and after."""
+        started_at = now - timedelta(days=40)
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            privacy={"retention": {"request_log_days": 7}},
+        )
+
+        def store(request_id, **fields):
+            return AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                request_id=request_id,
+                api_key_id="key-1",
+                model="gpt-4o",
+                cost=Decimal("7.50"),
+                started_at=started_at,
+                status_code=200,
+                **fields,
+            )
+
+        store("req-resent")
+        store("req-resent", deleted=True, deleted_at=now)
+        # Marked as the retention job of ee.cloud marks a log: deleted and
+        # deleted_at only.
+        marked_elsewhere = store("req-marked-elsewhere")
+        AgentccRequestLog.objects.filter(pk=marked_elsewhere.pk).update(
+            deleted=True, deleted_at=now
+        )
+
+        def spend():
+            response = admin_client.get("/agentcc/spend-summary/?period=total")
+            org_data = response.json()["result"]["orgs"][str(organization.id)]
+            assert org_data["per_model"] == {
+                "gpt-4o": pytest.approx(org_data["total_spend"])
+            }
+            return org_data["total_spend"]
+
+        assert spend() == pytest.approx(15.00)
+
+        result = purge_expired_request_logs(now=now)
+
+        assert result == {str(organization.id): {"request_logs": 1}}
+        assert not AgentccRequestLog.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert spend() == pytest.approx(15.00)
+
+        grant = SimpleNamespace(
+            pk="grant-1",
+            organization_id=organization.id,
+            api_key=SimpleNamespace(gateway_key_id="key-1"),
+            created_at=started_at,
+        )
+        assert spend_of([grant]) == {"grant-1": (15_000_000, 2)}
+
+    def test_console_user_receives_only_own_org_spend(
+        self, auth_client, db, organization
+    ):
+        from accounts.models import Organization
+
+        second_organization = Organization.objects.create(name="Other Org Spend Test")
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            request_id="console-own-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("0.094000"),
+            started_at=timezone.now(),
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=second_organization,
+            request_id="console-other-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("9.990000"),
+            started_at=timezone.now(),
+        )
+
+        response = auth_client.get("/agentcc/spend-summary/?period=daily")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+        assert str(organization.id) in orgs
+        assert str(second_organization.id) not in orgs
+        assert orgs[str(organization.id)]["total_spend"] == pytest.approx(0.094)
+
+    def test_console_user_bearer_jwt_receives_only_own_org_spend(
+        self, user, db, organization
+    ):
+        """A real Bearer JWT (not force_authenticate) reaches the console path."""
+        from accounts.models import Organization
+        from accounts.services.token_service import issue_tokens
+
+        second_organization = Organization.objects.create(
+            name="Other Org Bearer Spend Test"
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            request_id="bearer-own-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("0.094000"),
+            started_at=timezone.now(),
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=second_organization,
+            request_id="bearer-other-org",
+            model="gpt-4o",
+            provider="openai",
+            status_code=200,
+            cost=Decimal("9.990000"),
+            started_at=timezone.now(),
+        )
+
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + issue_tokens(user)["access"])
+        response = client.get("/agentcc/spend-summary/?period=daily")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+        assert set(orgs) == {str(organization.id)}
+        assert orgs[str(organization.id)]["total_spend"] == pytest.approx(0.094)
+
+        anonymous = APIClient()
+        response = anonymous.get("/agentcc/spend-summary/?period=daily")
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_cache_hit_logs_excluded_from_all_aggregates(
+        self, admin_client, request_logs, organization, workspace, now, db
+    ):
+        """Cache-hit rows are excluded from total, key, user, and model spend."""
+        from accounts.models.organization import Organization
+
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-cache-shared",
+            model="gpt-4o",
+            api_key_id="key-1",
+            metadata={"auth_key_name": "build-service"},
+            user_id="alice",
+            cost=Decimal("50.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="req-cache-only-scope",
+            model="cached-model",
+            api_key_id="key-cache-only",
+            metadata={"auth_key_name": "cached-service"},
+            user_id="charlie",
+            cost=Decimal("30.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+        cache_only_org = Organization.objects.create(name="Cache Only Org")
+        AgentccRequestLog.objects.create(
+            organization=cache_only_org,
+            request_id="req-cache-only-org",
+            model="gpt-4o",
+            metadata={"auth_key_name": "cache-org-key"},
+            user_id="dana",
+            cost=Decimal("25.00"),
+            cache_hit=True,
+            started_at=now,
+            status_code=200,
+        )
+
+        response = admin_client.get("/agentcc/spend-summary/")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+
+        assert str(cache_only_org.id) not in orgs
+        org_data = orgs[str(organization.id)]
+        assert org_data["total_spend"] == pytest.approx(40.0, abs=0.01)
+        assert org_data["per_key"] == {"build-service": 15.75, "batch-service": 24.25}
+        assert org_data["per_user"] == {"alice": 15.75, "bob": 24.25}
+        assert org_data["per_model"] == {"gpt-4o": 20.0, "claude-3": 20.0}
+
+
+def _make_org_user(
+    organization,
+    *,
+    role,
+    level,
+    workspace=None,
+    ws_level=None,
+    active_membership=True,
+):
+    import uuid
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    user = User.objects.create_user(
+        email=f"spend-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Spend Test User",
+        organization=organization,
+        organization_role=role,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": role,
+            "level": level,
+            "is_active": active_membership,
+        },
+    )
+    if workspace is not None:
+        resolved_ws_level = ws_level if ws_level is not None else Level.WORKSPACE_MEMBER
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=user,
+            workspace=workspace,
+            defaults={
+                "role": Level.to_ws_role(resolved_ws_level),
+                "level": resolved_ws_level,
+                "organization_membership": membership,
+                "is_active": True,
+            },
+        )
+    return user
+
+
+def _jwt_client(user, *, org=None):
+    from accounts.services.token_service import issue_tokens
+
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION="Bearer " + issue_tokens(user)["access"])
+    if org is not None:
+        client.credentials(
+            HTTP_AUTHORIZATION="Bearer " + issue_tokens(user)["access"],
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+    return client
+
+
+@pytest.mark.django_db
+class TestSpendSummaryScoping:
+    """Role, API key pair, and membership-checked org isolation on spend-summary."""
+
+    def test_org_admin_sees_per_user_spend_for_own_org_only(
+        self, organization, workspace, now
+    ):
+        from accounts.models import Organization
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        admin = _make_org_user(
+            organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+        )
+        member_a = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+        member_b = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+        other_org = Organization.objects.create(name="Spend Other Org Admin")
+        other_user = _make_org_user(
+            other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+        )
+
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="org-admin-m1",
+            user_id=str(member_a.id),
+            api_key_id="gw-m1",
+            metadata={"auth_key_name": "key-m1"},
+            model="gpt-4o",
+            cost=Decimal("11.25"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="org-admin-m2",
+            user_id=str(member_b.id),
+            api_key_id="gw-m2",
+            metadata={"auth_key_name": "key-m2"},
+            model="claude-3",
+            cost=Decimal("19.50"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="org-admin-unattributed",
+            user_id="",
+            api_key_id="gw-sys",
+            metadata={"auth_key_name": "key-sys"},
+            model="gpt-4o",
+            cost=Decimal("4.00"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=other_org,
+            request_id="org-admin-foreign",
+            user_id=str(other_user.id),
+            model="gpt-4o",
+            cost=Decimal("75.00"),
+            started_at=now,
+            status_code=200,
+        )
+
+        response = _jwt_client(admin).get("/agentcc/spend-summary/?period=daily")
+        assert response.status_code == status.HTTP_200_OK
+        orgs = response.json()["result"]["orgs"]
+        assert set(orgs) == {str(organization.id)}
+        org_data = orgs[str(organization.id)]
+        assert org_data["total_spend"] == pytest.approx(34.75)
+        assert org_data["per_user"] == {
+            str(member_a.id): pytest.approx(11.25),
+            str(member_b.id): pytest.approx(19.50),
+        }
+
+    def test_non_admin_member_sees_only_own_spend(self, organization, workspace, now):
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        member = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+        other_member = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+        viewer = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER_VIEW_ONLY,
+            level=Level.VIEWER,
+            workspace=workspace,
+            ws_level=Level.WORKSPACE_VIEWER,
+        )
+        ws_admin = _make_org_user(
+            organization,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            level=Level.WORKSPACE_ADMIN,
+            workspace=workspace,
+            ws_level=Level.WORKSPACE_ADMIN,
+        )
+        silent_member = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="member-own",
+            user_id=str(member.id),
+            api_key_id="gw-member",
+            metadata={"auth_key_name": "member-key"},
+            model="gpt-4o",
+            cost=Decimal("7.50"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="member-other",
+            user_id=str(other_member.id),
+            api_key_id="gw-other",
+            metadata={"auth_key_name": "other-key"},
+            model="claude-3",
+            cost=Decimal("18.25"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="member-unattributed",
+            user_id="",
+            api_key_id="gw-anon",
+            metadata={"auth_key_name": "anon-key"},
+            model="gpt-4o",
+            cost=Decimal("5.00"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="viewer-own",
+            user_id=str(viewer.id),
+            api_key_id="gw-viewer",
+            metadata={"auth_key_name": "viewer-key"},
+            model="gpt-4o",
+            cost=Decimal("2.25"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="ws-admin-own",
+            user_id=str(ws_admin.id),
+            api_key_id="gw-ws-admin",
+            metadata={"auth_key_name": "ws-admin-key"},
+            model="gpt-4o",
+            cost=Decimal("3.75"),
+            started_at=now,
+            status_code=200,
+        )
+
+        # Standard org member sees only their own spend.
+        resp = _jwt_client(member).get("/agentcc/spend-summary/?period=daily")
+        assert resp.status_code == status.HTTP_200_OK
+        orgs = resp.json()["result"]["orgs"]
+        assert set(orgs) == {str(organization.id)}
+        org_data = orgs[str(organization.id)]
+        assert org_data["total_spend"] == pytest.approx(7.50)
+        assert org_data["per_user"] == {str(member.id): pytest.approx(7.50)}
+        assert str(other_member.id) not in org_data["per_user"]
+        assert org_data["per_key"] == {"member-key": pytest.approx(7.50)}
+
+        # Viewer sees only their own spend.
+        viewer_resp = _jwt_client(viewer).get("/agentcc/spend-summary/?period=daily")
+        assert viewer_resp.status_code == status.HTTP_200_OK
+        viewer_org = viewer_resp.json()["result"]["orgs"][str(organization.id)]
+        assert viewer_org["total_spend"] == pytest.approx(2.25)
+        assert viewer_org["per_user"] == {str(viewer.id): pytest.approx(2.25)}
+
+        # Workspace admin is not an org admin and sees only their own spend.
+        ws_admin_resp = _jwt_client(ws_admin).get(
+            "/agentcc/spend-summary/?period=daily"
+        )
+        assert ws_admin_resp.status_code == status.HTTP_200_OK
+        ws_admin_org = ws_admin_resp.json()["result"]["orgs"][str(organization.id)]
+        assert ws_admin_org["total_spend"] == pytest.approx(3.75)
+        assert ws_admin_org["per_user"] == {str(ws_admin.id): pytest.approx(3.75)}
+
+        # Member with no spend sees empty orgs rather than leaking org totals.
+        silent_resp = _jwt_client(silent_member).get(
+            "/agentcc/spend-summary/?period=daily"
+        )
+        assert silent_resp.status_code == status.HTTP_200_OK
+        assert silent_resp.json()["result"]["orgs"] == {}
+
+    def test_api_key_pair_sees_only_own_key_spend(self, organization, workspace, now):
+        import hashlib
+
+        from accounts.models import Organization
+        from accounts.models.user import OrgApiKey
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        admin = _make_org_user(
+            organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            workspace=workspace,
+            ws_level=Level.WORKSPACE_ADMIN,
+        )
+        member = _make_org_user(
+            organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            workspace=workspace,
+        )
+        key_a = OrgApiKey.no_workspace_objects.create(
+            name="key-a",
+            organization=organization,
+            workspace=workspace,
+            type="user",
+            user=admin,
+            api_key="fi-test-key-a-001",
+            secret_key="fi-test-secret-a-001",
+        )
+        key_b = OrgApiKey.no_workspace_objects.create(
+            name="key-b",
+            organization=organization,
+            workspace=workspace,
+            type="user",
+            user=admin,
+            api_key="fi-test-key-b-002",
+            secret_key="fi-test-secret-b-002",
+        )
+        system_key = OrgApiKey.no_workspace_objects.create(
+            name="sys-key",
+            organization=organization,
+            type="system",
+            api_key="fi-test-key-sys-003",
+            secret_key="fi-test-secret-sys-003",
+        )
+        hashed_gw_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            gateway_key_id="gw-hashed-a",
+            key_hash=hashlib.sha256(key_a.api_key.encode()).hexdigest(),
+            name="hashed-a",
+        )
+        other_org = Organization.objects.create(name="Spend Other Org Key")
+
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="kp-a-direct",
+            api_key_id=str(key_a.id),
+            metadata={"auth_key_name": "alpha-key"},
+            user_id=str(admin.id),
+            model="gpt-4o",
+            cost=Decimal("12.50"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="kp-a-hashed",
+            api_key_id=hashed_gw_key.gateway_key_id,
+            user_id=str(admin.id),
+            model="gpt-4o",
+            cost=Decimal("2.50"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="kp-b",
+            api_key_id=str(key_b.id),
+            metadata={"auth_key_name": "beta-key"},
+            user_id=str(admin.id),
+            model="gpt-4o",
+            cost=Decimal("31.00"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="kp-sys",
+            api_key_id=str(system_key.id),
+            metadata={"auth_key_name": "sys-key"},
+            user_id=str(admin.id),
+            model="claude-3",
+            cost=Decimal("8.00"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            request_id="kp-other-user",
+            api_key_id="",
+            user_id=str(member.id),
+            model="gpt-4o",
+            cost=Decimal("20.00"),
+            started_at=now,
+            status_code=200,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=other_org,
+            request_id="kp-cross-org",
+            api_key_id=str(key_a.id),
+            metadata={"auth_key_name": "alpha-key"},
+            model="gpt-4o",
+            cost=Decimal("99.00"),
+            started_at=now,
+            status_code=200,
+        )
+
+        # Even though key_a acts as an org admin, it sees only its own key's spend.
+        client_a = APIClient()
+        client_a.credentials(
+            HTTP_X_API_KEY=key_a.api_key,
+            HTTP_X_SECRET_KEY=key_a.secret_key,
+        )
+        resp_a = client_a.get("/agentcc/spend-summary/?period=daily")
+        assert resp_a.status_code == status.HTTP_200_OK
+        orgs_a = resp_a.json()["result"]["orgs"]
+        assert set(orgs_a) == {str(organization.id)}
+        assert orgs_a[str(organization.id)]["total_spend"] == pytest.approx(15.00)
+        assert orgs_a[str(organization.id)]["per_key"] == {
+            "alpha-key": pytest.approx(12.50),
+            "hashed-a": pytest.approx(2.50),
+        }
+        assert orgs_a[str(organization.id)]["per_user"] == {}
+
+        # System API key pair sees only its own key's spend.
+        client_sys = APIClient()
+        client_sys.credentials(
+            HTTP_X_API_KEY=system_key.api_key,
+            HTTP_X_SECRET_KEY=system_key.secret_key,
+        )
+        resp_sys = client_sys.get("/agentcc/spend-summary/?period=daily")
+        assert resp_sys.status_code == status.HTTP_200_OK
+        orgs_sys = resp_sys.json()["result"]["orgs"]
+        assert set(orgs_sys) == {str(organization.id)}
+        assert orgs_sys[str(organization.id)]["total_spend"] == pytest.approx(8.00)
+        assert orgs_sys[str(organization.id)]["per_key"] == {
+            "sys-key": pytest.approx(8.00)
+        }
+        assert orgs_sys[str(organization.id)]["per_user"] == {}
+
+    def test_cross_org_and_unverified_scope_refusals(
+        self, organization, workspace, now
+    ):
+        from rest_framework.test import APIRequestFactory
+
+        from accounts.models import Organization
+        from accounts.models.user import OrgApiKey
+        from accounts.models.workspace import Workspace
+        from agentcc.views.spend_summary import (
+            SpendSummaryView,
+            _IsAdminTokenOrConsoleOrg,
+        )
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        admin_a = _make_org_user(
+            organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            workspace=workspace,
+            ws_level=Level.WORKSPACE_ADMIN,
+        )
+        org_b = Organization.objects.create(name="Forbidden Spend Org B")
+        ws_b = Workspace.objects.create(
+            name="Forbidden WS B",
+            organization=org_b,
+            is_default=True,
+            is_active=True,
+            created_by=admin_a,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=org_b,
+            workspace=ws_b,
+            request_id="cross-org-log",
+            model="gpt-4o",
+            cost=Decimal("55.00"),
+            started_at=now,
+            status_code=200,
+        )
+
+        # 1. Cross-org X-Organization-Id via Bearer JWT -> 403.
+        jwt_cross = _jwt_client(admin_a, org=org_b).get(
+            "/agentcc/spend-summary/?period=daily"
+        )
+        assert jwt_cross.status_code == status.HTTP_403_FORBIDDEN
+
+        # 2. Cross-org via API key pair -> 403.
+        key_a = OrgApiKey.no_workspace_objects.create(
+            name="cross-org-key-a",
+            organization=organization,
+            workspace=workspace,
+            type="user",
+            user=admin_a,
+            api_key="fi-test-cross-a",
+            secret_key="fi-test-cross-secret-a",
+        )
+        key_client = APIClient()
+        key_client.credentials(
+            HTTP_X_API_KEY=key_a.api_key,
+            HTTP_X_SECRET_KEY=key_a.secret_key,
+            HTTP_X_ORGANIZATION_ID=str(org_b.id),
+        )
+        assert (
+            key_client.get("/agentcc/spend-summary/?period=daily").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+
+        # 3. Removed / deactivated membership even when user.organization points to org -> 403.
+        deactivated = _make_org_user(
+            organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            active_membership=False,
+        )
+        assert (
+            _jwt_client(deactivated)
+            .get("/agentcc/spend-summary/?period=daily")
+            .status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+
+        # 4. Raw Django request user (without APIKeyAuthentication credentials) -> 403.
+        factory = APIRequestFactory()
+        raw_get = factory.get("/agentcc/spend-summary/?period=daily")
+        raw_get.user = admin_a
+        raw_get.organization = organization
+        raw_resp = SpendSummaryView.as_view()(raw_get)
+        assert raw_resp.status_code == status.HTTP_403_FORBIDDEN
+
+        # 5. Unscoped request.organization without _authenticated_request_scope -> False.
+        mock_req = SimpleNamespace(
+            user=admin_a,
+            organization=organization,
+            headers={},
+            META={},
+            _request=SimpleNamespace(user=admin_a, organization=organization),
+        )
+        assert _IsAdminTokenOrConsoleOrg().has_permission(mock_req, None) is False

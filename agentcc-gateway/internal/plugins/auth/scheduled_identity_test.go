@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -97,5 +98,35 @@ func TestScheduledKeyRevokedAfterBindIsRefused(t *testing.T) {
 	keys.Revoke(sk.ID)
 	if err := runScheduled(t, p, ctx); err == nil || err.Status != http.StatusUnauthorized {
 		t.Fatalf("got %v, want 401", err)
+	}
+}
+
+// TH-14033: a key rotated with a grace period still runs a job bound to the
+// secret it replaced; once that grace period is over, the job is refused.
+func TestScheduledKeyRotatedDuringGraceStillRuns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		expires time.Duration
+		want    int
+	}{
+		"grace running": {expires: time.Hour, want: 0},
+		"grace over":    {expires: -time.Second, want: http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			keys, p, sk := scheduledPluginFixture(t)
+			ctx, ok := keys.BindScheduledKey(context.Background(), keys.Get(sk.ID).ScheduledIdentity())
+			if !ok {
+				t.Fatal("bind failed")
+			}
+			expires := time.Now().Add(tc.expires)
+			rotated := sk
+			rotated.KeyHash = authpkg.HashKey("synthetic-rotated-key")
+			rotated.PrevKeyHash = sk.KeyHash
+			rotated.PrevExpiresAt = &expires
+			keys.SyncFromHashes([]authpkg.SyncedKey{rotated})
+			err := runScheduled(t, p, ctx)
+			if (tc.want == 0 && err != nil) || (tc.want != 0 && (err == nil || err.Status != tc.want)) {
+				t.Fatalf("got %v, want status %d", err, tc.want)
+			}
+		})
 	}
 }

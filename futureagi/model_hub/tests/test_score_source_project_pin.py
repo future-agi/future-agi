@@ -24,6 +24,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.test import TestCase
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -40,6 +41,7 @@ from model_hub.models.annotation_queues import (
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.annotation_queue_helpers import source_read_project_ids
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.error_codes import get_error_message
 from tracer.models.project import Project
@@ -380,6 +382,48 @@ def test_pinned_span_read_reads_notes_from_the_pinned_copy(
     assert [note["notes"] for note in response.data["span_notes"]] == [
         "checked the refund policy"
     ]
+
+
+@pytest.mark.django_db
+def test_unpinned_span_read_reads_notes_from_a_copy_in_scope(
+    auth_client, user, replayed_span
+):
+    # The foreign copy is the newest write; it must not answer for the caller.
+    SpanNotes.objects.create(
+        span_id=SPAN_ID,
+        notes="checked the refund policy",
+        created_by_user=user,
+        created_by_annotator=user.email,
+    )
+
+    response = _for_source(auth_client, replayed_span, "observation_span")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [note["notes"] for note in response.data["span_notes"]] == [
+        "checked the refund policy"
+    ]
+
+
+@pytest.mark.django_db
+def test_unpinned_read_scope_has_no_limit_above_the_project_cap(
+    user, workspace, replayed_span, monkeypatch
+):
+    reachable = {
+        str(project.id)
+        for project in (replayed_span.older, replayed_span.newer, replayed_span.empty)
+    }
+
+    def scope():
+        return source_read_project_ids(
+            None, organization=user.organization, workspace=workspace
+        )
+
+    assert reachable <= set(scope())
+    assert str(replayed_span.foreign.id) not in scope()
+    monkeypatch.setattr(
+        "model_hub.utils.annotation_queue_helpers._MAX_SOURCE_SCOPE_PROJECTS", 1
+    )
+    assert scope() is None
 
 
 @pytest.mark.django_db
@@ -737,6 +781,29 @@ def test_pinned_queue_read_offers_the_pinned_copys_default_queue_without_an_item
     ]
 
 
+@pytest.mark.django_db
+def test_unpinned_queue_read_offers_the_default_queue_of_a_copy_in_scope(
+    auth_client, user, replayed_span
+):
+    # No copy has an item yet. The foreign organization holds the newest copy;
+    # the newest copy the caller can reach decides which default is offered.
+    newer_default = AnnotationQueue.objects.create(
+        name="Default - newer",
+        is_default=True,
+        project=replayed_span.newer,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=user.organization,
+        workspace=replayed_span.newer.workspace,
+        created_by=user,
+    )
+
+    entries = _queues_for_drawer(auth_client, replayed_span)
+
+    assert [(entry["queue"]["id"], entry["item"]) for entry in entries] == [
+        (str(newer_default.id), None)
+    ]
+
+
 def _assert_untouched(score, *, rating, project):
     score.refresh_from_db()
     assert (score.value, str(score.tracer_project_id), score.deleted) == (
@@ -878,3 +945,181 @@ def test_save_through_a_legacy_item_never_moves_another_copys_score(
         "SCORE_PROJECT_MISMATCH_EXISTING_SCORE"
     )
     _assert_untouched(newer_score, rating=5, project=replayed_span.newer)
+
+
+# ---------------------------------------------------------------------------
+# Default-queue attach after a save.
+#
+# After a save commits, a hook attaches the source's scores that are on no
+# queue item yet (SDK bulk annotations write them so) to the resolved copy's
+# default queue item. It matched on the bare source id, so a save from one
+# copy attached another copy's scores to this copy's queue item.
+# ---------------------------------------------------------------------------
+
+
+def _default_queue(user, project, label):
+    queue = AnnotationQueue.objects.create(
+        name=f"Default - {project.name}",
+        is_default=True,
+        project=project,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=user.organization,
+        workspace=project.workspace,
+        created_by=user,
+    )
+    AnnotationQueueLabel.objects.create(queue=queue, label=label)
+    return queue
+
+
+def _unqueued_score_on_each_copy(user, replayed_span, source_type):
+    """A score on each copy outside any queue, as SDK bulk annotation writes
+    them, each by its own annotator. Returns ``{project: score}``."""
+    source = (
+        {"observation_span_id": SPAN_ID}
+        if source_type == "observation_span"
+        else {"trace_id": replayed_span.trace_id}
+    )
+    scores = {}
+    for project in (replayed_span.older, replayed_span.newer):
+        annotator = User.objects.create_user(
+            email=f"sdk-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="SDK annotator",
+            organization=user.organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        scores[project] = Score.objects.create(
+            source_type=source_type,
+            label=replayed_span.label,
+            value={"rating": 1},
+            annotator=annotator,
+            organization=user.organization,
+            workspace=project.workspace,
+            tracer_project_id=project.id,
+            **source,
+        )
+    return scores
+
+
+def _queue_item_ids(scores):
+    for score in scores.values():
+        score.refresh_from_db()
+    return {project: score.queue_item_id for project, score in scores.items()}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_single_create_attaches_only_the_resolved_copys_scores(
+    auth_client, user, replayed_span, source_type
+):
+    queues = {
+        project: _default_queue(user, project, replayed_span.label)
+        for project in (replayed_span.older, replayed_span.newer)
+    }
+    unqueued = _unqueued_score_on_each_copy(user, replayed_span, source_type)
+
+    # POST /scores/ takes no pin: the source resolves to the newer copy.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = auth_client.post(
+            SCORES_URL,
+            {
+                "source_type": source_type,
+                "source_id": SPAN_ID
+                if source_type == "observation_span"
+                else replayed_span.trace_id,
+                "label_id": str(replayed_span.label.id),
+                "value": {"rating": 4},
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queues[replayed_span.newer], deleted=False)
+    own = Score.objects.get(label=replayed_span.label, annotator=user, deleted=False)
+    assert own.queue_item_id == item.id
+    # The newer copy's score joins its item; the older copy's stays off it.
+    assert _queue_item_ids(unqueued) == {
+        replayed_span.older: None,
+        replayed_span.newer: item.id,
+    }
+    assert not QueueItem.objects.filter(queue=queues[replayed_span.older]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_bulk_create_attaches_only_the_pinned_copys_scores(
+    auth_client, user, replayed_span, source_type
+):
+    queues = {
+        project: _default_queue(user, project, replayed_span.label)
+        for project in (replayed_span.older, replayed_span.newer)
+    }
+    unqueued = _unqueued_score_on_each_copy(user, replayed_span, source_type)
+
+    # The older copy's drawer saves; the newer copy is the newest write.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = _save(
+            auth_client, replayed_span, source_type, replayed_span.older, 4
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queues[replayed_span.older], deleted=False)
+    own = Score.objects.get(label=replayed_span.label, annotator=user, deleted=False)
+    assert own.queue_item_id == item.id
+    # The older copy's score joins its item; the newer copy's stays off it.
+    assert _queue_item_ids(unqueued) == {
+        replayed_span.older: item.id,
+        replayed_span.newer: None,
+    }
+    assert not QueueItem.objects.filter(queue=queues[replayed_span.newer]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_create_attaches_a_score_without_a_project_to_the_resolved_copys_item(
+    auth_client, user, replayed_span, source_type
+):
+    """A score written before ``tracer_project_id`` was populated belongs to no
+    copy, so it joins the default queue item of the copy the write resolves to."""
+    queue = _default_queue(user, replayed_span.newer, replayed_span.label)
+    annotator = User.objects.create_user(
+        email=f"legacy-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Legacy annotator",
+        organization=user.organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    source = (
+        {"observation_span_id": SPAN_ID}
+        if source_type == "observation_span"
+        else {"trace_id": replayed_span.trace_id}
+    )
+    legacy = Score.objects.create(
+        source_type=source_type,
+        label=replayed_span.label,
+        value={"rating": 2},
+        annotator=annotator,
+        organization=user.organization,
+        workspace=replayed_span.newer.workspace,
+        **source,
+    )
+    assert legacy.tracer_project_id is None
+
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = auth_client.post(
+            SCORES_URL,
+            {
+                "source_type": source_type,
+                "source_id": SPAN_ID
+                if source_type == "observation_span"
+                else replayed_span.trace_id,
+                "label_id": str(replayed_span.label.id),
+                "value": {"rating": 4},
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queue, deleted=False)
+    legacy.refresh_from_db()
+    assert legacy.queue_item_id == item.id

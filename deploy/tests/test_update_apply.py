@@ -55,6 +55,8 @@ from deploy.update import receipt as receipt_module  # noqa: E402
 PROJECT = "fagi-test"
 SECRET = "Zx9-super-secret-key-value-0042"
 PG_SECRET = "pg-hunter2-password"
+OPERATOR_PEPPER = "operator-pepper-from-the-secret-store-0123456789"
+PEPPER_LINE = f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n"
 BACKUP = "/opt/backup/run --all"
 TARGET = "v1.1.0"
 VERSIONS = ("v1.0.0", "v1.1.0", "v1.2.0")
@@ -114,6 +116,7 @@ class FakeInstallation(Installation):
         self.extra_containers = []
         self.hidden = set()         # references `docker image inspect` cannot find
         self.failures = {}          # compose verb -> exception, or callable run first
+        self.results = {}           # compose verb -> CommandResult (check raises on rc)
         self.up_skip = set()        # services `up` does not recreate
         self.third_party = {"postgres": "postgres:16"}  # services whose image is not a Future AGI one
         self.up_pull_never = False  # what supports_up_pull_never() answers
@@ -200,6 +203,11 @@ class FakeInstallation(Installation):
             if isinstance(failure, BaseException):
                 raise failure
             failure(*args)
+        result = self.results.get(verb)
+        if result is not None:
+            if check and result.returncode != 0:
+                raise InstallError(self.explain_failure(result))
+            return result
         if verb == "pull":
             resolved = self.resolved_images()
             for service in args[1:]:
@@ -409,9 +417,14 @@ class UpdaterCase(unittest.TestCase):
 
     def render_env(self, values):
         lines = ["# Future AGI configuration written by bin/install", f"SECRET_KEY={SECRET}",
-                 f"PG_PASSWORD='{PG_SECRET}'"]
+                 f"PG_PASSWORD='{PG_SECRET}'", PEPPER_LINE.rstrip("\n"),
+                 f"AGENTCC_MCP_STATE_KEYS={'synthetic-mcp-state-' + 'x' * 32}"]
         if self.mode == "distributed":
             lines.append("COMPOSE_FILE=docker-compose.distributed.yml")
+            # As ./bin/install writes them: an empty pair would get new values
+            # (deploy/update/gateway_tokens.py, test_gateway_token_rotation.py).
+            lines += [f"AGENTCC_ADMIN_TOKEN={'synthetic-gateway-admin-' + 'x' * 32}",
+                      f"AGENTCC_INTERNAL_API_KEY={'synthetic-gateway-internal-' + 'x' * 32}"]
         lines.append("")
         for variable, value in values.items():
             if value is not None:
@@ -665,7 +678,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
     def test_old_unicode_tables_do_not_rewrite_inside_unrelated_multiline_values(self):
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(char=char):
-                text = f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
+                text = PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n' + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
                 self.build(env_text=text)
                 with mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
                     self.interrupt_apply()
@@ -675,7 +688,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
                 self.assertEqual(self.env_bytes(), text.encode())
 
     def test_killed_apply_restores_duplicate_definitions_and_intervening_interpolation(self):
-        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\n'
+        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\n'
                              'export FUTURE_AGI_VERSION : "v0.9.0"  # first\r\n'
                              'MIDDLE=${FUTURE_AGI_VERSION}\r\n'
                              '  FUTURE_AGI_VERSION= v1.0.0 # last'))
@@ -714,7 +727,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
 
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(key=char), mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
-                text = f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
+                text = PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n' + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
                 self.build(env_text=text)
                 self.apply()
                 expected = text.replace("FUTURE_AGI_VERSION=v1.0.0", "FUTURE_AGI_VERSION=v1.1.0")
@@ -798,7 +811,7 @@ class RecoveryTransactionInvariantTests(UpdaterCase):
                 self.assertEqual(self.receipts(), [])
 
     def test_killed_recovery_after_env_rename_is_idempotent_and_durable_on_retry(self):
-        self.build(env_text='FUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
+        self.build(env_text=PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
                             'FUTURE_AGI_VERSION=v1.0.0')
         self.interrupt_apply()
         journal = self.state.journal_path.read_bytes()
@@ -861,7 +874,7 @@ class RecoveryTransactionInvariantTests(UpdaterCase):
 
     def test_receipts_never_publish_private_recovery_bytes(self):
         private = 'version-comment-private-value'
-        self.build(env_text='SECRET_KEY=' + SECRET + '\nFUTURE_AGI_VERSION=v1.0.0 # ' + private + '\n')
+        self.build(env_text='SECRET_KEY=' + SECRET + '\n' + PEPPER_LINE + 'FUTURE_AGI_VERSION=v1.0.0 # ' + private + '\n')
         self.interrupt_apply()
         journal = self.journal()
         # Simulate a removed line's comment in private recovery metadata; StateDir must strip it regardless.
@@ -970,6 +983,22 @@ class ApplySuccessTests(UpdaterCase):
             ("compose", ("up", "-d", "--no-build"), True),
             ("wait_standalone",),
             ("containers",),
+            (
+                "compose",
+                (
+                    "exec",
+                    "-T",
+                    "-w",
+                    "/app/backend",
+                    "app",
+                    "sh",
+                    "-c",
+                    'if [ -z "${INTEGRATION_ENCRYPTION_KEY:-}" ] && [ -r /data/.integration-encryption-key ]; then '
+                    'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
+                    "exec python manage.py seal_org_api_keys --status --check",
+                ),
+                False,
+            ),
             ("receipt", "succeeded"),
             ("clear_journal",),
         ])
@@ -1120,11 +1149,19 @@ class ApplyModeTests(UpdaterCase):
         self.build("distributed")
         self.apply()
         calls = self.compose_calls()
-        self.assertEqual(calls, [("config", "--quiet"), ("pull", "backend", "frontend", "worker"),
-                                 ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200")])
+        self.assertEqual(
+            calls,
+            [
+                ("config", "--quiet"),
+                ("pull", "backend", "frontend", "worker"),
+                ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"),
+                ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+            ],
+        )
         self.assertIn(("wait_api",), self.log)
         self.assertNotIn(("wait_standalone",), self.log)
-        self.assertLess(self.log.index(("compose", calls[-1], True)), self.log.index(("wait_api",)))
+        self.assertLess(self.log.index(("compose", calls[2], True)), self.log.index(("wait_api",)))
+        self.assertGreater(self.log.index(("compose", calls[3], False)), self.log.index(("wait_api",)))
 
     def test_standalone_never_uses_compose_wait(self):
         self.apply()
@@ -1138,6 +1175,116 @@ class ApplyModeTests(UpdaterCase):
                 self.build("distributed")
                 self.apply(updater=self.updater(FUTURE_AGI_UPDATE_WAIT_TIMEOUT_SECONDS=value))
                 self.assertIn(("up", "-d", "--no-build", "--wait", "--wait-timeout", value), self.compose_calls())
+
+
+    def test_distributed_apply_fails_closed_when_seal_org_api_keys_check_fails(self):
+        self.build("distributed")
+        self.inst.failures["exec"] = InstallError(
+            "`docker compose exec -T backend python manage.py seal_org_api_keys --status --check` failed with exit code 1"
+        )
+        with self.assertRaises(UpdateError) as ctx:
+            self.apply()
+        self.assertIn("seal_org_api_keys --status --check", str(ctx.exception))
+        receipt = self.last_receipt()
+        self.assertEqual(receipt["status"], "failed_during_rollout")
+        self.assertIn(
+            ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+            self.compose_calls(),
+        )
+
+    def test_standalone_apply_runs_seal_org_api_keys_check_and_fails_closed(self):
+        self.apply()
+        exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
+        self.assertEqual(len(exec_calls), 1)
+        self.assertEqual(exec_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertIn("seal_org_api_keys --status --check", exec_calls[0][-1])
+        self.assertGreater(
+            self.log.index(("compose", exec_calls[0], False)),
+            self.log.index(("wait_standalone",)),
+        )
+
+        # Fail closed when --status --check returns non-zero in Standalone.
+        self.build("standalone")
+        self.inst.failures["exec"] = InstallError("seal_org_api_keys --status --check failed")
+        with self.assertRaises(UpdateError):
+            self.apply()
+        self.assertEqual(self.last_receipt()["status"], "failed_during_rollout")
+
+    def test_rollback_skips_seal_org_api_keys_check(self):
+        self.applied()
+        self.rollback()
+        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+
+    def test_production_apply_defers_seal_org_api_keys_check_to_post_rollout(self):
+        self.build("production")
+        staged_by(self)
+        self.apply(finishing_plan(self))
+        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
+
+    def seal_check_answers(self, returncode, stderr):
+        self.inst.results["exec"] = CommandResult(
+            ["docker", "compose", "exec"], returncode, "", stderr)
+
+    def test_apply_skips_seal_check_when_the_target_has_no_command(self):
+        # Releases without the command: their startup guard refuses it before
+        # Django looks it up (v1.50.0 to v1.68.0), or Django finds no such command.
+        answers = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/backend/manage.py", line 22, in <module>\n'
+            "RuntimeError: seal_org_api_keys is disabled during mutation-free "
+            "startup. Only ['migrate'] may run in a one-shot SERVICE_TYPE=bootstrap "
+            "process\n",
+            "Unknown command: 'seal_org_api_keys'\n"
+            "Type 'manage.py help' for usage.\n",
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    self.apply()
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "succeeded")
+                    self.assertEqual(
+                        receipt["note"],
+                        f"Skipped the API key sealing check: {TARGET} "
+                        "has no `manage.py seal_org_api_keys --status --check`",
+                    )
+                    self.assertIn(receipt["note"], self.out.getvalue())
+                    execs = [c for c in self.compose_calls() if c[0] == "exec"]
+                    self.assertEqual(len(execs), 1)
+
+    def test_apply_with_a_passing_seal_check_records_no_skip(self):
+        for mode in ("standalone", "distributed"):
+            with self.subTest(mode=mode):
+                self.build(mode)
+                self.seal_check_answers(0, "")
+                self.apply()
+                receipt = self.last_receipt()
+                self.assertEqual(receipt["status"], "succeeded")
+                self.assertNotIn("note", receipt)
+                self.assertNotIn("Skipped the API key", self.out.getvalue())
+
+    def test_apply_fails_closed_when_the_seal_check_command_fails(self):
+        # The command exists and reports unsealed keys, or exec itself fails:
+        # the run stops after the restart, whatever the mode.
+        answers = (
+            "CommandError: OrgApiKey seal/hash check failed (legacy_plaintext=1).",
+            'service "app" is not running',
+        )
+        for mode in ("standalone", "distributed"):
+            for stderr in answers:
+                with self.subTest(mode=mode, stderr=stderr):
+                    self.build(mode)
+                    self.seal_check_answers(1, stderr)
+                    with self.assertRaises(UpdateError) as ctx:
+                        self.apply()
+                    self.assertIn("failed with exit code 1", str(ctx.exception))
+                    self.assertIn(stderr, str(ctx.exception))
+                    receipt = self.last_receipt()
+                    self.assertEqual(receipt["status"], "failed_during_rollout")
+                    self.assertNotIn("note", receipt)
 
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")
@@ -1186,20 +1333,20 @@ class ApplyModeTests(UpdaterCase):
 
 class EnvFileFidelityTests(UpdaterCase):
     def test_crlf_line_endings_are_kept(self):
-        text = "SECRET_KEY=%s\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n" % SECRET
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
 
     def test_crlf_restored_byte_for_byte_after_failure(self):
-        text = "SECRET_KEY=%s\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n" % SECRET
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
         self.assertEqual(self.env_bytes(), text.encode())
 
     def test_export_prefix_is_kept(self):
-        text = "export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY=%s\n" % SECRET
+        text = f"export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
@@ -1228,7 +1375,7 @@ class EnvFileFidelityTests(UpdaterCase):
 
     def test_commented_version_line_restored_byte_for_byte_after_failure(self):
         # "Nothing was changed": a failed update must not eat the operator's note.
-        text = ("SECRET_KEY=%s\nFUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n" % SECRET)
+        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n")
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
@@ -4079,9 +4226,11 @@ class StagedUpdateTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn("Next, run the release's initialization jobs, which now use these images, with "
                       f"{jobs_text(self.inst)}.", text)
-        self.assertIn("`docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", text)
+        self.assertIn(
+            f"`{PRODUCTION_COMPOSE} run --rm ...` "
+            "(deploy/README.md › Upgrading a production install",
+            text,
+        )
         self.assertIn("Then run `./bin/update --production apply` to restart the stack on v1.1.0", text)
         self.assertLess(text.index("initialization jobs"), text.index("Then run"))
 
@@ -4119,7 +4268,7 @@ class StagedUpdateTests(UpdaterCase):
         self.assertEqual({c["component"]: c["current_tags"] for c in receipt["components"]},
                          {"standalone": ["v1.0.0"]})
         # The staged images are on the host with their signed digests: verified again, not pulled again.
-        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up"])
+        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec"])
         self.assertEqual([e[1] for e in self.log if e[0] == "env_write"], [{}])
         self.assertNotIn(("env_restore",), self.log)
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.1.0"))
@@ -4216,9 +4365,12 @@ class ProductionTwoStepTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn(f"run the release's initialization jobs with {jobs_text(self.inst)}, then ./bin/update --production "
                       "--env-file deploy/prod-eu.env apply. Nothing was changed", str(exc))
-        self.assertIn("`docker compose --env-file deploy/prod-eu.env -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", str(exc))
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+            "run --rm ...` (deploy/README.md › Upgrading a production install",
+            str(exc),
+        )
 
     def test_stage_then_apply(self):
         staged = self.run_apply(stage=True)
@@ -4273,8 +4425,9 @@ class OneOffContainerTests(UpdaterCase):
 class InterpolatedVersionValueTests(UpdaterCase):
     """A version key that refers to another variable is put back exactly as it was found."""
 
-    TEXT = ("# Future AGI configuration\nSECRET_KEY=%s\nRELEASE=v1.0.0\nFUTURE_AGI_VERSION=${RELEASE}\n"
-            "INSTALL_READY_TIMEOUT_SECONDS=600\n" % SECRET)
+    TEXT = (f"# Future AGI configuration\nSECRET_KEY={SECRET}\n{PEPPER_LINE}"
+            "RELEASE=v1.0.0\nFUTURE_AGI_VERSION=${RELEASE}\n"
+            "INSTALL_READY_TIMEOUT_SECONDS=600\n")
 
     def setUp(self):
         super().setUp()
@@ -4283,6 +4436,9 @@ class InterpolatedVersionValueTests(UpdaterCase):
         self.inst.env = read_env(self.env_path)
 
     def test_failure_before_the_restart_restores_the_reference(self):
+        self.env_path.write_bytes(self.original + b'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n')
+        self.original = self.env_bytes()
+        self.inst.reload_env()
         self.inst.failures["pull"] = InstallError("`docker compose pull` failed: network unreachable")
         exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
         self.assertIn("Nothing was changed", str(exc))
@@ -4293,6 +4449,9 @@ class InterpolatedVersionValueTests(UpdaterCase):
         self.assertIn("recovery", self.env_write_kwargs[-1])
 
     def test_a_killed_run_is_recovered_and_the_next_apply_proceeds(self):
+        self.env_path.write_bytes(self.original + b'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\n')
+        self.original = self.env_bytes()
+        self.inst.reload_env()
         self.inst.failures["pull"] = SystemExit(137)
         with self.assertRaises(SystemExit):
             self.apply()
@@ -4344,7 +4503,7 @@ class UnwritableFoundValueTests(UpdaterCase):
     def test_failure_before_the_restart_puts_back_the_original_bytes(self):
         # Compose reads "\n" in a double-quoted value as a line break: no write can put that value back,
         # but the original bytes can.
-        text = 'SECRET_KEY=%s\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n' % SECRET
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
         self.assertEqual(self.inst.env["FUTURE_AGI_VERSION"], "v1.0.0\nnote")
         self.inst.failures["pull"] = InstallError("`docker compose pull` failed: network unreachable")
@@ -4355,7 +4514,7 @@ class UnwritableFoundValueTests(UpdaterCase):
         self.assertNotIn("unrestored_values", self.last_receipt())
 
     def test_when_the_file_was_edited_meanwhile_it_says_what_to_fix_and_keeps_the_journal(self):
-        text = 'SECRET_KEY=%s\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n' % SECRET
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
 
         def edit_then_fail(*args):
@@ -4379,7 +4538,7 @@ class ScrubOnlyFreeTextTests(UpdaterCase):
 
     def setUp(self):
         super().setUp()
-        text = ("SECRET_KEY=%s\nS3_ACCESS_KEY=futureagi\nFUTURE_AGI_VERSION=v1.0.0\n" % SECRET)
+        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}S3_ACCESS_KEY=futureagi\nFUTURE_AGI_VERSION=v1.0.0\n")
         self.build(env_text=text, project="futureagi")
 
     def test_receipt_keeps_the_project_images_and_paths(self):
@@ -4645,6 +4804,64 @@ class ThirdPartyImageTests(UpdaterCase):
         self.rollback()
         self.assertIn(("pull", "temporal"), self.compose_calls())
 
+    # A latest or untagged image (deploy/update/floating.py) is refused unless FI_ALLOW_FLOATING_IMAGES is set.
+    FLOATING = ("temporal-admin-tools", "temporalio/admin-tools")
+
+    def test_a_floating_image_refuses_the_apply_and_restores_the_env_file(self):
+        self.missing(*self.FLOATING)
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertIn("temporal-admin-tools (temporalio/admin-tools)", str(exc))
+        self.assertIn("FI_ALLOW_FLOATING_IMAGES=1", str(exc))
+        self.assertEqual(self.env_bytes(), self.original)
+        verbs = [c[0] for c in self.compose_calls()]
+        self.assertNotIn("pull", verbs)
+        self.assertNotIn("up", verbs)
+
+    def test_a_latest_tag_is_refused_too(self):
+        self.missing("redis", "redis:latest")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertIn("redis (redis:latest)", str(exc))
+
+    def test_a_digest_pins_an_image_whatever_its_tag(self):
+        self.missing("redis", "redis:latest@sha256:" + "4" * 64)
+        self.apply()
+        self.assertNotIn("latest or untagged", self.out.getvalue())
+
+    def test_the_env_file_opt_in_applies_with_a_warning(self):
+        values = {g.variable: self.current + suffix(g) for g in self.groups}
+        self.build(values={**values, "FI_ALLOW_FLOATING_IMAGES": "1"})
+        self.missing(*self.FLOATING)
+        self.apply()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+        out = self.out.getvalue()
+        self.assertIn("Warning: these services run a latest or untagged image", out)
+        self.assertIn("FI_ALLOW_FLOATING_IMAGES is set", out)
+
+    def test_the_shell_opt_in_applies_too(self):
+        self.inst.environ["FI_ALLOW_FLOATING_IMAGES"] = "true"
+        self.missing(*self.FLOATING)
+        self.apply()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+
+    def test_a_rollback_only_warns(self):
+        # Releases up to v1.66.0 ship an untagged temporalio/admin-tools: refusing would strand the stack.
+        self.applied()
+        self.missing(*self.FLOATING)
+        self.rollback()
+        self.assertIn(("pull", "temporal-admin-tools"), self.compose_calls())
+        self.assertIn("a rollback only warns", self.out.getvalue())
+
+    def test_an_automatic_run_only_warns(self):
+        # Unattended: the automatic transaction warns instead of failing after its env commit.
+        updater = self.updater()
+        updater.active_record = {"kind": "apply", "automatic_transaction": True}
+        config = {"services": {"temporal-admin-tools": {"image": "temporalio/admin-tools"}}}
+        updater._check_floating(self.inst, config, [])
+        self.assertIn("an automatic update only warns", self.out.getvalue())
+        updater.active_record = {"kind": "apply"}
+        with self.assertRaises(UpdateError):
+            updater._check_floating(self.inst, config, [])
+
 
 class ComposeHintTests(UpdaterCase):
     """Failure messages name the Compose command that inspects this install."""
@@ -4653,8 +4870,7 @@ class ComposeHintTests(UpdaterCase):
         self.build("production")
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.apply)
-        hint = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                "-f deploy/docker-compose.production.yml")
+        hint = PRODUCTION_COMPOSE
         self.assertIn(f"Inspect `{hint} ps -a` and `{hint} logs`", str(exc))
 
     def test_rollback_hint_too(self):
@@ -4662,7 +4878,7 @@ class ComposeHintTests(UpdaterCase):
         self.applied()
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.rollback)
-        self.assertIn("Inspect `docker compose --env-file deploy/.env.production -f", str(exc))
+        self.assertIn(f"Inspect `{PRODUCTION_COMPOSE} ps -a`", str(exc))
 
     def test_standalone_binary_is_named(self):
         self.inst.compose = ["docker-compose"]
@@ -5532,8 +5748,11 @@ class StaleCheckScopeTests(UpdaterCase):
 
 # ------------------------------------------------------------------ round 3 --
 
-PRODUCTION_COMPOSE = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                      "-f deploy/docker-compose.production.yml")
+PRODUCTION_ENV_GUARD = "python3 -I deploy/update/production_compose.py"
+PRODUCTION_COMPOSE = (
+    f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
+    "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+)
 
 
 def staged_by(case, plan=None, **kwargs):
@@ -5807,8 +6026,11 @@ class ProductionStoppedRolloutInitJobsTests(UpdaterCase):
         self.inst.env = read_env(path)
         text = self.failed_finish()
         jobs = text[text.index("If a bootstrap"):]
-        self.assertEqual(backticked(jobs, "docker compose")[:4], ["docker", "compose", "--env-file",
-                                                                   "deploy/prod-eu.env"])
+        prefix = [*PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file"]
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD)[: len(prefix) + 1],
+            [*prefix, "deploy/prod-eu.env"],
+        )
         self.assertEqual(backticked(jobs, "./bin/update"),
                          ["./bin/update", "--production", "--env-file", "deploy/prod-eu.env", "apply"])
 
@@ -5837,10 +6059,14 @@ class StagedInitJobsCommandTests(UpdaterCase):
         staged_by(self)
         text = self.out.getvalue()
         jobs = text[text.index("Next, run the release's initialization jobs"):]
-        self.assertEqual(backticked(jobs, "docker compose"),
-                         ["docker", "compose", "--env-file", "deploy/prod-eu.env", "-f",
-                          "docker-compose.distributed.yml", "-f", "deploy/docker-compose.production.yml", "run",
-                          "--rm", "..."])
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD),
+            [
+                *PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file",
+                "deploy/prod-eu.env", "-f", "docker-compose.distributed.yml", "-f",
+                "deploy/docker-compose.production.yml", "run", "--rm", "...",
+            ],
+        )
         self.assertNotIn("deploy/.env.production", text[text.index("Staged v1.1.0"):])
 
     def test_a_path_with_a_space_is_quoted(self):
@@ -5848,21 +6074,33 @@ class StagedInitJobsCommandTests(UpdaterCase):
         self.use_env_file("deploy/prod eu.env")
         staged_by(self)
         text = self.out.getvalue()
-        self.assertIn("`docker compose --env-file 'deploy/prod eu.env' -f docker-compose.distributed.yml", text)
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod eu.env' "
+            "-f docker-compose.distributed.yml",
+            text,
+        )
 
     def test_the_standalone_compose_binary_is_named(self):
         self.build("production")
         self.inst.compose = ["docker-compose"]
         staged_by(self)
-        self.assertIn("with `docker-compose --env-file deploy/.env.production -f", self.out.getvalue())
+        self.assertIn(
+            f"with `{PRODUCTION_ENV_GUARD} docker-compose --env-file "
+            "deploy/.env.production -f",
+            self.out.getvalue(),
+        )
 
     def test_refusing_to_stage_a_stopped_rollout_names_it_too(self):
         self.build("production")
         self.use_env_file("deploy/prod-eu.env")
         self.craft_apply(status="failed_during_rollout")
         exc = self.assertRaisesExactly(Blocked, staged_by, self, finishing_plan(self))
-        self.assertIn("run the release's initialization jobs first if they have not run, with `docker compose "
-                      "--env-file deploy/prod-eu.env -f docker-compose.distributed.yml", str(exc))
+        self.assertIn(
+            "run the release's initialization jobs first if they have not run, with "
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml",
+            str(exc),
+        )
 
 
 class StrayContainerRolloutTests(UpdaterCase):
@@ -6153,7 +6391,7 @@ class Round4PullOnlyWhatIsNeededTests(UpdaterCase):
         self.apply(finishing_plan(self))
         receipt = self.last_receipt()
         self.assertEqual((receipt["status"], receipt["resumes"]), ("succeeded", str(staged)))
-        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up"])
+        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec"])
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", TARGET))
         self.assertIn("Already on this host with the expected digest, not pulled: futureagi/standalone:v1.1.0",
                       self.out.getvalue())
@@ -8126,7 +8364,7 @@ class Round6StagedRollbackNoteTests(GitCheckoutCase):
         self.rollback(updater=updater_with(self, caller_cwd=elsewhere))
         text = self.out.getvalue()
         hint = self.inst.compose_hint()
-        self.assertTrue(hint.startswith(f"cd {self.root} && docker compose --env-file deploy/.env.production"), hint)
+        self.assertEqual(hint, f"cd {self.root} && {PRODUCTION_COMPOSE}")
         self.assertIn(f"then restart it with `{hint} up -d --no-build --wait`. "
                       f"{SHELL_RULE.format(env='deploy/.env.production')} Before updating again, run `cd {self.root} "
                       "&& git checkout v1.1.0 -- docker-compose.yml deploy/clickhouse`.", text)
@@ -9525,6 +9763,179 @@ class DeploymentComparisonMutationTests(GitCheckoutCase):
         self.assertEqual(self.differences()["absent"], ["deploy/new.conf"])
 
 
+# ------------------------------------- apply: the earlier bundled MinIO store --
+
+class LegacyObjectStoreTests(UpdaterCase):
+    """A Standalone apply on the bundled store stops before the restart while the volume holds MinIO's files.
+
+    The release's object store refuses MinIO's tree until deploy/standalone/migrate-object-store has moved it,
+    so a restart onto it would leave uploads and every stored file unavailable. The updater asks the verified
+    app image's copier (`preflight`, read-only) and keeps the previous release running unless the answer is
+    "nothing" or "done".
+    """
+
+    VOLUME = f"{PROJECT}_app-data"
+    TARGET_ID = id_of("futureagi/standalone", TARGET)
+    UP = ("compose", ("up", "-d", "--no-build"), True)
+
+    def setUp(self):
+        super().setUp()
+        self.storage = {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"}
+        self.volume_answer = CommandResult([], 0, self.VOLUME + "\n", "")
+        self.preflight_answer = CommandResult([], 0, "status=copy\nowner=0:0\nused=10\nfree=99\nneeded=20\n", "")
+        self.arm()
+
+    def arm(self):
+        """The checkout ships the migration script; the app's resolved environment selects the bundled store."""
+
+        script = self.root / "deploy" / "standalone" / "migrate-object-store"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        inst = self.inst
+        real_config = inst.config
+        real_docker_run = inst.docker_run
+
+        def config(refresh=False):
+            model = real_config(refresh)
+            if "app" in model["services"]:
+                model["services"]["app"]["environment"] = dict(self.storage)
+            model["volumes"] = {"app-data": {"name": self.VOLUME}}
+            return model
+
+        def docker_run(*args, check=True):
+            if args[:2] == ("volume", "inspect"):
+                self.log.append(("docker", tuple(args)))
+                return self.volume_answer
+            if args[:1] == ("run",):
+                self.log.append(("docker", tuple(args)))
+                return self.preflight_answer
+            return real_docker_run(*args, check=check)
+
+        inst.config = config
+        inst.docker_run = docker_run
+
+    def probes(self):
+        return [entry[1] for entry in self.log if entry[0] == "docker" and entry[1][0] in ("volume", "run")]
+
+    def assertRefused(self, exc):
+        self.assertEqual(exc.exit_code, 4)
+        self.assertEqual(self.env_bytes(), self.original)
+        self.assertIsNone(self.journal())
+        receipt = self.last_receipt()
+        self.assertEqual((receipt["status"], receipt["stage"]), ("failed_before_rollout", "pulled"))
+        self.assertNotIn(self.UP, self.log)
+        self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.0.0"))
+        self.assertIn("stopped before restarting anything", str(exc))
+        self.assertIn("deploy/standalone/migrate-object-store --to-image futureagi/standalone:v1.1.0", str(exc))
+        self.assertIn("--latest-only", str(exc))
+        self.assertIn("then run `./bin/update apply` again", str(exc))
+        return receipt
+
+    def test_a_volume_with_minio_files_stops_the_apply_before_the_restart(self):
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn(f"the app-data volume ({self.VOLUME}) still holds the files of the object store earlier "
+                      "releases bundled (MinIO)", str(exc))
+        self.assertIn("uploads and every stored file", str(exc))
+        volume, probe = self.probes()
+        self.assertEqual(volume, ("volume", "inspect", "--format", "{{.Name}}", self.VOLUME))
+        # The verified image, never pulled, no network, the volume mounted read-only: the check changes nothing.
+        self.assertEqual(probe, (
+            "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "0:0",
+            "--label", "ai.futureagi.object-migration=probe",
+            "--mount", f"type=volume,src={self.VOLUME},dst=/data,readonly,volume-nocopy",
+            "--entrypoint", "python", self.TARGET_ID, "-I", "-B", "/opt/futureagi/bin/migrate_objects.py",
+            "preflight", "--data", "/data"))
+
+    def test_a_swap_that_stopped_part_way_stops_the_apply_too(self):
+        self.preflight_answer = CommandResult([], 0, "status=swap\n", "")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("stopped part way through its swap; the same command finishes it", str(exc))
+
+    def test_a_check_that_does_not_answer_stops_the_apply(self):
+        self.preflight_answer = CommandResult(
+            [], 3, "", "migrate-object-store: not enough free space on the volume: 1.0 GiB free\n")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("did not answer (exit code 3: migrate-object-store: not enough free space", str(exc))
+
+    def test_an_unexpected_answer_stops_the_apply(self):
+        self.preflight_answer = CommandResult([], 0, "", "")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertIn("did not answer (unexpected answer 'none')", str(exc))
+
+    def test_a_volume_that_cannot_be_inspected_stops_the_apply(self):
+        self.volume_answer = CommandResult(["docker", "volume", "inspect"], 1, "",
+                                           "Cannot connect to the Docker daemon\n")
+        exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertRefused(exc)
+        self.assertEqual([call[0] for call in self.probes()], ["volume"])
+
+    def assertRestartsAsBefore(self, status):
+        self.preflight_answer = CommandResult([], 0, f"status={status}\n", "")
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.inst.running["app"]["image_id"], self.TARGET_ID)
+        probe = ("docker", self.probes()[-1])
+        self.assertEqual(probe[1][0], "run")
+        self.assertLess(self.log.index(probe), self.log.index(self.UP))
+
+    def test_nothing_to_move_restarts_as_before(self):
+        self.assertRestartsAsBefore("nothing")
+
+    def test_a_finished_migration_restarts_as_before(self):
+        self.assertRestartsAsBefore("done")
+
+    def test_no_app_data_volume_yet_is_nothing_to_move(self):
+        self.volume_answer = CommandResult(["docker", "volume", "inspect"], 1, "",
+                                           f"Error response from daemon: get {self.VOLUME}: no such volume\n")
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual([call[0] for call in self.probes()], ["volume"])
+
+    def assertNotChecked(self, storage):
+        self.storage = storage
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_external_object_storage_is_not_checked(self):
+        self.assertNotChecked({"STORAGE_BACKEND": "s3", "STORAGE_BUNDLED": "true"})
+
+    def test_an_app_without_the_bundled_store_is_not_checked(self):
+        self.assertNotChecked({"STORAGE_BACKEND": "minio"})
+
+    def test_an_app_without_storage_settings_is_not_checked(self):
+        self.assertNotChecked({})
+
+    def test_a_checkout_without_the_migration_script_is_not_checked(self):
+        (self.root / "deploy" / "standalone" / "migrate-object-store").unlink()
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_distributed_install_is_not_checked(self):
+        self.build(mode="distributed")
+        self.arm()
+        self.apply()
+        self.assertEqual(self.last_receipt()["status"], "succeeded")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_stage_restarts_nothing_and_is_not_checked(self):
+        plan = self.plan()
+        self.updater().apply(lambda history: plan, {"version": TARGET}, backup_command=BACKUP, stage=True)
+        self.assertEqual(self.last_receipt()["status"], "staged")
+        self.assertEqual(self.probes(), [])
+
+    def test_a_rollback_is_not_checked(self):
+        self.preflight_answer = CommandResult([], 0, "status=done\n", "")
+        self.applied()
+        self.preflight_answer = CommandResult([], 0, "status=copy\n", "")
+        self.rollback()
+        self.assertEqual(self.last_receipt()["status"], "rolled_back")
+        self.assertEqual(self.probes(), [])
 
 
 if __name__ == "__main__":

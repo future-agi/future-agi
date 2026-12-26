@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   params: {},
   totalCost: undefined,
   captureCoverage: undefined,
+  sessionId: "session-1",
+  name: null,
 }));
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -51,6 +53,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
                   response: [{ id: "cached-row" }],
                   capture_coverage: state.captureCoverage,
                   session_metadata: {
+                    session_id: state.sessionId,
+                    name: state.name,
                     next_session_id: "session-2",
                     previous_session_id: "session-0",
                     total_cost: state.totalCost,
@@ -177,6 +181,44 @@ describe("Session drawer navigation request", () => {
       />,
     );
     expect(screen.getByText(`Total Cost: ${display}`, { exact: true })).toBeVisible();
+  });
+  // The answer says the name (trace_session.py, session_metadata.name).
+  it("names the session it moves to with Next or Prev", () => {
+    const props = {
+      open: true,
+      onClose: vi.fn(),
+      rowData: { session_id: "session-1", session_name: "clk-sess-5" },
+    };
+    try {
+      state.name = "clk-sess-5";
+      const view = render(<TracesDrawer {...props} />);
+      expect(state.header.sessionName).toBe("clk-sess-5");
+      state.sessionId = "session-2";
+      state.name = "clk-sess-6";
+      view.rerender(<TracesDrawer {...props} />);
+      expect(state.header.sessionName).toBe("clk-sess-6");
+    } finally {
+      state.sessionId = "session-1";
+      state.name = null;
+    }
+  });
+  it("names the opened list row's session, and no other session without a name", () => {
+    const props = {
+      open: true,
+      onClose: vi.fn(),
+      rowData: { session_id: "session-1", session_name: "clk-sess-5" },
+    };
+    const view = render(<TracesDrawer {...props} />);
+    expect(state.header.sessionName).toBe("clk-sess-5");
+    try {
+      // Next: the answer is another session's, which has no name.
+      state.sessionId = "session-2";
+      view.rerender(<TracesDrawer {...props} />);
+      expect(state.header.rowData.session_id).toBe("session-2");
+      expect(state.header.sessionName).toBeUndefined();
+    } finally {
+      state.sessionId = "session-1";
+    }
   });
   it("keeps a parent-only session zero scoped to observed requests as children arrive", () => {
     state.totalCost = 0;

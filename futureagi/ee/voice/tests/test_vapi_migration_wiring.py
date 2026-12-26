@@ -53,6 +53,7 @@ class TestIterCallLogEntriesDelegation:
             legacy_url="https://calllogs.vapi.ai/legacy",
             timeout_seconds=30,
             verify_ssl=False,
+            raise_on_error=False,
         )
 
     def test_forwards_none_kwargs_when_not_supplied(self, vapi_service):

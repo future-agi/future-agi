@@ -469,7 +469,7 @@ export function sourceChip(source, { rowNumber } = {}) {
         label: source.run_label
           ? `${source.run_label} result`
           : "Experiment result",
-        icon: "material-symbols:science-outline",
+        icon: "solar:test-tube-linear",
         link: Boolean(source.experiment_id),
         tooltip: "Open the experiment result this row came from",
         copy: source.run_label ?? null,

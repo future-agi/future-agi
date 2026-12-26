@@ -173,21 +173,29 @@ def record_answers(task_id, entry_ids) -> int:
 
 
 def forget_answers(task_id, entry_ids) -> int:
-    """Drop the answers of entries that are being asked again."""
+    """Drop the answers of entries that are being asked again.
+
+    Locks the retained ``InstantEvalRun`` before deleting ``InstantEvalAnswer``
+    rows so every mutation follows the canonical lock order
+    (``InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer``).
+    """
     ids = [str(i) for i in entry_ids]
     if not ids:
         return 0
     removed = 0
     with connection.cursor() as cur:
         for start in range(0, len(ids), BATCH):
-            cur.execute(
-                "DELETE FROM tracer_instant_eval_answer a USING tracer_eval_logger l, "
-                "tracer_instant_eval_row r "
-                f"WHERE l.id = ANY(%(ids)s::uuid[]) AND r.task_id = %(task)s AND r.row_id = {_ENTRY_RID} "
-                "AND a.row_id = r.id AND a.config_id = l.custom_eval_config_id",
-                {"ids": ids[start : start + BATCH], "task": str(task_id)},
-            )
-            removed += cur.rowcount
+            with transaction.atomic():
+                if not _lock_retained_run(task_id):
+                    return removed
+                cur.execute(
+                    "DELETE FROM tracer_instant_eval_answer a USING tracer_eval_logger l, "
+                    "tracer_instant_eval_row r "
+                    f"WHERE l.id = ANY(%(ids)s::uuid[]) AND r.task_id = %(task)s AND r.row_id = {_ENTRY_RID} "
+                    "AND a.row_id = r.id AND a.config_id = l.custom_eval_config_id",
+                    {"ids": ids[start : start + BATCH], "task": str(task_id)},
+                )
+                removed += cur.rowcount
     return removed
 
 

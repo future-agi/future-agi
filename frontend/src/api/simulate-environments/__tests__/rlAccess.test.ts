@@ -56,11 +56,28 @@ describe("rlAccess API client", () => {
     });
   });
 
+  it("mints a workspace key without binding it to the environment", async () => {
+    postMock.mockResolvedValueOnce({ data: { result: {} } });
+
+    await mintRlTrainerKey({
+      keyName: "rl-trainer-workspace",
+      environmentId: "11111111-2222-3333-4444-555555555555",
+      scope: "workspace",
+    });
+
+    expect(postMock.mock.calls[0][1]).toEqual({
+      key_name: "rl-trainer-workspace",
+      type: "rl_trainer",
+    });
+  });
+
   it("fetches RL access metadata via the contracted rl-access route", async () => {
     getMock.mockResolvedValueOnce({
       data: {
         environment_id: "11111111-2222-3333-4444-555555555555",
         locked: true,
+        rl_available: true,
+        reason: null,
         lock: null,
         sessions: [],
       },

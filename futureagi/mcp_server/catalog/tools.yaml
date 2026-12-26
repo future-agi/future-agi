@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 249
+expected_tool_count: 252
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -259,13 +259,13 @@ tools:
     operation: {method: GET, path: "/tracer/eval-task/{id}/"}
     access: read
   - name: create_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Create an online evaluation task.
     operation: {method: POST, path: "/tracer/eval-task/"}
     access: write
     open_world: true
   - name: update_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.
     operation: {method: PATCH, path: "/tracer/eval-task/update_eval_task/"}
     access: destructive
@@ -279,7 +279,7 @@ tools:
     pagination:
       limit: {maximum: 100}
   - name: create_eval_config
-    group: observability
+    group: observability_eval_writes
     description: Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.
     operation: {method: POST, path: "/tracer/custom-eval-config/"}
     access: write
@@ -305,12 +305,12 @@ tools:
     pagination:
       page_size: {maximum: 100}
   - name: pause_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.
     operation: {method: POST, path: "/tracer/eval-task/pause_eval_task/"}
     access: write
   - name: resume_eval_task
-    group: observability
+    group: observability_eval_writes
     description: Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.
     operation: {method: POST, path: "/tracer/eval-task/unpause_eval_task/"}
     access: write
@@ -321,6 +321,7 @@ tools:
     description: List grouped error issues detected in project traces.
     operation: {method: GET, path: "/tracer/feed/issues/"}
     access: read
+    entitlement: error_feed
     pagination:
       limit: {maximum: 100}
   - name: get_error_cluster
@@ -328,6 +329,7 @@ tools:
     description: Return an error issue, its grouped trace information and its stored root-cause analysis. `rca` holds the synthesis, the recommended fix, a confidence and the evidence trace ids; it stays empty (analyzed_at null) until someone runs Analyze Cluster on the issue in the Error Feed. The step-by-step investigation trail is left out because it exceeds the MCP response size limit; read the evidence traces with get_trace instead.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/"}
     access: read
+    entitlement: error_feed
     response:
       omit: [rca.trace]
   - name: get_error_cluster_overview
@@ -335,6 +337,7 @@ tools:
     description: Return a cluster's pattern summary - the statistical insights that separate its failing traces from the passing baseline - plus its daily error counts and representative traces with their evidence and agent flow. Representative traces carry inputs, outputs and conversation reels, and long conversations can push the response past the MCP size limit, so start with rep_limit=3. If even rep_limit=1 is too large, read list_error_cluster_traces instead - the pattern summary is not available in a smaller form.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/overview/"}
     access: read
+    entitlement: error_feed
     pagination:
       rep_limit: {maximum: 20}
   - name: list_error_cluster_traces
@@ -342,6 +345,7 @@ tools:
     description: List the traces grouped into a cluster with each one's score, latency, tokens and cost, alongside cluster-wide aggregates. Use the returned trace ids with get_trace.
     operation: {method: GET, path: "/tracer/feed/issues/{cluster_id}/traces/"}
     access: read
+    entitlement: error_feed
     pagination:
       limit: {maximum: 100}
   # annotations
@@ -395,6 +399,8 @@ tools:
     description: Return an experiment by its identifier.
     operation: {method: GET, path: "/model-hub/experiments/v2/{experiment_id}/"}
     access: read
+    pagination:
+      limit: {maximum: 100}
   - name: create_experiment
     group: experiments
     description: Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
@@ -407,6 +413,7 @@ tools:
     description: List dataset optimization runs.
     operation: {method: GET, path: "/model-hub/dataset-optimization/"}
     access: read
+    entitlement: optimization
     pagination:
       limit: {maximum: 100}
   - name: get_optimization_run
@@ -414,12 +421,14 @@ tools:
     description: Return a dataset optimization run by its identifier.
     operation: {method: GET, path: "/model-hub/dataset-optimization/{id}/"}
     access: read
+    entitlement: optimization
   - name: create_optimization_run
     group: optimization
     description: Create a dataset optimization run.
     operation: {method: POST, path: "/model-hub/dataset-optimization/"}
     access: write
     open_world: true
+    entitlement: optimization
   # agents (same tools the legacy `agents` category exposed on dev; the rest of
   # the simulate surface stays under `simulation`)
   - name: list_agents
@@ -1392,7 +1401,7 @@ tools:
     access: read
   - name: publish_skill
     group: skills
-    description: 'Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.'
+    description: 'Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything. A file may be sent as {path, sha256} instead of content when it is unchanged from an earlier version of this skill; SKILL.md must always be sent as content. An unresolvable hash returns 422 file_refs_unresolved listing the paths to resend with content.'
     operation: {method: POST, path: "/model-hub/skills/publish/"}
     access: write
   - name: set_skill_label
@@ -1400,6 +1409,24 @@ tools:
     description: Move a skill label to a published version. Read list_skills first and send expected_release_revision plus expected_version for compare-and-swap; null requires that the label does not exist. Both preconditions and current admin access are mandatory for protected labels, even on a no-op. Optional expected_digest and evidence_run_id bind the reviewed target and shared evidence. Moving production changes what unpinned consumers load. latest is virtual and cannot be assigned.
     operation: {method: PUT, path: "/model-hub/skills/{skill_id}/labels/{label}/"}
     access: write
+  - name: replace_skill_version_labels
+    group: skills
+    description: Make the labels on one skill version exactly the list you send, in one atomic call. Read list_skills for release_revision and protected_label_names, and list_skill_versions for the version's current labels. Send the COMPLETE desired list in labels (an empty list is valid). Any unprotected label on the version that is not listed is removed, and a listed label that points at another version is moved here. Protected labels (production by default) are never added, moved or removed by this tool; restate a protected label already on the version to keep it, and use a release request to change one. Omitting a protected label that is on the version is refused. expected_release_revision is required on every call and a stale value returns release_conflict. Optional expected_digest binds the version content. Either every change is applied or none is, and the response lists added, moved, removed and unchanged labels. latest is virtual and cannot be assigned.
+    operation: {method: PUT, path: "/model-hub/skills/{skill_id}/versions/{number}/labels/"}
+    access: write
+  - name: preview_skill_release_request
+    group: skills
+    description: Preview a protected label move without submitting a request or changing labels. Use a signed-in user or user-bound key. Pass kind (skill or agent_context), resource_id, candidate_version_id (the published version UUID, not its number) and label. Use list_skill_versions or list_agent_context_versions to find the candidate. Optionally include target, up to 20 evidence selections or an external_pipeline reference. Review the returned packet and fingerprint before calling submit_skill_release_request.
+    operation: {method: POST, path: "/model-hub/skills/release-requests/preview/"}
+    access: read
+    idempotent: true
+  - name: submit_skill_release_request
+    group: skills
+    description: Send a protected label move for review without approving it or moving the label. Use a signed-in user or user-bound key with write access. Pass the unchanged packet from preview_skill_release_request, its fingerprint as expected_fingerprint, recipient_ids (1 to 20 distinct eligible reviewer UUIDs excluding yourself) and a new idempotency_key UUID (sent as the Idempotency-Key header). Reuse the key only for identical retries. Omit request_id and revision for a new request or supply both the request ID and current revision to revise it. Revising replaces recipients and resets review to pending. Submitting can supersede your stale requests for this candidate and label. Returns id, revision and status. If the release state changed, preview and review again before submitting.
+    operation: {method: POST, path: "/model-hub/skills/release-requests/"}
+    access: destructive
+    idempotent: true
+    idempotency_header: true
   - name: update_skill_tags
     group: skills
     description: Replace a skill's discovery tags without changing its immutable versions or labels. Pass the complete desired tags list, or an empty list to remove all tags.
@@ -1441,7 +1468,7 @@ tools:
     access: read
   - name: get_skill_usage
     group: skills
-    description: 'Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent or context. Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.'
+    description: 'Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent, context or file (one skill with resource_id: files read, by published file name). Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.'
     operation: {method: GET, path: "/model-hub/skills/usage/"}
     access: read
     pagination:

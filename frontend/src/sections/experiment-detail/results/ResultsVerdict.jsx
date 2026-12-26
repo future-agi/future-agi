@@ -9,8 +9,12 @@ import { useIterateStore } from "../iterate/iterateStore";
 import { headerCandidate } from "./pageCandidate";
 import { configKeyOf, useMatrix, useRunConfigs } from "src/api/develop/r2";
 import { fmtCount, fmtPct, fmtPts } from "src/sections/common/format/fmt";
-import { compareRuns, runRate } from "src/sections/common/Runs/runNumbers";
-import { parentExperimentRuns } from "../matrix/useMatrixData";
+import {
+  bothRanWords,
+  compareRuns,
+  runRate,
+} from "src/sections/common/Runs/runNumbers";
+import { matrixRunsById, parentExperimentRuns } from "../matrix/useMatrixData";
 import { buildMatrixModel, verdictInputs } from "../matrix/matrixModel";
 import { scopeVerdictInputs, scopedVerdict } from "../matrix/verdictScope";
 import { pageShipLine, whoText } from "../matrix/pageShip";
@@ -19,6 +23,7 @@ import {
   pairSignificanceText,
   useCompareSummary,
   withWorseScope,
+  worseEvaluatorsText,
 } from "../compareSummary";
 import VerdictLine from "src/sections/common/ux/VerdictLine";
 import HoverCard from "src/sections/common/ux/oneview/HoverCard";
@@ -45,8 +50,9 @@ import { sortVerdicts } from "src/sections/common/ux/verdictModel";
  */
 /**
  * iterate r3 G3 (P2): one count per word — the verdict's `worse 2` names
- * its eval (`worse 2 (Task success)`), the same number as the toolbar's
- * `Task success worse (2)`.
+ * the evaluator those rows are on (`worse on Task success 2`,
+ * compareSummary.worseEvaluatorsText), the same number as the toolbar's
+ * `Task success worse (2)`; without a name the count stands alone.
  */
 export function namedWorse(verdict, metricName, anyEval) {
   return withWorseScope(verdict, evaluatorLabel(metricName), anyEval);
@@ -138,7 +144,6 @@ export default function ResultsVerdict({
   frozen = false,
   onWorse,
   onWhy,
-  primaryName,
   onLead,
   // eslint-disable-next-line no-unused-vars
   hideLeadWhy = false,
@@ -159,10 +164,11 @@ export default function ResultsVerdict({
     { enabled },
   );
   const runsQ = useRunConfigs(datasetId, { enabled });
+  // The matrix read names its own runs, so the sentence has their names
+  // before the run list arrives (the Matrix's rule).
   const runsById = useMemo(
-    () =>
-      Object.fromEntries((runsQ.data?.results ?? []).map((r) => [r.run_id, r])),
-    [runsQ.data],
+    () => matrixRunsById(runsQ.data?.results, q.data),
+    [runsQ.data, q.data],
   );
   const { kind } = useDatasetKind(datasetId);
   const noun = kind === "task_suite" ? "task" : "row";
@@ -196,8 +202,12 @@ export default function ResultsVerdict({
       model.columnsById[baselineId]?.label ??
       "the baseline";
     // 8b: the numbers and scope from runNumbers.compareRuns,
-    // the same call as the Matrix and the Iterations chain.
-    return scopeVerdictInputs(verdictInputs(model, runsById), {
+    // the same call as the Matrix and the Iterations chain. No sentence
+    // stands without the names of its two runs.
+    const inputs = verdictInputs(model, runsById).filter(
+      (v) => v.label && v.input.baseline.label,
+    );
+    return scopeVerdictInputs(inputs, {
       matrix: q.data,
       baselineId,
       noun,
@@ -249,11 +259,18 @@ export default function ResultsVerdict({
         onClick: () => onWhy?.(v.runId, v.worseRows),
       });
       const scoped = scopedVerdict(v, { labelTime: mode === "compare" });
+      // What the worse rows are worse on: the pair's scope on Compare runs,
+      // else the evaluators those very rows fell on.
+      const worseOn =
+        v.summary?.countScope.label ??
+        (pageCompare
+          ? "Overall success"
+          : worseEvaluatorsText(q.data, v.compare));
       const verdict = v.summary
         ? scoped
         : pageCompare
-          ? withWorseScope(scoped, "Overall success")
-          : namedWorse(scoped, primaryName, worseAnyOf?.(v.runId));
+          ? withWorseScope(scoped, worseOn)
+          : namedWorse(scoped, worseOn, worseAnyOf?.(v.runId));
       // L2 G2 R4 (consistency #1): the ship warning the Experiments tab and
       // Compare Summary show (pageShip.pageShipLine, one builder).
       const shipped =
@@ -275,12 +292,14 @@ export default function ResultsVerdict({
           label: v.label,
           worse: v.worse ?? 0,
           worseRows: v.worseRows ?? [],
+          worseOn,
           tone: verdict?.tone ?? null,
           // IT-R4 G3 (P1, rule 28): the population the verdict reads on,
           // for the footer's one population line.
           bothRan: v.compare
             ? v.compare.better + v.compare.worse + v.compare.same
             : null,
+          bothWords: bothRanWords(v.compare),
           notRun: v.compare?.notRun ?? 0,
           partial: v.compare?.partial ?? null,
         },
@@ -296,7 +315,6 @@ export default function ResultsVerdict({
     noun,
     kind,
     mode,
-    primaryName,
     worseAnyOf,
     pageCompare,
     pageSummary,
@@ -318,7 +336,7 @@ export default function ResultsVerdict({
     const both = cmp.better + cmp.worse + cmp.same;
     const ownRate = (id) => runRate({ matrix: prevQ.data, runId: id }).rate;
     const text = cmp.notRun
-      ? `: ${fmtPts(cmp.deltaPts)} on the ${fmtCount(both, noun)} both ran · ${fmtPct(ownRate(baselineId))} vs ${fmtPct(ownRate(prevId))} on all rows`
+      ? `: ${fmtPts(cmp.deltaPts)} on the ${fmtCount(both, noun)} ${bothRanWords(cmp)} · ${fmtPct(ownRate(baselineId))} vs ${fmtPct(ownRate(prevId))} on all rows`
       : `: ${fmtPts(cmp.deltaPts)} ${cmp.scopeText}`;
     return {
       key: `${baselineId}:previous`,
@@ -386,7 +404,7 @@ export default function ResultsVerdict({
     ? null
     : items.find((i) => i.key === leadKey)?.meta ?? null;
   const leadSig = leadMeta
-    ? `${leadMeta.runId}:${leadMeta.worse}:${leadMeta.worseRows.join(",")}:${leadMeta.tone}:${leadMeta.bothRan}:${leadMeta.partial?.scored}/${leadMeta.partial?.total}`
+    ? `${leadMeta.runId}:${leadMeta.worse}:${leadMeta.worseRows.join(",")}:${leadMeta.worseOn}:${leadMeta.tone}:${leadMeta.bothRan}:${leadMeta.bothWords}:${leadMeta.partial?.scored}/${leadMeta.partial?.total}`
     : "";
   useEffect(() => {
     onLead?.(leadMeta);
@@ -513,7 +531,7 @@ export function VerdictStrip({
       data-testid={shown ? "results-verdict" : undefined}
       sx={
         shown
-          ? { minWidth: 0, typography: "s2", lineHeight: "22px", py: "1px" }
+          ? { minWidth: 0, typography: "s2", lineHeight: "20px", py: "1px" }
           : { display: "contents" }
       }
     >
@@ -668,9 +686,7 @@ ResultsVerdict.propTypes = {
   frozen: PropTypes.bool,
   onWorse: PropTypes.func,
   onWhy: PropTypes.func,
-  /** P2: the primary eval's name (`worse 2 (Task success)`). */
-  primaryName: PropTypes.string,
-  /** P2: `{runId, label, worse, worseRows}` of the line that leads. */
+  /** P2: `{runId, label, worse, worseRows, worseOn}` of the line that leads. */
   onLead: PropTypes.func,
   /** IT-R4 G3 (P4): the strip's `See why ▾` stands for the lead's. */
   hideLeadWhy: PropTypes.bool,

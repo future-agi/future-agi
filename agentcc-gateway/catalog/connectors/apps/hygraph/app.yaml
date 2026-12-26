@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hygraph"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hygraph"
 description: "Federated GraphQL headless CMS unifying structured content models, stages, and remote sources."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://hygraph.com/docs/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://hygraph.com/docs/api-reference"

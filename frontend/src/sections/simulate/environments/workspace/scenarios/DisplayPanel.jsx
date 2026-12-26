@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Popover, Tab } from "@mui/material";
+import { Box, Stack, Typography, Popover, Tab, Tooltip } from "@mui/material";
 
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { ROW_HEIGHTS, SCENARIOS_COPY } from "./scenarios.constants";
@@ -50,7 +50,8 @@ export default function DisplayPanel({
           sx: {
             mt: 0.5,
             p: 1.5,
-            width: 340,
+            // Fits all four row heights on one line, so the tabs never scroll.
+            width: 384,
             bgcolor: (theme) =>
               theme.palette.mode === "dark"
                 ? theme.palette.grey[900]
@@ -72,19 +73,29 @@ export default function DisplayPanel({
         </Row>
         {onRowHeightChange && (
           <Row label={SCENARIOS_COPY.rowHeight}>
-            <SegmentedTabs
-              value={rowHeight}
-              onChange={(_, v) => onRowHeightChange(v)}
+            {/* The wrapper takes the hover, since disabled tabs don't. */}
+            <Tooltip
+              arrow
+              placement="bottom"
+              title={view === "table" ? "" : SCENARIOS_COPY.rowHeightTableOnly}
             >
-              {Object.keys(ROW_HEIGHTS).map((heightOption) => (
-                <Tab
-                  key={heightOption}
-                  value={heightOption}
-                  label={heightOption}
-                  disabled={view !== "table"}
-                />
-              ))}
-            </SegmentedTabs>
+              <Box sx={{ width: "fit-content" }}>
+                <SegmentedTabs
+                  variant="standard"
+                  value={rowHeight}
+                  onChange={(_, v) => onRowHeightChange(v)}
+                >
+                  {Object.keys(ROW_HEIGHTS).map((heightOption) => (
+                    <Tab
+                      key={heightOption}
+                      value={heightOption}
+                      label={heightOption}
+                      disabled={view !== "table"}
+                    />
+                  ))}
+                </SegmentedTabs>
+              </Box>
+            </Tooltip>
           </Row>
         )}
       </Stack>

@@ -16,7 +16,7 @@ const recursiveRow = {
   latency_ms: 12.5,
   successful: true,
   nullable_cell: null,
-  tags: ["prod", 2, false, null, { nested: ["value"] }],
+  dynamic_list: ["prod", 2, false, null, { nested: ["value"] }],
   metadata: { final_status: "Rechazado", score: 0.8 },
 };
 
@@ -142,6 +142,93 @@ describe("generated Observe response contracts", () => {
     });
 
     expect(parsed.result.table[0]).toEqual(sessionRow);
+  });
+
+  it("preserves dynamic trace cells and explicit-null typed cells", () => {
+    const traceRow = {
+      ...recursiveRow,
+      trace_id: null,
+      project_id: null,
+      trace_name: null,
+      start_time: null,
+      created_at: null,
+      latency: null,
+      status: null,
+      node_type: null,
+      model: null,
+      provider: null,
+      user_id: null,
+      cost: null,
+      total_tokens: null,
+      prompt_tokens: null,
+      completion_tokens: null,
+      tags: ["prod", { name: "saved", color: "#abc" }, 3],
+      input: null,
+      output: null,
+      eval_cell: { fail: 3 },
+    };
+    const parsed = TracerTraceListTracesOfSessionResponse.parse({
+      status: true,
+      result: { config: [column], metadata, table: [traceRow] },
+    });
+
+    expect(parsed.result.table[0]).toEqual(traceRow);
+    // With saved tags off the list returns the stored JSON text as is.
+    const textTagsRow = { ...recursiveRow, tags: '["prod"]' };
+    expect(
+      TracerTraceListTracesOfSessionResponse.parse({
+        status: true,
+        result: { config: [column], metadata, table: [textTagsRow] },
+      }).result.table[0],
+    ).toEqual(textTagsRow);
+    expect(
+      TracerTraceListTracesOfSessionResponse.safeParse({
+        status: true,
+        result: {
+          config: [column],
+          metadata,
+          table: [{ ...recursiveRow, latency: { wrong: "shape" } }],
+        },
+      }),
+    ).toMatchObject({ success: false });
+  });
+
+  it("preserves dynamic voice-call cells and explicit-null typed cells", () => {
+    const voiceRow = {
+      ...recursiveRow,
+      id: null,
+      trace_id: null,
+      project_id: null,
+      call_id: null,
+      phone_number: null,
+      customer_name: null,
+      status: null,
+      call_type: null,
+      ended_reason: null,
+      call_summary: null,
+      started_at: null,
+      created_at: null,
+      ended_at: null,
+      duration_seconds: null,
+      cost_cents: null,
+    };
+    const parsed = TracerTraceListVoiceCallsResponse.parse({
+      count: 1,
+      count_is_lower_bound: false,
+      total_pages: 1,
+      current_page: 1,
+      next: null,
+      previous: null,
+      results: [voiceRow],
+      config: [column],
+      has_more: false,
+      next_cursor: null,
+      next_cursor_fingerprint: null,
+      query_complete: true,
+      query_status: "complete",
+    });
+
+    expect(parsed.results[0]).toEqual(voiceRow);
   });
 
   it("rejects non-JSON dynamic row cells", () => {

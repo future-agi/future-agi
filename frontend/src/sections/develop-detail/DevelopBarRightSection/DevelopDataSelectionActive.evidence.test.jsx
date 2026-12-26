@@ -17,13 +17,16 @@ vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
   endpoints: { develop: {} },
 }));
+// The grid's context as its last read left it (getRows).
+const grid = vi.hoisted(() => ({ context: null }));
 vi.mock("../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({
     refreshGrid: vi.fn(),
-    gridApi: { current: { getGridOption: () => ({ totalRowCount: 40 }) } },
+    gridApi: { current: { getGridOption: () => grid.context } },
   }),
 }));
-vi.mock("../states", () => ({
+vi.mock("../states", async (importOriginal) => ({
+  ...(await importOriginal()),
   useDevelopSelectedRowsStoreShallow: (pick) =>
     pick({ ...selection, resetSelectedRows: vi.fn() }),
 }));
@@ -46,6 +49,7 @@ vi.mock(
 const { default: DevelopDataSelectionActive } = await import(
   "./DevelopDataSelectionActive"
 );
+const { describeShownRows } = await import("../DataTab/DataGrid/shownRows");
 
 const renderBar = () =>
   render(
@@ -62,6 +66,11 @@ beforeEach(() => {
   selection.toggledNodes = ["r1", "r2"];
   dialog.props = null;
   auth.role = "Owner";
+  grid.context = {
+    totalRowCount: 40,
+    filteredRowCount: 40,
+    shownKey: describeShownRows("d1").key,
+  };
 });
 
 describe("DevelopDataSelectionActive: Create environment test", () => {

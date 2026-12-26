@@ -16,39 +16,8 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import CodeBlock from "src/components/code-block/CodeBlock";
 import { enqueueSnackbar } from "notistack";
-
-CopyButton.propTypes = {
-  text: PropTypes.string,
-};
-
-function CopyButton({ text }) {
-  const theme = useTheme();
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text).then(() => {
-      enqueueSnackbar("Copied to clipboard", { variant: "success" });
-    });
-  };
-
-  return (
-    <Tooltip title="Copy">
-      <IconButton
-        size="small"
-        onClick={handleCopy}
-        sx={{
-          position: "absolute",
-          top: 8,
-          right: 8,
-          color: theme.palette.text.secondary,
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        <Iconify icon="solar:copy-linear" width={16} />
-      </IconButton>
-    </Tooltip>
-  );
-}
 
 TabPanel.propTypes = {
   children: PropTypes.node,
@@ -213,20 +182,8 @@ export default function ClientSetupGuide({ config }) {
     },
   ];
 
-  // Theme-aware styles
-  const codeBlockSx = {
-    bgcolor: "background.neutral",
-    color: "text.primary",
-    p: 2,
-    borderRadius: 1,
-    fontFamily: "monospace",
-    fontSize: 12,
-    overflow: "auto",
-    whiteSpace: "pre",
-    position: "relative",
-    lineHeight: 1.6,
-    border: "1px solid",
-    borderColor: "divider",
+  const handleCopied = () => {
+    enqueueSnackbar("Copied to clipboard", { variant: "success" });
   };
 
   return (
@@ -256,14 +213,14 @@ export default function ClientSetupGuide({ config }) {
           readOnly: true,
           sx: {
             fontFamily: "monospace",
-            fontSize: 12,
+            fontSize: 11,
             bgcolor: "background.neutral",
           },
           endAdornment: (
             <InputAdornment position="end">
               <Tooltip title="Copy URL">
                 <IconButton size="small" onClick={handleCopyUrl}>
-                  <Iconify icon="solar:copy-linear" width={16} />
+                  <Iconify icon="solar:copy-linear" width={14} />
                 </IconButton>
               </Tooltip>
             </InputAdornment>
@@ -299,7 +256,7 @@ export default function ClientSetupGuide({ config }) {
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               }}
             >
@@ -354,14 +311,14 @@ export default function ClientSetupGuide({ config }) {
           {tabItems.map((item, i) => (
             <Tab
               key={i}
-              icon={<Iconify icon={item.icon} width={16} />}
+              icon={<Iconify icon={item.icon} width={14} />}
               iconPosition="start"
               label={item.label}
             />
           ))}
         </Tabs>
         <Chip
-          icon={<Iconify icon="solar:shield-check-linear" width={14} />}
+          icon={<Iconify icon="solar:shield-check-linear" width={13} />}
           label="OAuth 2.0"
           size="small"
           color="success"
@@ -376,7 +333,7 @@ export default function ClientSetupGuide({ config }) {
           {(item.deepLink || item.copyCommand) && (
             <Alert
               severity="info"
-              icon={<Iconify icon={item.icon} width={24} />}
+              icon={<Iconify icon={item.icon} width={22} />}
               sx={{
                 mb: 2,
                 alignItems: "center",
@@ -389,7 +346,7 @@ export default function ClientSetupGuide({ config }) {
                   variant="contained"
                   color="primary"
                   size="small"
-                  startIcon={<Iconify icon={item.actionIcon} width={16} />}
+                  startIcon={<Iconify icon={item.actionIcon} width={14} />}
                   onClick={() =>
                     item.deepLink
                       ? handleOpenDeepLink(item.deepLink, item.label)
@@ -439,15 +396,17 @@ export default function ClientSetupGuide({ config }) {
               color: "text.disabled",
               mb: 1,
               fontFamily: "monospace",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {item.filePath}
           </Typography>
-          <Box sx={codeBlockSx}>
-            <CopyButton text={item.code} />
-            {item.code}
-          </Box>
+          <CodeBlock
+            code={item.code}
+            label={`${item.label} setup`}
+            ariaLabel="Copy"
+            onCopy={handleCopied}
+          />
           {item.then && (
             <>
               <Typography
@@ -455,10 +414,12 @@ export default function ClientSetupGuide({ config }) {
               >
                 {item.then.text}
               </Typography>
-              <Box sx={codeBlockSx}>
-                <CopyButton text={item.then.code} />
-                {item.then.code}
-              </Box>
+              <CodeBlock
+                code={item.then.code}
+                label={`${item.label} login command`}
+                ariaLabel="Copy"
+                onCopy={handleCopied}
+              />
             </>
           )}
         </TabPanel>

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "twist-bioscience"
-version: "1.0.0"
+version: "1.0.1"
 name: "Twist Bioscience"
 description: "Score, quote, and order synthetic clonal genes, oligo pools, and NGS panels via Twist Bioscience."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.twistbioscience.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.twistbioscience.com/"

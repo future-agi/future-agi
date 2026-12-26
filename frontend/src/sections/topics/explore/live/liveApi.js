@@ -1,0 +1,79 @@
+import { useQuery } from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import { cohortCacheParams } from "./liveCohort";
+import { apiPath } from "src/api/contracts/api-surface";
+import { topicsKeys } from "../api/topicsKeys";
+import { errorStatus } from "../api/configApi";
+
+// Resolve the generated templates only inside a request. A server without
+// the rollout must never break the report-backed Topics screen on import.
+const reads = {
+  overview: () => apiPath("/tracer/topics/overview/"),
+  measures: () => apiPath("/tracer/topics/measures/"),
+  changes: () => apiPath("/tracer/topics/changes/"),
+  pricing: () => apiPath("/tracer/topics/pricing/"),
+  map: () => apiPath("/tracer/topics/map/"),
+  split: () => apiPath("/tracer/topics/split/"),
+  suggestions: () => apiPath("/tracer/topics/split/suggest/"),
+  explore: (view) => apiPath("/tracer/topics/explore/{view}/", { view }),
+};
+
+const terminal = new Set([400, 401, 402, 403, 404, 409, 422, 429]);
+// The explore states that drew a view. Any other answer (could not draw,
+// still sorting) is stale at once, so opening the view again reads it again
+// instead of showing the old answer.
+const DRAWN = ["ok", "weak"];
+
+export async function readLiveTopics(kind, parameters, signal) {
+  const { view, ...params } = parameters;
+  const url = reads[kind](view);
+  const writeShape = kind === "split" || kind === "suggestions";
+  const response = writeShape
+    ? await axios.post(url, params, { signal })
+    : await axios.get(url, {
+        signal,
+        params: {
+          ...params,
+          filters: params.filters?.length
+            ? JSON.stringify(params.filters)
+            : undefined,
+        },
+      });
+  const result = response?.data?.result;
+  if (!result || typeof result !== "object")
+    throw new Error("Topics returned no result.");
+  return result;
+}
+
+// No placeholder data here. After a project, scope, or lens switch, old
+// aggregates are not evidence for the newly selected scope.
+export function useLiveRead(kind, params, enabled = true) {
+  const { project_id: project } = params;
+  // The dashboard clock already advances active windows. Poll only while the server computes a map for this exact scope.
+  const staticRead = ["measures", "pricing"].includes(kind);
+  return useQuery({
+    queryKey: [...topicsKeys.all, project, kind, cohortCacheParams(params)],
+    queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
+    enabled: Boolean(enabled && project),
+    staleTime: (query) => {
+      if (staticRead) return 60_000;
+      const drawn = DRAWN.includes(query.state.data?.state);
+      return kind === "explore" && !drawn ? 0 : 15_000;
+    },
+    gcTime: params.filters?.length || kind === "map" ? 0 : 120_000,
+    retry: (n, error) => n < 1 && !terminal.has(errorStatus(error)),
+    refetchInterval: (query) => {
+      if (staticRead || query.state.error) return false;
+      if (
+        kind === "map" &&
+        (query.state.data?.meta?.state === "sorting" ||
+          (query.state.data?.meta?.state === "no_layout" &&
+            query.state.data?.meta?.layout_queued)) &&
+        query.state.dataUpdateCount < 24
+      )
+        return 5000;
+      return false;
+    },
+    meta: { errorHandled: true },
+  });
+}

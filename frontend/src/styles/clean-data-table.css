@@ -60,7 +60,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .json-display-string {
@@ -131,6 +131,12 @@
 /* Consistent cell padding for cells without a custom renderer */
 .clean-data-table .ag-cell-value {
   padding: 0 12px;
+}
+
+/* An interactive cell tooltip stays open on a right click and would cover the
+   context menu: hide it while a grid menu is open. */
+body:has(.ag-menu) .ag-tooltip-custom {
+  display: none;
 }
 
 /* Hide AG Grid header menu/filter buttons that show on hover */

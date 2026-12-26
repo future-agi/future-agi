@@ -115,7 +115,9 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
-        return Response({"results": list_releases(organization)})
+        return Response(
+            {"results": list_releases(organization, request_workspace(request))}
+        )
 
     @validated_request(
         query_serializer=HarnessCatalogueQuerySerializer,
@@ -221,18 +223,23 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        workspace = request_workspace(request)
         progress = FitProgress.for_request(
-            organization, data.get("progress_id") or None
+            organization,
+            data.get("progress_id") or None,
+            workspace=workspace,
         )
         try:
             from simulate.services.ready_agent_reading import (
                 ensure_ready_agent_contract,
             )
 
-            suite = visible_suite(organization, data["suite_id"])
+            suite = visible_suite(
+                organization, data["suite_id"], request_workspace(request)
+            )
             version = organization_agent_version(
                 organization,
-                request_workspace(request),
+                workspace,
                 data["agent_version_id"],
                 for_adaptation=True,
             )
@@ -382,7 +389,9 @@ class HarnessHostedAgentViewSet(viewsets.ViewSet):
             job = create_hosted_agent_composition(
                 organization,
                 request_workspace(request),
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(
+                    organization, data["suite_id"], request_workspace(request)
+                ),
                 name=data["name"],
                 instructions=data["instructions"],
                 model=data["model"],

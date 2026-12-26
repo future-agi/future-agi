@@ -214,6 +214,7 @@ export default function ChangeRow({
         </Box>
         <Button
           className="row-hover"
+          variant="outlined"
           size="small"
           color="inherit"
           onClick={() => onOpen(link)}
@@ -243,7 +244,7 @@ export default function ChangeRow({
           >
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={14}
+              width={13}
               sx={{
                 color: "text.tertiary",
                 transition: (theme) => theme.transitions.create("transform"),

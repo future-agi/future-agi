@@ -106,7 +106,7 @@ def test_environment_faults_are_reported_apart_from_agent_grades():
 def test_a_passed_receipt_whose_call_has_no_score_is_counted_but_not_scored():
     fields = outcome_fields(
         status="completed",
-        receipts=_tally({"passed": 3}, {"passed": 3}),
+        receipts=_tally({"no_score": 3}, {"no_score": 3}),
         calls=None,
     )
 
@@ -156,7 +156,7 @@ def test_a_summary_row_without_receipts_has_no_verdict_and_no_rate(status):
         # An ordinary error is a graded failure, unlike a proven environment fault.
         ({"passed": 1, "error": 1}, 0, {"passed": 1, "failed": 1}, {}),
         ({"passed": 1, "inconclusive": 1}, 0, {"passed": 1, "skipped": 1}, {}),
-        ({"no_score": 2}, 0, {"passed": 2}, {"passed": 2}),
+        ({"no_score": 2}, 0, {"no_score": 2}, {"no_score": 2}),
         ({"passed": 1, "failed": 1}, 0, {"passed": 1, "failed": 1}, {}),
     ],
 )

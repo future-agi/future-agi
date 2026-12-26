@@ -208,6 +208,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 26 successful runs to 20 Dec: median 6.3, max 9.5 min (Vitest
+    # runs in the vitest shards, under their own cap); the cap is well above
+    # the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -295,6 +299,9 @@ jobs:
       - name: Test the Vitest shard check
         run: node scripts/ci-vitest-shards.mjs self-test
 
+      - name: Check frontend import integrity
+        run: node scripts/check-frontend-imports.mjs
+
       - name: Test contract code generation
         run: yarn test:contracts-codegen
 
@@ -319,7 +326,10 @@ jobs:
 
   # The whole Vitest suite, split by file over the shards (`vitest --shard`,
   # by the recorded file times in frontend/.vitest-durations.json).
-  # One job ran it in 44 to 51 minutes. vitest-count proves that the shards
+  # One job ran it in 44 to 51 minutes. With coverage on dev pushes, six
+  # shards grew to 35 to 40+ minutes each and hit the 40-minute limit, so the
+  # suite runs over eight. On a release branch push one of the eight reached
+  # 40 minutes too, so a shard may take 60. vitest-count proves that the shards
   # together ran every discovered test file once.
   #
   # Pushes, scheduled and manual runs also collect coverage here: the suite
@@ -335,11 +345,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     defaults:
       run:
         working-directory: frontend
@@ -379,9 +389,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # No run attempt in the name: a re-run of a failed shard replaces
-          # its own inventory and keeps the passed shards' ones.
-          name: vitest-inventory-${{ matrix.shard }}
+          # Include run_attempt so re-running a failed shard uploads a fresh
+          # artifact that supersedes attempt 1 without colliding across attempts.
+          name: vitest-inventory-${{ matrix.shard }}-a${{ github.run_attempt }}
           path: frontend/ci-vitest/
           if-no-files-found: error
           overwrite: true
@@ -443,6 +453,9 @@ jobs:
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       attempt: ${{ steps.identity.outputs.attempt }}
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 26 successful runs to 20 Dec: median 3.5, max 4.1 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -473,6 +486,9 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
+      - name: Check production bundle excludes test fixtures
+        run: node scripts/check-frontend-imports.mjs --dist dist
+
       - name: Record producing attempt
         id: identity
         run: |
@@ -493,6 +509,9 @@ jobs:
   # Performance tests (only on PRs)
   performance-tests:
     runs-on: ubuntu-latest
+    # Measured on 14 successful runs to 20 Dec: median 1.7, max 1.9 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 15
     needs: build-check
     if: github.event_name == 'pull_request'
     permissions:
@@ -558,6 +577,7 @@ jobs:
   # Summary for develop branch
   develop-summary:
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    timeout-minutes: 5
     needs:
       [quality-and-tests, vitest, vitest-count, build-check, performance-tests]
     if: always() && github.event_name != 'merge_group'

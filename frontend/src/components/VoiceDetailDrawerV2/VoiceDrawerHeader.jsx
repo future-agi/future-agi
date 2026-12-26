@@ -1,8 +1,9 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
@@ -18,7 +19,7 @@ const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -45,7 +46,7 @@ const NavButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={20} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={18} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -77,14 +78,10 @@ const VoiceDrawerHeader = ({
 }) => {
   // Keyboard: ArrowUp = previous call, ArrowDown = next call.
   // Arrows (not j/k) because TranscriptView owns j/k for turn-level nav inside a call.
+  const headerRef = useRef(null);
   const handleKeyDown = useCallback(
     (e) => {
-      if (
-        e.target.tagName === "INPUT" ||
-        e.target.tagName === "TEXTAREA" ||
-        e.target.isContentEditable
-      )
-        return;
+      if (!takesArrowStep(e, headerRef.current)) return;
 
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
@@ -114,6 +111,7 @@ const VoiceDrawerHeader = ({
 
   return (
     <Stack
+      ref={headerRef}
       direction="row"
       alignItems="center"
       justifyContent="space-between"
@@ -144,7 +142,7 @@ const VoiceDrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -155,7 +153,7 @@ const VoiceDrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               whiteSpace: "nowrap",
               minWidth: 0,
@@ -171,7 +169,7 @@ const VoiceDrawerHeader = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -235,7 +233,7 @@ const VoiceDrawerHeader = ({
           <IconButton size="small" onClick={onClose} aria-label="Close">
             <Iconify
               icon="solar:close-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.primary" }}
             />
           </IconButton>

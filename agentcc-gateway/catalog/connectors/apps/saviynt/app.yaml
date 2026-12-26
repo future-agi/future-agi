@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "saviynt"
-version: "1.0.0"
+version: "1.0.1"
 name: "Saviynt Identity Cloud"
 description: "Converged cloud IGA, application access governance, and separation-of-duties control platform."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.saviyntcloud.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.saviyntcloud.com/"

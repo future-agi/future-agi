@@ -116,8 +116,8 @@ _USER_SCOPED_COLUMN_IDS = {"my_annotations", "annotator"}
 _MAX_BOUNDED_BULK_CAP = settings.BULK_SELECTION_MAX_CAP
 _BULK_BOUNDED_DEADLINE_MS = settings.BULK_SELECTION_DEADLINE_MS
 _BULK_BOUNDED_MAX_SEED_ATTEMPTS = settings.BULK_SELECTION_MAX_SEED_ATTEMPTS
-_BULK_BOUNDED_MAX_QUERY_COUNT = settings.BULK_SELECTION_MAX_QUERY_COUNT
-_BULK_BOUNDED_MAX_CANDIDATES = settings.BULK_SELECTION_MAX_CANDIDATES
+_BULK_BOUNDED_MAX_QUERY_COUNT: int = settings.BULK_SELECTION_MAX_QUERY_COUNT
+_BULK_BOUNDED_MAX_CANDIDATES: int = settings.BULK_SELECTION_MAX_CANDIDATES
 _BULK_BOUNDED_CLASSIFY_BATCH_SIZE = settings.BULK_SELECTION_CLASSIFY_BATCH_SIZE
 # ``read_bounded_filter_page`` proves one row beyond ``page_size``.  A raw page
 # of 12,799 therefore consumes the complete 12,800-row proof budget.  The
@@ -136,6 +136,24 @@ class BulkSelectionAmbiguousIdentity(RuntimeError):
     """A bare queue-item ID maps to multiple matching physical entities."""
 
 
+def read_ran_out_of_budget(exc: BaseException) -> bool:
+    """Whether a selection only needed more time than one read may take."""
+    return isinstance(exc, TimeoutError) or (
+        isinstance(exc, BulkSelectionReadIncomplete)
+        and str(exc)
+        in {
+            "deadline_exceeded",
+            "query_budget_exceeded",
+            "read_budget_exceeded",
+            "scan_budget_exceeded",
+        }
+    )
+
+
+def filters_depend_on_user(filters) -> bool:
+    return any(_filter_column_id(f) in _USER_SCOPED_COLUMN_IDS for f in filters)
+
+
 def _optional_deadline_kwargs(deadline: ReadDeadline | None) -> dict:
     """Preserve legacy internal call shapes when no request wall is supplied."""
 
@@ -149,6 +167,31 @@ def _bounded_bulk_worst_case_query_count(raw_page_size: int) -> int:
         raw_page_size=raw_page_size,
         max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
         classify_batch_size=_BULK_BOUNDED_CLASSIFY_BATCH_SIZE,
+    )
+
+
+def _bulk_query_budget(builder, raw_page_size: int, classify_batch_size: int) -> int:
+    """The statements one bulk read may spend on acquiring and classifying rows.
+
+    A lane that sizes its slices by rows asks for the density of every wide
+    slice first. Those questions come out of what this budget leaves of the
+    reader's fixed ceiling; with nothing left, no slice grows past four hours
+    and an empty history can never be exhausted.
+    """
+
+    asks_for_density = getattr(builder, "supports_filter_seed_density_probe", None)
+    if not (callable(asks_for_density) and asks_for_density() is True):
+        return _BULK_BOUNDED_MAX_QUERY_COUNT
+    return min(
+        _BULK_BOUNDED_MAX_QUERY_COUNT,
+        max(
+            bounded_bulk_worst_case_query_count(
+                raw_page_size=raw_page_size,
+                max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
+                classify_batch_size=classify_batch_size,
+            ),
+            _BULK_BOUNDED_MAX_QUERY_COUNT // 2,
+        ),
     )
 
 
@@ -380,8 +423,12 @@ def _read_bounded_bulk_page(
         deadline_ms=selector_deadline_ms,
         max_seed_attempts=_BULK_BOUNDED_MAX_SEED_ATTEMPTS,
         max_candidates=_BULK_BOUNDED_MAX_CANDIDATES,
-        max_query_count=_BULK_BOUNDED_MAX_QUERY_COUNT,
+        max_query_count=_bulk_query_budget(
+            builder, cap + 1 + exclude_count, classify_batch_size
+        ),
         classify_batch_size=classify_batch_size,
+        # Without a time range the window starts in 1971.
+        widen_to_request_window=True,
         cursor_start_time=cursor.order[0] if cursor is not None else None,
         cursor_order_token=_cursor_order_token(cursor),
         continuation_slice_start=(
@@ -400,12 +447,14 @@ def _read_bounded_bulk_page(
         include_incomplete_rows=resumable,
         bounded_continuation=resumable,
     )
-    if deadline is not None:
+    resumes = resumable and (
+        page.has_more or getattr(page, "continuation_slice_end", None) is not None
+    )
+    # A page that ends at the wall still says how far it came: only a page
+    # that cannot be continued is given up for the time it took.
+    if deadline is not None and not resumes:
         deadline.remaining_ms(floor_ms=1)
-    if not page.complete and (
-        not resumable
-        or (not page.has_more and getattr(page, "continuation_slice_end", None) is None)
-    ):
+    if not page.complete and not resumes:
         raise BulkSelectionReadIncomplete(page.error_code or "scan_budget_exceeded")
     return page
 
@@ -477,6 +526,55 @@ def _project_matches_workspace(project, workspace):
     return project_workspace_id is None and getattr(workspace, "is_default", False)
 
 
+def _validate_strict_clickhouse_filters(
+    builder, filters: list[dict], *, query_mode: str | None = None
+) -> None:
+    """Validate that every non-time ClickHouse filter clause translates cleanly.
+
+    Raises ``FilterTranslationError`` naming the first clause that the filter
+    translator would otherwise drop, so automation rules never over-match.
+    """
+    from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+
+    candidate_filters = (
+        builder._extract_span_filters()
+        if hasattr(builder, "_extract_span_filters")
+        else list(filters or [])
+    )
+    check_filters = [
+        f
+        for f in candidate_filters
+        if not is_skill_filter(f)
+        and not (
+            (f.get("filter_config") or f.get("filterConfig") or {}).get("col_type")
+            in {"METRIC_FIELD", "metric"}
+            or (f.get("filter_config") or f.get("filterConfig") or {}).get("colType")
+            in {"METRIC_FIELD", "metric"}
+            or str(f.get("column_id") or f.get("columnId") or "").startswith(
+                "metric_field:"
+            )
+            or str(f.get("property_id") or "").startswith("metric_field:")
+        )
+    ]
+    if not check_filters:
+        return
+    fb_cls = builder._FILTER_BUILDER_CLS
+    fb_kwargs: dict[str, Any] = {
+        "eval_count_mode": bool(getattr(builder, "eval_count_mode", False)),
+        "table": builder.TABLE,
+        "annotation_label_ids": getattr(builder, "annotation_label_ids", None),
+        "project_id": getattr(builder, "project_id", None),
+        # The bounded read compiles relational filters per candidate batch. A
+        # negative one (``has_eval`` = false) is valid only with that scope, so
+        # validate under it too; this SQL is never sent.
+        "candidate_ids_param": "strict_validation_ids",
+    }
+    if query_mode is not None:
+        fb_kwargs["query_mode"] = query_mode
+    fb = fb_cls(**fb_kwargs)
+    fb.translate(check_filters, strict=True)
+
+
 def _resolve_voice_call_ids_clickhouse(
     *,
     project_id,
@@ -488,6 +586,7 @@ def _resolve_voice_call_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve voice-call trace IDs via ClickHouse, mirroring ``list_voice_calls``.
 
@@ -516,6 +615,8 @@ def _resolve_voice_call_ids_clickhouse(
             remove_simulation_calls=remove_simulation_calls,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, filters or [])
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -614,6 +715,7 @@ def _resolve_trace_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve regular trace IDs via ClickHouse, mirroring ``list_traces_of_session``.
 
@@ -660,6 +762,8 @@ def _resolve_trace_ids_clickhouse(
             bounded_bulk_scan=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, filters or [])
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -746,6 +850,7 @@ def resolve_filtered_trace_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return trace IDs matching ``filters`` in ``project_id``, minus ``exclude_ids``.
 
@@ -826,6 +931,7 @@ def resolve_filtered_trace_ids(
             annotation_label_ids=annotation_label_ids,
             cursor=cursor,
             resumable=resumable,
+            strict_filters=strict_filters,
             **_optional_deadline_kwargs(deadline),
         )
     return _resolve_trace_ids_clickhouse(
@@ -836,6 +942,7 @@ def resolve_filtered_trace_ids(
         annotation_label_ids=annotation_label_ids,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 
@@ -881,6 +988,7 @@ def _resolve_span_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Resolve span IDs from ClickHouse, mirroring ``list_spans_observe``.
 
@@ -918,6 +1026,12 @@ def _resolve_span_ids_clickhouse(
             bounded_identity_only=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(
+            builder,
+            ch_filters,
+            query_mode=builder._FILTER_BUILDER_CLS.QUERY_MODE_SPAN,
+        )
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -1006,6 +1120,7 @@ def resolve_filtered_span_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return span IDs matching ``filters`` in ``project_id``, minus ``exclude_ids``.
 
@@ -1059,6 +1174,7 @@ def resolve_filtered_span_ids(
         annotation_label_ids=annotation_label_ids,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 
@@ -1244,6 +1360,7 @@ def _resolve_session_ids_clickhouse(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Re-derive the filter-matched session-id set from ClickHouse.
 
@@ -1299,6 +1416,8 @@ def _resolve_session_ids_clickhouse(
             bounded_internal_scan=True,
         )
     )
+    if strict_filters:
+        _validate_strict_clickhouse_filters(builder, ch_filters)
     if not builder.supports_bounded_filter_scan():
         raise BulkSelectionReadIncomplete(
             builder.bounded_filter_degraded_error_code() or "unsupported_bounded_filter"
@@ -1394,6 +1513,7 @@ def resolve_filtered_session_ids(
     cursor: ListCursor | None = None,
     resumable: bool = False,
     deadline: ReadDeadline | None = None,
+    strict_filters: bool = False,
 ) -> ResolveResult:
     """Return session IDs matching ``filters`` in ``project_id``.
 
@@ -1448,6 +1568,7 @@ def resolve_filtered_session_ids(
         cap=cap,
         cursor=cursor,
         resumable=resumable,
+        strict_filters=strict_filters,
         **_optional_deadline_kwargs(deadline),
     )
 

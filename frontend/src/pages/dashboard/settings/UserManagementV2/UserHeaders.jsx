@@ -19,9 +19,11 @@ const roleFilterOptions = [
   { label: "Owner", value: `org_${LEVELS.OWNER}` },
   { label: "Admin", value: `org_${LEVELS.ADMIN}` },
   { label: "Member", value: `org_${LEVELS.MEMBER}` },
+  { label: "Operator", value: `org_${LEVELS.OPERATOR}` },
   { label: "Viewer", value: `org_${LEVELS.VIEWER}` },
   { label: "Workspace Admin", value: `ws_${LEVELS.WORKSPACE_ADMIN}` },
   { label: "Workspace Member", value: `ws_${LEVELS.WORKSPACE_MEMBER}` },
+  { label: "Workspace Operator", value: `ws_${LEVELS.WORKSPACE_OPERATOR}` },
   { label: "Workspace Viewer", value: `ws_${LEVELS.WORKSPACE_VIEWER}` },
 ];
 
@@ -57,7 +59,7 @@ const UserHeaders = (props) => {
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifier-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </InputAdornment>

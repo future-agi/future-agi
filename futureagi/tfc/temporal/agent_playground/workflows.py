@@ -58,6 +58,20 @@ NODE_EXECUTION_RETRY_POLICY = RetryPolicy(
     non_retryable_error_types=["ValueError", "NodeRunnerNotFoundError"],
 )
 
+# A node skipped because its conditional branch was not taken no longer fails
+# the run. Histories without this marker keep failing on every skip. Checked
+# only when such a skip happens, so graphs without conditionals record nothing.
+BRANCH_SKIP_PATCH = "graph-branch-not-taken-skip-v1"
+
+
+# Marks the change that stops a node being launched twice (see Phase 3 below).
+# Histories recorded before it replay the old behaviour.
+_LAUNCH_ONCE_PATCH = "graph-launch-once-v1"
+
+# Marks the change that propagates collect/finalize activity failures into the
+# workflow output. Histories recorded before it keep the pre-patch behaviour.
+RESULT_FAILURES_PATCH = "graph-result-failures-v1"
+
 
 # =============================================================================
 # Helper Functions
@@ -98,6 +112,20 @@ class GraphExecutionWorkflow:
     @workflow.run
     async def run(self, input: ExecuteGraphInput) -> ExecuteGraphOutput:
         self._graph_execution_id = input.graph_execution_id
+        if input.native_context is not None:
+            result = await workflow.execute_activity(
+                "execute_native_graph_activity",
+                {
+                    "native_context": input.native_context,
+                    "graph_execution_id": input.graph_execution_id,
+                    "graph_version_id": input.graph_version_id,
+                    "input_payload": input.input_payload,
+                },
+                start_to_close_timeout=timedelta(hours=12),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=NODE_EXECUTION_RETRY_POLICY,
+            )
+            return ExecuteGraphOutput(**result)
 
         # Phase 1: Analyze graph topology
         analyze_result = await workflow.execute_activity(
@@ -177,9 +205,19 @@ class GraphExecutionWorkflow:
         # already RUNNING/completed, and Temporal retries happen inside the
         # activity — transparent to this loop), so total_node_count is the
         # exact ceiling.
+        #
+        # That holds only while the database shows a launched node as started.
+        # It does not before the node's activity starts, nor when the activity
+        # returns FAILED before it writes a node row.  So the workflow keeps its
+        # own record, `launched_or_skipped`: every node this run has launched or
+        # skipped.  It only grows, and a node in it is never launched again, even
+        # after it has left `running` and the database still reads it as ready.
+        # (A node in that second case ends with no row, its downstream nodes are
+        # skipped as a deadlock, and the run ends FAILED, as it did before.)
         max_node_actions = total_node_count
         node_actions = 0  # incremented per launch or skip
         running: dict[asyncio.Task, str] = {}  # task -> node_id
+        launched_or_skipped: set[str] = set()
 
         while True:
             if len(running) < input.max_concurrent_nodes:
@@ -197,9 +235,26 @@ class GraphExecutionWorkflow:
 
                 ready_node_ids = get_result_field(ready_result, "ready_node_ids", [])
                 skip_nodes = get_result_field(ready_result, "skip_nodes", [])
+                branch_skip_ids = set(
+                    get_result_field(ready_result, "branch_skip_node_ids", []) or []
+                )
                 pending_node_ids = get_result_field(
                     ready_result, "pending_node_ids", []
                 )
+
+                # Leave out the nodes this run has already launched or skipped,
+                # from both lists (see the comment above the loop).  Behind a
+                # patch so a history recorded without the filter replays the way
+                # it ran.
+                if workflow.patched(_LAUNCH_ONCE_PATCH):
+                    ready_node_ids = [
+                        n for n in ready_node_ids if n not in launched_or_skipped
+                    ]
+                    skip_nodes = [
+                        (n, reason)
+                        for n, reason in skip_nodes
+                        if n not in launched_or_skipped
+                    ]
 
                 # Mark skipped nodes
                 for node_id, reason in skip_nodes:
@@ -215,9 +270,9 @@ class GraphExecutionWorkflow:
                         start_to_close_timeout=timedelta(seconds=30),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                    self._failed = (
-                        True  # At least one node was skipped due to upstream failure
-                    )
+                    if self._skip_fails_run(node_id, branch_skip_ids):
+                        self._failed = True
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
 
                 # No more work to do - exit when there are no ready nodes,
@@ -264,6 +319,7 @@ class GraphExecutionWorkflow:
                         retry_policy=NODE_EXECUTION_RETRY_POLICY,
                     )
                     running[asyncio.ensure_future(node_execution)] = node_id
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
                     available -= 1
 
@@ -280,6 +336,7 @@ class GraphExecutionWorkflow:
                         node_overrides_raw=node_overrides_raw,
                     )
                     running[asyncio.ensure_future(module_execution)] = node_id
+                    launched_or_skipped.add(node_id)
                     node_actions += 1
                     available -= 1
 
@@ -321,12 +378,29 @@ class GraphExecutionWorkflow:
         )
 
         output_payload = get_result_field(collect_result, "output_payload", {})
+        # Preserve command arguments and completion results for histories written
+        # before collection/finalization failures became part of the contract.
+        validate_results = workflow.patched(RESULT_FAILURES_PATCH)
+        collection_failed = (
+            validate_results and get_result_field(collect_result, "status") != "SUCCESS"
+        )
+        self._failed = self._failed or collection_failed
+        collection_error = (
+            get_result_field(collect_result, "error")
+            or "Graph output collection failed"
+        )
 
         final_status = "FAILED" if self._failed else "SUCCESS"
-        final_error = "One or more nodes failed" if self._failed else None
+        final_error = (
+            collection_error
+            if collection_failed
+            else "One or more nodes failed"
+            if self._failed
+            else None
+        )
 
         # Phase 5: Update GraphExecution DB record with final status
-        await workflow.execute_activity(
+        finalized = await workflow.execute_activity(
             "finalize_graph_execution_activity",
             FinalizeGraphExecutionInput(
                 graph_execution_id=self._graph_execution_id,
@@ -337,6 +411,11 @@ class GraphExecutionWorkflow:
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=SETUP_RETRY_POLICY,
         )
+        if validate_results and get_result_field(finalized, "status") != "SUCCESS":
+            final_status = "FAILED"
+            final_error = (
+                get_result_field(finalized, "error") or "Graph finalization failed"
+            )
 
         return ExecuteGraphOutput(
             graph_execution_id=self._graph_execution_id,
@@ -344,6 +423,10 @@ class GraphExecutionWorkflow:
             output_payload=output_payload,
             error=final_error,
         )
+
+    def _skip_fails_run(self, node_id: str, branch_skip_ids: set[str]) -> bool:
+        """Every skip fails the run, except a branch not taken (patched runs)."""
+        return not (node_id in branch_skip_ids and workflow.patched(BRANCH_SKIP_PATCH))
 
     async def _execute_module_node(
         self,

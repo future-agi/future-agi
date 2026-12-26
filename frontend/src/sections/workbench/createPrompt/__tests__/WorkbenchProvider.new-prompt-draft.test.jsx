@@ -97,12 +97,16 @@ const userText = (payload) =>
   payload.prompt_config[0].messages.find((m) => m.role === "user").content[0]
     .text;
 
-async function mountNewPrompt() {
+async function mountNewPrompt(state = null) {
   axios.get.mockResolvedValue({ data: serverLatest });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  window.history.pushState({}, "", "/dashboard/workbench/create/new");
+  window.history.pushState(
+    { usr: state },
+    "",
+    "/dashboard/workbench/create/new",
+  );
   // The app's router runs navigations without transitions (src/main.jsx).
   render(
     <BrowserRouter useTransitions={false}>
@@ -200,6 +204,33 @@ describe("Unit: Workbench new prompt creates its draft on the first save", () =>
     await wait(0);
     expect(context.prompts[0].prompts[1].content[0].text).toBe("hello world");
     expect(context.modelConfig[0].model).not.toBe("server-model");
+  });
+
+  it("creates the draft in the folder the prompt was started from", async () => {
+    answerPosts();
+    // As CreateNewPrompt hands it over.
+    await mountNewPrompt({
+      fromOption: "start_from_scratch",
+      promptFolder: "folder-1",
+    });
+    // Writing selected-versions into the URL has dropped the router state.
+    expect(window.history.state?.usr ?? null).toBeNull();
+
+    typeUserText("hello");
+    await wait(500);
+
+    const [url, body] = axios.post.mock.calls[0];
+    expect(url).toBe(CREATE_DRAFT);
+    expect(body).toMatchObject({ prompt_folder: "folder-1" });
+  });
+
+  it("creates the draft in no folder when it was started outside one", async () => {
+    answerPosts();
+    await mountNewPrompt({ fromOption: "start_from_scratch" });
+    typeUserText("hello");
+    await wait(500);
+
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty("prompt_folder");
   });
 
   it("a burst of edits during create-draft makes one draft and saves the last edit", async () => {

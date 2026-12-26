@@ -5,20 +5,20 @@ import Iconify from "src/components/iconify";
 import { pillKey, pillLabel } from "src/sections/common/Results/filterPills";
 
 const PILL_ICON = {
-  movement: "material-symbols:swap-vert-rounded",
-  fails: "material-symbols:cancel-outline",
-  score: "material-symbols:tune",
-  error: "material-symbols:error-outline",
-  flaky: "mdi:dice-multiple-outline",
-  tool_error: "mdi:wrench-outline",
-  split: "material-symbols:call-split",
-  meta: "material-symbols:label-outline",
-  human: "mdi:account-outline",
-  pref: "mdi:scale-balance",
-  pref_disagree: "mdi:scale-unbalanced",
-  latency: "mdi:timer-outline",
-  cost: "mdi:currency-usd",
-  expression: "mdi:code-parentheses",
+  movement: "solar:sort-vertical-linear",
+  fails: "solar:close-circle-linear",
+  score: "solar:tuning-2-linear",
+  error: "solar:danger-circle-linear",
+  flaky: "solar:shuffle-linear",
+  tool_error: "solar:settings-linear",
+  split: "solar:branching-paths-up-linear",
+  meta: "solar:tag-linear",
+  human: "solar:user-linear",
+  pref: "solar:scale-linear",
+  pref_disagree: "solar:danger-triangle-linear",
+  latency: "solar:clock-circle-linear",
+  cost: "solar:dollar-linear",
+  expression: "solar:code-linear",
 };
 
 /**
@@ -62,13 +62,13 @@ const FilterPills = ({
             size="small"
             icon={
               <Iconify
-                icon={PILL_ICON[pill.type] ?? "material-symbols:filter-list"}
-                width={14}
+                icon={PILL_ICON[pill.type] ?? "solar:filter-linear"}
+                width={13}
               />
             }
             label={label}
             onDelete={() => onRemove(pill)}
-            deleteIcon={<Iconify icon="mdi:close" width={14} />}
+            deleteIcon={<Iconify icon="solar:close-linear" width={13} />}
             sx={{
               typography: "s2",
               bgcolor: (t) => `${t.palette.primary.main}14`,

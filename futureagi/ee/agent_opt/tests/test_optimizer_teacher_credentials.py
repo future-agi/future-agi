@@ -11,6 +11,7 @@ provider, or a model name for another provider) are refused before any call.
 import contextlib
 import json
 import re
+import socket
 
 import pytest
 
@@ -51,6 +52,18 @@ DATASET = [
     {"call_execution_id": "synthetic-2", "question": "Synthetic question two?"},
 ]
 OPTIMIZERS = ["random_search", "metaprompt", "bayesian", "protegi", "promptwizard"]
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "llm.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 def _json_credential():

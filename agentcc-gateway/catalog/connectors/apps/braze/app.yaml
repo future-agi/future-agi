@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "braze"
-version: "1.0.0"
+version: "1.0.1"
 name: "Braze"
 description: "Track customer attributes and events, export user profiles, and trigger omnichannel lifecycle."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://www.braze.com/docs/api/basics/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.braze.com/docs/api/basics/"

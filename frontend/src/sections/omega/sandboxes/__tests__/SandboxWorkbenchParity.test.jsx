@@ -122,6 +122,12 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
     expect(
       (await screen.findByTestId("live-preview-url")).textContent,
     ).toBe("https://signed-token.preview.example.test/5173");
+    // Session replay keeps only an empty box for the signed link.
+    expect(
+      screen
+        .getByTestId("live-preview-url")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
 
     // Code runner calls api.runCode and shows real stdout (no fake p50=80.50ms)
     expect(screen.queryByText(/p50=80\.50ms/)).toBeNull();

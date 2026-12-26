@@ -338,6 +338,11 @@
       "sha256": "d6598c6921e9e4c8ade1dbe318949977778111072431ec10a4345e4d28f3d414"
     },
     {
+      "pattern": "fi-collector/cmd/fi-dead-letter-replay/main_test.go",
+      "reason": "Inspected testing.T fake ClickHouse server fixtures; the DROP TABLE text is a hostile _dead_letter_table value asserted to land in the remainder, never sent to ClickHouse.",
+      "sha256": "fefde21a40fd25cd175bca32452493c2f94aff97cb6559624d693c95df7a4a7c"
+    },
+    {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL/Kafka fixtures, not a shipping entrypoint.",
       "sha256": "47928121f0401a375b7011d39248ae69798630a6c7a024b077e2d5f4a1ab275d"
@@ -345,7 +350,7 @@
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/replicated_integration_test.go",
       "reason": "Inspected testing.T disposable replicated ClickHouse fixtures, not a shipping entrypoint.",
-      "sha256": "ee042815d425ed7d38c7de02009e5712ce3081db46c9c5ef4b1d1b660f34a5eb"
+      "sha256": "50cb22e210e2cdba165216acbdf5ae9716dea529a20ab84303608109ce8b19f5"
     },
     {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/scan_integration_test.go",
@@ -368,14 +373,24 @@
       "sha256": "4f21b03a002642f8baa672ad1a8cfaf365458437d6337453f8ddbb0eac770ca9"
     },
     {
+      "pattern": "fi-collector/pkg/auth/allowances_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
       "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
     },
     {
+      "pattern": "fi-collector/pkg/auth/key_scope_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add/drop secret_key_hash, scope, and retired_at on accounts_orgapikey and CREATE TABLE creates other.accounts_orgapikey only inside that fixture database to test key scope, retirement, and pre-migration/rollback fallback; never sent to ClickHouse and dropped with FORCE in t.Cleanup. No prior blob or removed operation.",
+      "sha256": "a003264265d59be4dded94d0247e141235ccec63e6b532418fea7e6120fd9296"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/metering_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): both tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "08c8df5c9c53d20d12b8b968693abe07c9b0aab6fdf42895d147b5a85ad3c7fa"
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): all three tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup, one raising an error to exercise plan-read error handling); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup. Re-pinned after one test changed its expectation for a Redis plan-cache read error to fail open; the three CREATE VIEW statements are unchanged.",
+      "sha256": "c3d48329fcbdc6b734edf00721fa8cf9fbb5edc23cb27708651a5a89136217fd"
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
@@ -391,6 +406,16 @@
       "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
       "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/trajectory_refresh_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse fixture: CREATE/DROP DATABASE of a per-run scratch database, the 040 trajectory_items CREATE TABLE inside it (the ALTER TABLE spans part is cut off, never run) and SYSTEM STOP MERGES on that scratch table; not a shipping entrypoint.",
+      "sha256": "001cd56bb4595dc74151b169c58ffcd7990d02639b69e6b15264816fca97f97b"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/secret_hash_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add secret_key_hash only in that fixture database so PGResolver.ValidateKey is tested on sealed and legacy rows; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
+      "sha256": "f9be3105667ccb66d738d926b6ab8ef987d451a3bbc9cff6b881eec0f3ee3ee5"
     },
     {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
@@ -410,12 +435,12 @@
     {
       "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
-      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
+      "sha256": "0b5e67e14d3e3f489ccf370cea039fbda6a1e5cd0edee26e2b1bd22c4c0c9233"
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
-      "sha256": "2669f5a2291db1fe6bb7e951e127d079837f3c669bf58963126bcbe86d6f762a"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none.",
+      "sha256": "30240c23794243f7de558e0b5c2f47f25960f26810b54319857d9047b6f7c6a3"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -454,18 +479,18 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker, CREATE DATABASE IF NOT EXISTS), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags and fixed-test-key comment, which read environment variables or set constants and add no statement.",
-      "sha256": "8d82af5b614049ddd92e35343f808c407d37d70a14a787eea987a14ae13db803"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker, CREATE DATABASE IF NOT EXISTS), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags and fixed-test-key comment, which read environment variables or set constants and add no statement. Re-pinned again after the owned session mode guard, which skips the existing CREATE DATABASE IF NOT EXISTS of the shared test database when FI_OWNED_SESSION_TESTS=1 (those suites create and drop their own database); it adds no statement.",
+      "sha256": "aacc306651c6781e43d27bb2e579470f5e5396504f48055e9e7af5febadd8a13"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
-      "reason": "Inspected PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL.",
-      "sha256": "4c13a5fce6b43c3be0c663400c8200b5fd3dd4ca312058e1b84ae6c3a3ec5ef1"
+      "reason": "Inspected old and new blobs: PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL. Re-pinned after updating the PostgreSQL SELECT CTEs in get_cells_pass_fail_rates to filter deleted rows/columns/cells and count error and unknown states; both existing PL/pgSQL CREATE FUNCTION definitions are unchanged and no ClickHouse statement was added or removed.",
+      "sha256": "cbcd3a12860d2733c15d1e03f645060899fc9491440745682b583507a391ea26"
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages, the removed duplicate MEMBER_NOT_IN_ORG entry, the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, WEBHOOK_*, WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED messages, and UsageLimitDeclined exception do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "3a00db53e608e87fcafc0d7f59fa888ebf2fde0336e05ab977b086232a928ae6"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. Re-pinned again for the main release merge, which adds the WAITLISTED, WAITLIST_RELEASE_PENDING and WAITLIST_POST_NOT_ALLOWED launch-waitlist messages; they are display text and do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "43cac72a91d8dd5017eac80a26f2e0c41f281633be03698eec067304b7fb4df8"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -479,13 +504,13 @@
     },
     {
       "pattern": "futureagi/tracer/services/instant_eval_answers.py",
-      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement.",
-      "sha256": "043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7"
+      "reason": "Inspected dev-added blob: forget_answers executes DELETE FROM ... USING via django.db.connection.cursor on the default alias; tfc.settings.settings._pg_config fixes its ENGINE to django.db.backends.postgresql. All cursors and analyze use that PostgreSQL backend, not the separate ClickHouse client. No prior blob or removed operation. Re-pinned after _lock_retained_run re-reads the task with an ORM exists() query, which adds no statement. Re-pinned after forget_answers locks the retained InstantEvalRun in transaction.atomic() before DELETE FROM, which adds no ClickHouse statement.",
+      "sha256": "2179550c5f3161fb4bcf75a27c95414916baf8fc6f3e07be11a054c894c4620f"
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval (TH-8876), which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "59e37904725939f547fde087f709e4b5fe67185344cac3c7ef47d69a4cd9ffd6"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval, which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement; and after the pinned, workspace-stored source and the opt-in launch-refused source, which only build the job's source payload and add no ClickHouse statement; and after the opt-in harness_managed_eval option and unconditional runTestId output, which create a user-owned eval template and bind it through _get_or_create_harness_eval_config via Django ORM and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "24592673f7387ffebacdee43aaf814912514d48ef718ee330bf34d55d02a9a72"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
@@ -500,17 +525,42 @@
     {
       "pattern": ".github/scripts/devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "ba7e05114b8556b9a08c6d0eede7920ed8770e09382d7cb3317f03e6514d7fee"
+      "sha256": "7eba8d318fdf91dc66a0a3d76b153a211b77062d21d7c73f567cadc025f989e6"
     },
     {
       "pattern": ".github/scripts/test_devflow_approval.py",
       "reason": "Inspected PR approval risk scan: the DROP/RENAME/ALTER keywords are detection regexes (and, in the test, fixture strings) for spotting destructive migrations in a diff; the file never executes SQL and has no ClickHouse connection.",
-      "sha256": "8c7feabc048fda389e76139fb6a9b50c3f130a246ddd505625261bcfbbd0ce5d"
+      "sha256": "e8ad57bc5836e810dd2561f017a2844303d99144011ff0ab31d35a73de2f2607"
     },
     {
       "pattern": "futureagi/tracer/services/export_destination.py",
       "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
-      "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
+      "sha256": "d851d565769c53918785b7ef409611b2a7acc66bec3f60be5eb5e1c1d44d29a3"
+    },
+    {
+      "pattern": "futureagi/accounts/host_events/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions and CREATE/DROP TRIGGER statements for the accounts_host_event_outbox; install/uninstall run them only through the Django schema_editor when connection.vendor is postgresql, called from accounts migration 0049 (which carries its own reviewed UPDATE_SAFETY declaration). Never sent to ClickHouse.",
+      "sha256": "3cd66dd7ee3796f075fc44f90f6ac122a6725596243cfbb7152b06230c9aff12"
+    },
+    {
+      "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
+      "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
+    },
+    {
+      "pattern": "futureagi/accounts/services/envelope_store.py",
+      "reason": "Inspected added blob: DurableNonceStore._prune_expired executes bounded DELETE FROM accounts_envelope_nonce (exp < now-300, LIMIT 500) via connections[default].copy(alias=envelope_nonce_primary).cursor(); tfc.settings.settings._pg_config fixes the default alias ENGINE to django.db.backends.postgresql. All queries run against PostgreSQL only, never against ClickHouse. No prior blob or removed operation.",
+      "sha256": "56ae2b5d0fde5cdad9b5106f924a55415650716b06795cf4afcfb3fb186e38b6"
+    },
+    {
+      "pattern": "slots/provisioning.py",
+      "reason": "Inspected local developer-slot provisioning helper: CREATE/DROP DATABASE statements run only inside local developer slot containers against database names regex-pinned to futureagi_slot_NN (_DATABASE_TARGET); never a shipping ClickHouse or PostgreSQL schema change.",
+      "sha256": "3281bff61d29d796ec2188e34760ee3aea65860ad5194582bb6507df15ce9042"
+    },
+    {
+      "pattern": "tests/slots/test_provisioning.py",
+      "reason": "Inspected unit test suite for local developer-slot provisioning: asserts generated SQL/command strings for futureagi_slot_NN targets in memory; never executes SQL or touches shipping ClickHouse or PostgreSQL schema.",
+      "sha256": "e54461327923c7a16ca81cf9843fdb7805a7150bc4a7186b59da7a99e05dc9ca"
     }
   ]
 }

@@ -66,9 +66,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		} else if sk := authpkg.ScheduledKey(ctx); sk != nil {
 			scheduledPrincipal = true
-			cur := p.keyStore.Get(sk.ID)
-			if cur == nil || cur.ID != sk.ID || cur.KeyHash != sk.KeyHash ||
-				cur.Metadata["org_id"] != sk.Metadata["org_id"] {
+			// The job's secret may be the key's current one or, during a
+			// rotation's grace period, the one it replaced (TH-14033).
+			cur, honoured := p.keyStore.ScheduledKeyNow(ctx)
+			if cur == nil || !honoured {
 				return pipeline.ResultError(models.ErrServiceUnavailable("Scheduled key identity could not be confirmed; try again"))
 			}
 			if !cur.IsActive() {
@@ -98,6 +99,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// (middleware.ErrUnauthorizedKey): what its format shows, never whether
 	// a gateway key exists, so a revoked key is answered as an unknown one.
 	rawKey := ""
+	secretSlot := ""
 	if apiKey == nil && !batchPrincipal && p.keyStore != nil {
 		rawKey = extractBearerToken(rc.Metadata["authorization"])
 		if rawKey != "" {
@@ -122,6 +124,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 				})
 			}
 			apiKey = p.keyStore.Snapshot(key)
+			// Which of the key's secrets authenticated: a rotated key's
+			// previous secret works for its grace period (TH-14033).
+			secretSlot = p.keyStore.SecretSlot(key, rawKey)
 		}
 	}
 	if apiKey == nil {
@@ -175,6 +180,14 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if err := ipacl.CheckKeyIP(net.ParseIP(rc.Metadata["client_ip"]), apiKey.AllowedIPs); err != nil {
 		return pipeline.ResultError(err)
 	}
+	// Check the routed provider ID. Internal service keys may use any routed
+	// provider. A provider resolved for a fallback model is checked by
+	// Engine.Process through AdmitProvider instead, so a refusal moves the
+	// request to a later fallback or returns the requested-model error rather
+	// than naming the fallback provider.
+	if rc.FallbackModel == "" && rc.Provider != "" && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(rc.Provider) {
+		return pipeline.ResultError(models.ErrForbidden("API key does not have access to provider: " + rc.Provider))
+	}
 
 	// Note: provider ACL (CanAccessProvider) is not checked here because
 	// the auth plugin runs before provider resolution. Provider-level access
@@ -214,6 +227,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		rc.Metadata["key_"+k] = v
 	}
 	writeKeyAuthority(rc, apiKey, metadata)
+	writeSecretSlot(rc, secretSlot)
 
 	// Bind the authenticated principal onto the request's inspection state so
 	// key-scoped guardrail policies see a verified org/key identity rather than
@@ -265,6 +279,72 @@ func writeKeyAuthority(rc *models.RequestContext, apiKey *authpkg.APIKey, metada
 	} else {
 		delete(rc.Metadata, models.MetadataKeyBilling)
 	}
+}
+
+// SecretSlotMetadata is the request metadata entry that records which of the
+// key's secrets authenticated the request: "current", or "previous" for the
+// secret a rotation replaced, during its grace period. Request Logs keep it,
+// so the key's page can show when the previous secret was last used. Written
+// after the labels, so no caller metadata can stand in for it.
+const SecretSlotMetadata = "auth_key_slot"
+
+func writeSecretSlot(rc *models.RequestContext, slot string) {
+	if slot == "" {
+		delete(rc.Metadata, SecretSlotMetadata)
+		return
+	}
+	rc.Metadata[SecretSlotMetadata] = slot
+}
+
+// AdmitModel applies the key's model list to a model the gateway uses in place
+// of the requested one, such as a primary alias, conditional route, failover
+// override or model fallback (pipeline.ModelAdmission).
+func (p *Plugin) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if !p.enabled || model == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.CanAccessModel(model) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to model: " + model)
+}
+
+// AdmitProvider applies the key's provider list to a provider resolved for a
+// fallback model or chosen after this plugin ran (pipeline.ProviderAdmission).
+// Internal service keys may use any routed provider, matching ProcessRequest.
+func (p *Plugin) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if !p.enabled || provider == "" || middleware.IsLicenseAuthorized(ctx) {
+		return nil
+	}
+	apiKey := p.resolveKey(ctx, rc)
+	if apiKey == nil || apiKey.KeyType == "internal" || apiKey.CanAccessProvider(provider) {
+		return nil
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + provider)
+}
+
+func (p *Plugin) resolveKey(ctx context.Context, rc *models.RequestContext) *authpkg.APIKey {
+	if apiKey := authpkg.DelegatedPrincipal(ctx); apiKey != nil {
+		return apiKey
+	}
+	if p.keyStore == nil {
+		return nil
+	}
+	if apiKey := authpkg.ScheduledKey(ctx); apiKey != nil {
+		cur := p.keyStore.Get(apiKey.ID)
+		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
+			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] || !cur.IsActive() {
+			return nil
+		}
+		return cur
+	}
+	if id := rc.Metadata["auth_key_id"]; id != "" {
+		if cur := p.keyStore.Get(id); cur != nil {
+			return cur
+		}
+	}
+	return nil
 }
 
 // ProcessResponse is a no-op for auth.

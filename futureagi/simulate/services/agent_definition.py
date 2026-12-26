@@ -20,6 +20,9 @@ KNOWLEDGE_BASE_NOT_FOUND = "Knowledge base not found in this workspace."
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
     "Enter the API key and secret again to change the server URL."
 )
+ENDPOINT_URL_CHANGE_NEEDS_KEY = (
+    "Enter the API key again to change where the endpoint URL connects."
+)
 
 
 def scoped_knowledge_base_queryset(
@@ -127,7 +130,11 @@ def mask_websocket_headers(headers: dict[str, str] | None) -> dict[str, str] | N
 def mask_websocket_url(url: str | None) -> str | None:
     if not url:
         return url
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # Not a URL that can be taken apart: nothing of it is shown.
+        return MASKED_VALUE
     netloc = parts.netloc
     if "@" in netloc:
         netloc = f"{MASKED_VALUE}@{netloc.rsplit('@', 1)[1]}"
@@ -138,7 +145,28 @@ def mask_websocket_url(url: str | None) -> str | None:
         ],
         safe="*",
     )
+    if any(
+        part and not part.partition("=")[2].strip("=")
+        for part in parts.query.split("&")
+    ):
+        # A part without a value may be a value without a name (a padded one ends
+        # with "="), so the whole query is shown as one masked value.
+        query = MASKED_VALUE
     return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+
+
+def websocket_url_secrets(url: str | None) -> tuple[str, ...]:
+    """What ``mask_websocket_url`` hides of ``url``, as a log line or an error text
+    spells it: the user part with its ``@``, and each part of the query."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return (str(url),)
+    user, at, _ = parts.netloc.rpartition("@")
+    return (
+        *((f"{user}@",) if at else ()),
+        *(part for part in parts.query.split("&") if part),
+    )
 
 
 class WebsocketFields(TypedDict, total=False):
@@ -146,10 +174,13 @@ class WebsocketFields(TypedDict, total=False):
     websocket_headers: dict[str, str] | None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+
+
 def _destination(url: str) -> tuple[str, str | None, int | str | None]:
     parts = urlsplit(url)
     try:
-        port: int | str | None = parts.port
+        port: int | str | None = parts.port or _DEFAULT_PORTS.get(parts.scheme)
     except ValueError:
         port = parts.netloc.rsplit(":", 1)[-1]
     return parts.scheme, parts.hostname, port
@@ -174,7 +205,8 @@ def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None
         if value == MASKED_VALUE and index < len(old_values[name]):
             value = old_values[name][index]
         restored.append((name, value))
-    query = urlencode(restored, safe="*")
+    # A query shown as one masked value comes back exactly as it is stored.
+    query = urlencode(restored, safe="*").replace(f"{MASKED_VALUE}=", old.query)
     netloc = old.netloc if new.netloc.startswith(f"{MASKED_VALUE}@") else new.netloc
     return urlunsplit((new.scheme, netloc, new.path, query, new.fragment))
 
@@ -234,6 +266,17 @@ def refuse_moved_secrets(
     if _typed(api_key) and _typed(api_secret):
         return
     raise CredentialsNeedReentry(SERVER_URL_CHANGE_NEEDS_SECRETS)
+
+
+def moves_endpoint(stored_url: str, new_url: str) -> bool:
+    """Whether a saved key would go to another scheme, host or port. A URL set where
+    none is saved counts as a move: the old one may just have been cleared."""
+    if not new_url or new_url == stored_url:
+        return False
+    # Clients disagree on which host a URL that holds a backslash reaches.
+    if not stored_url or "\\" in stored_url + new_url:
+        return True
+    return _destination(new_url) != _destination(stored_url)
 
 
 def sync_provider_credentials(version, data: ProviderCredentialsInput):
@@ -475,6 +518,34 @@ def resolve_stored_api_key(
             return None
 
     return key
+
+
+def has_vapi_public_key(creds) -> bool:
+    """True when a Vapi credentials row holds a saved public key.
+
+    Answers only whether a key is saved; the key itself is never returned.
+    """
+    return bool(
+        creds is not None
+        and getattr(creds, "provider_type", "") == "vapi"
+        and getattr(creds, "api_secret", "")
+    )
+
+
+def resolve_vapi_public_key_for_version(version):
+    """Read a version's saved Vapi public key, decrypted, or None.
+
+    Used to inspect or carry a version's Vapi public key.
+    """
+    if version is None:
+        return None
+    try:
+        creds = version.credentials
+    except AgentVersion.credentials.RelatedObjectDoesNotExist:
+        return None
+    if creds is None or creds.provider_type != "vapi":
+        return None
+    return creds.get_api_secret() or None
 
 
 def _soft_delete(ids: list[UUID]) -> tuple[int, int]:

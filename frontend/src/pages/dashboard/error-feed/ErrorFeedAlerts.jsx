@@ -28,6 +28,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
@@ -39,6 +40,9 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "src/sections/settings/integrations/utils";
 import {
   useIntegrationConnections,
@@ -753,7 +757,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     <Stack direction="row" alignItems="center" gap={0.85} sx={{ minWidth: 0 }}>
                       <Iconify
                         icon={dest.icon}
-                        width={16}
+                        width={14}
                         sx={{
                           color: dest.active ? "text.primary" : "text.secondary",
                           flexShrink: 0,
@@ -774,7 +778,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                           ? "solar:check-circle-bold"
                           : "solar:add-circle-linear"
                       }
-                      width={16}
+                      width={14}
                       sx={{
                         color: dest.active ? "text.primary" : "text.disabled",
                         flexShrink: 0,
@@ -793,7 +797,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                 {connectionsQuery.isLoading ? null : connectionsQuery.isError ? (
                   <MuiAlert severity="error" variant="outlined">
                     Could not load Slack connections.{" "}
-                    <Button size="small" onClick={() => connectionsQuery.refetch?.()}>
+                    <Button variant="outlined" size="small" onClick={() => connectionsQuery.refetch?.()}>
                       Retry
                     </Button>
                   </MuiAlert>
@@ -818,7 +822,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     <Stack direction="row" alignItems="flex-start" gap={1.1} sx={{ minWidth: 0 }}>
                       <Iconify
                         icon="simple-icons:slack"
-                        width={16}
+                        width={14}
                         sx={{
                           color: fieldErrors.connection
                             ? "status.danger.fg"
@@ -944,7 +948,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                             (channelsQuery.isError ? (
                               <>
                                 Could not load channels.{" "}
-                                <Button
+                                <Button variant="outlined"
                                   size="small"
                                   onClick={() => channelsQuery.refetch?.()}
                                 >
@@ -1052,8 +1056,8 @@ function AlertRuleForm({ rule, draft, onClose }) {
                   <Stack direction="row" alignItems="center">
                     <Button
                       size="small"
-                      variant="text"
-                      startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                      variant="outlined"
+                      startIcon={<Iconify icon="solar:add-linear" width={13} />}
                       onClick={() => {
                         setEmailRecipients((prev) =>
                           toEmailTags([...prev, currentUserEmail]),
@@ -1412,7 +1416,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                   ? "solar:letter-linear"
                   : "solar:bell-bing-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0, mt: 0.2 }}
           />
           <Typography typography="s3" color="text.secondary" sx={{ lineHeight: 1.45 }}>
@@ -1541,6 +1545,7 @@ function SectionTitle({ step, title, subtitle }) {
 
 export default function ErrorFeedAlerts() {
   const navigate = useNavigate();
+  const canEdit = useCanTriageErrorFeed();
   const [returningDraft] = useState(readReturningDraft);
   useEffect(() => {
     if (!new URLSearchParams(window.location.search).has("resume_alert"))
@@ -1571,7 +1576,9 @@ export default function ErrorFeedAlerts() {
   const save = useSaveErrorFeedAlert();
   const remove = useDeleteErrorFeedAlert();
   const test = useTestErrorFeedAlert();
-  const ruleDrawerOpen = createOpen || Boolean(editing);
+  // `?create=1` or a returning draft asks for the form; a Viewer stays on the
+  // rules, where Create alert is off and says why.
+  const ruleDrawerOpen = canEdit && (createOpen || Boolean(editing));
   const ruleDrawerCovered = useDrawerCovered(ruleDrawerOpen);
 
   return (
@@ -1616,14 +1623,21 @@ export default function ErrorFeedAlerts() {
             Notify Slack or email when an issue matches your rule.
           </Typography>
         </Box>
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={20} />}
-          onClick={() => setCreateOpen(true)}
-        >
-          Create alert
-        </Button>
+        {/* A disabled button fires no pointer events, so the reason a Viewer
+            can't create an alert sits on a wrapper. */}
+        <Tooltip title={canEdit ? "" : VIEWER_CANT_CREATE_ALERTS} arrow>
+          <span>
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<Iconify icon="solar:add-linear" width={18} />}
+              onClick={() => setCreateOpen(true)}
+              disabled={!canEdit}
+            >
+              Create alert
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
       <Box
         sx={{
@@ -1652,9 +1666,13 @@ export default function ErrorFeedAlerts() {
                   color="primary"
                   size="small"
                   onClick={() => setCreateOpen(true)}
+                  disabled={!canEdit}
                 >
                   Create alert
                 </Button>
+              }
+              actionDisabledReason={
+                canEdit ? undefined : VIEWER_CANT_CREATE_ALERTS
               }
               sx={{ pt: 6, pb: 6 }}
             />
@@ -1767,7 +1785,7 @@ export default function ErrorFeedAlerts() {
                             <Stack direction="row" alignItems="center" gap={0.55}>
                               <Iconify
                                 icon="simple-icons:slack"
-                                width={14}
+                                width={13}
                                 sx={{ color: "text.secondary", flexShrink: 0 }}
                               />
                               <Typography typography="s2" noWrap>
@@ -1779,7 +1797,7 @@ export default function ErrorFeedAlerts() {
                             <Stack direction="row" alignItems="center" gap={0.55}>
                               <Iconify
                                 icon="solar:letter-linear"
-                                width={14}
+                                width={13}
                                 sx={{ color: "text.secondary", flexShrink: 0 }}
                               />
                               <Typography typography="s2" noWrap>
@@ -1806,6 +1824,7 @@ export default function ErrorFeedAlerts() {
                           <Switch
                             size="small"
                             checked={rule.enabled !== false}
+                            disabled={!canEdit}
                             inputProps={{
                               "aria-label": `Toggle ${rule.name || "alert"}`,
                             }}
@@ -1825,6 +1844,10 @@ export default function ErrorFeedAlerts() {
                         </Stack>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        <Tooltip
+                          title={canEdit ? "" : viewerCant("change alerts")}
+                          describeChild
+                        >
                         <Stack
                           direction="row"
                           alignItems="center"
@@ -1834,6 +1857,7 @@ export default function ErrorFeedAlerts() {
                           <LoadingButton
                             size="small"
                             variant="outlined"
+                            disabled={!canEdit}
                             loading={
                               test.isPending &&
                               String(test.variables) === String(rule.id)
@@ -1842,7 +1866,7 @@ export default function ErrorFeedAlerts() {
                             startIcon={
                               <Iconify
                                 icon="solar:play-circle-linear"
-                                width={16}
+                                width={14}
                               />
                             }
                           >
@@ -1851,16 +1875,18 @@ export default function ErrorFeedAlerts() {
                           <IconButton
                             size="small"
                             aria-label={`Edit ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => setEditing(rule)}
                           >
                             <SvgColor
                               src="/assets/icons/ic_edit.svg"
-                              sx={{ width: 18, height: 18 }}
+                              sx={{ width: 16, height: 16 }}
                             />
                           </IconButton>
                           <IconButton
                             size="small"
                             aria-label={`Delete ${rule.name || "alert"}`}
+                            disabled={!canEdit}
                             onClick={() => {
                               if (
                                 window.confirm(
@@ -1872,10 +1898,11 @@ export default function ErrorFeedAlerts() {
                           >
                             <SvgColor
                               src="/assets/icons/ic_delete.svg"
-                              sx={{ width: 18, height: 18 }}
+                              sx={{ width: 16, height: 16 }}
                             />
                           </IconButton>
                         </Stack>
+                        </Tooltip>
                       </TableCell>
                     </TableRow>
                     );
@@ -1930,8 +1957,8 @@ export default function ErrorFeedAlerts() {
                         <Box display="flex" alignItems="center" gap={0.5}>
                           <Iconify
                             icon="solar:alt-arrow-left-linear"
-                            width={18}
-                            height={18}
+                            width={16}
+                            height={16}
                             sx={{ path: { strokeWidth: 1.5 } }}
                           />
                           Back
@@ -1942,8 +1969,8 @@ export default function ErrorFeedAlerts() {
                           Next
                           <Iconify
                             icon="solar:alt-arrow-right-linear"
-                            width={18}
-                            height={18}
+                            width={16}
+                            height={16}
                             sx={{ path: { strokeWidth: 1.5 } }}
                           />
                         </Box>
@@ -1968,7 +1995,7 @@ export default function ErrorFeedAlerts() {
           sx: { width: 560, maxWidth: "100vw", overflow: "hidden" },
         }}
       >
-        {(createOpen || editing) && (
+        {ruleDrawerOpen && (
           <AlertRuleForm
             rule={editing}
             draft={editing ? null : returningDraft}

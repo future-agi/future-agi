@@ -296,6 +296,55 @@ export function isCanonicalRunCatalogUnavailableError(error) {
   return error?.message === CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE;
 }
 
+export function isDatasetRunsCatalogFallback(detail) {
+  return Boolean(detail?.runs_catalog_fallback);
+}
+
+export function isEmptyInlineRunCatalog(detail) {
+  return (
+    Array.isArray(detail?.runs) &&
+    detail.runs.length === 0 &&
+    detail.runs_total === 0 &&
+    detail.runs_has_more !== true
+  );
+}
+
+export function shouldUseClassicSummaryFallback(detail) {
+  return (
+    isEmptyInlineRunCatalog(detail) && Boolean(detail?.snapshot_dataset_id)
+  );
+}
+
+/**
+ * The server says which view holds the newest results of the whole experiment
+ * (`opens_in_full_results`, null when it could not tell). While that is the
+ * original view, the recorded runs hold only a part of them: they are left out
+ * here, in the one read that the experiment's Data, Summary, Matrix, Paths,
+ * Traces and header share, so no two of them answer differently.
+ * `partial_runs_total` counts the runs left out.
+ */
+export function newestResultsOf(detail) {
+  if (
+    detail?.opens_in_full_results !== false ||
+    !detail.snapshot_dataset_id ||
+    !detail.runs?.length
+  ) {
+    return detail;
+  }
+  return {
+    ...detail,
+    runs: [],
+    runs_total: 0,
+    runs_has_more: false,
+    runs_next: null,
+    runs_catalog_fallback: false,
+    partial_runs_total: detail.runs_total ?? detail.runs.length,
+  };
+}
+
+const readExperimentDetail = (response) =>
+  newestResultsOf(readEnvelope(response));
+
 /**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's
@@ -308,11 +357,50 @@ export async function fetchExperimentDetail(experimentId, signal) {
     { signal },
   );
   const detail = readEnvelope(response);
-  if (
-    !Array.isArray(detail.runs) ||
-    typeof detail.runs_has_more !== "boolean"
-  ) {
-    throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
+  const missingInlineRuns =
+    !Array.isArray(detail.runs) || typeof detail.runs_has_more !== "boolean";
+  if (missingInlineRuns) {
+    if (!detail.dataset_id || detail.runs_availability?.available === false) {
+      throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
+    }
+    let all;
+    try {
+      all = readEnvelope(
+        await fetchDatasetRuns(
+          detail.dataset_id,
+          {
+            limit: 500,
+            include: "config,lineage",
+            experiment_id: experimentId,
+          },
+          signal,
+        ),
+      );
+    } catch (err) {
+      if (
+        signal?.aborted ||
+        err?.name === "CanceledError" ||
+        err?.name === "AbortError" ||
+        err?.code === "ERR_CANCELED"
+      ) {
+        throw err;
+      }
+      throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
+    }
+    return {
+      ...response,
+      data: {
+        ...response.data,
+        result: {
+          ...detail,
+          runs: all.results,
+          runs_total: all.count,
+          runs_has_more: false,
+          runs_next: null,
+          runs_catalog_fallback: true,
+        },
+      },
+    };
   }
   if (!detail.runs_has_more) {
     if (detail.runs.length !== detail.runs_total)
@@ -351,7 +439,7 @@ export function useExperimentDetail(experimentId, options = {}) {
   return useQuery({
     queryKey: ["experiment", experimentId],
     queryFn: ({ signal }) => fetchExperimentDetail(experimentId, signal),
-    select: readEnvelope,
+    select: readExperimentDetail,
     enabled: Boolean(experimentId) && enabled,
     ...queryOptions,
   });

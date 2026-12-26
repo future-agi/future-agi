@@ -169,6 +169,13 @@ class _FakeQuerySet:
         def value(row, name):
             if name == "poll_state__retell_started_at":
                 return row.poll_state.get("retell_started_at")
+            if name == "poll_state__retell__last_terminal_error":
+                retell = row.poll_state.get("retell")
+                return (
+                    retell.get("last_terminal_error")
+                    if isinstance(retell, dict)
+                    else None
+                )
             return getattr(row, name)
 
         values = (tuple(value(r, name) for name in fields) for r in self.rows)
@@ -875,6 +882,42 @@ def test_a_call_that_cannot_be_redacted_counts_as_export_failed(
         "log_level": "warning",
         "provider_id": str(pid),
         "error_type": "PIIScrubError",
+    } in cap
+
+
+def test_a_failed_recording_lookup_is_retried_and_does_not_end_the_poll(
+    fake_table, monkeypatch
+):
+    pid = uuid.uuid4()
+    row = _FakeRow(id=pid, poll_state={})
+    fake_table[pid] = row
+    _freeze_now(monkeypatch, _dt(2026, 1, 1, 12, 0, 0))
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", lambda *a, **k: _page(_calls(2))
+    )
+    seen = []
+
+    def store(logs, *args, **kwargs):
+        seen.append(logs)
+        if len(seen) == 1:
+            raise op.RecordingLookupUnavailable("recording lookup unavailable")
+        return op.StoreOutcome(1, 0, 0)
+
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    with capture_logs() as cap:
+        result = op._poll_retell_provider(_retell_provider(row))
+
+    # The call after it is still stored, and the page is retried next run.
+    assert len(seen) == 2
+    assert result is None
+    retell_state = fake_table[pid].poll_state["retell"]
+    assert retell_state["failed_runs"] == 1
+    assert "bootstrapped" not in retell_state
+    assert {
+        "event": "provider_recording_lookup_failed",
+        "log_level": "warning",
+        "provider_id": str(pid),
     } in cap
 
 
@@ -4301,6 +4344,81 @@ def test_stale_watermark_reported_on_configuration_error(overdue_row, monkeypatc
     _scheduled_stale_outcome(overdue_row, "retell_configuration_error", "error")
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_stale_watermark_suppressed_after_retell_auth_failure_and_recovers(
+    overdue_row, monkeypatch, status
+):
+    response = requests.Response()
+    response.status_code = status
+    monkeypatch.setattr(requests, "post", Mock(return_value=response))
+    monkeypatch.setattr(providers, "_sleep", lambda delay: None)
+    monkeypatch.setattr(
+        op.ObservabilityService,
+        "_resolve_retell_key",
+        lambda row: ("fixture", "agent", "fixture-listing"),
+    )
+
+    # First cycle reports stale watermark + auth failure and records terminal error.
+    _scheduled_stale_outcome(overdue_row, "retell_auth_failed", "error")
+    assert overdue_row.poll_state["retell"]["last_terminal_error"] == "auth_failed"
+
+    # Subsequent cycles stop spamming retell_watermark_stale while auth fails.
+    with capture_logs() as cap:
+        op.fetch_observability_logs._original_func()
+    assert [e for e in cap if e["event"] == "retell_watermark_stale"] == []
+    assert [e["event"] for e in cap if e["event"] == "retell_auth_failed"] == [
+        "retell_auth_failed"
+    ]
+
+    # Once credentials recover and a poll reaches Retell, the marker clears.
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", Mock(return_value=_page())
+    )
+    with capture_logs():
+        op.fetch_observability_logs._original_func()
+    assert "last_terminal_error" not in overdue_row.poll_state["retell"]
+
+
+def test_stale_watermark_suppressed_after_configuration_error(overdue_row, monkeypatch):
+    monkeypatch.setattr(
+        op.ObservabilityService,
+        "_resolve_retell_key",
+        Mock(side_effect=RetellConfigurationError("invalid setting")),
+    )
+    _scheduled_stale_outcome(overdue_row, "retell_configuration_error", "error")
+    assert (
+        overdue_row.poll_state["retell"]["last_terminal_error"] == "configuration_error"
+    )
+
+    with capture_logs() as cap:
+        op.fetch_observability_logs._original_func()
+    assert [e for e in cap if e["event"] == "retell_watermark_stale"] == []
+    assert [e["event"] for e in cap if e["event"] == "retell_configuration_error"] == [
+        "retell_configuration_error"
+    ]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_stale_watermark_continues_for_transient_http_errors(
+    overdue_row, monkeypatch, status
+):
+    response = requests.Response()
+    response.status_code = status
+    monkeypatch.setattr(requests, "post", Mock(return_value=response))
+    monkeypatch.setattr(providers, "_sleep", lambda delay: None)
+    monkeypatch.setattr(
+        op.ObservabilityService,
+        "_resolve_retell_key",
+        lambda row: ("fixture", "agent", "fixture-listing"),
+    )
+
+    _scheduled_stale_outcome(overdue_row, "provider_log_fetch_failed", "error")
+    assert "last_terminal_error" not in overdue_row.poll_state["retell"]
+
+    # Transient HTTP failures keep reporting retell_watermark_stale on later cycles.
+    _scheduled_stale_outcome(overdue_row, "provider_log_fetch_failed", "error")
+
+
 def test_stale_watermark_on_total_failure_and_backoff(overdue_row, monkeypatch):
     overdue_row.poll_state["retell"].update(total_failures=2, total_page_failures=2)
     fetch = Mock(return_value=_page(_calls(1)))
@@ -4770,7 +4888,7 @@ def test_process_and_store_logs_counts_malformed_and_export_failed(monkeypatch):
     project = SimpleNamespace(id="p1", organization_id="o1")
     provider = SimpleNamespace(provider=ProviderChoices.TWILIO, project=project)
 
-    def normalize(log):
+    def normalize(log, **_kwargs):
         if log.get("bad"):
             raise ValueError("bad log")
         return {"id": log["id"], "rehost_uploads": {}}

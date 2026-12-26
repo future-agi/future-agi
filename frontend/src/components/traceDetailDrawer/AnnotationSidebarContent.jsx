@@ -23,6 +23,9 @@ import {
   problemsText,
 } from "src/sections/annotations/queues/utils/label-rules";
 import ContentSkeleton from "src/components/content-skeleton";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 const SOURCE_TYPE_LABELS = {
   trace: "Trace",
@@ -69,7 +72,7 @@ const Kbd = ({ children }) => (
       bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       fontFamily: "inherit",
       color: "text.primary",
@@ -121,7 +124,7 @@ function ShortcutsHelp({ onClose }) {
           <Stack direction="row" spacing={0.75} alignItems="center">
             <Iconify
               icon="solar:keyboard-bold-duotone"
-              width={20}
+              width={18}
               color="primary.main"
             />
             <Typography variant="subtitle2" fontWeight={600}>
@@ -129,7 +132,7 @@ function ShortcutsHelp({ onClose }) {
             </Typography>
           </Stack>
           <IconButton size="small" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Box>
         <Stack spacing={1}>
@@ -189,6 +192,9 @@ export default function AnnotationSidebarContent({
     refetch,
   } = useQueueItemsForSource(validSources, { projectId });
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // A Viewer reads the labels and notes; the server refuses them every score
+  // and label.
+  const isViewer = !useCanStartRuns();
 
   if (validSources.length === 0) {
     if (hideEmpty) return null;
@@ -282,7 +288,7 @@ export default function AnnotationSidebarContent({
                 startIcon={
                   <Iconify
                     icon="solar:refresh-linear"
-                    width={16}
+                    width={14}
                     sx={{
                       animation: isFetching
                         ? "spin 1s linear infinite"
@@ -315,7 +321,7 @@ export default function AnnotationSidebarContent({
                   },
                 }}
               >
-                <Iconify icon="solar:keyboard-bold-duotone" width={20} />
+                <Iconify icon="solar:keyboard-bold-duotone" width={18} />
               </IconButton>
               <IconButton size="small" onClick={onClose}>
                 <Iconify icon="solar:close-linear" />
@@ -336,14 +342,17 @@ export default function AnnotationSidebarContent({
             description="This item is not part of any annotation queue assigned to you."
             action={
               onAddLabel ? (
-                <Button
-                  variant="contained"
-                  color="primary"
-                  size="small"
-                  onClick={onAddLabel}
-                >
-                  Add label
-                </Button>
+                <ViewerLock locked={isViewer} title={viewerCant("add labels")}>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    disabled={isViewer}
+                    onClick={onAddLabel}
+                  >
+                    Add label
+                  </Button>
+                </ViewerLock>
               ) : undefined
             }
             sx={{ pt: 4, pb: 4 }}
@@ -360,17 +369,22 @@ export default function AnnotationSidebarContent({
                 onScoresChanged={onScoresChanged}
                 showShortcuts={showShortcuts}
                 setShowShortcuts={setShowShortcuts}
+                isViewer={isViewer}
               />
             ))}
             {onAddLabel && (
-              <Button
-                size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
-                onClick={onAddLabel}
-                sx={{ alignSelf: "flex-start" }}
-              >
-                Add Label
-              </Button>
+              <Box sx={{ alignSelf: "flex-start" }}>
+                <ViewerLock locked={isViewer} title={viewerCant("add labels")}>
+                  <Button
+                    size="small"
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    disabled={isViewer}
+                    onClick={onAddLabel}
+                  >
+                    Add Label
+                  </Button>
+                </ViewerLock>
+              </Box>
             )}
           </Stack>
         )}
@@ -406,6 +420,7 @@ function QueueAnnotationSection({
   onScoresChanged,
   _showShortcuts,
   setShowShortcuts,
+  isViewer = false,
 }) {
   const {
     queue,
@@ -519,6 +534,8 @@ function QueueAnnotationSection({
   );
 
   const handleSubmit = useCallback(() => {
+    // Cmd/Ctrl+Enter saves too, without the button.
+    if (isViewer) return;
     Object.values(textFlushRefs.current).forEach((input) => input?.flush?.());
 
     // The queue's rule: an answer that breaks its label's limits is refused,
@@ -582,6 +599,7 @@ function QueueAnnotationSection({
       },
     );
   }, [
+    isViewer,
     labels,
     notes,
     notesTouched,
@@ -721,7 +739,7 @@ function QueueAnnotationSection({
       >
         <Iconify
           icon="solar:clipboard-list-linear"
-          width={20}
+          width={18}
           color="primary.main"
         />
         <Typography variant="subtitle2" color="text.primary" sx={{ flex: 1 }}>
@@ -822,13 +840,13 @@ function QueueAnnotationSection({
                 "&:hover": { color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </Box>
         ) : (
           <Button
             size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             onClick={() => setShowNotes(true)}
             sx={{
               alignSelf: "flex-start",
@@ -840,33 +858,39 @@ function QueueAnnotationSection({
           </Button>
         )}
 
-        <Button
-          variant="contained"
-          size="small"
-          fullWidth
-          onClick={handleSubmit}
-          disabled={isSaving || !hasValues}
-          startIcon={
-            isSaving ? <CircularProgress size={14} color="inherit" /> : null
-          }
-          sx={{ position: "relative" }}
+        {/* A Viewer who annotates a queue saves on the queue's own page. */}
+        <ViewerLock
+          locked={isViewer}
+          title={viewerCant("save annotations here")}
         >
-          {isCompleted ? "Update" : "Save"}
-          <Box
-            component="span"
-            sx={{
-              ml: 1,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.25,
-              opacity: 0.7,
-              fontSize: 12,
-            }}
+          <Button
+            variant="contained"
+            size="small"
+            fullWidth
+            onClick={handleSubmit}
+            disabled={isViewer || isSaving || !hasValues}
+            startIcon={
+              isSaving ? <CircularProgress size={14} color="inherit" /> : null
+            }
+            sx={{ position: "relative" }}
           >
-            <Kbd>{"\u2318"}</Kbd>
-            <Kbd>{"\u23CE"}</Kbd>
-          </Box>
-        </Button>
+            {isCompleted ? "Update" : "Save"}
+            <Box
+              component="span"
+              sx={{
+                ml: 1,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.25,
+                opacity: 0.7,
+                fontSize: 11,
+              }}
+            >
+              <Kbd>{"\u2318"}</Kbd>
+              <Kbd>{"\u23CE"}</Kbd>
+            </Box>
+          </Button>
+        </ViewerLock>
       </Stack>
     </Box>
   );
@@ -889,4 +913,5 @@ QueueAnnotationSection.propTypes = {
   onScoresChanged: PropTypes.func,
   _showShortcuts: PropTypes.bool,
   setShowShortcuts: PropTypes.func,
+  isViewer: PropTypes.bool,
 };

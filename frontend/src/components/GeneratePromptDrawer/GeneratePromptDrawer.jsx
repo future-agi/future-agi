@@ -1,5 +1,4 @@
 import {
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -8,7 +7,7 @@ import {
   Button,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import SvgColor from "../svg-color";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { LoadingButton } from "@mui/lab";
@@ -29,7 +28,7 @@ import {
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -45,6 +44,10 @@ export default function GeneratePromptDrawer({
   const theme = useTheme();
   const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
   const promptStreamUrl = usePromptStreamUrl();
+  // Ends the run under way without a message. Registered before
+  // useActiveSocket, whose cleanup closes the socket.
+  const cancelRunRef = useRef(null);
+  useEffect(() => () => cancelRunRef.current?.(), []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const [streamedText, setStreamedText] = useState("");
 
@@ -109,6 +112,11 @@ export default function GeneratePromptDrawer({
         const markSettled = () => {
           settled = true;
         };
+        cancelRunRef.current = () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Prompt generation cancelled"));
+        };
         const resetGenerationState = () => {
           setIsGeneratingPrompt(false);
           setLoadingStage("");
@@ -157,9 +165,9 @@ export default function GeneratePromptDrawer({
                   variant: "error",
                 },
               );
-              setIsGeneratingPrompt(false);
-              setLoadingStage("");
-              setGeneratedPrompt("");
+              settled = true;
+              resetGenerationState();
+              reject(new Error("Failed to generate prompt"));
               return;
             }
             if (
@@ -169,15 +177,34 @@ export default function GeneratePromptDrawer({
               setStreamedText((prev) => prev + generatePromptData?.chunk);
             } else if (status === "completed") {
               // Complete only on canonical final prompt, or final-stage chunk completion
-              const promptText =
+              const rawPromptText =
                 generatePromptData?.prompt ||
                 (current_activity === "generate_initial_prompt"
                   ? generatePromptData?.chunk
                   : "");
+              const promptText =
+                typeof rawPromptText === "string" ? rawPromptText.trim() : "";
+              const isFinalCompletion =
+                generatePromptData?.prompt !== undefined ||
+                current_activity === "generate_initial_prompt";
+              if (!promptText && isFinalCompletion) {
+                if (!settled) {
+                  settled = true;
+                  resetGenerationState();
+                  enqueueSnackbar(
+                    "No prompt text was generated. Please try again.",
+                    { variant: "error" },
+                  );
+                  reject(new Error("No prompt text was generated"));
+                }
+                return;
+              }
               completeGeneration(data, promptText);
             }
           },
           onError: (err) => {
+            if (settled) return;
+            settled = true;
             enqueueSnackbar(
               typeof err === "string"
                 ? err
@@ -200,6 +227,10 @@ export default function GeneratePromptDrawer({
             if (settled) return;
             settled = true;
             setIsGeneratingPrompt(false);
+            enqueueSnackbar(
+              "Connection closed before the prompt was generated. Please try again.",
+              { variant: "error" },
+            );
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -214,22 +245,23 @@ export default function GeneratePromptDrawer({
     },
   });
 
-  const promptGeneratingMode = isGeneratingPrompt || generatedPrompt;
+  const hasGeneratedPrompt = Boolean(generatedPrompt && generatedPrompt.trim());
+  const promptGeneratingMode = isGeneratingPrompt || hasGeneratedPrompt;
 
   const handleGeneratePrompt = (data) => {
     setLoadingStage("UNDERSTANDING");
     setIsGeneratingPrompt(true);
     setGeneratedPrompt("");
+    setStreamedText("");
     generatePrompt(data?.prompt);
   };
-
-  const covered = useDrawerCovered(open);
 
   const handleClose = (force = false) => {
     const forceOrEvent = typeof force === "boolean" ? force : false;
     if (!forceOrEvent && (isDirty || promptGeneratingMode)) {
       setIsConfirmDialogOpen(true);
     } else {
+      cancelRunRef.current?.();
       closeActiveSocket();
       reset();
       onClose();
@@ -241,7 +273,12 @@ export default function GeneratePromptDrawer({
   };
 
   const handleApplyPrompt = () => {
-    if (typeof promptFor !== "number" && !generatedPrompt) return;
+    if (!hasGeneratedPrompt) {
+      enqueueSnackbar("No prompt text was generated. Please try again.", {
+        variant: "error",
+      });
+      return;
+    }
     onApplyPrompt(promptFor, generatedPrompt);
     handleClose(true);
   };
@@ -251,18 +288,15 @@ export default function GeneratePromptDrawer({
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
         onClose={handleClose}
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "640px",
             position: "fixed",
             zIndex: 2,
-            backgroundColor: "background.paper",
             overflow: "visible",
           },
         }}
@@ -420,12 +454,12 @@ export default function GeneratePromptDrawer({
           <LoadingButton
             type="button"
             onClick={
-              generatedPrompt
+              hasGeneratedPrompt
                 ? handleApplyPrompt
                 : handleSubmit(handleGeneratePrompt)
             }
             fullWidth
-            disabled={isGeneratingPrompt || (!isValid && !generatedPrompt)}
+            disabled={isGeneratingPrompt || (!isValid && !hasGeneratedPrompt)}
             loading={isGeneratingPrompt}
             variant="contained"
             color="primary"
@@ -434,11 +468,11 @@ export default function GeneratePromptDrawer({
             }}
           >
             <Typography fontWeight={"fontWeightSemiBold"} variant="s1">
-              {generatedPrompt ? "Continue" : "Generate"}
+              {hasGeneratedPrompt ? "Continue" : "Generate"}
             </Typography>
           </LoadingButton>
         </Stack>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

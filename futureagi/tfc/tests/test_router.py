@@ -16,10 +16,16 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
 
+from tfc.migration_database import (
+    delegated_database_alias,
+    executor_alias_scope,
+    migration_database,
+)
 from tfc.routers import (
     ReadReplicaRouter,
     _is_force_primary,
@@ -400,3 +406,99 @@ def test_uses_db_declarations_align_with_using_calls():
         "Drift between @uses_db decorator and actual routing:\n  - "
         + "\n  - ".join(violations)
     )
+
+
+# -- delegated_database_alias (migration_database wiring) ----------------
+
+
+def _fake_schema_editor(alias: str) -> SimpleNamespace:
+    return SimpleNamespace(connection=SimpleNamespace(alias=alias))
+
+
+def test_delegated_alias_overrides_replica_reads_and_writes(replica_configured):
+    router = ReadReplicaRouter(opt_in=["ALL_MODELS_USE_READ_REPLICA"])
+    assert router.db_for_read(User) == "replica"
+    assert router.db_for_write(User) == "default"
+
+    with executor_alias_scope(_fake_schema_editor("default_direct")):
+        assert delegated_database_alias() == "default_direct"
+        assert router.db_for_read(User) == "default_direct"
+        assert router.db_for_write(User) == "default_direct"
+        with force_primary():
+            assert router.db_for_read(User) == "default_direct"
+            assert router.db_for_write(User) == "default_direct"
+
+    assert delegated_database_alias() is None
+    assert router.db_for_read(User) == "replica"
+    assert router.db_for_write(User) == "default"
+
+
+def test_delegated_default_alias_pins_reads_away_from_replica(replica_configured):
+    router = ReadReplicaRouter(opt_in=["User"])
+    assert router.db_for_read(User) == "replica"
+
+    with executor_alias_scope(_fake_schema_editor("default")):
+        assert router.db_for_read(User) == "default"
+        assert router.db_for_write(User) == "default"
+
+    assert router.db_for_read(User) == "replica"
+
+
+def test_delegated_alias_restores_routing_on_exception(replica_configured):
+    router = ReadReplicaRouter(opt_in=["User"])
+    with pytest.raises(RuntimeError, match="boom"):
+        with executor_alias_scope(_fake_schema_editor("default_direct")):
+            assert router.db_for_read(User) == "default_direct"
+            assert router.db_for_write(User) == "default_direct"
+            raise RuntimeError("boom")
+
+    assert delegated_database_alias() is None
+    assert router.db_for_read(User) == "replica"
+    assert router.db_for_write(User) == "default"
+
+
+def test_migration_database_decorator_routes_reads_and_writes(replica_configured):
+    router = ReadReplicaRouter(opt_in=["User"])
+
+    @migration_database
+    def probe(*, using=None):
+        return router.db_for_read(User), router.db_for_write(User)
+
+    assert probe() == ("replica", "default")
+    assert probe(using="default_direct") == ("default_direct", "default_direct")
+    assert probe(using="default") == ("default", "default")
+    assert delegated_database_alias() is None
+    assert router.db_for_read(User) == "replica"
+
+
+def test_delegated_alias_does_not_leak_across_async_tasks(replica_configured):
+    router = ReadReplicaRouter(opt_in=["User"])
+
+    async def run():
+        other_can_read = asyncio.Event()
+        other_done = asyncio.Event()
+        results: dict[str, tuple[str, str]] = {}
+
+        async def delegated_task():
+            with executor_alias_scope(_fake_schema_editor("default_direct")):
+                other_can_read.set()
+                await other_done.wait()
+                results["delegated"] = (
+                    router.db_for_read(User),
+                    router.db_for_write(User),
+                )
+
+        async def plain_task():
+            await other_can_read.wait()
+            results["plain"] = (
+                router.db_for_read(User),
+                router.db_for_write(User),
+            )
+            other_done.set()
+
+        await asyncio.gather(delegated_task(), plain_task())
+        return results
+
+    results = asyncio.run(run())
+    assert results["delegated"] == ("default_direct", "default_direct")
+    assert results["plain"] == ("replica", "default")

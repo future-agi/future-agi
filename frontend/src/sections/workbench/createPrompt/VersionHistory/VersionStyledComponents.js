@@ -4,7 +4,7 @@ export const DefaultChip = styled(Chip)(({ theme }) => ({
   backgroundColor: theme.palette.primary.dark,
   color: theme.palette.primary.contrastText,
   borderRadius: "100px",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: 500,
   height: "22px",
 
@@ -39,8 +39,8 @@ export const RestoreButton = styled(Button)(({ theme }) => ({
   padding: "6px 24px",
   width: "90px",
   color: theme.palette.text.primary,
-  fontSize: "12px",
-  lineHeight: "18px",
+  fontSize: "11px",
+  lineHeight: "16px",
   height: "32px",
   "&:hover": {
     backgroundColor: theme.palette.background.paper,

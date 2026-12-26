@@ -1264,3 +1264,20 @@ func TestAPIKey_IsManaged(t *testing.T) {
 		t.Error("expected byok key to return false for IsManaged()")
 	}
 }
+
+func TestAuthoringKeySyncPreservesIdentityAcrossRestart(t *testing.T) {
+	raw := "sk-authoring-restart-test"
+	sk := fromWire(t, `{"id":"harness_authoring_test","key_hash":"`+HashKey(raw)+`","key_type":"internal","models":["gemini-3.7-flash"],"expires_at":"2030-01-01T00:00:00Z"}`)
+	for _, sync := range []bool{false, true} {
+		store := NewKeyStore(config.AuthConfig{})
+		if sync {
+			store.SyncFromHashes([]SyncedKey{sk})
+		} else {
+			store.LoadFromHashes([]SyncedKey{sk})
+		}
+		key := store.Authenticate(raw)
+		if key == nil || key.KeyType != "internal" || key.ID != sk.ID || key.ExpiresAt == nil {
+			t.Fatal("restart changed authoring identity")
+		}
+	}
+}

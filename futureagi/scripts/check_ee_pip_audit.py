@@ -8,7 +8,7 @@ fails on:
      (``fix_versions`` non-empty), unless explicitly tracked in
      ``ee/pip-audit-exceptions.json`` for the exact pinned package+version.
 
-Unfixed advisories (``fix_versions == []``, e.g. ``chromadb==1.5.5``) are
+Unfixed advisories (``fix_versions == []``) are
 reported as warnings so teams can track upstream fixes without blocking CI on
 advisories with no available patch.
 """

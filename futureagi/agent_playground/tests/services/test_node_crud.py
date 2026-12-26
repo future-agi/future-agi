@@ -8,11 +8,10 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from agent_playground.models.choices import NodeType, PortDirection, PortMode
+from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
-from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services import node_crud
@@ -21,6 +20,7 @@ from agent_playground.services.node_crud import (
     _create_default_output_port_from_prompt,
     _create_edges_from_input_mappings,
     _create_input_ports_from_prompt,
+    _create_ports_from_fe_array,
     _create_subgraph_input_ports,
     _create_subgraph_input_ports_from_mappings,
     _create_subgraph_output_ports,
@@ -34,8 +34,10 @@ from agent_playground.services.node_crud import (
     cascade_soft_delete_node,
     cascade_soft_delete_node_connection,
     create_node,
+    create_node_with_ports,
     update_node,
 )
+from agent_playground.tests.conftest import _make_ref_port
 from agent_playground.tests.prompt_locks import (
     _finish_blocked_write,
     assert_prompt_locks_before_write,
@@ -58,27 +60,6 @@ def _base_prompt_data(**overrides):
     }
     data.update(overrides)
     return data
-
-
-def _make_ref_port(graph_version, direction, display_name="port"):
-    """Create a real Port in a graph version so ref_port_id FK is satisfied."""
-    ref_node = Node(
-        graph_version=graph_version,
-        type=NodeType.ATOMIC,
-        name=f"ref_{display_name}",
-        config={},
-        position={},
-    )
-    ref_node.save(skip_validation=True)
-    port = Port(
-        node=ref_node,
-        key="custom",
-        display_name=display_name,
-        direction=direction,
-        data_schema={"type": "string"},
-    )
-    port.save(skip_validation=True)
-    return port
 
 
 def _make_prompt_template_with_version(
@@ -124,7 +105,35 @@ class TestCreateNode:
         assert node.id == fe_id
         assert node.type == NodeType.ATOMIC
         assert node.node_template == node_template
+        assert node.config == {}
+        assert node.position == {}
         assert nc is None
+        assert {
+            (p.key, p.direction) for p in Port.no_workspace_objects.filter(node=node)
+        } == {
+            ("input1", PortDirection.INPUT),
+            ("output1", PortDirection.OUTPUT),
+        }
+
+    def test_create_node_with_ports_persists_config_and_position(
+        self, db, graph_version, node_template, user, organization, workspace
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Configured Node",
+            "node_template_id": node_template.id,
+            "config": {"param": "value"},
+            "position": {"x": 100, "y": 200},
+        }
+        create_node_with_ports(graph_version, data, user, organization, workspace)
+
+        node = Node.no_workspace_objects.get(id=data["id"])
+        assert node.graph_version == graph_version
+        assert node.name == "Configured Node"
+        assert node.node_template == node_template
+        assert node.config == {"param": "value"}
+        assert node.position == {"x": 100, "y": 200}
 
     def test_create_llm_node_auto_creates_pt_pv(
         self, db, graph_version, llm_node_template, user, organization, workspace
@@ -425,14 +434,14 @@ class TestCreateNode:
         assert nc is None
 
     def test_create_node_with_fe_ports(
-        self, db, graph_version, node_template, user, organization, workspace
+        self, db, graph_version, extensible_node_template, user, organization, workspace
     ):
         port_id = uuid.uuid4()
         data = {
             "id": uuid.uuid4(),
             "type": NodeType.ATOMIC,
             "name": "Node with ports",
-            "node_template_id": node_template.id,
+            "node_template_id": extensible_node_template.id,
             "ports": [
                 {
                     "id": port_id,
@@ -543,6 +552,40 @@ class TestCreateNode:
         edge = edges.first()
         assert edge.source_port == source_port
         assert edge.target_port.display_name == "context"
+
+    def test_create_subgraph_input_mappings_link_exposed_ref_ports(
+        self,
+        db,
+        graph_version,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        exposed_input = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "context"
+        )
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.SUBGRAPH,
+            "name": "Mapped Sub",
+            "ref_graph_version_id": active_referenced_graph_version.id,
+            "input_mappings": [
+                {"key": "context", "value": None},
+                {"key": "unmatched", "value": None},
+            ],
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+
+        assert node.type == NodeType.SUBGRAPH
+        assert node.ref_graph_version == active_referenced_graph_version
+        assert node.node_template is None
+        assert {
+            p.display_name: p.ref_port_id
+            for p in Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.INPUT
+            )
+        } == {"context": exposed_input.id, "unmatched": None}
 
     def test_create_subgraph_node_without_input_mappings_backwards_compatible(
         self,
@@ -834,8 +877,101 @@ class TestCreateNode:
         edges = Edge.no_workspace_objects.filter(target_port__node=node)
         assert edges.count() == 0
 
+    def test_create_atomic_node_rejects_invalid_config(
+        self, db, graph_version, node_template, user, organization, workspace
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Bad Config",
+            "node_template_id": node_template.id,
+            "config": {"param1": 5},
+        }
+        with pytest.raises(ValidationError, match="Invalid config"):
+            create_node(graph_version, data, user, organization, workspace)
+
+    def test_create_atomic_node_persists_valid_config(
+        self, db, graph_version, node_template, user, organization, workspace
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Valid Config",
+            "node_template_id": node_template.id,
+            "config": {"param1": "a"},
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+        assert node.config == {"param1": "a"}
+
+    def test_create_llm_node_config_exempt_via_ptn(
+        self,
+        db,
+        graph_version,
+        typed_llm_node_template,
+        user,
+        organization,
+        workspace,
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "LLM PTN Exempt",
+            "node_template_id": typed_llm_node_template.id,
+            "prompt_template": _base_prompt_data(),
+            "config": {"model": 5},
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+        assert node.config == {"model": 5}
+        assert PromptTemplateNode.no_workspace_objects.filter(node=node).exists()
+
+    def test_draft_create_accepts_empty_config_for_required_schema(
+        self,
+        db,
+        graph_version,
+        required_config_template,
+        user,
+        organization,
+        workspace,
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Req Draft Empty",
+            "node_template_id": required_config_template.id,
+            "config": {},
+        }
+        node, _ = create_node(graph_version, data, user, organization, workspace)
+        assert node.config == {}
+
+    def test_draft_create_rejects_wrong_typed_key(
+        self,
+        db,
+        graph_version,
+        required_config_template,
+        user,
+        organization,
+        workspace,
+    ):
+        data = {
+            "id": uuid.uuid4(),
+            "type": NodeType.ATOMIC,
+            "name": "Req Draft Bad Type",
+            "node_template_id": required_config_template.id,
+            "config": {"mode": 1},
+        }
+        with pytest.raises(ValidationError, match="Invalid config"):
+            create_node(graph_version, data, user, organization, workspace)
+
 
 # ── update_node ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def node_as_llm(node, llm_node_template):
+    """Re-point `node` to the llm_prompt template: only llm_prompt nodes take a prompt."""
+    node.node_template = llm_node_template
+    node.save(skip_validation=True)
+    return node
 
 
 @pytest.mark.unit
@@ -969,6 +1105,7 @@ class TestUpdateNode:
         self,
         node,
         output_port,
+        node_as_llm,
         draft_prompt_version,
         other_prompt_template,
         organization,
@@ -1053,6 +1190,7 @@ class TestUpdateNode:
         [(False, False), (True, False), (True, True)],
         ids=["attach-draft", "edit-draft", "commit-draft"],
     )
+    @pytest.mark.usefixtures("node_as_llm")
     def test_draft_write_preserves_selection(
         self,
         node,
@@ -1098,6 +1236,7 @@ class TestUpdateNode:
             assert draft.commit_message == "Updated draft"
         assert draft.is_default
 
+    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.parametrize("linked", [False, True], ids=["attach", "edit"])
     def test_patch_forks_draft_committed_before_parent_lock(
         self, node, user, organization, workspace, monkeypatch, linked
@@ -1134,6 +1273,7 @@ class TestUpdateNode:
         assert fork.original_template_id == template.pk
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
 
+    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.django_db(transaction=True)
     def test_patch_reads_draft_flag_under_version_lock(
         self, node, user, organization, workspace
@@ -1169,6 +1309,7 @@ class TestUpdateNode:
         assert fork.template_version == "v2"
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
 
+    @pytest.mark.usefixtures("node_as_llm")
     def test_post_commit_version_sync_keeps_patch_ports(
         self,
         node,
@@ -1595,6 +1736,38 @@ class TestUpdateNode:
         new_edges = Edge.no_workspace_objects.filter(target_port__node=subgraph_node)
         assert new_edges.count() == 1
         assert new_edges.first().source_port == new_port
+
+    def test_update_subgraph_input_mappings_link_exposed_ref_ports(
+        self,
+        db,
+        subgraph_node,
+        active_referenced_graph_version,
+        user,
+        organization,
+        workspace,
+    ):
+        exposed_input = _make_ref_port(
+            active_referenced_graph_version, PortDirection.INPUT, "context"
+        )
+        update_node(
+            subgraph_node,
+            {
+                "input_mappings": [
+                    {"key": "context", "value": None},
+                    {"key": "unmatched", "value": None},
+                ]
+            },
+            user,
+            organization,
+            workspace,
+        )
+
+        assert {
+            p.display_name: p.ref_port_id
+            for p in Port.no_workspace_objects.filter(
+                node=subgraph_node, direction=PortDirection.INPUT
+            )
+        } == {"context": exposed_input.id, "unmatched": None}
 
     def test_update_node_without_input_mappings_key_keeps_ports(
         self,
@@ -2569,7 +2742,7 @@ class TestCreateNodeLLMWithFePorts:
     def test_llm_node_with_fe_output_ports(
         self, db, graph_version, llm_node_template, user, organization, workspace
     ):
-        """FE-supplied ports are created in addition to auto-created input ports."""
+        """FE-supplied output ports are used and FE-supplied input ports are dropped."""
         fe_port_id = uuid.uuid4()
         data = {
             "id": uuid.uuid4(),
@@ -2592,12 +2765,20 @@ class TestCreateNodeLLMWithFePorts:
             },
             "ports": [
                 {
+                    "id": uuid.uuid4(),
+                    "key": "custom",
+                    "display_name": "stale_fe_input",
+                    "direction": PortDirection.INPUT,
+                    "data_schema": {"type": "string"},
+                },
+                {
                     "id": fe_port_id,
                     "key": "response",
                     "display_name": "llm_output",
                     "direction": PortDirection.OUTPUT,
                     "data_schema": {"type": "string"},
-                }
+                    "required": False,
+                },
             ],
         }
         node, _ = create_node(graph_version, data, user, organization, workspace)
@@ -2608,7 +2789,7 @@ class TestCreateNodeLLMWithFePorts:
         output_ports = Port.no_workspace_objects.filter(
             node=node, direction=PortDirection.OUTPUT
         )
-        # Input ports auto-created from variables
+        # Input ports auto-created from variables (stale FE input dropped)
         assert input_ports.count() == 2
         names = set(input_ports.values_list("display_name", flat=True))
         assert names == {"question", "context"}
@@ -2616,6 +2797,7 @@ class TestCreateNodeLLMWithFePorts:
         assert output_ports.count() == 1
         assert output_ports.first().id == fe_port_id
         assert output_ports.first().display_name == "llm_output"
+        assert output_ports.first().required is False
 
     def test_llm_node_without_ports_creates_default_output(
         self, db, graph_version, llm_node_template, user, organization, workspace
@@ -2857,6 +3039,7 @@ class TestCreateSubgraphNodeWithFePorts:
         assert output_ports.count() == 1
         assert output_ports.first().id == fe_output_port_id
         assert output_ports.first().display_name == "custom_output"
+        assert output_ports.first().ref_port_id == exposed_output_port.id
 
     def test_subgraph_without_fe_ports_auto_creates_outputs(
         self,
@@ -2988,7 +3171,7 @@ class TestUpdateNodeRefGraphVersion:
                 "ports": [
                     {
                         "id": uuid.uuid4(),
-                        "key": "new_output",
+                        "key": "output1",
                         "display_name": "New Output",
                         "direction": PortDirection.OUTPUT,
                         "data_schema": {"type": "boolean"},
@@ -4772,3 +4955,309 @@ class TestAutoCreateEdgesForNode:
         # PTN record should be soft-deleted
         ptn = PromptTemplateNode.all_objects.get(node=node)
         assert ptn.deleted is True
+
+
+@pytest.mark.unit
+class TestUpdateNodeConfig:
+    """Tests for updating node config via update_node."""
+
+    def test_patch_config_valid_persists(self, db, node, user, organization, workspace):
+        update_node(node, {"config": {"param1": "x"}}, user, organization, workspace)
+        node.refresh_from_db()
+        assert node.config == {"param1": "x"}
+
+    def test_patch_config_invalid_raises_and_keeps_old(
+        self, db, node, user, organization, workspace
+    ):
+        with pytest.raises(ValidationError, match="Invalid config"):
+            update_node(node, {"config": {"param1": 5}}, user, organization, workspace)
+        node.refresh_from_db()
+        assert node.config == {}
+
+    def test_patch_config_subgraph_non_empty_raises(
+        self, db, subgraph_node, user, organization, workspace
+    ):
+        with pytest.raises(
+            ValidationError, match="Subgraph nodes must have empty config"
+        ):
+            update_node(
+                subgraph_node, {"config": {"a": 1}}, user, organization, workspace
+            )
+
+    def test_patch_config_llm_node_exempt_via_ptn(
+        self,
+        db,
+        graph_version,
+        typed_llm_node_template,
+        prompt_template,
+        prompt_version,
+        user,
+        organization,
+        workspace,
+    ):
+        llm_node = Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            node_template=typed_llm_node_template,
+            type=NodeType.ATOMIC,
+            name="LLM Config Node",
+            config={},
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=llm_node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        update_node(llm_node, {"config": {"model": 5}}, user, organization, workspace)
+        llm_node.refresh_from_db()
+        assert llm_node.config == {"model": 5}
+
+    def test_patch_without_config_key_keeps_config(
+        self, db, node, user, organization, workspace
+    ):
+        node.config = {"param1": "a"}
+        node.save(skip_validation=True)
+        update_node(node, {"name": "N2"}, user, organization, workspace)
+        node.refresh_from_db()
+        assert node.config == {"param1": "a"}
+
+    def test_patch_accepts_partial_config_for_required_schema(
+        self,
+        db,
+        graph_version,
+        required_config_template,
+        user,
+        organization,
+        workspace,
+    ):
+        req_node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="Req Patch Partial",
+            config={},
+        )
+        req_node.save(skip_validation=True)
+        update_node(
+            req_node, {"config": {"mode": "fast"}}, user, organization, workspace
+        )
+        req_node.refresh_from_db()
+        assert req_node.config == {"mode": "fast"}
+
+    def test_patch_rejects_wrong_typed_key_for_required_schema(
+        self,
+        db,
+        graph_version,
+        required_config_template,
+        user,
+        organization,
+        workspace,
+    ):
+        req_node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="Req Patch Bad Nested",
+            config={},
+        )
+        req_node.save(skip_validation=True)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            update_node(
+                req_node,
+                {"config": {"limits": {"max": "x"}}},
+                user,
+                organization,
+                workspace,
+            )
+        req_node.refresh_from_db()
+        assert req_node.config == {}
+
+    def test_patch_rejects_additional_property(
+        self,
+        db,
+        graph_version,
+        required_config_template,
+        user,
+        organization,
+        workspace,
+    ):
+        req_node = Node(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="Req Patch Extra",
+            config={},
+        )
+        req_node.save(skip_validation=True)
+        with pytest.raises(ValidationError, match="Invalid config"):
+            update_node(
+                req_node, {"config": {"extra": 1}}, user, organization, workspace
+            )
+
+
+@pytest.mark.unit
+class TestRefPortScope:
+    """Tests for tenant-scoped ref_port_id lookup in _create_ports_from_fe_array."""
+
+    @pytest.mark.parametrize(
+        "ref_port_fixture", ["foreign_org_port", "other_workspace_port"]
+    )
+    def test_foreign_org_ref_port_not_found(
+        self, db, request, graph_version, ref_port_fixture
+    ):
+        ref_port = request.getfixturevalue(ref_port_fixture)
+        sub = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="S",
+            config={},
+        )
+        sub.save(skip_validation=True)
+
+        with pytest.raises(ValidationError, match="not found"):
+            _create_ports_from_fe_array(
+                sub,
+                [
+                    {
+                        "key": "custom",
+                        "display_name": "o",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": ref_port.id,
+                    }
+                ],
+            )
+
+        assert not Port.no_workspace_objects.filter(node=sub, display_name="o").exists()
+
+    def test_unknown_and_foreign_ref_port_errors_match(
+        self, db, graph_version, foreign_org_port
+    ):
+        sub = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="S",
+            config={},
+        )
+        sub.save(skip_validation=True)
+        unknown_id = uuid.uuid4()
+
+        with pytest.raises(ValidationError) as foreign_exc:
+            _create_ports_from_fe_array(
+                sub,
+                [
+                    {
+                        "key": "custom",
+                        "display_name": "o1",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": foreign_org_port.id,
+                    }
+                ],
+            )
+        with pytest.raises(ValidationError) as unknown_exc:
+            _create_ports_from_fe_array(
+                sub,
+                [
+                    {
+                        "key": "custom",
+                        "display_name": "o2",
+                        "direction": PortDirection.OUTPUT,
+                        "ref_port_id": unknown_id,
+                    }
+                ],
+            )
+
+        foreign_msg = str(foreign_exc.value.messages[0]).replace(
+            str(foreign_org_port.id), "X"
+        )
+        unknown_msg = str(unknown_exc.value.messages[0]).replace(str(unknown_id), "X")
+        assert foreign_msg == unknown_msg
+
+    @pytest.mark.parametrize(
+        "ref_version_fixture",
+        ["active_referenced_graph_version", "active_template_graph_version"],
+    )
+    def test_accessible_ref_port_resolves(
+        self, db, request, graph_version, organization, workspace, ref_version_fixture
+    ):
+        ref_version = request.getfixturevalue(ref_version_fixture)
+        ref_port = _make_ref_port(ref_version, PortDirection.OUTPUT, "out")
+
+        sub = Node(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            ref_graph_version=ref_version,
+            name="S",
+            config={},
+        )
+        sub.save(skip_validation=True)
+
+        _create_ports_from_fe_array(
+            sub,
+            [
+                {
+                    "key": "custom",
+                    "display_name": "o",
+                    "direction": PortDirection.OUTPUT,
+                    "ref_port_id": ref_port.id,
+                }
+            ],
+            organization,
+            workspace,
+        )
+
+        created = Port.no_workspace_objects.get(node=sub, display_name="o")
+        assert created.ref_port_id == ref_port.id
+
+
+@pytest.mark.unit
+class TestUpdateNodePromptTemplateGate:
+    """Tests for restricting prompt_template on PATCH to llm_prompt nodes."""
+
+    def test_rejects_prompt_template_on_non_llm_atomic_node(
+        self, db, node, user, organization, workspace
+    ):
+        pt_count_before = PromptTemplate.no_workspace_objects.filter(
+            organization=organization
+        ).count()
+        with pytest.raises(ValidationError, match="only be set on llm_prompt nodes"):
+            update_node(
+                node,
+                {"prompt_template": _base_prompt_data()},
+                user,
+                organization,
+                workspace,
+            )
+        assert not PromptTemplateNode.no_workspace_objects.filter(node=node).exists()
+        assert (
+            PromptTemplate.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == pt_count_before
+        )
+
+    def test_rejects_prompt_template_on_subgraph_node(
+        self, db, subgraph_node, user, organization, workspace
+    ):
+        with pytest.raises(ValidationError, match="only be set on llm_prompt nodes"):
+            update_node(
+                subgraph_node,
+                {"prompt_template": _base_prompt_data()},
+                user,
+                organization,
+                workspace,
+            )
+        assert not PromptTemplateNode.no_workspace_objects.filter(
+            node=subgraph_node
+        ).exists()
+
+    def test_null_prompt_template_is_noop_on_non_llm_node(
+        self, db, node, user, organization, workspace
+    ):
+        updated = update_node(
+            node,
+            {"prompt_template": None, "name": "N3"},
+            user,
+            organization,
+            workspace,
+        )
+        assert updated.name == "N3"
+        assert not PromptTemplateNode.no_workspace_objects.filter(node=node).exists()

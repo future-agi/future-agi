@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "artillery-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Artillery Cloud"
 description: "Manage Artillery Cloud serverless load test runs, performance notes, tags, and check thresholds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.artillery.io/docs/reference/cloud"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.artillery.io/docs/reference/cloud"

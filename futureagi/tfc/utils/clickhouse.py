@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 import weakref
@@ -6,6 +7,7 @@ import structlog
 from clickhouse_driver import Client, errors
 
 from tfc.settings import settings
+from tfc.utils.sql_fingerprint import error_log_fields, query_log_fields
 
 logger = structlog.get_logger(__name__)
 
@@ -171,13 +173,14 @@ class ClickHouseClientSingleton:
         # Bounded reads clamp the lazy connection; analytics keeps its ordinary
         # connection/idle transport failure detection, not a statement wall.
         from tfc.telemetry.instrumentation import instrument_clickhouse_client
+        from tfc.utils.clickhouse_auth import resolve_ch_password
 
         self._client = instrument_clickhouse_client(
             Client(
                 host=settings.CLICKHOUSE["CH_HOST"],
                 port=settings.CLICKHOUSE["CH_PORT"],
                 user=settings.CLICKHOUSE["CH_USERNAME"],
-                password=settings.CLICKHOUSE["CH_PASSWORD"],
+                password=resolve_ch_password(settings.CLICKHOUSE),
                 database=settings.CLICKHOUSE["CH_DATABASE"],
             )
         )
@@ -329,8 +332,10 @@ class ClickHouseClientSingleton:
     def execute(
         self, query, params=None, *, settings=None, application_read_policy=None
     ):
-        logger.debug("Executing query %s", query)
-        logger.debug("Params of query %s", params)
+        # Log lines describe the statement by shape; text and params stay out.
+        # The fingerprint is computed only for a line that is emitted.
+        if logging.getLogger(__name__).isEnabledFor(logging.DEBUG):
+            logger.debug("Executing ClickHouse query", **query_log_fields(query))
         if _is_read_statement(query):
             application_read = _uses_application_read_policy(application_read_policy)
             return self._execute_guarded_read(
@@ -374,8 +379,13 @@ class ClickHouseClientSingleton:
         except Exception as e:
             # Handle or log other exceptions if necessary
             end_time = time.time()
-            logger.exception("Exception while executing query %s", query)
-            logger.debug("Params of query %s", params)
+            # No traceback: driver error text can repeat the statement or its
+            # values. The exception is re-raised for the caller to handle.
+            logger.error(
+                "ClickHouse query failed",
+                **error_log_fields(e),
+                **query_log_fields(query),
+            )
             logger.debug(
                 "Query execution time (failed): %.3f seconds", end_time - start_time
             )

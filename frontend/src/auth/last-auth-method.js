@@ -37,3 +37,15 @@ export const confirmPendingAuthMethod = () =>
   });
 
 export const getLastAuthMethod = () => safe(() => localStorage.getItem(LAST));
+
+// The methods that leave the app for a provider and come back by a redirect.
+const PROVIDER_METHODS = ["google", "github", "microsoft", "sso"];
+
+// Whether this browser started a provider sign-in that can still come back.
+export const hasPendingProviderSignIn = () =>
+  safe(() => {
+    const { method, at } = JSON.parse(localStorage.getItem(PENDING));
+    return (
+      PROVIDER_METHODS.includes(method) && Date.now() - at <= PENDING_TTL_MS
+    );
+  }) === true;

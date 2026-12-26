@@ -44,12 +44,16 @@ describe("budget refusal deep links", () => {
       limit: 12,
       saved_at: "2026-10-01T00:00:00Z",
       on_exceed: "block",
+      in_force: true,
     };
     const selected = target("org", "current", data);
     expect(selected.limit).toBe(12);
     expect(budgetRaisePayload(selected, "15")).toEqual({
       budgets: { policy_revision: 7, hard_limit: { limit: 15 } },
     });
+    // Without the server's mark the gateway enforces Organization.
+    delete data.budgets.hard_limit.in_force;
+    expect(target("org", "current", data).limit).toBe(20);
   });
   it("distinguishes key names from stable key IDs", () => {
     expect(budgetRaisePayload(target("key", "name:worker"), "9")).toEqual({

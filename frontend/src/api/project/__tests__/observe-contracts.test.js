@@ -28,6 +28,78 @@ describe("Observe API response contracts", () => {
   });
 
   it.each([
+    ["stored JSON text (saved tags off)", '["a"]'],
+    ["empty stored JSON text", "[]"],
+    ["string tags", ["prod"]],
+    ["saved {name, color} tags", ["a", { name: "b", color: "#abc" }]],
+    ["ingested numbers", [1, "x"]],
+    ["no tags", null],
+  ])("keeps every trace row whose tags are %s", (_label, tags) => {
+    const row = {
+      trace_id: "t-1",
+      trace_name: "checkout",
+      start_time: "2026-01-01T00:00:00",
+      latency: 1.5,
+      cost: null,
+      tags,
+    };
+    const result = parseTraceObserveListResponse({
+      status: true,
+      result: {
+        ...emptyObserveListBody.result,
+        metadata: { total_rows: 1 },
+        table: [row],
+      },
+    });
+    expect(result.table).toEqual([row]);
+  });
+
+  it("parses preserved core trace cells alongside custom span attributes and rejects clobbered core types", () => {
+    const validRow = {
+      trace_id: "t-1",
+      project_id: "p-1",
+      trace_name: "checkout",
+      start_time: "2026-08-15T12:00:00Z",
+      created_at: "2026-08-15T12:00:00Z",
+      user_id: "core-user",
+      status: "SUCCESS",
+      latency: 12.5,
+      model: "gpt-4o",
+      provider: "openai",
+      cost: 0.02,
+      custom_attr: "v",
+    };
+    const parsed = parseTraceObserveListResponse({
+      status: true,
+      result: {
+        ...emptyObserveListBody.result,
+        metadata: { total_rows: 1 },
+        table: [validRow],
+      },
+    });
+    expect(parsed.table).toEqual([validRow]);
+
+    for (const badOverride of [
+      { user_id: 12345 },
+      { status: 200 },
+      { latency: "1.2s" },
+      { model: { name: "x" } },
+      { cost: "free" },
+    ]) {
+      expect(() =>
+        parseTraceObserveListResponse({
+          status: true,
+          result: {
+            ...emptyObserveListBody.result,
+            metadata: { total_rows: 1 },
+            table: [{ ...validRow, ...badOverride }],
+          },
+        }),
+      ).toThrow();
+    }
+  });
+
+  it.each([
     ["trace", parseTraceObserveListResponse],
     ["span", parseSpanObserveListResponse],
   ])("returns only the canonical %s-list result", (_label, parse) => {
@@ -181,6 +253,37 @@ describe("Observe API response contracts", () => {
 
     expect(parseVoiceCallListResponse(body)).toEqual(body);
     expect(() => parseVoiceCallListResponse({ result: body })).toThrow();
+
+    const validVoiceRow = {
+      id: "t-1",
+      trace_id: "t-1",
+      project_id: "p-1",
+      status: "completed",
+      started_at: "2026-08-15T12:00:00Z",
+      created_at: "2026-08-15T12:00:00Z",
+      duration_seconds: 42,
+      cost_cents: null,
+      custom_voice_attr: "kept",
+    };
+    expect(
+      parseVoiceCallListResponse({ ...body, count: 1, total_pages: 1, results: [validVoiceRow] }).results,
+    ).toEqual([validVoiceRow]);
+
+    for (const badOverride of [
+      { phone_number: 12345 },
+      { customer_name: 67890 },
+      { call_summary: 999 },
+      { ended_at: 1700000000 },
+    ]) {
+      expect(() =>
+        parseVoiceCallListResponse({
+          ...body,
+          count: 1,
+          total_pages: 1,
+          results: [{ ...validVoiceRow, ...badOverride }],
+        }),
+      ).toThrow();
+    }
   });
 
   it("requires the voice-detail success envelope", () => {

@@ -117,7 +117,7 @@ const EmbeddingsSpan = ({
                   >
                     <Iconify
                       icon="solar:copy-linear"
-                      width={20}
+                      width={18}
                       sx={{ color: "text.secondary" }}
                     />
                   </IconButton>
@@ -131,7 +131,7 @@ const EmbeddingsSpan = ({
               >
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: typography["fontWeightSemiBold"],
                     color: "primary.main",
                     padding: 1.5,
@@ -143,7 +143,7 @@ const EmbeddingsSpan = ({
               <Typography
                 sx={{
                   padding: 1.5,
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {["array", "json"].includes(dataType) &&

@@ -25,5 +25,5 @@ def request_id_cors_overrides(settings):
         enabled = not value or getattr(settings, name, False) is True
 
     if enabled:
-        return {"CORS_EXPOSE_HEADERS": ["X-Request-ID"]}
-    return {}
+        return {"CORS_EXPOSE_HEADERS": ["X-Request-ID", "X-FI-WS-Auth-Uid"]}
+    return {"CORS_EXPOSE_HEADERS": ["X-FI-WS-Auth-Uid"]}

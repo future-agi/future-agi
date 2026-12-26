@@ -71,7 +71,7 @@ describe("Create sandbox drawer", () => {
     ).toBeInTheDocument();
   });
 
-  it("says network on cannot run on this deployment when EE names a host reason, in Future AGI's words", () => {
+  it("names gVisor when EE says the sandbox host lacks it, in Future AGI's words", () => {
     // EE's safe defaults: on a sandbox host without gVisor, caps leave `full`
     // out with a reason code and a reason written for whoever runs the deployment.
     const reason =
@@ -87,7 +87,7 @@ describe("Create sandbox drawer", () => {
     expect(toggle).not.toBeChecked();
     const explain = screen.getByTestId("create-network-explain").textContent;
     expect(explain).toBe(
-      "Sandboxes with the network on can't run on this deployment right now, so new sandboxes here start with the network off: no network interface besides loopback.",
+      "Sandboxes with the network on need the gVisor runtime, which this deployment's sandbox host doesn't have, so new sandboxes here start with the network off: no network interface besides loopback.",
     );
     // Not the workspace-settings sentence: this workspace's settings allow it.
     expect(explain).not.toMatch(/This workspace offers/);

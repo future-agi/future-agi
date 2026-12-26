@@ -139,7 +139,9 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
     toString(toUnixTimestamp64Micro(start_time)) AS start_us,toString(toUnixTimestamp64Micro(end_time)) AS end_us,
     latency_ms,status,cost,is_deleted,trace_session_id,end_user_id,toString(_version) AS version,
     attrs_string,attrs_number,attrs_bool,toString(attributes_extra) AS extra,toString(resource_attrs) AS resource
-    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY id SETTINGS readonly=1,max_threads=1`;
+    FROM spans FINAL WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID})
+      AND start_time >= fromUnixTimestamp64Milli(toInt64(${plantedDay})) AND start_time < fromUnixTimestamp64Milli(toInt64(${plantedDay + DAY}))
+    ORDER BY id SETTINGS readonly=1,max_threads=1`;
   const traceSql = `SELECT id,project_id,name,toString(created_at) AS created_at,toString(updated_at) AS updated_at,
     toString(_version) AS version,is_deleted FROM traces FINAL
     WHERE project_id IN ({primary:UUID},{sibling:UUID},{foreign:UUID}) ORDER BY toString(id) SETTINGS readonly=1,max_threads=1`;
@@ -468,7 +470,7 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
         await expect.poll(() => receipts.some(r => r.path === namedPath && ['PATCH', 'PUT'].includes(r.method) && r.startedAt >= since && r.settled), { timeout: UI_READY }).toBe(true);
         const namedMethod = receipts.filter(r => r.path === namedPath && r.startedAt >= since).at(-1)!.method;
         const named = await readNative<unknown>(namedPath, undefined, since, namedMethod); expect(named.input).toMatchObject({ name: dashboardName });
-        await page.getByRole('button', { name: /^add widget$/i }).first().click();
+        await page.getByTestId('empty-dashboard-custom-chart-card').click();
         await page.getByText('Untitled widget', { exact: true }).click(); await page.getByPlaceholder('Untitled widget').fill(widgetName);
         await page.getByPlaceholder('Untitled widget').press('Enter');
         await page.getByRole('combobox').filter({ hasText: 'Line' }).click(); await page.getByRole('option', { name: 'Table', exact: true }).click();

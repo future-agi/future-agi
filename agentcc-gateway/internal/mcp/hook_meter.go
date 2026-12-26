@@ -152,6 +152,9 @@ func (c *recordCell) emit() {
 	}
 	rec := c.s.buildRecord(cc, respondedAt, now)
 	deps.Events(EventKindToolCall, rec)
+	if deps.UsageEvents != nil && (cc.Dispatched || cc.Executed) {
+		deps.UsageEvents(EventKindMCPCall, buildMCPCallUsageEvent(cc, rec, now))
+	}
 	meter.Default().Counters().Observe(counterKey(rec), rec.Outcome, rec.LatencyMs, now.UnixMilli())
 	deps.ToolStats.Observe(cc)
 }
@@ -221,9 +224,7 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 		if class.ErrorCode == ratelimit.Code && d.RetryAfterSec > 0 {
 			rec.RetryAfterSec = min(d.RetryAfterSec, ratelimit.MaxRetryAfterSec)
 		}
-		if mode != meter.ModeNone {
-			rec.ErrorMessage = meter.ErrorMessage(d.Message, errorScrubber(redactor))
-		}
+		rec.ErrorMessage = meter.ErrorMessageForMode(models.ContentMode(mode), d.Message, errorScrubber(redactor))
 	}
 	setRecordEvidence(&rec, cc)
 	return rec

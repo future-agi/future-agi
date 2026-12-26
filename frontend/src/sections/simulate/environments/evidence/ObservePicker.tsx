@@ -130,7 +130,7 @@ function Peek({
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
           {OBSERVE_COPY.peekError}
         </Typography>
-        <Button size="small" onClick={() => peek.refetch()}>
+        <Button variant="outlined" size="small" onClick={() => peek.refetch()}>
           Retry
         </Button>
       </Stack>
@@ -559,7 +559,7 @@ export default function ObservePicker({
                             ? "solar:alt-arrow-up-linear"
                             : "solar:alt-arrow-down-linear"
                         }
-                        width={16}
+                        width={14}
                       />
                     </IconButton>
                   </TableCell>

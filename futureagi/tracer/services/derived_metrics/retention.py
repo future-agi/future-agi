@@ -2220,9 +2220,9 @@ def _finish_unlimited_replan(writer, head, retention_days):
             or current.published_by.source_ceilings.get("retention_floor")
         ):
             raise MetricStateConflict("policy replan base changed or expired")
-        apps.get_model(
-            "accounts", "Organization"
-        )._base_manager.select_for_update().get(id=writer.org_id)
+        apps.get_model("accounts", "Organization")._base_manager.select_for_update(
+            no_key=True
+        ).get(id=writer.org_id)
         if retention_cutoff(retention_days(), now=writer.lease.clock()) is not None:
             raise MetricStateConflict("policy changed during unlimited revalidation")
         debts = MetricErasureRequest.objects.filter(

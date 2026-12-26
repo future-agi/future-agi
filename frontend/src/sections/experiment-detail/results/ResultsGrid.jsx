@@ -12,7 +12,11 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { usePairwise } from "src/api/develop/pairwise";
-import { AgGridReact } from "ag-grid-react";
+import {
+  REASON_BLOCK,
+  useVisibleReasons,
+} from "src/api/develop/result-reasons";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -65,7 +69,7 @@ function NoRowsOverlay({ context }) {
     <Box sx={{ pointerEvents: "auto", maxWidth: 520 }}>
       <EmptyState
         compact
-        icon="mdi:filter-remove-outline"
+        icon="solar:filter-linear"
         title={e.title ?? "No rows match these filters"}
         body={e.body}
         actions={e.actions}
@@ -176,6 +180,38 @@ export function movedIndex(layoutIds, displayedKeys, key) {
   return at < 0 ? ids.length : at;
 }
 
+const NO_BLOCKS = "[]";
+
+/**
+ * The rows on screen in blocks of REASON_BLOCK, in the grid's order:
+ * `[{ids, scored}]` with the scores each block has (pure; exported for tests).
+ */
+export function visibleReasonBlocks(api) {
+  const first = api.getFirstDisplayedRowIndex?.() ?? -1;
+  const last = api.getLastDisplayedRowIndex?.() ?? -1;
+  const blocks = [];
+  if (first < 0) return blocks;
+  const start = first - (first % REASON_BLOCK);
+  for (let at = start; at <= last; at += REASON_BLOCK) {
+    const rows = [];
+    for (let i = at; i < at + REASON_BLOCK; i += 1) {
+      const row = api.getDisplayedRowAtIndex(i)?.data;
+      if (row) rows.push(row);
+    }
+    const scores = rows.flatMap((row) =>
+      Object.values(row.results ?? {}).flatMap((r) =>
+        Object.values(r?.scores ?? {}),
+      ),
+    );
+    if (rows.length)
+      blocks.push({
+        ids: rows.map((row) => row.example_id),
+        scored: scores.reduce((n, score) => n + (score?.n ?? 0), 0),
+      });
+  }
+  return blocks;
+}
+
 /**
  * The results AG Grid (client-side row model: R3 returns every row in
  * view). Server-side filters and sort; the grid only renders. Row click
@@ -190,10 +226,11 @@ export function movedIndex(layoutIds, displayedKeys, key) {
 const ResultsGridContent = forwardRef(function ResultsGridContent(
   {
     rows,
+    datasetId,
     experimentId,
     runIds,
     columnDefs,
-    context,
+    context: viewContext,
     rowHeight,
     activeRowId,
     onOpenRow,
@@ -205,20 +242,67 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
   ref,
 ) {
   const { summary, save, enabled } = usePairwise(experimentId, runIds);
+  // `Eval reasons in cells`: the reasons of the rows on screen, read only
+  // while the option is on (the rows themselves come without them).
+  const showReasons = Boolean(datasetId && viewContext?.showReasons);
+  const [reasonBlocks, setReasonBlocks] = useState(NO_BLOCKS);
+  const reasons = useVisibleReasons(
+    datasetId,
+    runIds,
+    showReasons ? JSON.parse(reasonBlocks) : [],
+  );
+  // A group header's ⋮ menu is open (the header says so, `onHeaderMenu`).
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const context = useMemo(
+    () => ({
+      ...viewContext,
+      ...(showReasons ? { reasons } : null),
+      onHeaderMenu: setHeaderMenuOpen,
+    }),
+    [showReasons, viewContext, reasons],
+  );
   const s = summary.data;
   const label = (id) => context?.runsById?.[id]?.label ?? id;
-  const pairwiseColumn = {
-    colId: "pairwise",
-    headerName: "Human preference",
-    pinned: "right",
-    width: 236,
-    cellRenderer: PairwiseCell,
-    cellRendererParams: { summary, save, readOnly: context?.readOnly },
-    suppressKeyboardEvent: suppressPairwiseKeyboardEvent,
-  };
+  const votesPending = save.isPending;
+  const saveVote = save.mutate;
+  const votesReadOnly = context?.readOnly;
+  const gridColumnDefs = useMemo(
+    () =>
+      enabled
+        ? [
+            ...columnDefs,
+            {
+              colId: "pairwise",
+              headerName: "Human preference",
+              pinned: "right",
+              width: 236,
+              cellRenderer: PairwiseCell,
+              cellRendererParams: {
+                summary: { data: s },
+                save: { isPending: votesPending, mutate: saveVote },
+                readOnly: votesReadOnly,
+              },
+              suppressKeyboardEvent: suppressPairwiseKeyboardEvent,
+            },
+          ]
+        : columnDefs,
+    [enabled, columnDefs, s, votesPending, saveVote, votesReadOnly],
+  );
+  // AG Grid builds every group header anew for a new list of columns, which
+  // closed a menu just opened while the page still loaded. While one is open
+  // the grid keeps the list it has; closing it hands over the newest.
+  const shownColumnDefs = useRef(gridColumnDefs);
+  if (!headerMenuOpen) shownColumnDefs.current = gridColumnDefs;
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.dataGrid);
   const localRef = useRef(null);
   const gridRef = ref ?? localRef;
+  const measureReasons = useCallback(() => {
+    const api = gridRef.current?.api;
+    if (showReasons && api && !api.isDestroyed?.())
+      setReasonBlocks(JSON.stringify(visibleReasonBlocks(api)));
+  }, [showReasons, gridRef]);
+  // Turned on, or the rows changed (another view, a running run's scores).
+  useEffect(measureReasons, [measureReasons, rows]);
   const hoverSelect = useHoverSelection(gridRef);
   // 8f: the first row has a cursor on load so J / K / Enter /
   // X work without a click; it comes back after `?`, a dialog or a toast.
@@ -505,7 +589,7 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
         ref={gridRef}
         theme={agTheme}
         rowData={rows}
-        columnDefs={enabled ? [...columnDefs, pairwiseColumn] : columnDefs}
+        columnDefs={shownColumnDefs.current}
         defaultColDef={DEFAULT_COL_DEF}
         components={COMPONENTS}
         context={context}
@@ -533,9 +617,16 @@ const ResultsGridContent = forwardRef(function ResultsGridContent(
           measureOff(e);
         }}
         onBodyScroll={measureOff}
+        onBodyScrollEnd={measureReasons}
         onDisplayedColumnsChanged={measureOff}
-        onGridSizeChanged={measureOff}
-        onFirstDataRendered={measureOff}
+        onGridSizeChanged={(e) => {
+          measureOff(e);
+          measureReasons();
+        }}
+        onFirstDataRendered={(e) => {
+          measureOff(e);
+          measureReasons();
+        }}
         suppressDragLeaveHidesColumns
         suppressMenuHide={false}
         onCellClicked={onCellClicked}
@@ -627,6 +718,7 @@ const ResultsGrid = forwardRef(function ResultsGrid(props, ref) {
 });
 
 ResultsGrid.propTypes = {
+  datasetId: PropTypes.string,
   experimentId: PropTypes.string,
   runIds: PropTypes.array,
   rows: PropTypes.array,

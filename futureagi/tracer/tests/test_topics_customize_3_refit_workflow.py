@@ -1,0 +1,417 @@
+"""The nightly Topics refit: ``TopicRefitWorkflow`` on Temporal's test server
+with stub activities, and the plan, lens, finish and nightly steps run as
+plain functions against the database.
+
+The plan skips an organization whose licence refuses Topics, retries an
+entitlement service that can't answer, and never fails for a model-gate
+denial (new topics are then named from their words). Each later step checks
+the gates again."""
+
+from __future__ import annotations
+
+import os
+import sys
+import types
+import uuid
+
+import pytest
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+
+from tfc.temporal.topics import refit as night
+from tracer.models.topics import (
+    TopicConfig,
+    TopicConfigStatus,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import store
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+
+QUEUE = "topics-refit-test"
+
+
+# ─── The workflow, with stub activities ──────────────────────────────────────
+class Steps:
+    def __init__(self, plan):
+        self.plan = plan
+        self.calls = []
+
+    @activity.defn(name="topics_refit_plan")
+    async def plan_step(self, input: dict) -> dict:
+        self.calls.append(("plan", None))
+        return self.plan
+
+    @activity.defn(name="topics_refit_lens")
+    async def refit_step(self, input: dict) -> dict:
+        self.calls.append(("refit", input["lens"]))
+        return {"version": 4, "drifted": True, "topics": 6}
+
+    @activity.defn(name="topics_emerging_lens")
+    async def emerging_step(self, input: dict) -> dict:
+        self.calls.append(("emerging", input["lens"]))
+        return {"items": 2}
+
+    @activity.defn(name="topics_refit_finish")
+    async def finish_step(self, input: dict) -> dict:
+        self.calls.append(("finish", tuple(input["layout_lenses"])))
+        return {"layouts": list(input["layout_lenses"])}
+
+
+async def _run(steps):
+    options = {}
+    if os.environ.get("TEMPORAL_TEST_SERVER"):
+        options["test_server_existing_path"] = os.environ["TEMPORAL_TEST_SERVER"]
+    async with await WorkflowEnvironment.start_time_skipping(**options) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[night.TopicRefitWorkflow],
+            activities=[
+                steps.plan_step,
+                steps.refit_step,
+                steps.emerging_step,
+                steps.finish_step,
+            ],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            return await env.client.execute_workflow(
+                night.TopicRefitWorkflow.run,
+                {"project_id": "p1", "organization_id": "o1"},
+                id=f"topics-refit-test-{uuid.uuid4()}",
+                task_queue=QUEUE,
+            )
+
+
+@pytest.mark.asyncio
+async def test_the_night_refits_then_finds_new_topics_per_lens_then_finishes():
+    steps = Steps(
+        {
+            "lenses": ["want", "short", "did"],
+            "emerging_lenses": ["want", "short"],
+            "layout_lenses": ["want", "short", "did"],
+            "model_allowed": True,
+        }
+    )
+
+    result = await _run(steps)
+
+    assert steps.calls == [
+        ("plan", None),
+        ("refit", "want"),
+        ("emerging", "want"),
+        ("refit", "short"),
+        ("emerging", "short"),
+        ("refit", "did"),
+        ("finish", ("want", "short", "did")),
+    ]
+    assert result["want"] == {"version": 4, "drifted": True, "topics": 6, "items": 2}
+    assert result["did"]["items"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_plan_runs_no_lens():
+    steps = Steps({"skip": "license"})
+    assert await _run(steps) == {}
+    assert steps.calls == [("plan", None)]
+
+
+# ─── The steps, against the database ─────────────────────────────────────────
+@pytest.fixture
+def topics_on(_keep_service_state, settings, monkeypatch):
+    switch_on(settings, monkeypatch, "turing_models")
+    return settings
+
+
+def _lenses():
+    return [
+        {"id": "want", "name": "What users want", "builtin": True},
+        {
+            "id": "short",
+            "name": "Where it falls short",
+            "builtin": True,
+            "enabled": False,
+        },
+        {"id": "feel", "name": "How it feels", "builtin": True},
+    ]
+
+
+@pytest.mark.django_db
+def test_the_plan_lists_enabled_lenses(observe_project, topics_on, monkeypatch):
+    live(observe_project, lenses=_lenses())
+    monkeypatch.setattr(night, "_map_on", lambda organization: False)
+
+    plan = night.plan(str(observe_project.id), str(observe_project.organization_id))
+
+    assert plan == {
+        "lenses": ["want", "feel"],
+        "emerging_lenses": ["want", "feel"],
+        "layout_lenses": [],
+        "model_allowed": True,
+    }
+
+
+@pytest.mark.django_db
+def test_with_the_map_on_the_did_lens_is_refit_and_laid_out(
+    observe_project, topics_on, monkeypatch
+):
+    live(observe_project, lenses=_lenses())
+    monkeypatch.setattr(night, "_map_on", lambda organization: True)
+    plan = night.plan(str(observe_project.id), str(observe_project.organization_id))
+    assert plan["lenses"] == ["want", "feel", "did"]
+    assert plan["emerging_lenses"] == ["want", "feel"]
+    assert plan["layout_lenses"] == ["want", "feel", "did"]
+
+
+@pytest.mark.django_db
+def test_a_model_gate_denial_only_switches_naming(
+    observe_project, topics_on, monkeypatch
+):
+    live(observe_project, lenses=_lenses())
+    monkeypatch.setattr(night, "_map_on", lambda organization: False)
+    monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
+    plan = night.plan(str(observe_project.id), str(observe_project.organization_id))
+    assert plan["model_allowed"] is False
+    assert plan["lenses"] == ["want", "feel"]
+
+
+@pytest.mark.django_db
+def test_a_denied_licence_skips_and_an_unreachable_service_retries(
+    observe_project, topics_on, monkeypatch
+):
+    from tfc import ee_gating
+
+    live(observe_project)
+    org_id = str(observe_project.organization_id)
+
+    def denied(feature, *, org_id=None, activity=False):
+        raise ee_gating.FeatureUnavailable(feature)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", denied)
+    assert night.plan(str(observe_project.id), org_id) == {"skip": "license"}
+    # The lens step checks again and does nothing.
+    assert night.run_refit_lens(str(observe_project.id), "want") == {
+        "skipped": "license"
+    }
+
+    monkeypatch.setattr(ee_gating, "entitlements_unavailable", lambda exc: True)
+    with pytest.raises(ApplicationError) as raised:
+        night.plan(str(observe_project.id), org_id)
+    assert raised.value.non_retryable is False
+
+
+@pytest.mark.django_db
+def test_topics_switched_off_or_not_live_skips(observe_project, topics_on):
+    config = live(observe_project)
+    org_id = str(observe_project.organization_id)
+    TopicConfig.no_workspace_objects.filter(id=config.id).update(
+        status=TopicConfigStatus.OFF
+    )
+    assert night.plan(str(observe_project.id), org_id) == {"skip": "not_live"}
+    topics_on.TOPICS_TAB = False
+    assert night.plan(str(observe_project.id), org_id) == {"skip": "off"}
+
+
+@pytest.mark.django_db
+def test_the_lens_steps_call_refit_and_emerging(
+    observe_project, topics_on, monkeypatch
+):
+    live(observe_project)
+    calls = []
+    fake_refit = types.SimpleNamespace(
+        refit=lambda project_id, lens: (
+            calls.append(("refit", lens))
+            or {"version": 2, "drifted": False, "topics": 3}
+        )
+    )
+    fake_emerging = types.SimpleNamespace(
+        find_emerging=lambda project_id, lens, *, model_allowed=True: (
+            calls.append(("emerging", lens, model_allowed)) or ["a", "b"]
+        )
+    )
+    monkeypatch.setattr(
+        night, "_ee", lambda module: fake_refit if module == "refit" else fake_emerging
+    )
+    monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
+
+    pid = str(observe_project.id)
+    assert night.run_refit_lens(pid, "want") == {
+        "version": 2,
+        "drifted": False,
+        "topics": 3,
+    }
+    assert night.run_emerging_lens(pid, "want") == {"items": 2}
+    assert calls == [("refit", "want"), ("emerging", "want", False)]
+
+
+@pytest.fixture
+def new_model_night(observe_project, topics_on, monkeypatch):
+    """Two lenses of one topic each, sorted with model m1 on a night when m2
+    is the model. ``changes`` is how many of the "want" lens's plans a
+    person's topic is sorted into the lens during; ``plans``, how many the
+    lens has had."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    live(observe_project, embed_model="m1")
+    night_of = types.SimpleNamespace(changes=0, plans=0)
+    lenses = ("want", "short")
+    centroids = {
+        lens: [{"topic_id": topic(observe_project, "Refunds", lens=lens).pk}]
+        for lens in lenses
+    }
+
+    def sort_in(lens):
+        for row in centroids[lens]:
+            row["vector"] = [1.0, 0.0]
+        store.write_centroids(observe_project, lens, 1, centroids[lens], "m1")
+
+    def embed_texts(texts, **_):
+        return [[1.0, 0.0] for _ in texts], "m2"
+
+    rebuilt = refit._rebuilt_vector
+
+    def planning(project, lens, planned, *args, **options):
+        if lens == "want" and str(planned.pk) == str(centroids[lens][0]["topic_id"]):
+            night_of.plans += 1
+            if night_of.plans <= night_of.changes:
+                added = topic(project, f"Added {night_of.plans}", origin="user")
+                centroids[lens].append({"topic_id": added.pk})
+                sort_in(lens)
+        return rebuilt(project, lens, planned, *args, **options)
+
+    for lens in lenses:
+        TopicTaxonomyVersion.objects.create(
+            project=observe_project, lens=lens, version=1
+        )
+        sort_in(lens)
+    monkeypatch.setattr(refit.embed, "embed_texts", embed_texts)
+    monkeypatch.setattr(refit, "_rebuilt_vector", planning)
+    return night_of
+
+
+def _models(project, lens):
+    _, rows = store.active_centroids(project, lens)
+    return [row.embed_model for row in rows]
+
+
+@pytest.mark.django_db
+def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
+    observe_project, new_model_night
+):
+    """The project has one embedding model, and every lens refitted moves it:
+    a lens left on the old one would place none of the units read since."""
+    from ee.agenthub.topics import assign
+
+    new_model_night.changes = 1
+    pid = str(observe_project.id)
+
+    want = night.run_refit_lens(pid, "want")
+    night.run_refit_lens(pid, "short")
+
+    assert want == {"version": 2, "drifted": True, "topics": 2}
+    assert new_model_night.plans == 2
+    assert _models(observe_project, "want") == ["m2", "m2"]
+    assert _models(observe_project, "short") == ["m2"]
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.embed_model == "m2"
+    fact = store.upsert_fact(
+        observe_project,
+        "sessions",
+        "s1",
+        embeddings={"want": [1.0, 0.0], "short": [1.0, 0.0]},
+        embed_model=config.embed_model,
+    )
+    placed = assign.assign_fact(observe_project, fact, ["want", "short"])
+    assert set(placed) == {"want", "short"} and all(placed.values())
+
+
+@pytest.mark.django_db
+def test_a_lens_that_changes_every_time_is_left_to_the_next_night(
+    observe_project, new_model_night
+):
+    new_model_night.changes = night.REFIT_TRIES + 1
+
+    done = night.run_refit_lens(str(observe_project.id), "want")
+
+    assert done["skipped"] == "changed"
+    assert new_model_night.plans == night.REFIT_TRIES == 3
+    assert set(_models(observe_project, "want")) == {"m1"}
+
+
+@pytest.mark.django_db
+def test_finish_records_the_refit_and_starts_each_layout(
+    observe_project, topics_on, monkeypatch
+):
+    config = live(observe_project)
+    started = []
+    module = types.ModuleType("tfc.temporal.topics.starters")
+
+    def start_layout(project_id, organization_id, lens, place_only=False):
+        if lens == "short":
+            raise RuntimeError("temporal down")
+        started.append((project_id, organization_id, lens, place_only))
+        return f"topics-layout-{project_id}-{lens}"
+
+    module.start_layout = start_layout
+    monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", module)
+    pid, org = str(observe_project.id), str(observe_project.organization_id)
+
+    result = night.finish(pid, org, ["want", "short", "feel"])
+
+    config.refresh_from_db()
+    assert config.last_refit_at is not None
+    assert result == {"layouts": ["want", "feel"]}
+    assert started == [(pid, org, "want", False), (pid, org, "feel", False)]
+
+
+@pytest.mark.django_db
+def test_nightly_starts_one_refit_per_running_project(
+    observe_project, organization, user, topics_on, monkeypatch
+):
+    from tracer.tests._topics import elsewhere
+
+    live(observe_project)
+    failing = elsewhere(organization, user)
+    live(failing)
+    idle = elsewhere(organization, user)
+    TopicConfig.objects.create(project=idle, enabled=False)
+    started = []
+    module = types.ModuleType("tfc.temporal.topics.starters")
+
+    def start_refit(project_id, organization_id):
+        if project_id == str(failing.id):
+            raise RuntimeError("temporal down")
+        started.append((project_id, organization_id))
+        return f"topics-refit-{project_id}"
+
+    module.start_refit = start_refit
+    monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", module)
+
+    night.topics_refit_nightly._original_func()
+
+    assert started == [(str(observe_project.id), str(observe_project.organization_id))]
+
+
+@pytest.mark.django_db
+def test_nightly_skips_organizations_with_topics_off(
+    observe_project, topics_on, monkeypatch
+):
+    live(observe_project)
+    topics_on.TOPICS_TAB = False
+    started = []
+    module = types.ModuleType("tfc.temporal.topics.starters")
+    module.start_refit = lambda project_id, organization_id: started.append(project_id)
+    monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", module)
+
+    assert night.nightly() == 0
+    assert started == []
+
+
+def test_enabled_lens_ids_reads_bare_ids_and_entries():
+    assert night.enabled_lens_ids(None) == ["want", "short", "feel"]
+    assert night.enabled_lens_ids(
+        ["want", {"id": "short", "enabled": False}, {"id": "c1"}, {"id": "did"}]
+    ) == ["want", "c1"]

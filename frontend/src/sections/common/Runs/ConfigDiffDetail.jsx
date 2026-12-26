@@ -13,7 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
-import { kindDiffLabel } from "./configDiff";
+import { kindDiffLabel, namedModelOf } from "./configDiff";
 import { captureLabel, provenanceOf } from "./provenanceModel";
 
 const names = (list) => (list ?? []).map((x) => x.name ?? x.id).join(", ");
@@ -109,7 +109,7 @@ function Section({ title, children, right }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          sx={{ flex: 1, textTransform: "uppercase", letterSpacing: 0.4 }}
+          sx={{ flex: 1, letterSpacing: 0.4 }}
         >
           {title}
         </Typography>
@@ -147,7 +147,7 @@ function CopyButton({ text, what }) {
         }}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="basil:copy-outline" width={14} />
+        <Iconify icon="solar:copy-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   );
@@ -419,7 +419,7 @@ function CodeDiff({ a, b }) {
         size="small"
         onClick={() => setShow((s) => !s)}
         sx={{ alignSelf: "flex-start", px: 0 }}
-        endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
       >
         View commit
       </Button>
@@ -484,8 +484,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
           rows={[
             [
               "model",
-              ca.model?.id ?? chip.detail?.from,
-              cb.model?.id ?? chip.detail?.to,
+              namedModelOf(ca) ?? chip.detail?.from,
+              namedModelOf(cb) ?? chip.detail?.to,
             ],
             ...keysOf(ca.model?.params, cb.model?.params).map((k) => [
               k,
@@ -533,8 +533,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
             ],
             [
               "model",
-              ca.model?.id ?? ca.harness?.model,
-              cb.model?.id ?? cb.harness?.model,
+              namedModelOf(ca) ?? ca.harness?.model,
+              namedModelOf(cb) ?? cb.harness?.model,
             ],
             [
               "agent",

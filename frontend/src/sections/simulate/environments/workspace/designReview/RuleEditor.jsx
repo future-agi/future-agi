@@ -21,19 +21,32 @@ const linkSx = {
   color: "text.secondary",
 };
 
-export default function RuleEditor({ rule, busy, onSave, onCancel }) {
+export default function RuleEditor({
+  rule,
+  busy,
+  onSave,
+  onCancel,
+  isNew = false,
+  saveLabel = REVIEW_COPY.save,
+  ariaLabel = REVIEW_COPY.ruleLabel,
+  placeholder,
+}) {
   const [text, setText] = useState(rule.text);
+  const [touched, setTouched] = useState(!isNew);
   const hintId = useId();
   const trimmed = text.trim();
   const tooLong = trimmed.length > MAX_RULE_LENGTH;
   const invalid = !trimmed || tooLong;
+  const showError = invalid && (touched || tooLong);
   let hint = "";
-  if (!trimmed) hint = REVIEW_COPY.ruleEmpty;
+  if (!trimmed && touched) hint = REVIEW_COPY.ruleEmpty;
   else if (tooLong) hint = REVIEW_COPY.ruleTooLong;
   else if (trimmed.length >= RULE_COUNTER_FROM)
     hint = REVIEW_COPY.ruleLength(trimmed.length);
+  const unchanged = !isNew && trimmed === rule.text;
   const save = () => {
-    if (!busy && !invalid && trimmed !== rule.text) onSave(trimmed);
+    setTouched(true);
+    if (!busy && !invalid && !unchanged) onSave(trimmed);
   };
   return (
     <Box sx={{ px: 1.5, py: 0.75 }}>
@@ -43,14 +56,18 @@ export default function RuleEditor({ rule, busy, onSave, onCancel }) {
           fullWidth
           autoFocus
           value={text}
-          error={invalid}
-          onChange={(event) => setText(event.target.value)}
+          placeholder={placeholder}
+          error={showError}
+          onChange={(event) => {
+            setTouched(true);
+            setText(event.target.value);
+          }}
           onKeyDown={(event) => {
             if (event.key === "Enter") save();
             if (event.key === "Escape") onCancel();
           }}
           inputProps={{
-            "aria-label": REVIEW_COPY.ruleLabel,
+            "aria-label": ariaLabel,
             "aria-describedby": hint ? hintId : undefined,
           }}
           sx={{ "& .MuiInputBase-input": { typography: "s2", py: 0.5 } }}
@@ -58,11 +75,11 @@ export default function RuleEditor({ rule, busy, onSave, onCancel }) {
         <Button
           size="small"
           variant="outlined"
-          disabled={invalid || trimmed === rule.text || busy}
+          disabled={invalid || unchanged || busy}
           onClick={save}
           sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
         >
-          {REVIEW_COPY.save}
+          {saveLabel}
         </Button>
         <ButtonBase onClick={onCancel} sx={{ ...linkSx, flexShrink: 0 }}>
           {REVIEW_COPY.cancel}
@@ -90,4 +107,8 @@ RuleEditor.propTypes = {
   busy: PropTypes.bool,
   onSave: PropTypes.func.isRequired,
   onCancel: PropTypes.func.isRequired,
+  isNew: PropTypes.bool,
+  saveLabel: PropTypes.string,
+  ariaLabel: PropTypes.string,
+  placeholder: PropTypes.string,
 };

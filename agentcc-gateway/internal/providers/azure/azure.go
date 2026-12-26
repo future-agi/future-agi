@@ -16,7 +16,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -222,7 +221,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.ChatCompletionResponse
@@ -299,7 +298,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseProviderError(resp.StatusCode, respBody)
+			errs <- parseProviderError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
 
@@ -319,7 +318,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data)); failure != nil {
+			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
 				if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -422,7 +421,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.EmbeddingResponse
@@ -471,7 +470,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var result models.ImageResponse
@@ -524,7 +523,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", parseProviderError(resp.StatusCode, respBody)
+		return nil, "", parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -622,7 +621,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -639,16 +638,16 @@ func (p *Provider) Close() error {
 	return nil
 }
 
-func parseProviderError(status int, body []byte) *models.APIError {
+func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp models.ErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
 			Status:         mapProviderStatus(status),
-			Type:           privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted),
-			Code:           privacy.RedactCredentials(errResp.Error.Code, common.ProviderRedacted),
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Type:           common.RedactProviderText(errResp.Error.Type, secrets...),
+			Code:           common.RedactProviderText(errResp.Error.Code, secrets...),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			UpstreamStatus: status,
 			ProviderStatus: status,
 		}
@@ -659,10 +658,7 @@ func parseProviderError(status int, body []byte) *models.APIError {
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e

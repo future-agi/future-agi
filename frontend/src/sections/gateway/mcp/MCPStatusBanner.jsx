@@ -6,8 +6,14 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 
 import MCPDeploymentRemedy from "./MCPDeploymentRemedy";
-import { isMCPEnabled } from "./utils";
+import { isMCPEnabled, isMCPTurnedOff } from "./utils";
 import { isMCPRuntimeOff } from "./hooks/mcpRuntimeState";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  isHostedDeployment,
+  useOptionalGatewayContext,
+} from "./hooks/hostedAvailability";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { GATEWAY_ADMIN_ONLY } from "../constants/gatewayAdmin";
 
@@ -27,7 +33,13 @@ export const MCP_ORG_OFF_HINT = "Turn on MCP to connect servers and clients.";
 // the org's saved mcp section. It says "on" only when the API answers
 // enabled: true; every other state names what is true and, where the
 // console can fix it, how.
-export function mcpVerdict({ status, isError, mcpConfig }) {
+export function mcpVerdict({
+  status,
+  isError,
+  mcpConfig,
+  hosted,
+  deploymentModeConfirmed,
+}) {
   if (isError) {
     return {
       kind: "status_error",
@@ -42,7 +54,23 @@ export function mcpVerdict({ status, isError, mcpConfig }) {
   if (status === undefined) return { kind: "loading" };
 
   const reason = status?.reason;
-  if (reason === "gateway_mcp_disabled") {
+  const hostedDeployment = isHostedDeployment({
+    status,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  if (isMCPTurnedOff(status) || status?.gateway_mcp_enabled === false) {
+    if (hostedDeployment) {
+      return {
+        kind: "hosted_off",
+        tone: "neutral",
+        label: HOSTED_UNAVAILABLE_TITLE,
+        severity: "info",
+        title: HOSTED_UNAVAILABLE_TITLE,
+        message: HOSTED_UNAVAILABLE_MESSAGE,
+        reason: reason || "gateway_mcp_disabled",
+      };
+    }
     return {
       kind: "gateway_off",
       tone: "neutral",
@@ -113,13 +141,21 @@ const MCPStatusBanner = ({
   status,
   isError,
   mcpConfig,
+  hosted,
   onTurnOn,
   turningOn,
   onRetry,
   retrying,
   titleId,
 }) => {
-  const verdict = mcpVerdict({ status, isError, mcpConfig });
+  const gwCtx = useOptionalGatewayContext();
+  const verdict = mcpVerdict({
+    status,
+    isError,
+    mcpConfig,
+    hosted: hosted ?? gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
   if (!verdict.title) return null;
   const retry =
     onRetry &&
@@ -158,7 +194,7 @@ const MCPStatusBanner = ({
       >
         {verdict.title}
       </AlertTitle>
-      {verdict.message}
+      <Box component="span">{verdict.message}</Box>
       {verdict.action && !onTurnOn && (
         <Box component="span" sx={{ display: "block", mt: 0.5 }}>
           {GATEWAY_ADMIN_ONLY}
@@ -189,6 +225,7 @@ MCPStatusBanner.propTypes = {
   turningOn: PropTypes.bool,
   onRetry: PropTypes.func,
   retrying: PropTypes.bool,
+  hosted: PropTypes.bool,
   titleId: PropTypes.string,
 };
 

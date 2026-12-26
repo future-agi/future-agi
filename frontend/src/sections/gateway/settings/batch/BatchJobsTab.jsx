@@ -75,16 +75,16 @@ const NotReported = ({ what }) => (
 // What a batch job is, said where the tab opens.
 const BATCH_INTRO =
   "A batch job runs a list of chat completion requests through the gateway in one submission, as your organization. Follow each job here and read or export its results.";
-// When this deployment does not offer batch submission (the gateway read's
-// delegated_batch_available false; submit-batch refuses with 409 then). The
-// read gives no reason, so the sentence names both: the switch is off here,
-// or the gateway runs as a cluster. Submit stays on screen, disabled; an
-// existing job can still be opened and cancelled.
+// The gateway read's delegated_batch_available false (submit-batch refuses
+// with 409 then). The console cannot submit a batch yet, on any deployment
+// and whatever its settings (delegated_availability.py
+// console_batch_submission_available), so the sentence does not blame the
+// deployment. An existing job can still be opened and cancelled.
 const BATCH_SUBMIT_OFF =
-  "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version).";
+  "Batch jobs can't be submitted from the console yet. You can open an existing job by its ID, and an Owner or Admin can cancel it.";
 
 const SAMPLE_REQUEST = {
-  model: "gpt-4o-mini",
+  model: "gpt-5-mini",
   messages: [{ role: "user", content: "Say hello in one sentence." }],
 };
 
@@ -288,7 +288,7 @@ const BatchJobsView = ({
                 <Button
                   variant="contained"
                   color="primary"
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
                   onClick={() => setSubmitOpen(true)}
                   disabled={!canEdit || !submissionAvailable}
                   aria-describedby={
@@ -316,7 +316,7 @@ const BatchJobsView = ({
             <Alert
               severity="warning"
               action={
-                <Button
+                <Button variant="outlined"
                   color="inherit"
                   size="small"
                   onClick={() => onRetryConfig?.()}
@@ -412,7 +412,7 @@ const BatchJobsView = ({
               title="No batch jobs yet"
               description={
                 !submissionAvailable
-                  ? `No batch jobs submitted in this view. ${BATCH_SUBMIT_OFF.slice(0, -1)}; you can still open a job by its ID.`
+                  ? "No batch jobs in this view. Open an existing job by its ID."
                   : canEdit
                     ? "No batch jobs submitted in this view."
                     : "No batch jobs submitted in this view. An Owner or Admin can submit one."
@@ -519,7 +519,7 @@ const BatchJobsView = ({
                 sx={{
                   "& .MuiInputBase-input": {
                     fontFamily: GATEWAY_MONO,
-                    fontSize: "12px",
+                    fontSize: "11px",
                   },
                 }}
               />
@@ -698,7 +698,7 @@ const BatchJobCardActions = ({
         size="medium"
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={cardMenuAnchor(anchor)}
@@ -779,7 +779,7 @@ const BatchJobRow = ({
               size="small"
               onClick={() => onViewDetails(job.batch_id)}
             >
-              <Iconify icon="solar:eye-linear" width={18} />
+              <Iconify icon="solar:eye-linear" width={16} />
             </IconButton>
           </Tooltip>
           <Tooltip title="Check status">
@@ -787,7 +787,7 @@ const BatchJobRow = ({
               size="small"
               onClick={() => refetch({ cancelRefetch: false })}
             >
-              <Iconify icon="solar:refresh-linear" width={18} />
+              <Iconify icon="solar:refresh-linear" width={16} />
             </IconButton>
           </Tooltip>
           {cancellable(batchStatus) &&
@@ -798,7 +798,7 @@ const BatchJobRow = ({
                   color="error"
                   onClick={() => onCancel(job.batch_id)}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={18} />
+                  <Iconify icon="solar:close-circle-linear" width={16} />
                 </IconButton>
               </Tooltip>
             ) : (
@@ -809,7 +809,7 @@ const BatchJobRow = ({
                   aria-label="Cancel"
                   disabled
                 >
-                  <Iconify icon="solar:close-circle-linear" width={18} />
+                  <Iconify icon="solar:close-circle-linear" width={16} />
                 </IconButton>
               </GatewayAdminOnly>
             ))}
@@ -1073,13 +1073,13 @@ const BatchDetailDialog = ({
                   metadata, then one result per line.
                 </Typography>
                 <Stack direction="row" gap={1} flexWrap="wrap">
-                  <Button onClick={() => exportResults("json")}>
+                  <Button variant="outlined" onClick={() => exportResults("json")}>
                     Download JSON
                   </Button>
-                  <Button onClick={() => exportResults("jsonl")}>
+                  <Button variant="outlined" onClick={() => exportResults("jsonl")}>
                     Download JSONL
                   </Button>
-                  <Button onClick={() => exportResults("copy")}>
+                  <Button variant="outlined" onClick={() => exportResults("copy")}>
                     Copy results
                   </Button>
                 </Stack>
@@ -1172,7 +1172,7 @@ const BatchDetailDialog = ({
                                   ? "solar:alt-arrow-up-linear"
                                   : "solar:alt-arrow-down-linear"
                               }
-                              width={18}
+                              width={16}
                             />
                           </TableCell>
                         </TableRow>
@@ -1186,7 +1186,7 @@ const BatchDetailDialog = ({
                                   p: 2,
                                   my: 1,
                                   fontFamily: GATEWAY_MONO,
-                                  fontSize: "0.7rem",
+                                  fontSize: 11,
                                   whiteSpace: "pre-wrap",
                                   maxHeight: 300,
                                   overflow: "auto",
@@ -1224,11 +1224,11 @@ const BatchDetailDialog = ({
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={copyLink}>Copy job link</Button>
+        <Button variant="outlined" onClick={copyLink}>Copy job link</Button>
         <CopyButton text={batchId} label="Copy reference" />
         {!error && !isLoading && isRunning && (
           <GatewayAdminOnly allowed={canCancel}>
-            <Button
+            <Button variant="outlined"
               color="error"
               disabled={!canCancel || !gatewayId || cancelling}
               onClick={() => onCancel(batchId)}
@@ -1238,7 +1238,7 @@ const BatchDetailDialog = ({
           </GatewayAdminOnly>
         )}
         {canRetry && (
-          <Button onClick={() => refetch()} disabled={!gatewayId || isFetching}>
+          <Button variant="outlined" onClick={() => refetch()} disabled={!gatewayId || isFetching}>
             Try again
           </Button>
         )}

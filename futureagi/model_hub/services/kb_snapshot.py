@@ -18,7 +18,7 @@ from model_hub.utils.kb_download import (
     authorized_knowledge_base,
     knowledge_base_object_key,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import get_private_object
 from tfc.utils.storage_client import get_storage_client
 
 MAX_SELECTION_FILES = 100
@@ -58,8 +58,8 @@ def _file_details(kb, file) -> dict[str, str]:
 
 def _read_object(kb, file) -> bytes:
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, knowledge_base_object_key(kb, file)
+        response = get_private_object(
+            knowledge_base_object_key(kb, file), client=get_storage_client()
         )
     except S3Error as exc:
         raise KnowledgeBaseSnapshotError(

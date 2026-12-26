@@ -6,11 +6,14 @@ import {
   render,
   screen,
   userEvent,
+  within,
 } from "src/utils/test-utils";
+import { enqueueSnackbar } from "notistack";
 import AddItemsDialog from "../items/add-items-dialog";
 
 const harness = vi.hoisted(() => ({
   addItems: vi.fn(),
+  addPairs: vi.fn(),
   onClose: vi.fn(),
   fetchQuery: vi.fn(),
   queryClient: null,
@@ -25,6 +28,7 @@ const harness = vi.hoisted(() => ({
 vi.mock("src/api/annotation-queues/annotation-queues", async (importOriginal) => ({
   ...(await importOriginal()),
   useAddQueueItems: () => ({ mutate: harness.addItems, isPending: false }),
+  useAddQueuePairs: () => ({ mutate: harness.addPairs, isPending: false }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -110,6 +114,13 @@ vi.mock("ag-grid-react", async () => {
           harness.manualIds = [harness.responseIds[0]];
           emit();
         }}>Select one row</button>
+        {[2, 3].map((count) => (
+          <button key={count} type="button" onClick={() => {
+            harness.manualIds = harness.responseIds.slice(0, count);
+            harness.selection = { selectAll: false, toggledNodes: harness.manualIds };
+            emit();
+          }}>Select {count} rows</button>
+        ))}
       </div>
     );
   });
@@ -144,6 +155,7 @@ const enumerationPage = (options) => {
 
 beforeEach(() => {
   harness.addItems.mockReset();
+  harness.addPairs.mockReset();
   harness.onClose.mockReset();
   harness.fetchQuery.mockReset().mockImplementation(async (options) => enumerationPage(options));
   harness.queryClient = { fetchQuery: harness.fetchQuery };
@@ -423,5 +435,165 @@ describe("W5-A-003 dataset selector scope", () => {
     await act(async () => { resolvePage(page); });
     expect(harness.addItems).not.toHaveBeenCalled();
     expect(addButton()).toBeDisabled();
+  });
+});
+
+describe("Select all on a dataset", () => {
+  // get-dataset-table as GetDatasetTableView answers it: no more rows than its
+  // page limit, and null for what an ordinary dataset does not have.
+  const serverPage = (options, rowIds, pageRows) => {
+    const page = options.queryKey[2];
+    const hasMore = (page + 1) * pageRows < rowIds.length;
+    return {
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            dataset_name: "Dataset A",
+            total_rows: rowIds.length,
+            total_pages: Math.ceil(rowIds.length / pageRows),
+            page_size: pageRows,
+            current_page_index: page,
+            has_more: hasMore,
+            next_page_index: hasMore ? page + 1 : null,
+            next_cursor: null,
+            is_exact: false,
+            snapshot_bound: false,
+            error_messages: [],
+            status: {},
+          },
+          column_config: harness.columns,
+          table: rowIds
+            .slice(page * pageRows, (page + 1) * pageRows)
+            .map((row_id) => ({ row_id, order: 0, row_meta: { split_ids: [] } })),
+          dataset_config: {},
+          synthetic_dataset: false,
+          failure_reason: null,
+          is_processing_data: false,
+          synthetic_dataset_percentage: null,
+          synthetic_regenerate: false,
+        },
+      },
+    };
+  };
+
+  it("adds every row of a dataset that has not failed", async () => {
+    await openSelectedDialog();
+    harness.fetchQuery.mockImplementation(async (options) => serverPage(options, oldIds, 500));
+
+    await act(async () => { fireEvent.click(addButton()); });
+
+    expect(harness.addItems).toHaveBeenCalledOnce();
+    expect(harness.addItems.mock.calls[0][0].items.map((item) => item.source_id))
+      .toEqual(oldIds.slice(1));
+  });
+
+  it("follows the pages the server says there are, past a thousand rows", async () => {
+    const many = Array.from({ length: 1201 }, (_, index) =>
+      `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+    await openSelectedDialog();
+    harness.responseIds = many;
+    harness.api.getGridOption.mockReturnValue({ totalRowCount: many.length });
+    selectRows();
+    // A server that allows fewer rows a page than were asked for.
+    harness.fetchQuery.mockImplementation(async (options) => serverPage(options, many, 400));
+
+    await act(async () => { fireEvent.click(addButton()); });
+    await completeBatch(0);
+    await completeBatch(1);
+    await completeBatch(2);
+
+    expect(harness.fetchQuery).toHaveBeenCalledTimes(4);
+    expect(harness.addItems.mock.calls.flatMap(([payload]) => payload.items.map((item) => item.source_id)))
+      .toEqual(many.slice(1));
+  });
+
+  it("says before reading them all that there are too many rows", async () => {
+    await openSelectedDialog();
+    harness.fetchQuery.mockImplementation(async (options) => {
+      const page = serverPage(options, oldIds, 5);
+      page.data.result.metadata.total_rows = 100000;
+      page.data.result.metadata.has_more = true;
+      return page;
+    });
+
+    await act(async () => { fireEvent.click(addButton()); });
+
+    expect(harness.fetchQuery).toHaveBeenCalledOnce();
+    expect(harness.addItems).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      expect.stringMatching(/narrow the filters/i),
+      { variant: "error" },
+    );
+  });
+});
+
+describe("picking a pair for a pairwise queue", () => {
+  const row = (source_id) => ({ source_type: "dataset_row", source_id });
+  const addPair = () => screen.getByRole("button", { name: "Add pair" });
+
+  async function openRows() {
+    const user = userEvent.setup();
+    render(
+      <AddItemsDialog
+        open
+        queueId="queue-pairs"
+        queue={{ id: "queue-pairs", mode: "pairwise" }}
+        onClose={harness.onClose}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Add a pair to this queue" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("From Datasets"));
+    await chooseDataset(user, "Dataset A");
+    return user;
+  }
+
+  it("adds two ticked rows as one pair, not as items", async () => {
+    const user = await openRows();
+    expect(addPair()).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Select 2 rows" }));
+    await user.click(addPair());
+    const dialog = within(screen.getByRole("dialog", { name: "Add pair" }));
+    await user.click(dialog.getByRole("button", { name: "Add pair" }));
+
+    const [payload, callbacks] = harness.addPairs.mock.calls[0];
+    expect(payload).toEqual({
+      queueId: "queue-pairs",
+      pairs: [{ source_a: row(oldIds[0]), source_b: row(oldIds[1]) }],
+    });
+    act(() => callbacks.onSuccess({ data: { result: { added: 1, duplicates: 0 } } }));
+    expect(harness.onClose).toHaveBeenCalledOnce();
+    expect(harness.addItems).not.toHaveBeenCalled();
+  });
+
+  it("does not take one, three or all rows for a pair", async () => {
+    const user = await openRows();
+
+    await user.click(screen.getByRole("button", { name: "Select one row" }));
+    expect(addPair()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Select 3 rows" }));
+    expect(addPair()).toBeDisabled();
+    expect(screen.getByText("A pair has two sources. Untick 1.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Select all matching rows" }));
+    expect(addPair()).toBeDisabled();
+  });
+
+  it("keeps A while B is picked from another dataset", async () => {
+    const user = await openRows();
+    await user.click(screen.getByRole("button", { name: "Select one row" }));
+    await user.click(screen.getByRole("button", { name: "Keep as A" }));
+    expect(addPair()).toBeDisabled();
+
+    await chooseDataset(user, "Dataset B");
+    harness.responseIds = newIds;
+    await user.click(screen.getByRole("button", { name: "Select one row" }));
+    await user.click(addPair());
+    const dialog = within(screen.getByRole("dialog", { name: "Add pair" }));
+    await user.click(dialog.getByRole("button", { name: "Add pair" }));
+
+    expect(harness.addPairs.mock.calls[0][0].pairs).toEqual([
+      { source_a: row(oldIds[0]), source_b: row(newIds[0]) },
+    ]);
   });
 });

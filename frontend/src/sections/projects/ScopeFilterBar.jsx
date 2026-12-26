@@ -28,7 +28,8 @@ const NO_FILTERS = [];
  * The date and filters of an Observe view, for a page that asks about its
  * rows: the views' own date pill, filter panel and chips, configured for the
  * unit, and for users the search text. Every change hands back the whole
- * scope, relabelled.
+ * scope, relabelled. `dateOnly` keeps the date pill alone, for rows read by
+ * date only (a topic's).
  */
 export default function ScopeFilterBar({
   projectId,
@@ -37,6 +38,9 @@ export default function ScopeFilterBar({
   onChange,
   disabled = false,
   dateLabel,
+  presetCounts,
+  onDateMenuChange,
+  dateOnly = false,
 }) {
   const config = filterConfigFor(unit);
   const filterButtonRef = useRef(null);
@@ -104,31 +108,35 @@ export default function ScopeFilterBar({
               : undefined)
           }
           sx={{ ...pillSx, height: 28 }}
+          optionCounts={presetCounts}
+          onMenuChange={onDateMenuChange}
         />
-        <Button
-          ref={filterButtonRef}
-          variant="outlined"
-          size="small"
-          disabled={disabled}
-          startIcon={
-            filters.length ? (
-              <Badge variant="dot" color="error" overlap="circular">
-                <Iconify icon="solar:filter-linear" width={16} />
-              </Badge>
-            ) : (
-              <Iconify icon="solar:filter-linear" width={16} />
-            )
-          }
-          onClick={() => setPanelAnchor(filterButtonRef.current)}
-          sx={{
-            ...pillSx,
+        {!dateOnly && (
+          <Button
+            ref={filterButtonRef}
+            variant="outlined"
+            size="small"
+            disabled={disabled}
+            startIcon={
+              filters.length ? (
+                <Badge variant="dot" color="error" overlap="circular">
+                  <Iconify icon="solar:filter-linear" width={14} />
+                </Badge>
+              ) : (
+                <Iconify icon="solar:filter-linear" width={14} />
+              )
+            }
+            onClick={() => setPanelAnchor(filterButtonRef.current)}
+            sx={{
+              ...pillSx,
 
-            bgcolor: panelAnchor ? "action.hover" : "background.paper",
-          }}
-        >
-          Filter
-        </Button>
-        {unit === "users" && (
+              bgcolor: panelAnchor ? "action.hover" : "background.paper",
+            }}
+          >
+            Filter
+          </Button>
+        )}
+        {unit === "users" && !dateOnly && (
           <FormSearchField
             searchQuery={searchText}
             onChange={(event) => setSearch(event.target.value)}
@@ -137,12 +145,12 @@ export default function ScopeFilterBar({
             inputProps={{ "aria-label": "Search users", maxLength: 200 }}
             sx={{
               width: 200,
-              "& .MuiInputBase-root": { height: 28, fontSize: 12 },
+              "& .MuiInputBase-root": { height: 28, fontSize: 11 },
             }}
           />
         )}
       </Stack>
-      {chips.length > 0 && (
+      {chips.length > 0 && !dateOnly && (
         <Box
           sx={{
             mt: 1,
@@ -174,7 +182,7 @@ export default function ScopeFilterBar({
           />
         </Box>
       )}
-      {panelAnchor && (
+      {panelAnchor && !dateOnly && (
         <TraceFilterPanel
           anchorEl={panelAnchor}
           open
@@ -189,6 +197,7 @@ export default function ScopeFilterBar({
           source={config.source}
           propertyNamespace={config.propertyNamespace}
           attributeSource={config.attributeSource}
+          aiPlaceholder={config.aiPlaceholder}
           projectId={projectId}
         />
       )}
@@ -210,4 +219,11 @@ ScopeFilterBar.propTypes = {
   disabled: PropTypes.bool,
   // Names a date the presets don't (a legacy report's "Past 24 hours").
   dateLabel: PropTypes.string,
+  // Each date preset's count, shown in the date menu ({"7D": "1,280"}).
+  presetCounts: PropTypes.object,
+  // Called with whether the date menu is open, so those counts are read
+  // only while it is.
+  onDateMenuChange: PropTypes.func,
+  // The date alone: no Filter button, chips or panel (a topic's rows).
+  dateOnly: PropTypes.bool,
 };

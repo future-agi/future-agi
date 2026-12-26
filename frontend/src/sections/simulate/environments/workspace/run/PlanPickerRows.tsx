@@ -250,7 +250,7 @@ export function TrialsRow({
             sx={{
               typography: "s1",
               color: "text.secondary",
-              lineHeight: "30px",
+              lineHeight: "27px",
             }}
           >
             {RUN_PLAN_COPY.trialsTotal(scenarioCount, trials)}

@@ -1,0 +1,327 @@
+"""The Explore views of a lens's topics (E19): one registry, one envelope.
+
+Each view lives in its own module next to this one (``moved``, ``fixfirst``
+and ``hurt`` are explore-2's; ``trends``, ``silent``, ``evals`` and
+``spend`` are explore-3's) and exposes::
+
+    compute(project, *, lens, window, compare, measure_id, unit_ids,
+            topic_id, params, source) -> dict
+
+returning any of ``{"answer", "title", "scope_tag", "state", "note",
+"sorting_note", "items", "extra"}``. ``run`` imports the module lazily, calls
+it and wraps what it returns in the common envelope, so a view that is missing
+or fails answers "could not be drawn" instead of failing the request.
+
+Only the standard library is imported at module level: the request
+serializers import the constants below, and models load inside the functions.
+"""
+
+import importlib
+import math
+
+import structlog
+
+logger = structlog.get_logger(__name__)
+
+VIEWS = ("moved", "fixfirst", "hurt", "trends", "silent", "evals", "spend")
+# What a report sample (the Phase 1 bridge) can draw. "Who is hit hardest"
+# runs on live Topics only (D6); the others have no data on a sample.
+BRIDGE_VIEWS = frozenset({"trends", "spend", "evals", "fixfirst"})
+STATES = ("ok", "weak", "cannot_draw", "sorting", "bridge_unavailable")
+TONES = ("bad", "good", "neutral")
+SOURCE_LIVE = "live"
+SOURCE_REPORT = "insights_report"
+# The map-only lens (C4): never a grouping Explore draws.
+MAP_ONLY_LENS = "did"
+ANSWER_MAX = 200
+
+VIEW_TITLES = {
+    "moved": "What moved this week",
+    "fixfirst": "What to fix first",
+    "hurt": "Who is hit hardest",
+    "trends": "New, growing or fading",
+    "silent": "Struggles with no error",
+    "evals": "Evals vs users",
+    "spend": "Where the money goes",
+}
+BRIDGE_NOTES = {
+    "moved": "A report sample has no earlier week to compare.",
+    "silent": "A report sample doesn't record what users did.",
+}
+# Views whose scope tag names the toolbar measure: the others ignore it.
+MEASURED_VIEWS = ("moved", "hurt")
+MEASURE_LABELS = {
+    "resolution_rate": "Resolution rate",
+    "ended_badly": "Ended badly",
+    "escalation_rate": "Escalation rate",
+    "unresolved_rate": "Unresolved rate",
+    "error_share": "Error share",
+    "cost_per_session": "Cost per session",
+    "latency_p50": "Latency p50",
+    "latency_p95": "Latency p95",
+    "sentiment_avg": "Sentiment",
+    "thumbs_down_rate": "Thumbs-down rate",
+    "signal_reasked": "Re-asked",
+    "signal_corrected": "Corrected the agent",
+    "signal_left_mid": "Left mid-way",
+    "signal_asked_human": "Asked for a person",
+    "frustrated_share": "Frustrated",
+    "satisfied_share": "Satisfied",
+    "confused_share": "Confused",
+}
+
+
+def _builtin_lenses() -> dict[str, str]:
+    from tracer.serializers.topics import BUILTIN_LENSES
+
+    return BUILTIN_LENSES
+
+
+def rows_lens(lens: str) -> str:
+    """The lens whose topics a card's rows show: falls-short keeps its own,
+    every other grouping shows what users want."""
+    return "short" if lens == "short" else "want"
+
+
+def measure_label(project, lens: str, measure_id: str) -> str:
+    """A measure's name. Built-in ids are named here; an eval or attribute
+    measure is looked up in the project's measure catalog, else named
+    "Eval" or by its attribute key."""
+    if measure_id in MEASURE_LABELS:
+        return MEASURE_LABELS[measure_id]
+    try:
+        from tracer.services.topics import measures
+    except ImportError:
+        pass
+    else:
+        try:
+            catalog = measures.catalog(project, lens) or {}
+        except Exception:  # noqa: BLE001 - a label must never fail the read
+            logger.exception("topics_explore_measure_label_failed")
+            catalog = {}
+        for group in catalog.get("groups") or []:
+            for item in group.get("items") or []:
+                if item.get("id") == measure_id and item.get("label"):
+                    return str(item["label"])
+    if measure_id.startswith("eval:"):
+        return "Eval"
+    if measure_id.startswith("attr:"):
+        return measure_id[len("attr:") :]
+    return measure_id
+
+
+def scope_tag(project, lens: str, measure_id: str | None, view: str) -> str:
+    """The grouping a card's rows come from, plus the measure for the views
+    that read it, as in "What users want · Resolution rate"."""
+    names = _builtin_lenses()
+    tag = names[rows_lens(lens)]
+    if view in MEASURED_VIEWS and measure_id:
+        tag = f"{tag} · {measure_label(project, lens, measure_id)}"
+    return tag
+
+
+def lens_sorting(project, lens: str) -> bool:
+    """A project's own grouping is sorting until its first taxonomy version:
+    nothing can be drawn from it yet."""
+    if lens in _builtin_lenses() or lens == MAP_ONLY_LENS:
+        return False
+    from tracer.views.topics._common import current_version
+
+    return current_version(project, lens) == 0
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def sorting_note(project, lens: str, *, source: str) -> str | None:
+    """The footnote naming the open topics of the rows' grouping whose
+    sessions are still being sorted into them, as in "2 topics still sorting
+    are not counted yet". Live only; a report sample sorts nothing."""
+    if source != SOURCE_LIVE:
+        return None
+    from django.core.exceptions import FieldDoesNotExist
+
+    from tracer.models.topics import Topic
+    from tracer.views.topics._common import OPEN_TOPICS
+
+    try:
+        Topic._meta.get_field("sort_progress")
+    except FieldDoesNotExist:
+        return None
+    progress_rows = Topic.objects.filter(
+        project=project, lens=rows_lens(lens), status__in=OPEN_TOPICS
+    ).values_list("sort_progress", flat=True)
+    count = 0
+    for progress in progress_rows:
+        if not isinstance(progress, dict) or progress.get("finished_at"):
+            continue
+        total = _number(progress.get("total"))
+        done = _number(progress.get("done")) or 0.0
+        if total and total > 0 and done < total:
+            count += 1
+    if count == 0:
+        return None
+    if count == 1:
+        return "1 topic still sorting is not counted yet"
+    return f"{count} topics still sorting are not counted yet"
+
+
+def envelope(view: str, project, lens: str, measure_id: str | None) -> dict:
+    """The answer every view starts from: its title and scope, nothing
+    drawn yet."""
+    return {
+        "view": view,
+        "lens": lens,
+        "title": VIEW_TITLES[view],
+        "scope_tag": scope_tag(project, lens, measure_id, view),
+        "answer": None,
+        "state": "ok",
+        "note": None,
+        "sorting_note": None,
+        "items": [],
+        "extra": {},
+    }
+
+
+def _finite(value):
+    """The value with every NaN or infinite float replaced by None, at any
+    depth: JSON can't carry them."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(item) for item in value]
+    return value
+
+
+def _answer(value) -> dict | None:
+    if isinstance(value, str):
+        value = {"text": value}
+    if not isinstance(value, dict):
+        return None
+    text = value.get("text")
+    tone = value.get("tone")
+    return {
+        "text": "" if text is None else str(text)[:ANSWER_MAX],
+        "value": _number(value.get("value")),
+        "tone": tone if tone in TONES else "neutral",
+    }
+
+
+def _no_sessions(item: dict) -> bool:
+    sessions = item.get("sessions")
+    return (
+        "sessions" in item
+        and not isinstance(sessions, bool)
+        and isinstance(sessions, int | float)
+        and sessions == 0
+    )
+
+
+def normalize(base: dict, result, *, filtered: bool) -> dict:
+    """A view's result in the envelope's shape. Anything a view leaves out or
+    gets wrong falls back to the envelope; with the hub filters on, items
+    the filters emptied (0 sessions) drop out (F150)."""
+    if not isinstance(result, dict):
+        return {**base, "state": "cannot_draw"}
+    out = dict(base)
+    for key in ("title", "scope_tag"):
+        value = result.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value
+    out["answer"] = _answer(result.get("answer"))
+    state = result.get("state")
+    out["state"] = state if state in STATES else "ok"
+    for key in ("note", "sorting_note"):
+        value = result.get(key)
+        out[key] = value if isinstance(value, str) and value else None
+    raw_items = result.get("items")
+    items = (
+        [item for item in raw_items if isinstance(item, dict)]
+        if isinstance(raw_items, list | tuple)
+        else []
+    )
+    if filtered:
+        items = [item for item in items if not _no_sessions(item)]
+    out["items"] = items
+    extra = result.get("extra")
+    out["extra"] = extra if isinstance(extra, dict) else {}
+    finite: dict = _finite(out)
+    return finite
+
+
+def _cannot_draw(base: dict) -> dict:
+    return {**base, "state": "cannot_draw"}
+
+
+def run(
+    view: str,
+    project,
+    *,
+    lens: str,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids: set[str] | None,
+    topic_id: str | None,
+    params: dict,
+    source: str,
+) -> dict:
+    """One Explore view in the common envelope (E19). Never raises for a
+    view's own failure: that answers ``state: "cannot_draw"``."""
+    if view not in VIEWS:
+        raise ValueError(f"Unknown Explore view: {view}")
+    base = envelope(view, project, lens, measure_id)
+    if source == SOURCE_REPORT:
+        if view == "hurt":
+            return {**base, "state": "bridge_unavailable"}
+        if view not in BRIDGE_VIEWS:
+            return {**base, "state": "cannot_draw", "note": BRIDGE_NOTES.get(view)}
+    elif lens_sorting(project, lens):
+        return {**base, "state": "sorting"}
+
+    try:
+        module = importlib.import_module(f"{__name__}.{view}")
+    except ImportError:
+        logger.warning("topics_explore_view_missing", view=view)
+        return _cannot_draw(base)
+    except Exception:  # noqa: BLE001 - a broken view module must not fail E19
+        logger.exception(
+            "topics_explore_view_failed", view=view, project_id=str(project.id)
+        )
+        return _cannot_draw(base)
+    compute = getattr(module, "compute", None)
+    if not callable(compute):
+        logger.warning("topics_explore_view_missing", view=view)
+        return _cannot_draw(base)
+    try:
+        from tracer.services.topics import faults
+
+        # The E2E fault switch (locked everywhere else) fails the calculation
+        # on purpose, so "could not be drawn" can be recorded.
+        faults.trip("explore", project.id, view=view)
+        result = compute(
+            project,
+            lens=lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            topic_id=topic_id,
+            params=params,
+            source=source,
+        )
+    except Exception:  # noqa: BLE001 - a view's failure answers "could not be drawn"
+        logger.exception(
+            "topics_explore_view_failed", view=view, project_id=str(project.id)
+        )
+        return _cannot_draw(base)
+
+    out = normalize(base, result, filtered=unit_ids is not None)
+    if out["sorting_note"] is None:
+        out["sorting_note"] = sorting_note(project, lens, source=source)
+    return out

@@ -99,7 +99,7 @@ beforeEach(() => {
           providers: {},
           gateway: { status: "healthy" },
           server: {},
-          logging: {},
+          logging: { request_logging: true, storage_mode: "raw_050" },
         },
       }),
     ),

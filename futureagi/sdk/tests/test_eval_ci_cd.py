@@ -5,8 +5,13 @@ Tests for SDK CI/CD evaluation endpoints that allow running evaluations via pipe
 Note: These endpoints use APIKeyAuthentication which accepts both JWT and API key auth.
 """
 
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 
 @pytest.fixture
@@ -74,6 +79,11 @@ def eval_template(db):
             "organization": None,  # System template
         },
     )
+    EvalTemplate.all_objects.filter(pk=template.pk).update(
+        organization=None,
+        workspace=None,
+    )
+    template.refresh_from_db()
     return template
 
 
@@ -119,8 +129,8 @@ class TestCICDEvaluationsPostAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         payload = response.json()
-        assert payload["result"] == "Validation failed"
-        assert payload["message"] == "Validation failed"
+        assert payload["result"] == "project_name: This field is required."
+        assert payload["message"] == "project_name: This field is required."
         assert "project_name" in payload["errors"]
 
     def test_create_evaluation_run_missing_version(self, auth_client, observe_project):
@@ -285,6 +295,35 @@ class TestCICDEvaluationsPostAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_create_evaluation_run_accepts_inline_media_over_the_upload_limit(
+        self, auth_client, observe_project, eval_template, settings
+    ):
+        """Inline base64 media may exceed Django's default 10 MiB body limit."""
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+        media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+        run = SimpleNamespace(id=uuid4(), project=observe_project, version="v1.0.0")
+
+        with patch(
+            "sdk.views.eval_ci_cd.create_evaluation_run", return_value=run
+        ) as create:
+            response = auth_client.post(
+                "/sdk/api/v1/evaluate-pipeline/",
+                {
+                    "project_name": observe_project.name,
+                    "version": "v1.0.0",
+                    "eval_data": [
+                        {
+                            "eval_template": eval_template.name,
+                            "inputs": {"input": [media], "output": ["ok"]},
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        create.assert_called_once()
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -360,12 +399,78 @@ class TestCICDEvaluationsStartAfterCommit:
             patch(
                 "tfc.temporal.evaluations.start_evaluation_batch_workflow",
                 side_effect=RuntimeError("temporal down"),
-            ),
+            ) as mock_start,
+            patch(
+                "sdk.utils.async_evaluations.workflow_id_state",
+                return_value="absent",
+            ) as mock_state,
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post(auth_client, observe_project, eval_template)
 
         assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_called_once_with(mock_start.call_args.kwargs["workflow_id"])
+        rows = list(Evaluation.objects.filter(eval_template=eval_template))
+        assert len(rows) == 2
+        assert all(r.status == StatusChoices.FAILED for r in rows)
+        assert all(r.error_message == START_FAILURE_MESSAGE for r in rows)
+
+    @pytest.mark.parametrize("state", ["running", "unknown"])
+    def test_start_failure_keeps_rows_pending_when_workflow_not_confirmed_absent(
+        self,
+        state,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow",
+                side_effect=TimeoutError("temporal client timed out after accept"),
+            ) as mock_start,
+            patch(
+                "sdk.utils.async_evaluations.workflow_id_state",
+                return_value=state,
+            ) as mock_state,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_called_once_with(mock_start.call_args.kwargs["workflow_id"])
+        rows = list(Evaluation.objects.filter(eval_template=eval_template))
+        assert len(rows) == 2
+        assert all(r.status == StatusChoices.PENDING for r in rows)
+
+    def test_on_commit_callback_never_raises_if_workflow_id_helper_fails(
+        self,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from sdk.utils.async_evaluations import START_FAILURE_MESSAGE
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.client._get_batch_evaluation_workflow_id",
+                side_effect=RuntimeError("id helper unavailable"),
+            ),
+            patch("sdk.utils.async_evaluations.workflow_id_state") as mock_state,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_not_called()
         rows = list(Evaluation.objects.filter(eval_template=eval_template))
         assert len(rows) == 2
         assert all(r.status == StatusChoices.FAILED for r in rows)
@@ -415,19 +520,421 @@ class TestCICDEvaluationsGetAPI:
     def test_get_evaluation_runs_nonexistent_version(
         self, auth_client, observe_project
     ):
-        """Request with non-existent version fails."""
+        """Request with non-existent version answers 404."""
         response = auth_client.get(
             f"/sdk/api/v1/evaluate-pipeline/?project_name={observe_project.name}&versions=nonexistent-version"
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert "nonexistent-version" in response.json()["result"]
 
     def test_get_evaluation_runs_with_api_key(self, sdk_client, observe_project):
         """API key authenticated request can attempt to get evaluation runs."""
         response = sdk_client.get(
             f"/sdk/api/v1/evaluate-pipeline/?project_name={observe_project.name}&versions=v1.0.0"
         )
-        # Returns 400 because version doesn't exist, but auth succeeded
+        # 404 because the version doesn't exist, but auth succeeded.
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+GATE_PASS_FAIL = "cicd-gate-pass-fail"
+GATE_SCORE = "cicd-gate-score"
+GATE_CHOICES = "cicd-gate-choices"
+
+
+def _gate_template(organization, workspace, name, output, eval_id, choices=None):
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    return EvalTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_id=eval_id,
+        config={
+            "output": output,
+            "eval_type_id": "DeterministicEvaluator",
+            "required_keys": ["input", "output"],
+            "optional_keys": [],
+        },
+        choices=choices or [],
+    )
+
+
+@pytest.fixture
+def gate_templates(organization, workspace):
+    return {
+        "pass_fail": _gate_template(
+            organization, workspace, GATE_PASS_FAIL, "Pass/Fail", 999101
+        ),
+        "score": _gate_template(organization, workspace, GATE_SCORE, "score", 999102),
+        "choices": _gate_template(
+            organization,
+            workspace,
+            GATE_CHOICES,
+            "choices",
+            999103,
+            choices=["good", "bad"],
+        ),
+    }
+
+
+@pytest.fixture
+def no_eval_dispatch():
+    """Create the run without starting evaluation workflows."""
+    from unittest.mock import patch
+
+    with patch("sdk.utils.cicd_evaluations.create_evaluations") as dispatch:
+        yield dispatch
+
+
+def _eval_item(name):
+    return {"eval_template": name, "inputs": {"input": ["q"], "output": ["a"]}}
+
+
+def _gated_payload(project, version="v2", **extra):
+    payload = {
+        "project_name": project.name,
+        "version": version,
+        "eval_data": [_eval_item(GATE_PASS_FAIL), _eval_item(GATE_SCORE)],
+    }
+    payload.update(extra)
+    return payload
+
+
+def _make_run(project, organization, version, eval_data=None):
+    from accounts.models.workspace import Workspace
+    from tracer.models.eval_ci_cd import EvaluationRun
+
+    return EvaluationRun.objects.create(
+        project=project,
+        version=version,
+        organization=organization,
+        workspace=Workspace.objects.get(organization=organization, is_default=True),
+        eval_data=eval_data or {},
+    )
+
+
+def _add_results(run, template, user, outcomes, status="completed"):
+    """Link one finished evaluation per outcome to the run."""
+    from model_hub.models.evaluation import Evaluation
+    from tracer.models.eval_ci_cd import EvaluationResult
+
+    for outcome in outcomes:
+        fields = {}
+        if isinstance(outcome, bool):
+            fields["output_bool"] = outcome
+        elif outcome is not None:
+            fields["output_float"] = outcome
+        evaluation = Evaluation.objects.create(
+            user=user,
+            organization=run.organization,
+            workspace=run.workspace,
+            eval_template=template,
+            status=status,
+            **fields,
+        )
+        EvaluationResult.objects.create(
+            evaluation_run=run,
+            evaluation=evaluation,
+            organization=run.organization,
+            workspace=run.workspace,
+        )
+
+
+def _get_runs(client, project, versions):
+    response = client.get(
+        "/sdk/api/v1/evaluate-pipeline/",
+        {"project_name": project.name, "versions": versions},
+    )
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    result = response.json()["result"]
+    assert result["status"] == "completed"
+    return {run["version"]: run for run in result["evaluation_runs"]}
+
+
+def _pass_fail_gate(minimum, baseline_version=None, **extra):
+    threshold = {
+        "eval_template": GATE_PASS_FAIL,
+        "min_pass_rate": minimum,
+        "metric": "pass_rate",
+    }
+    threshold.update(extra)
+    return {"gate": {"thresholds": [threshold], "baseline_version": baseline_version}}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCICDEvaluationGatePostAPI:
+    """Thresholds and baseline_version on POST /sdk/api/v1/evaluate-pipeline/."""
+
+    def test_request_without_thresholds_is_unchanged(
+        self, auth_client, observe_project, gate_templates, no_eval_dispatch
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(observe_project, version="plain"),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert set(response.json()["result"]) == {
+            "message",
+            "project_name",
+            "version",
+            "evaluation_run_id",
+        }
+        run = EvaluationRun.objects.get(project=observe_project, version="plain")
+        assert run.eval_data == {}
+        no_eval_dispatch.assert_called_once()
+
+    def test_thresholds_and_baseline_are_stored_on_the_run(
+        self,
+        auth_client,
+        observe_project,
+        organization,
+        gate_templates,
+        no_eval_dispatch,
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        _make_run(observe_project, organization, "v1")
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(
+                observe_project,
+                thresholds=[
+                    {"eval_template": GATE_PASS_FAIL, "min_pass_rate": 80},
+                    {
+                        "eval_template": GATE_SCORE,
+                        "min_average_score": 70,
+                        "max_regression": 5,
+                    },
+                ],
+                baseline_version="v1",
+            ),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        run = EvaluationRun.objects.get(project=observe_project, version="v2")
+        gate = run.eval_data["gate"]
+        assert gate["baseline_version"] == "v1"
+        assert gate["thresholds"] == [
+            {
+                "eval_template": GATE_PASS_FAIL,
+                "min_pass_rate": 80.0,
+                "metric": "pass_rate",
+            },
+            {
+                "eval_template": GATE_SCORE,
+                "min_average_score": 70.0,
+                "max_regression": 5.0,
+                "metric": "average_score",
+            },
+        ]
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            pytest.param({"thresholds": []}, id="empty-thresholds"),
+            pytest.param(
+                {"thresholds": [{"eval_template": GATE_PASS_FAIL}]},
+                id="no-metric",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "min_pass_rate": 101}
+                    ]
+                },
+                id="pass-rate-over-100",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_SCORE, "min_average_score": -1}
+                    ]
+                },
+                id="negative-score",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "min_pass_rate": "high"}
+                    ]
+                },
+                id="non-numeric",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "min_pass_rate": "nan"}
+                    ]
+                },
+                id="nan",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_SCORE, "min_average_score": "inf"}
+                    ]
+                },
+                id="infinite",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {
+                            "eval_template": GATE_PASS_FAIL,
+                            "min_pass_rate": 50,
+                            "min_average_score": 50,
+                        }
+                    ]
+                },
+                id="two-minimums",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "min_average_score": 50}
+                    ]
+                },
+                id="wrong-metric-for-pass-fail",
+            ),
+            pytest.param(
+                {"thresholds": [{"eval_template": GATE_SCORE, "min_pass_rate": 50}]},
+                id="wrong-metric-for-score",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": "Not Submitted", "min_pass_rate": 50}
+                    ]
+                },
+                id="eval-not-in-eval-data",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "min_pass_rate": 50},
+                        {"eval_template": GATE_PASS_FAIL, "min_pass_rate": 60},
+                    ]
+                },
+                id="duplicate-eval",
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {"eval_template": GATE_PASS_FAIL, "max_regression": 5}
+                    ]
+                },
+                id="regression-without-baseline",
+            ),
+            pytest.param({"baseline_version": "v2"}, id="baseline-is-version"),
+            pytest.param(
+                {"thresholds": [{"min_pass_rate": 50}]}, id="no-eval-template"
+            ),
+            pytest.param(
+                {
+                    "thresholds": [
+                        {
+                            "eval_template": GATE_PASS_FAIL,
+                            "min_pass_rate": 50,
+                            "max_regresion": 5,
+                        }
+                    ]
+                },
+                id="unknown-field",
+            ),
+        ],
+    )
+    def test_invalid_gate_is_rejected(
+        self, auth_client, observe_project, gate_templates, no_eval_dispatch, extra
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(observe_project, **extra),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        errors = response.json()["errors"]
+        # The gate fields are known: the request is refused by their own
+        # validation, not as unknown fields as before they existed.
+        for field in ("thresholds", "baseline_version"):
+            assert errors.get(field) != ["Unknown field."], errors
+        assert not EvaluationRun.objects.filter(
+            project=observe_project, version="v2"
+        ).exists()
+        no_eval_dispatch.assert_not_called()
+
+    def test_unknown_baseline_version_answers_404(
+        self,
+        auth_client,
+        observe_project,
+        organization,
+        gate_templates,
+        no_eval_dispatch,
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        _make_run(observe_project, organization, "v1")
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(observe_project, baseline_version="does-not-exist"),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.json()
+        assert "does-not-exist" in response.json()["result"]
+        assert not EvaluationRun.objects.filter(
+            project=observe_project, version="v2"
+        ).exists()
+        no_eval_dispatch.assert_not_called()
+
+    def test_unknown_threshold_field_is_named(
+        self, auth_client, observe_project, gate_templates, no_eval_dispatch
+    ):
+        payload = _gated_payload(
+            observe_project,
+            thresholds=[
+                {
+                    "eval_template": GATE_PASS_FAIL,
+                    "min_pass_rate": 50,
+                    "max_regresion": 5,
+                }
+            ],
+        )
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/", payload, format="json"
+        )
+
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["errors"]["thresholds.0.max_regresion"] == [
+            "Unknown field."
+        ]
+
+    def test_choices_evals_cannot_be_gated(
+        self, auth_client, observe_project, gate_templates, no_eval_dispatch
+    ):
+        payload = _gated_payload(
+            observe_project,
+            thresholds=[{"eval_template": GATE_CHOICES, "min_pass_rate": 50}],
+        )
+        payload["eval_data"].append(_eval_item(GATE_CHOICES))
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/", payload, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "thresholds" in response.json()["errors"]
 
     def test_deleted_project_runs_do_not_answer_for_a_reused_name(
         self, auth_client, user, workspace, eval_template
@@ -446,7 +953,7 @@ class TestCICDEvaluationsGetAPI:
             soft_delete_projects(Project.objects.filter(pk=old_project.pk), "observe")
 
         response = auth_client.get(url)
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
         new_project = _observe_project(user, workspace, "checkout")
         new_run = _completed_ci_run(new_project, user, workspace, eval_template, 0.0)
@@ -516,3 +1023,1043 @@ def test_run_summaries_are_keyed_by_run_not_version(user, workspace, eval_templa
         passing.id: {eval_template.name: 100.0},
         failing.id: {eval_template.name: 0.0},
     }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCICDEvaluationGateGetAPI:
+    """The verdict on GET /sdk/api/v1/evaluate-pipeline/."""
+
+    def test_run_without_a_gate_has_no_verdict(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "plain")
+        _add_results(run, gate_templates["pass_fail"], user, [True, False])
+
+        runs = _get_runs(auth_client, observe_project, "plain")
+
+        assert set(runs["plain"]) == {"id", "project", "version", "results_summary"}
+        assert runs["plain"]["results_summary"] == {GATE_PASS_FAIL: 50.0}
+
+    def test_thresholds_met_pass(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "v2", _pass_fail_gate(75))
+        _add_results(run, gate_templates["pass_fail"], user, [True, True, True, False])
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "pass"
+        assert verdict["passed"] is True
+        check = verdict["checks"][0]
+        assert check["value"] == 75.0
+        assert check["min_value"] == 75.0
+        assert check["completed_count"] == 4
+        assert check["failed_count"] == 0
+
+    def test_thresholds_not_met_fail(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "v2", _pass_fail_gate(80))
+        _add_results(run, gate_templates["pass_fail"], user, [True, False])
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "fail"
+        assert verdict["checks"][0]["reasons"] == ["50.0 is below the minimum of 80.0."]
+
+    def test_errored_evaluations_fail_the_gate(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "v2", _pass_fail_gate(50))
+        _add_results(run, gate_templates["pass_fail"], user, [True])
+        _add_results(run, gate_templates["pass_fail"], user, [None], status="failed")
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "fail"
+        assert verdict["checks"][0]["failed_count"] == 1
+        assert verdict["checks"][0]["value"] == 100.0
+
+    def test_gated_run_without_results_fails(
+        self, auth_client, observe_project, organization, gate_templates
+    ):
+        _make_run(observe_project, organization, "v2", _pass_fail_gate(0))
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "fail"
+        assert verdict["checks"][0]["reasons"] == ["No completed results."]
+
+    def test_diff_against_the_baseline(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        baseline = _make_run(observe_project, organization, "v1")
+        _add_results(baseline, gate_templates["pass_fail"], user, [True, False])
+        _add_results(baseline, gate_templates["score"], user, [0.9, 0.7])
+        run = _make_run(
+            observe_project,
+            organization,
+            "v2",
+            _pass_fail_gate(50, baseline_version="v1", max_regression=0),
+        )
+        _add_results(run, gate_templates["pass_fail"], user, [True, True])
+        _add_results(run, gate_templates["score"], user, [0.6, 0.6])
+
+        runs = _get_runs(auth_client, observe_project, "v2")
+        verdict = runs["v2"]["verdict"]
+
+        assert "v1" not in runs
+        assert verdict["status"] == "pass"
+        assert verdict["baseline_version"] == "v1"
+        assert verdict["baseline_found"] is True
+        assert verdict["checks"][0]["baseline_value"] == 50.0
+        assert verdict["checks"][0]["delta"] == 50.0
+        diff = {entry["eval_template"]: entry for entry in verdict["baseline_diff"]}
+        assert diff[GATE_PASS_FAIL]["delta"] == 50.0
+        assert diff[GATE_SCORE]["value"] == 60.0
+        assert diff[GATE_SCORE]["baseline_value"] == 80.0
+        assert diff[GATE_SCORE]["delta"] == -20.0
+
+    def test_regression_from_the_baseline_fails(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        baseline = _make_run(observe_project, organization, "v1")
+        _add_results(baseline, gate_templates["pass_fail"], user, [True, True])
+        run = _make_run(
+            observe_project,
+            organization,
+            "v2",
+            _pass_fail_gate(0, baseline_version="v1", max_regression=10),
+        )
+        _add_results(run, gate_templates["pass_fail"], user, [True, False])
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "fail"
+        assert verdict["checks"][0]["delta"] == -50.0
+
+    def test_unfinished_baseline_keeps_the_run_processing(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        baseline = _make_run(observe_project, organization, "v1")
+        _add_results(
+            baseline, gate_templates["pass_fail"], user, [None], status="pending"
+        )
+        run = _make_run(
+            observe_project,
+            organization,
+            "v2",
+            _pass_fail_gate(0, baseline_version="v1"),
+        )
+        _add_results(run, gate_templates["pass_fail"], user, [True])
+
+        response = auth_client.get(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {"project_name": observe_project.name, "versions": "v2"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["status"] == "processing"
+
+    def test_posted_gate_is_applied_when_results_arrive(
+        self,
+        auth_client,
+        observe_project,
+        user,
+        gate_templates,
+        no_eval_dispatch,
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(
+                observe_project,
+                thresholds=[
+                    {"eval_template": GATE_PASS_FAIL, "min_pass_rate": 90},
+                    {"eval_template": GATE_SCORE, "min_average_score": 50},
+                ],
+            ),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        run = EvaluationRun.objects.get(project=observe_project, version="v2")
+        _add_results(run, gate_templates["pass_fail"], user, [True, False])
+        _add_results(run, gate_templates["score"], user, [0.8])
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        assert verdict["status"] == "fail"
+        checks = {check["eval_template"]: check for check in verdict["checks"]}
+        assert checks[GATE_PASS_FAIL]["passed"] is False
+        assert checks[GATE_SCORE]["passed"] is True
+        assert checks[GATE_SCORE]["value"] == 80.0
+        assert checks[GATE_SCORE]["metric"] == "average_score"
+        assert checks[GATE_SCORE]["usable_count"] == 1
+
+    def test_score_from_part_of_the_completed_evaluations_fails(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        # Nine completed evaluations hold no score; the average skips them,
+        # so the summary alone would read 90 and pass.
+        run = _make_run(observe_project, organization, "v2", _score_gate(50))
+        _add_results(run, gate_templates["score"], user, [None] * 9 + [0.9])
+
+        runs = _get_runs(auth_client, observe_project, "v2")
+        verdict = runs["v2"]["verdict"]
+
+        assert runs["v2"]["results_summary"][GATE_SCORE] == pytest.approx(90.0)
+        assert verdict["status"] == "fail"
+        assert verdict["passed"] is False
+        check = verdict["checks"][0]
+        assert check["value"] == 90.0
+        assert check["completed_count"] == 10
+        assert check["usable_count"] == 1
+        assert check["reasons"] == [
+            "9 of 10 completed evaluation(s) have no finite score."
+        ]
+
+    def test_pass_rate_with_results_missing_fails(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "v2", _pass_fail_gate(10))
+        _add_results(run, gate_templates["pass_fail"], user, [True] + [None] * 9)
+
+        verdict = _get_runs(auth_client, observe_project, "v2")["v2"]["verdict"]
+
+        check = verdict["checks"][0]
+        assert verdict["status"] == "fail"
+        assert check["value"] == 10.0
+        assert check["completed_count"] == 10
+        assert check["usable_count"] == 1
+        assert check["reasons"] == [
+            "9 of 10 completed evaluation(s) have no Pass/Fail result."
+        ]
+
+    def test_nan_score_fails_and_is_left_out_of_the_summary(
+        self, auth_client, observe_project, organization, user, gate_templates
+    ):
+        run = _make_run(observe_project, organization, "v2", _score_gate(50))
+        _add_results(run, gate_templates["score"], user, [0.9, float("nan")])
+
+        runs = _get_runs(auth_client, observe_project, "v2")
+        verdict = runs["v2"]["verdict"]
+
+        # The NaN average has no JSON form, so it is not reported as a value.
+        assert GATE_SCORE not in runs["v2"]["results_summary"]
+        assert verdict["status"] == "fail"
+        check = verdict["checks"][0]
+        assert check["value"] is None
+        assert check["completed_count"] == 2
+        assert check["usable_count"] == 1
+        assert check["reasons"] == [
+            "1 of 2 completed evaluation(s) have no finite score.",
+            "No finite result value.",
+        ]
+
+
+def _score_gate(minimum):
+    return {
+        "gate": {
+            "thresholds": [
+                {
+                    "eval_template": GATE_SCORE,
+                    "min_average_score": minimum,
+                    "metric": "average_score",
+                }
+            ],
+            "baseline_version": None,
+        }
+    }
+
+
+@pytest.fixture
+def other_org_project(user):
+    """An observe project with the caller's project name, in another organization.
+
+    Every row names its organization and workspace, so nothing is stamped from
+    the caller's workspace context.
+    """
+    from accounts.models import Organization
+    from accounts.models.workspace import Workspace
+    from tracer.models.project import Project
+
+    other_org = Organization.objects.create(name="other-cicd-org")
+    other_workspace = Workspace.objects.create(
+        name="other-cicd-workspace", organization=other_org, created_by=user
+    )
+    return Project.no_workspace_objects.create(
+        name="test-cicd-project",
+        organization=other_org,
+        workspace=other_workspace,
+        trace_type="observe",
+        model_type="GenerativeLLM",
+    )
+
+
+def _other_org_run(project, version):
+    from tracer.models.eval_ci_cd import EvaluationRun
+
+    return EvaluationRun.no_workspace_objects.create(
+        project=project,
+        version=version,
+        organization=project.organization,
+        workspace=project.workspace,
+        eval_data=_pass_fail_gate(0),
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCICDEvaluationTenancy:
+    """Another organization's runs answer as if they did not exist."""
+
+    def test_other_org_version_answers_404(
+        self,
+        auth_client,
+        observe_project,
+        organization,
+        user,
+        gate_templates,
+        other_org_project,
+    ):
+        assert other_org_project.name == observe_project.name
+        assert other_org_project.organization_id != organization.id
+        _other_org_run(other_org_project, "shared-v1")
+        own = _make_run(observe_project, organization, "own-v1")
+        _add_results(own, gate_templates["pass_fail"], user, [True])
+
+        # The caller's own run is readable: the 404 below is the org boundary.
+        assert set(_get_runs(auth_client, observe_project, "own-v1")) == {"own-v1"}
+
+        response = auth_client.get(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {"project_name": observe_project.name, "versions": "shared-v1"},
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.json()
+
+        mixed = auth_client.get(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {"project_name": observe_project.name, "versions": "own-v1,shared-v1"},
+        )
+        assert mixed.status_code == status.HTTP_404_NOT_FOUND, mixed.json()
+        assert mixed.json()["result"] == (
+            "Evaluation runs not found for versions: shared-v1"
+        )
+
+    def test_other_org_version_as_baseline_answers_404(
+        self,
+        auth_client,
+        observe_project,
+        gate_templates,
+        other_org_project,
+        no_eval_dispatch,
+    ):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        _other_org_run(other_org_project, "shared-v1")
+
+        response = auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            _gated_payload(observe_project, baseline_version="shared-v1"),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.json()
+        assert not EvaluationRun.objects.filter(
+            project=observe_project, version="v2"
+        ).exists()
+        no_eval_dispatch.assert_not_called()
+
+
+THROTTLE_RATE = "2/min"
+
+
+@pytest.fixture
+def throttle_cache(settings):
+    """A cache of this module's own, and a low read rate for the throttle."""
+    from django.core.cache import cache
+
+    settings.CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "sdk-cicd-evaluations-read-throttle",
+        }
+    }
+    settings.SDK_CICD_EVALUATIONS_READ_THROTTLE_RATE = THROTTLE_RATE
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def _key_client(organization, user, suffix):
+    from accounts.models import OrgApiKey
+    from conftest import WorkspaceAwareAPIClient
+
+    key = OrgApiKey.objects.create(
+        organization=organization,
+        user=user,
+        api_key=f"cicd_throttle_api_key_{suffix}",
+        secret_key=f"cicd_throttle_secret_key_{suffix}",
+        name=f"CICD throttle key {suffix}",
+        enabled=True,
+        type="user",
+    )
+    client = WorkspaceAwareAPIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+CICD_PIPELINE_URL = "/sdk/api/v1/evaluate-pipeline/"
+
+
+def _create_cicd_template(
+    name,
+    organization,
+    workspace,
+    *,
+    eval_id,
+    owner="user",
+    required_keys=None,
+    deleted=False,
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from tfc.middleware.workspace_context import (
+        clear_workspace_context,
+        set_workspace_context,
+    )
+
+    clear_workspace_context()
+    if workspace is not None and organization is not None:
+        set_workspace_context(workspace=workspace, organization=organization)
+    try:
+        template = EvalTemplate.no_workspace_objects.create(
+            name=name,
+            description=f"CI template {name}",
+            eval_id=eval_id,
+            eval_tags=["test", "cicd"],
+            config={
+                "eval_type_id": "TestEval",
+                "required_keys": required_keys or ["text"],
+                "optional_keys": [],
+                "custom_eval": owner == "user",
+            },
+            owner=owner,
+            organization=organization,
+            workspace=workspace,
+            deleted=deleted,
+        )
+        EvalTemplate.all_objects.filter(pk=template.pk).update(
+            organization=organization,
+            workspace=workspace,
+            deleted=deleted,
+        )
+        template.refresh_from_db()
+        return template
+    finally:
+        clear_workspace_context()
+
+
+def _create_observe_project(name, organization, workspace):
+    from model_hub.models.ai_model import AIModel
+    from tfc.middleware.workspace_context import clear_workspace_context
+    from tracer.models.project import Project
+
+    clear_workspace_context()
+    project = Project.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    Project.all_objects.filter(pk=project.pk).update(
+        organization=organization,
+        workspace=workspace,
+    )
+    project.refresh_from_db()
+    return project
+
+
+def _post_cicd_pipeline(key, *, project_name, version, eval_template, inputs):
+    from accounts.tests.legacy_org_helpers import key_headers
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    try:
+        with patch("tfc.temporal.evaluations.start_evaluation_workflow"):
+            return APIClient().post(
+                CICD_PIPELINE_URL,
+                {
+                    "project_name": project_name,
+                    "version": version,
+                    "eval_data": [
+                        {
+                            "eval_template": eval_template,
+                            "inputs": inputs,
+                        }
+                    ],
+                },
+                format="json",
+                **key_headers(key),
+            )
+    finally:
+        clear_workspace_context()
+
+
+@pytest.fixture
+def cicd_workspaces(db):
+    from accounts.models.workspace import Workspace
+    from accounts.tests.legacy_org_helpers import org_with_workspace, user_key
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    org, ws_default = org_with_workspace("CICD Scope Org")
+    founder = ws_default.created_by
+    ws_red = Workspace.no_workspace_objects.create(
+        name="Red Workspace",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=founder,
+    )
+    ws_blue = Workspace.no_workspace_objects.create(
+        name="Blue Workspace",
+        organization=org,
+        is_default=False,
+        is_active=True,
+        created_by=founder,
+    )
+    red_user = _make_workspace_user(
+        org,
+        ws_red,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="red-writer",
+    )
+    blue_user = _make_workspace_user(
+        org,
+        ws_blue,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="blue-writer",
+    )
+    default_user = _make_workspace_user(
+        org,
+        ws_default,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="default-writer",
+    )
+    red_key = user_key(red_user, org, ws_red)
+    blue_key = user_key(blue_user, org, ws_blue)
+    default_key = user_key(default_user, org, ws_default)
+    red_project = _create_observe_project("red-observe", org, ws_red)
+    blue_project = _create_observe_project("blue-observe", org, ws_blue)
+    default_project = _create_observe_project("default-observe", org, ws_default)
+    clear_workspace_context()
+    return {
+        "org": org,
+        "ws_default": ws_default,
+        "ws_red": ws_red,
+        "ws_blue": ws_blue,
+        "red_user": red_user,
+        "blue_user": blue_user,
+        "default_user": default_user,
+        "red_key": red_key,
+        "blue_key": blue_key,
+        "default_key": default_key,
+        "red_project": red_project,
+        "blue_project": blue_project,
+        "default_project": default_project,
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCICDEvaluationsReadThrottle:
+    """GET and HEAD are rate limited per organization and API key; POST is not."""
+
+    def _read(self, client, project):
+        return client.get(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {"project_name": project.name, "versions": "v1"},
+        )
+
+    def test_reads_over_the_rate_answer_429_with_retry_after(
+        self,
+        throttle_cache,
+        observe_project,
+        organization,
+        user,
+        gate_templates,
+    ):
+        run = _make_run(observe_project, organization, "v1")
+        _add_results(run, gate_templates["pass_fail"], user, [True])
+        first_key = _key_client(organization, user, "first")
+        second_key = _key_client(organization, user, "second")
+
+        responses = [self._read(first_key, observe_project) for _ in range(3)]
+
+        # The throttle counts before the view runs, so only the third differs.
+        codes = [r.status_code for r in responses]
+        assert codes[0] != 429 and codes[1] != 429, codes
+        assert codes[2] == 429, codes
+        assert int(responses[2]["Retry-After"]) > 0
+        # Another key of the same organization keeps its own allowance.
+        assert self._read(second_key, observe_project).status_code != 429
+
+    def test_head_reads_share_the_get_allowance(
+        self, throttle_cache, observe_project, organization, user
+    ):
+        client = _key_client(organization, user, "head")
+        params = {"project_name": observe_project.name, "versions": "v1"}
+
+        codes = [
+            client.head("/sdk/api/v1/evaluate-pipeline/", params).status_code
+            for _ in range(2)
+        ]
+        codes.append(self._read(client, observe_project).status_code)
+
+        assert codes[0] != 429 and codes[1] != 429, codes
+        assert codes[2] == 429, codes
+
+    def test_submitting_is_not_throttled(
+        self, throttle_cache, observe_project, organization, user
+    ):
+        client = _key_client(organization, user, "post")
+
+        codes = [
+            client.post(
+                "/sdk/api/v1/evaluate-pipeline/",
+                {"project_name": observe_project.name, "version": "v1"},
+                format="json",
+            ).status_code
+            for _ in range(3)
+        ]
+
+        # Each request is refused for its missing eval_data, never for the rate.
+        assert codes == [400, 400, 400]
+
+
+@pytest.mark.django_db
+class TestCICDEvaluationsWorkspaceScope:
+    """CI evaluation template lookup and persistence stay within workspace scope."""
+
+    def test_sibling_workspace_private_template_rejected_and_leaves_no_rows(
+        self, cicd_workspaces
+    ):
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991001
+        )
+
+        red_resp = _post_cicd_pipeline(
+            cicd_workspaces["red_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="red-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample"]},
+        )
+        assert red_resp.status_code == status.HTTP_200_OK, red_resp.content
+        run_id = red_resp.json()["result"]["evaluation_run_id"]
+        run = EvaluationRun.no_workspace_objects.get(id=run_id)
+        assert run.organization_id == org.id
+        assert run.workspace_id == ws_red.id
+
+        results = list(
+            EvaluationResult.no_workspace_objects.select_related("evaluation").filter(
+                evaluation_run=run
+            )
+        )
+        assert len(results) == 1
+        assert results[0].organization_id == org.id
+        assert results[0].workspace_id == ws_red.id
+        assert results[0].evaluation.eval_template_id == red_template.id
+        assert results[0].evaluation.organization_id == org.id
+        assert results[0].evaluation.workspace_id == ws_red.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample"]},
+        )
+        assert blue_resp.status_code == status.HTTP_400_BAD_REQUEST, blue_resp.content
+        assert blue_resp.json()["errors"]["eval_data.0.eval_template"] == [
+            "Evaluation template with name 'quality-check' not found. A run can use "
+            "the evaluators of its project's workspace and the built-in ones."
+        ]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["blue_project"]
+        ).exists()
+        assert not Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["blue_user"]
+        ).exists()
+        assert not EvaluationResult.no_workspace_objects.filter(
+            workspace=ws_blue
+        ).exists()
+
+    def test_same_named_custom_templates_resolve_independently_per_workspace(
+        self, cicd_workspaces
+    ):
+        from tracer.models.eval_ci_cd import EvaluationResult
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991002
+        )
+        blue_template = _create_cicd_template(
+            "quality-check", org, ws_blue, eval_id=991003
+        )
+
+        red_resp = _post_cicd_pipeline(
+            cicd_workspaces["red_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="red-same-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample-red"]},
+        )
+        assert red_resp.status_code == status.HTTP_200_OK, red_resp.content
+        red_run_id = red_resp.json()["result"]["evaluation_run_id"]
+        [red_result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=red_run_id)
+        assert red_result.workspace_id == ws_red.id
+        assert red_result.evaluation.eval_template_id == red_template.id
+        assert red_result.evaluation.workspace_id == ws_red.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-same-v1",
+            eval_template="quality-check",
+            inputs={"text": ["sample-blue"]},
+        )
+        assert blue_resp.status_code == status.HTTP_200_OK, blue_resp.content
+        blue_run_id = blue_resp.json()["result"]["evaluation_run_id"]
+        [blue_result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=blue_run_id)
+        assert blue_result.workspace_id == ws_blue.id
+        assert blue_result.evaluation.eval_template_id == blue_template.id
+        assert blue_result.evaluation.workspace_id == ws_blue.id
+
+    def test_global_builtin_works_and_inaccessible_template_controls_rejected(
+        self, cicd_workspaces
+    ):
+        from accounts.models import Organization
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        other_org = Organization.objects.create(name="CICD Other Org")
+
+        global_template = _create_cicd_template(
+            "global-ci-check", None, None, eval_id=991004, owner="system"
+        )
+        _create_cicd_template(
+            "orgless-user-check", None, None, eval_id=991005, owner="user"
+        )
+        _create_cicd_template(
+            "ws-system-check", None, ws_red, eval_id=991006, owner="system"
+        )
+        _create_cicd_template(
+            "other-org-sys-check", other_org, None, eval_id=991007, owner="system"
+        )
+        _create_cicd_template(
+            "deleted-blue-check",
+            org,
+            ws_blue,
+            eval_id=991008,
+            owner="user",
+            deleted=True,
+        )
+
+        for key_name, proj_name, ws_name, ver in (
+            ("red_key", "red_project", "ws_red", "red-global-v1"),
+            ("blue_key", "blue_project", "ws_blue", "blue-global-v1"),
+        ):
+            resp = _post_cicd_pipeline(
+                cicd_workspaces[key_name],
+                project_name=cicd_workspaces[proj_name].name,
+                version=ver,
+                eval_template=global_template.name,
+                inputs={"text": ["sample"]},
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.content
+            run_id = resp.json()["result"]["evaluation_run_id"]
+            [result] = EvaluationResult.no_workspace_objects.select_related(
+                "evaluation"
+            ).filter(evaluation_run_id=run_id)
+            assert result.evaluation.eval_template_id == global_template.id
+            assert result.evaluation.workspace_id == cicd_workspaces[ws_name].id
+
+        blocked_names = (
+            "orgless-user-check",
+            "ws-system-check",
+            "other-org-sys-check",
+            "deleted-blue-check",
+        )
+        for idx, blocked_name in enumerate(blocked_names):
+            resp = _post_cicd_pipeline(
+                cicd_workspaces["blue_key"],
+                project_name=cicd_workspaces["blue_project"].name,
+                version=f"blue-blocked-{idx}",
+                eval_template=blocked_name,
+                inputs={"text": ["sample"]},
+            )
+            assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+            assert not EvaluationRun.no_workspace_objects.filter(
+                project=cicd_workspaces["blue_project"],
+                version=f"blue-blocked-{idx}",
+            ).exists()
+
+        blue_eval_count = Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["blue_user"]
+        ).count()
+        assert blue_eval_count == 1
+
+    def test_legacy_null_workspace_template_visible_only_in_default_workspace(
+        self, cicd_workspaces
+    ):
+        from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_default = cicd_workspaces["ws_default"]
+        legacy_template = _create_cicd_template(
+            "legacy-org-check", org, None, eval_id=991009, owner="user"
+        )
+
+        default_resp = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name=cicd_workspaces["default_project"].name,
+            version="default-legacy-v1",
+            eval_template="legacy-org-check",
+            inputs={"text": ["sample"]},
+        )
+        assert default_resp.status_code == status.HTTP_200_OK, default_resp.content
+        run_id = default_resp.json()["result"]["evaluation_run_id"]
+        [result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run_id=run_id)
+        assert result.evaluation.eval_template_id == legacy_template.id
+        assert result.evaluation.workspace_id == ws_default.id
+
+        blue_resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["blue_project"].name,
+            version="blue-legacy-v1",
+            eval_template="legacy-org-check",
+            inputs={"text": ["sample"]},
+        )
+        assert blue_resp.status_code == status.HTTP_400_BAD_REQUEST, blue_resp.content
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["blue_project"]
+        ).exists()
+
+    def test_ambiguous_template_returns_400_without_run(self, cicd_workspaces):
+        from model_hub.models.evals_metric import EvalTemplate
+        from model_hub.models.evaluation import Evaluation
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        org = cicd_workspaces["org"]
+        ws_default = cicd_workspaces["ws_default"]
+        _create_cicd_template(
+            "ambiguous-ci-check", org, ws_default, eval_id=991010, owner="user"
+        )
+        EvalTemplate.all_objects.bulk_create(
+            [
+                EvalTemplate(
+                    name="ambiguous-ci-check",
+                    description="Legacy duplicate",
+                    eval_id=991011,
+                    eval_tags=["test"],
+                    config={
+                        "eval_type_id": "TestEval",
+                        "required_keys": ["text"],
+                        "optional_keys": [],
+                        "custom_eval": True,
+                    },
+                    owner="user",
+                    organization=org,
+                    workspace=None,
+                )
+            ]
+        )
+
+        resp = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name=cicd_workspaces["default_project"].name,
+            version="default-ambig-v1",
+            eval_template="ambiguous-ci-check",
+            inputs={"text": ["sample"]},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert "eval_data.0.eval_template" in resp.json()["errors"]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["default_project"]
+        ).exists()
+        assert not Evaluation.no_workspace_objects.filter(
+            user=cicd_workspaces["default_user"]
+        ).exists()
+
+    def test_cross_workspace_project_submission_rejected(self, cicd_workspaces):
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        global_template = _create_cicd_template(
+            "cross-proj-global", None, None, eval_id=991012, owner="system"
+        )
+        resp = _post_cicd_pipeline(
+            cicd_workspaces["blue_key"],
+            project_name=cicd_workspaces["red_project"].name,
+            version="blue-to-red-v1",
+            eval_template=global_template.name,
+            inputs={"text": ["sample"]},
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert "project_name" in resp.json()["errors"]
+        assert not EvaluationRun.no_workspace_objects.filter(
+            project=cicd_workspaces["red_project"]
+        ).exists()
+
+    @staticmethod
+    def _read_runs(key, project_name, versions):
+        from accounts.tests.legacy_org_helpers import key_headers
+        from tfc.middleware.workspace_context import clear_workspace_context
+
+        clear_workspace_context()
+        try:
+            return APIClient().get(
+                CICD_PIPELINE_URL,
+                {"project_name": project_name, "versions": versions},
+                **key_headers(key),
+            )
+        finally:
+            clear_workspace_context()
+
+    @pytest.mark.parametrize("own_project_too", [False, True])
+    def test_run_on_a_project_without_a_workspace_can_be_read_back(
+        self, own_project_too, cicd_workspaces
+    ):
+        """A run the default workspace may start, it may also read; its own
+        project of the same name is the one both use."""
+        from tracer.models.eval_ci_cd import EvaluationRun
+
+        org = cicd_workspaces["org"]
+        older = _create_observe_project("older-observe", org, None)
+        assert older.workspace_id is None
+        own = (
+            _create_observe_project("older-observe", org, cicd_workspaces["ws_default"])
+            if own_project_too
+            else None
+        )
+        template = _create_cicd_template(
+            "older-global", None, None, eval_id=991020, owner="system"
+        )
+
+        posted = _post_cicd_pipeline(
+            cicd_workspaces["default_key"],
+            project_name="older-observe",
+            version="v1",
+            eval_template=template.name,
+            inputs={"text": ["sample"]},
+        )
+        assert posted.status_code == status.HTTP_200_OK, posted.content
+        run = EvaluationRun.no_workspace_objects.get(version="v1", organization=org)
+        assert run.project_id == (own or older).pk
+
+        read = self._read_runs(cicd_workspaces["default_key"], "older-observe", "v1")
+        assert read.status_code == status.HTTP_200_OK, read.content
+        # Its evaluations have not answered yet; the run itself is found.
+        assert read.json()["result"]["status"] == "processing"
+
+        unknown = self._read_runs(cicd_workspaces["default_key"], "older-observe", "v2")
+        assert unknown.status_code == status.HTTP_404_NOT_FOUND
+        other = self._read_runs(cicd_workspaces["red_key"], "older-observe", "v1")
+        assert other.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_creation_uses_validated_template_without_second_name_lookup(
+        self, cicd_workspaces
+    ):
+        from sdk.serializers.eval_ci_cd import CICDJobSerializer
+        from sdk.utils.cicd_evaluations import create_evaluation_run
+        from tfc.middleware.workspace_context import clear_workspace_context
+        from tracer.models.eval_ci_cd import EvaluationResult
+
+        org = cicd_workspaces["org"]
+        ws_red = cicd_workspaces["ws_red"]
+        ws_blue = cicd_workspaces["ws_blue"]
+        red_template = _create_cicd_template(
+            "quality-check", org, ws_red, eval_id=991013
+        )
+        _create_cicd_template("quality-check", org, ws_blue, eval_id=991014)
+
+        request = APIRequestFactory().post(CICD_PIPELINE_URL, {}, format="json")
+        force_authenticate(request, user=cicd_workspaces["red_user"])
+        request.user = cicd_workspaces["red_user"]
+        request.organization = org
+        request.workspace = ws_red
+
+        clear_workspace_context()
+        serializer = CICDJobSerializer(
+            data={
+                "project_name": cicd_workspaces["red_project"].name,
+                "version": "red-no-requery-v1",
+                "eval_data": [
+                    {
+                        "eval_template": "quality-check",
+                        "inputs": {"text": ["sample"]},
+                    }
+                ],
+            },
+            context={"request": request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        resolved = serializer.validated_data["eval_data"][0]["eval_template_obj"]
+        assert resolved.id == red_template.id
+
+        with (
+            patch(
+                "sdk.utils.cicd_evaluations.EvalTemplate.no_workspace_objects.filter",
+                side_effect=AssertionError("unexpected template lookup during create"),
+            ),
+            patch(
+                "sdk.utils.cicd_evaluations.EvalTemplate.no_workspace_objects.get",
+                side_effect=AssertionError("unexpected template lookup during create"),
+            ),
+            patch("tfc.temporal.evaluations.start_evaluation_workflow"),
+        ):
+            run = create_evaluation_run(
+                serializer.validated_data, cicd_workspaces["red_user"]
+            )
+
+        assert run.workspace_id == ws_red.id
+        assert run.organization_id == org.id
+        [result] = EvaluationResult.no_workspace_objects.select_related(
+            "evaluation"
+        ).filter(evaluation_run=run)
+        assert result.workspace_id == ws_red.id
+        assert result.evaluation.eval_template_id == red_template.id
+        assert result.evaluation.workspace_id == ws_red.id
+        assert result.evaluation.organization_id == org.id

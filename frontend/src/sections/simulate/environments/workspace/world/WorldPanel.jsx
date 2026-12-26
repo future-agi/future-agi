@@ -170,7 +170,7 @@ export default function WorldPanel({
               >
                 <Iconify
                   icon="solar:lock-keyhole-minimalistic-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.tertiary", flexShrink: 0 }}
                 />
                 <Typography
@@ -198,7 +198,7 @@ export default function WorldPanel({
               >
                 <Iconify
                   icon="solar:folder-with-files-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.tertiary", flexShrink: 0 }}
                 />
                 <Typography

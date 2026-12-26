@@ -214,6 +214,61 @@ class HubSkillLabelEvent(models.Model):
         ]
 
 
+class HubSkillLabelConsequence(models.Model):
+    """What happened after one label move, recorded once from runtime evidence.
+
+    A null outcome means the move is still being watched (or its reads failed);
+    a settled outcome is never rewritten.
+    """
+
+    class Outcome(models.TextChoices):
+        REGRESSED = "regressed"
+        HELD = "held"
+        INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(
+        "accounts.Organization",
+        on_delete=models.CASCADE,
+        related_name="hub_skill_label_consequences",
+    )
+    workspace = models.ForeignKey(
+        "accounts.Workspace",
+        on_delete=models.CASCADE,
+        related_name="hub_skill_label_consequences",
+    )
+    label_event = models.OneToOneField(
+        HubSkillLabelEvent, on_delete=models.CASCADE, related_name="consequence"
+    )
+    outcome = models.CharField(
+        max_length=24, choices=Outcome.choices, null=True, blank=True
+    )
+    verdict = models.CharField(max_length=24, blank=True)
+    window_hours = models.PositiveSmallIntegerField()
+    window_complete = models.BooleanField(default=False)
+    trigger = models.JSONField(null=True, blank=True)
+    evidence = models.JSONField(default=dict)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_error_code = models.CharField(max_length=64, blank=True)
+    abandoned_at = models.DateTimeField(null=True, blank=True)
+    evaluated_at = models.DateTimeField(null=True, blank=True)
+    # A project scan that needs more than one tick: the clock it is pinned to,
+    # the last project id read and the combined counts so far (metric names
+    # and agent numbers only). Empty when no scan is in progress. Never shown.
+    scan = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["outcome", "next_attempt_at"],
+                name="hub_skill_consequence_due_idx",
+            )
+        ]
+
+
 class LiveDraftManager(models.Manager["HubSkillDraft"]):
     """Hide revision tombstones from ordinary draft readers and relations."""
 

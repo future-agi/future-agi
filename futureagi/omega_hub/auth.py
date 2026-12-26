@@ -162,7 +162,11 @@ class HubAPIKeyAuthentication(BaseAuthentication):
         result = APIKeyAuthentication().authenticate(request)
         if result is None:
             return None
+        from accounts.key_scopes import refuse_scoped_key_request
+
         org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None:
+            refuse_scoped_key_request(request, org_api_key)
         if org_api_key is not None and getattr(org_api_key, "type", None) == "system":
             raise HubError(
                 "OMEGA_HUB_UNAUTHENTICATED",

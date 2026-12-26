@@ -6,7 +6,7 @@ import { formatExactMoney } from "src/sections/common/format/money";
 // axis (and takes the candidate's value for it) answers "what did that one
 // change do?"; else the line offers to run it.
 import { estimateRun } from "src/sections/common/Analysis/runStats";
-import { configDiff } from "./configDiff";
+import { configDiff, namedModelOf } from "./configDiff";
 import { runLabel } from "./runLabel";
 
 const AXIS_TITLE = {
@@ -129,7 +129,7 @@ export function isolateOptions(baseline, candidate, runs) {
       targets: [
         {
           key: priced.run_id,
-          model: priced.config?.model?.id,
+          model: namedModelOf(priced.config),
           cost_per_attempt: aggs["ops:cost"]?.avg,
           p50_ms: aggs["ops:latency"]?.median ?? aggs["ops:latency"]?.avg,
         },

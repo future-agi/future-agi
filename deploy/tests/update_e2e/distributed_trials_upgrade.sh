@@ -16,9 +16,10 @@ export COMPOSE_PROJECT_NAME="trials-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 export FUTURE_AGI_TELEMETRY_DISABLED=true FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
 # These auxiliary images aren't rebuilt by --from-source. Retain their
 # release tags across the upgrade rather than silently pulling :latest.
-export CODE_EXECUTOR_VERSION="$stable" SIMULATION_RUNNER_VERSION="$stable" SERVING_VERSION="$stable"
+# code-executor is rebuilt from checkout as :local during --from-source upgrade.
+export SIMULATION_RUNNER_VERSION="$stable" SERVING_VERSION="$stable"
 FUTURE_AGI_VERSION="$stable" FRONTEND_VERSION="$stable" AGENTCC_GATEWAY_VERSION="$stable" \
-    FI_COLLECTOR_VERSION="$stable" ./bin/install --distributed -y
+    FI_COLLECTOR_VERSION="$stable" CODE_EXECUTOR_VERSION="$stable" ./bin/install --distributed -y
 backend=$(docker compose ps -q backend)
 stable_image=$(docker image inspect --format '{{.Id}}' "futureagi/future-agi:$stable")
 [[ $(docker inspect --format '{{.Image}}' "$backend") == "$stable_image" ]]

@@ -34,16 +34,22 @@ live_ch`` plans it against a real ClickHouse and asserts which target it picked.
 import ast
 import pathlib
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from clickhouse_driver.util.escape import escape_params
 
 import tracer
 from tracer.services.clickhouse import graph_dispatch
+from tracer.services.clickhouse.query_builders import hourly_aggregate_states
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    EXACT_HOURS_LIMIT,
+    HOURLY_STATE_ALIASES,
+    deleted_hours_query,
     hourly_aggregate_state_source,
+    hours_to_replay,
     trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
@@ -247,10 +253,91 @@ def test_state_source_scopes_by_the_predicate_it_is_given():
     assert "WHERE project_id IN %(project_ids)s" in many
     for rendered in (single, many):
         # ``is_deleted`` is not a projection column: a predicate on it would
-        # stop the states matching. Tombstones are therefore counted, which is
-        # one reason the route never publishes ``query_exact``.
+        # stop the states matching. The states alone therefore count tombstones,
+        # which is one reason the route never publishes ``query_exact``.
         assert "is_deleted" not in rendered
         assert "PREWHERE" not in rendered
+
+
+@pytest.mark.unit
+def test_state_source_reads_the_given_hours_from_the_latest_live_spans():
+    """The states are the same statement with those hours left out, on the
+    projection's key, and the hours come back from the spans in one branch."""
+
+    scope = "project_id = %(project_id)s"
+    plain = hourly_aggregate_state_source(scope)
+    assert hourly_aggregate_state_source(scope, exact_hours_param="") == plain
+
+    rendered = hourly_aggregate_state_source(scope, exact_hours_param="exact_hours")
+    states, replay = rendered.rsplit("UNION ALL", 1)
+    left_out = "\n              AND toStartOfHour(start_time) NOT IN %(exact_hours)s"
+    assert states.count(left_out) == 2
+    assert states.replace(left_out, "").rstrip() + "\n        )" == plain
+
+    columns, rows = replay.split("FROM (", 1)
+    assert re.findall(r"AS (\w+)", columns) == [
+        "project_id",
+        "hour",
+        "status",
+        *HOURLY_STATE_ALIASES,
+    ]
+    assert "FROM spans FINAL" in rows
+    assert "toStartOfHour(start_time) IN %(exact_hours)s" in rows
+    # The window and the deletion mark are read off the version chosen.
+    assert f"WHERE winner.2 >= {_START}" in rows
+    assert f"AND winner.2 < {_END}" in rows
+    assert "AND winner.3 = 0" in rows
+    assert _CAST_CALL.search(replay) is None
+
+
+@pytest.mark.unit
+def test_deleted_hours_are_looked_for_inside_the_project_and_window():
+    query = deleted_hours_query("project_id = %(project_id)s")
+    lookup = query[query.index("IN (") :]
+    assert "WHERE project_id = %(project_id)s" in lookup
+    assert f"toStartOfHour(start_time) >= toStartOfHour({_START})" in lookup
+    assert f"toStartOfHour(start_time) < {_END}" in lookup
+    assert "is_deleted = 1" in lookup
+    assert f"LIMIT {EXACT_HOURS_LIMIT}" in query
+
+
+@pytest.mark.unit
+def test_one_read_replays_no_more_spans_than_its_limit(monkeypatch):
+    monkeypatch.setattr(hourly_aggregate_states, "EXACT_HOURS_MAX_SPANS", 100)
+    rows = [
+        {"deleted_hour": f"2026-06-01 {hour:02}:00:00", "stored_spans": stored}
+        for hour, stored in ((4, 60), (3, 50), (2, 40), (1, 1))
+    ]
+    # The most recent first; an hour too large for what is left is passed over.
+    assert hours_to_replay(rows) == (datetime(2026, 6, 1, 4), datetime(2026, 6, 1, 2))
+    assert hours_to_replay([]) == ()
+
+
+@pytest.mark.unit
+def test_the_most_hours_one_read_replays_are_written_into_its_statement():
+    """The hours are written as times, and the statement stays under
+    ClickHouse's default ``max_query_size``."""
+
+    first = datetime(2026, 1, 1)
+    end = first + timedelta(hours=EXACT_HOURS_LIMIT)
+    builder = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[],
+        interval="day",
+        start_date=first,
+        end_date=end,
+    )
+    builder.exact_hours = hours_to_replay(
+        {"deleted_hour": str(first + timedelta(hours=hour)), "stored_spans": 1}
+        for hour in range(EXACT_HOURS_LIMIT)
+    )
+    query, params = builder.build()
+
+    assert len(params["exact_hours"]) == EXACT_HOURS_LIMIT
+    context = SimpleNamespace(server_info=SimpleNamespace(get_timezone=lambda: "UTC"))
+    statement = query % escape_params(params, context)
+    assert statement.count("'2026-01-01 05:00:00'") == 3
+    assert len(statement.encode()) < 256 * 1024
 
 
 @pytest.mark.unit

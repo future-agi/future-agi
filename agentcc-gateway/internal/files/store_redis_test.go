@@ -411,3 +411,74 @@ func TestRedisStore_IndexBoundedAcrossTTLCyclesWithoutListOrCount(t *testing.T) 
 		t.Fatalf("index cards grew unbounded: all=%d org=%d exp=%d, want <= %d", allCard, orgCard, expCard, perCycle)
 	}
 }
+
+// An org id of "" is the no-org tenant, not a wildcard: in the Redis backend
+// it reaches only files stored with no org, and an org never reads, lists, or
+// deletes another org's files or no-org files.
+func TestRedisStore_OrgScopeIsStrict(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"files-org-scope:v1:")
+
+	ids := map[string]string{}
+	for _, org := range []string{"org-a", "org-b", ""} {
+		meta, err := store.UploadErr(org, org+".txt", "batch", []byte("body-"+org))
+		if err != nil || meta == nil {
+			t.Fatalf("UploadErr(%q) = (%v, %v)", org, meta, err)
+		}
+		ids[org] = meta.ID
+	}
+
+	for _, org := range []string{"org-a", "org-b", ""} {
+		list, err := store.ListErr(org, "")
+		if err != nil {
+			t.Fatalf("ListErr(%q): %v", org, err)
+		}
+		if len(list) != 1 || list[0].ID != ids[org] {
+			t.Errorf("ListErr(%q) returned %d files (%+v), want only %s", org, len(list), list, ids[org])
+		}
+	}
+
+	cases := []struct {
+		owner, caller string
+		ok            bool
+	}{
+		{"org-a", "org-a", true},
+		{"", "", true},
+		{"org-a", "org-b", false},
+		{"org-a", "", false},
+		{"", "org-a", false},
+	}
+	for _, tc := range cases {
+		id := ids[tc.owner]
+		got, err := store.GetErr(id, tc.caller)
+		if err != nil {
+			t.Fatalf("GetErr(%s owned by %q, caller %q): %v", id, tc.owner, tc.caller, err)
+		}
+		if (got != nil) != tc.ok {
+			t.Errorf("GetErr(%s owned by %q, caller %q) found=%v, want %v", id, tc.owner, tc.caller, got != nil, tc.ok)
+		}
+		if !tc.ok {
+			deleted, err := store.DeleteErr(id, tc.caller)
+			if err != nil {
+				t.Fatalf("DeleteErr(%s owned by %q, caller %q): %v", id, tc.owner, tc.caller, err)
+			}
+			if deleted {
+				t.Errorf("DeleteErr(%s owned by %q, caller %q) succeeded, want refused", id, tc.owner, tc.caller)
+			}
+		}
+	}
+	if store.Count() != 3 {
+		t.Fatalf("Count = %d after refused deletes, want 3", store.Count())
+	}
+	for _, org := range []string{"", "org-a"} {
+		deleted, err := store.DeleteErr(ids[org], org)
+		if err != nil || !deleted {
+			t.Fatalf("owner DeleteErr(%s, %q) = (%v, %v), want (true, nil)", ids[org], org, deleted, err)
+		}
+	}
+}

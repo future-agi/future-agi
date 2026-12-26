@@ -30,6 +30,7 @@ import { isWorkspaceRecoveryHandled } from "src/contexts/workspaceRefusalHold";
 import { RESPONSE_CODES } from "src/utils/constants";
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import { isMixedRunsRefusal } from "src/utils/mixedRunsRefusal";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import {
   GatewayEmptyState,
@@ -147,6 +148,7 @@ function EndpointCell({ value }) {
       sx={{ height: 1, minWidth: 0 }}
     >
       <Typography
+        {...replayBlockProps()}
         typography="s2"
         noWrap
         title={value}
@@ -414,7 +416,7 @@ LastDeliveryCell.propTypes = {
 };
 
 const Glyph = ({ src }) => (
-  <SvgColor src={src} aria-hidden sx={{ width: 16, height: 16 }} />
+  <SvgColor src={src} aria-hidden sx={{ width: 14, height: 14 }} />
 );
 Glyph.propTypes = { src: PropTypes.string.isRequired };
 
@@ -1274,7 +1276,7 @@ export default function WebhookManagementSection() {
             onOpen={(webhook) => rowContext.onDeliveries(webhook)}
             renderTitle={(webhook) => webhook.name}
             renderMeta={(webhook) => [
-              webhook.url,
+              webhook.url && <span {...replayBlockProps()}>{webhook.url}</span>,
               `Events: ${(webhook.events || []).map(eventLabel).join(", ") || "None"}`,
               webhook.lastDelivery ? (
                 <>
@@ -1397,6 +1399,7 @@ export default function WebhookManagementSection() {
                 Test to {testAttempt.name}
               </Typography>
               <Typography
+                {...replayBlockProps()}
                 typography="s2"
                 color="text.secondary"
                 sx={{ fontFamily: GATEWAY_MONO }}

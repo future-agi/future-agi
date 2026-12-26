@@ -68,7 +68,9 @@ const EMPTY_DRAFT = {
   level: "",
   limit: "",
   alertThreshold: "80",
-  onExceed: "warn",
+  // A new org budget blocks, as Org Config's Hard limit switch does by
+  // default. A stored budget loads its own action.
+  onExceed: "block",
   throttleRpm: DEFAULT_THROTTLE_RPM,
 };
 
@@ -208,8 +210,8 @@ const SetBudgetDialog = ({
     if (!canSave || pending) return;
     setSaveNote("");
 
-    // saved_at tells the push which of the Organization and Hard Limit
-    // budgets was saved last: that one is enforced.
+    // saved_at is the page's "Last saved". Which of the Organization and Hard
+    // limit budgets is enforced, the server marks as it saves.
     const config = {
       limit: Number(limit),
       alert_threshold: Number(alertThreshold),
@@ -259,9 +261,7 @@ const SetBudgetDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEditMode ? "Edit budget" : "Set budget"}
-      </DialogTitle>
+      <DialogTitle>{isEditMode ? "Edit budget" : "Set budget"}</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
           <TextField

@@ -45,7 +45,7 @@ export default function ThemeModeToggle() {
           },
         }}
       >
-        <Iconify icon={config.icon} width={20} />
+        <Iconify icon={config.icon} width={18} />
       </IconButton>
     </Tooltip>
   );

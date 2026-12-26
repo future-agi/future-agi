@@ -17,6 +17,9 @@ export function getAgentDefinitionCreationErrorMessage(error) {
 export const useAgentDefinitionVersions = ({
   selectedAgentId,
   refetchInterval,
+  refetchIntervalInBackground = false,
+  refetchOnWindowFocus = undefined,
+  staleTime = undefined,
 }) => {
   return useInfiniteQuery({
     queryKey: ["agent-definition-versions", selectedAgentId],
@@ -38,6 +41,9 @@ export const useAgentDefinitionVersions = ({
     initialPageParam: 1,
     enabled: !!selectedAgentId,
     refetchInterval,
+    refetchIntervalInBackground,
+    ...(refetchOnWindowFocus !== undefined ? { refetchOnWindowFocus } : {}),
+    ...(staleTime !== undefined ? { staleTime } : {}),
   });
 };
 

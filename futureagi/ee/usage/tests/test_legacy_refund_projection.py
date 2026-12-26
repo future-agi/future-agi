@@ -211,3 +211,11 @@ def test_refund_only_period_keeps_negative_money_and_null_quantity(
     _assert_net(_usage(auth_client), 1_000_000, "1000000")
     _assert_net(_usage(auth_client, "2026-11"), -400_000, None)
     assert _stored(spend, refund) == before
+
+
+@pytest.fixture(autouse=True)
+def _mount_ledger_catalog():
+    from ee.usage.tests.ledger_support import with_catalog
+
+    with with_catalog():
+        yield

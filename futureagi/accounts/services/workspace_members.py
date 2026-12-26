@@ -1,11 +1,12 @@
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import (
     OrganizationMembership,
     org_admin_q,
 )
-from accounts.models.workspace import WorkspaceMembership
+from accounts.models.workspace import WorkspaceMembership, admitted_seat_level
 from accounts.utils import build_invite_links
 from tfc.constants.levels import Level
 
@@ -21,6 +22,16 @@ _ALLOWED_SORT_FIELDS = {
     "date_joined",
     "created_at",
 }
+
+
+def listed_seat_level(seat, org_level) -> int:
+    """The level the member lists show for a seat, which their edit forms send
+    back. Below organization Admin, a seat that ranks as Workspace Admin only by
+    an old organization role text ("Owner", "Admin") shows what it gives."""
+    level: int = seat.level_or_legacy
+    if org_level < Level.ADMIN and level >= Level.WORKSPACE_ADMIN:
+        return admitted_seat_level(seat)
+    return level
 
 
 def _member_row(
@@ -93,6 +104,32 @@ def list_workspace_members(
         "page": page,
         "limit": limit,
     }
+
+
+def org_member_user_ids(organization):
+    """Ids of the users who are members of ``organization`` (an instance or id).
+
+    Matches ``User.get_membership_level(organization) is not None``: an active,
+    non-deleted membership of the organization, or, for an account with no
+    membership row of any state (deleted rows included) for that organization,
+    the legacy ``User.organization`` link. A removed member, whose row is
+    inactive or deleted, is not a member whatever ``User.organization`` still
+    says. ``None`` has no members.
+    """
+    from accounts.models.user import User
+
+    org_id = getattr(organization, "pk", organization)
+    if org_id is None:
+        return User.objects.none().values("id")
+    active = OrganizationMembership.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True
+    ).values("user_id")
+    with_any_row = OrganizationMembership._base_manager.filter(
+        organization_id=org_id
+    ).values("user_id")
+    return User.objects.filter(
+        Q(id__in=active) | (Q(organization_id=org_id) & ~Q(id__in=with_any_row))
+    ).values("id")
 
 
 def seats_still_in_organization(ws_memberships, organization):
@@ -190,7 +227,7 @@ def _explicit_members(workspace, organization):
                 row_id=user.id,
                 name=user.name,
                 email=user.email,
-                ws_level=ws_mem.level_or_legacy,
+                ws_level=listed_seat_level(ws_mem, org_level),
                 org_level=org_level,
                 status="Active",
                 created_at=(

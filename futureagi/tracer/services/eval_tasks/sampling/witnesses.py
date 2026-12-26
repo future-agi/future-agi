@@ -32,7 +32,9 @@ class TraceWitnessReader:
         self.filters = _task_ui_filters(
             task.filters or {}, row_type="traces", bounded_trace_root=True
         )
-        descriptors = _trace_any_span_filter_descriptors(self.filters)
+        descriptors = _trace_any_span_filter_descriptors(
+            self.filters, project_id=self.project_id
+        )
         if not descriptors:
             return
         from tracer.services.clickhouse.v2.dispatch import get_v2_class

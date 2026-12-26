@@ -40,6 +40,8 @@ class AgentFixInput:
     fix_run_id: str
     # Segment counter for in-place continued Epochs; defaults to 0 for Temporal replay compatibility.
     segment: int = 0
+    # Optional launch queue override; defaults to None (QUEUE_RUNNER) for Temporal replay compatibility.
+    launch_task_queue: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,13 @@ class AgentFixIssueInput:
 class AgentFixIssueLook:
     # True once the job launched its epoch or ended, and needs no more looks.
     done: bool
+
+
+@dataclass(frozen=True)
+class AgentFixIssueCloseInput:
+    job_id: str
+    code: str = ""
+    message: str = ""
 
 
 @dataclass(frozen=True)

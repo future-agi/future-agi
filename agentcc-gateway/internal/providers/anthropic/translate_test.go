@@ -2102,3 +2102,85 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 		})
 	}
 }
+
+func TestTranslateRequest_PreservesCacheControl(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-sonnet-4-5",
+		Messages: []models.Message{
+			{
+				Role: "system",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Static instructions.","cache_control":{"type":"ephemeral"}},
+					{"type":"text","text":"Session context."}
+				]`),
+			},
+			{
+				Role: "user",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Large prefix.","cache_control":{"type":"ephemeral"}},
+					{"type":"text","text":"Question"}
+				]`),
+			},
+			{
+				Role: "user",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Describe this","cache_control":{"type":"ephemeral"}},
+					{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}
+				]`),
+			},
+			{
+				Role:       "tool",
+				ToolCallID: "call_1",
+				Content:    json.RawMessage(`[{"type":"text","text":"tool output","cache_control":{"type":"ephemeral"}}]`),
+			},
+		},
+	}
+
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatalf("translateRequest error: %v", err)
+	}
+	bodyBytes, err := json.Marshal(ar)
+	if err != nil {
+		t.Fatalf("marshal error: %v", err)
+	}
+
+	var decoded struct {
+		System   []anthropicContentBlock `json:"system"`
+		Messages []struct {
+			Role    string                  `json:"role"`
+			Content []anthropicContentBlock `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(bodyBytes, &decoded); err != nil {
+		t.Fatalf("unmarshal error: %v (body=%s)", err, string(bodyBytes))
+	}
+
+	if len(decoded.System) != 2 {
+		t.Fatalf("system blocks = %d, want 2", len(decoded.System))
+	}
+	if string(decoded.System[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("system[0].cache_control = %s, want ephemeral", decoded.System[0].CacheControl)
+	}
+	if len(decoded.System[1].CacheControl) != 0 {
+		t.Errorf("system[1].cache_control = %s, want empty", decoded.System[1].CacheControl)
+	}
+
+	if len(decoded.Messages) != 3 {
+		t.Fatalf("messages = %d, want 3", len(decoded.Messages))
+	}
+	if len(decoded.Messages[0].Content) != 2 || string(decoded.Messages[0].Content[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("user text cache_control not preserved: %+v", decoded.Messages[0].Content)
+	}
+	if len(decoded.Messages[1].Content) != 2 || string(decoded.Messages[1].Content[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("vision text cache_control not preserved: %+v", decoded.Messages[1].Content)
+	}
+
+	var toolBlocks []anthropicContentBlock
+	if err := json.Unmarshal(decoded.Messages[2].Content[0].Content, &toolBlocks); err != nil {
+		t.Fatalf("unmarshal tool_result content: %v", err)
+	}
+	if len(toolBlocks) != 1 || string(toolBlocks[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("tool_result cache_control not preserved: %+v", toolBlocks)
+	}
+}

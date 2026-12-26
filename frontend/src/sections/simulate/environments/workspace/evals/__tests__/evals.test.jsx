@@ -492,7 +492,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
 
     expect(await screen.findByText("no_misselling")).toBeInTheDocument();
     expect(screen.getByText("· Library")).toBeInTheDocument();
-    expect(screen.getByText("0.5 credits / call")).toBeInTheDocument();
+    expect(screen.getByText("0.001 credits / call")).toBeInTheDocument();
     expect(screen.getByText("conversation")).toBeInTheDocument();
     expect(screen.getByText("Call recording")).toBeInTheDocument();
     expect(screen.getByText("agent_prompt")).toBeInTheDocument();
@@ -708,6 +708,15 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
       template_id: "tpl-1",
       mapping: { conversation: "voice_recording" },
     });
+  });
+
+  it("prefetches the run test so Add evaluations opens straight into the picker", async () => {
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: EVALS_COPY.add }));
+    expect(screen.getByTestId("eval-picker")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   it("holds edits while the environment is still building", async () => {

@@ -1,14 +1,18 @@
 import math
 
 import structlog
+from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
+from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.db_routing import DATABASE_FOR_EVAL_GROUP_LIST
+from model_hub.models.choices import StatusType
 from model_hub.models.eval_groups import EvalGroup, History
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.schema.eval_group import PageType
 from model_hub.serializers.catalog_queries import (
     EvalGroupListQuerySerializer,
     EvalGroupQuerySerializer,
@@ -487,16 +491,63 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
 
-            response = apply_eval_group(
-                eval_group=eval_group,
-                filters=filters,
-                page_id=page_id,
-                user=request.user,
-                mapping=mapping,
-                workspace=request.workspace,
-                deselected_evals=deselected_evals,
-                params=params,
-            )
+            experiment = None
+            if page_id == PageType.EXPERIMENT.value:
+                from model_hub.services.experiment_submit import records_runs
+                from model_hub.views.experiments import (
+                    _recorded_scoring_refusal,
+                    _scoped_experiment_queryset,
+                    _score_in_recorded_run,
+                )
+
+                experiment = (
+                    _scoped_experiment_queryset(
+                        request,
+                        getattr(request, "organization", None)
+                        or request.user.organization,
+                    )
+                    .filter(id=filters.get("experiment_id"))
+                    .first()
+                )
+                if experiment is not None and records_runs(experiment):
+                    # Before any evaluation of the group is saved.
+                    refused = _recorded_scoring_refusal(request, experiment)
+                    if refused is not None:
+                        return refused
+                else:
+                    experiment = None
+
+            with transaction.atomic():
+                response = apply_eval_group(
+                    eval_group=eval_group,
+                    filters=filters,
+                    page_id=page_id,
+                    user=request.user,
+                    mapping=mapping,
+                    workspace=request.workspace,
+                    deselected_evals=deselected_evals,
+                    params=params,
+                )
+                if page_id == PageType.EXPERIMENT.value:
+                    metric_ids, response = response, None
+                if experiment is not None:
+                    # Its page shows recorded runs: the scoring below is one. The
+                    # evaluation sweeper scores waiting evaluations in the cells.
+                    added = UserEvalMetric.objects.filter(id__in=metric_ids)
+                    added.update(status=StatusType.INACTIVE.value)
+            # An experiment that never ran scores them in its first run.
+            if (
+                experiment is not None
+                and metric_ids
+                and experiment.status != StatusType.NOT_STARTED.value
+            ):
+                refused = _score_in_recorded_run(request, experiment, metric_ids)
+                if refused is not None:
+                    if refused.status_code < 500:
+                        # Not scored, so not added either: nothing half done.
+                        experiment.user_eval_template_ids.remove(*metric_ids)
+                        added.update(deleted=True, deleted_at=timezone.now())
+                    return refused
             return self._gm.success_response(response)
 
         except ValueError as e:

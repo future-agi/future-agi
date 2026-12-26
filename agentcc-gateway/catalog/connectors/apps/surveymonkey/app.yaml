@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "surveymonkey"
-version: "1.0.0"
+version: "1.0.1"
 name: "SurveyMonkey"
 description: "Enterprise online surveys, collector links, response analytics, and contacts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.surveymonkey.com/v3/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.surveymonkey.com/v3/docs"

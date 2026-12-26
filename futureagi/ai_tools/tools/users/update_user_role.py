@@ -198,7 +198,10 @@ class UpdateUserRoleTool(BaseTool):
     def _update_role(self, params: UpdateUserRoleInput, org, actor) -> ToolResult:
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.organization_access import membership_level
+        from accounts.services.organization_access import (
+            can_manage_member,
+            target_membership_level,
+        )
         from tfc.constants.levels import Level
 
         # Resolve under the first lock so every check sees the same home and
@@ -224,9 +227,10 @@ class UpdateUserRoleTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        target_org_level = membership_level(target_user, org)
-        actor_org_level = membership_level(actor, org)
-        if actor_org_level < Level.OWNER and target_org_level >= actor_org_level:
+        target_org_level = target_membership_level(target_user, org)
+        if not can_manage_member(
+            actor, target_user, org, target_level=target_org_level
+        ):
             if target_org_level >= Level.OWNER:
                 return ToolResult.error(
                     "Only Owners can modify another Owner's role.",
@@ -244,7 +248,7 @@ class UpdateUserRoleTool(BaseTool):
                     f"{', '.join(_ORG_ROLES)}.",
                     error_code="VALIDATION_ERROR",
                 )
-            old_role = Level.to_org_string(membership_level(target_user, org))
+            old_role = Level.to_org_string(target_org_level)
             changes = _apply_org_level(
                 org, actor, target_user, Level.from_string(params.new_role)
             )
@@ -284,6 +288,7 @@ class UpdateUserRoleTool(BaseTool):
             except Workspace.DoesNotExist:
                 return ToolResult.not_found("Workspace", str(params.workspace_id))
 
+            workspace_name = workspace.display_name or workspace.name
             ws_role = Level.normalize_ws_role(params.new_role)
             if ws_role not in _WORKSPACE_ROLES:
                 return ToolResult.error(
@@ -296,7 +301,7 @@ class UpdateUserRoleTool(BaseTool):
             ).first()
             if membership is None:
                 return ToolResult.error(
-                    f"User {target_user.email} is not a member of workspace '{workspace.name}'.",
+                    f"User {target_user.email} is not a member of workspace '{workspace_name}'.",
                     error_code="NOT_FOUND",
                 )
             old_role = membership.role
@@ -315,7 +320,7 @@ class UpdateUserRoleTool(BaseTool):
                 [
                     ("User", f"{target_user.name} ({target_user.email})"),
                     ("Level", "Workspace"),
-                    ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                    ("Workspace", f"{workspace_name} (`{workspace.id}`)"),
                     ("Previous Role", old_role or "—"),
                     ("New Role", params.new_role),
                 ]

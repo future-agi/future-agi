@@ -70,8 +70,8 @@ export default function TrialsPicker({
           variant="outlined"
           color="inherit"
           onClick={(e) => setAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
-          startIcon={<Iconify icon="solar:repeat-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
+          startIcon={<Iconify icon="solar:repeat-linear" width={13} />}
           sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
         >
           Repeats: {k}
@@ -172,7 +172,7 @@ export default function TrialsPicker({
               {active && (
                 <Iconify
                   icon="solar:check-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.primary" }}
                 />
               )}
@@ -206,7 +206,7 @@ export default function TrialsPicker({
             >
               <Iconify
                 icon="solar:pen-2-linear"
-                width={13}
+                width={12}
                 sx={{ color: "text.subtitle" }}
               />
               <Typography
@@ -236,7 +236,7 @@ export default function TrialsPicker({
               {isCustom && (
                 <Iconify
                   icon="solar:check-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.primary" }}
                 />
               )}

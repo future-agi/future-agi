@@ -27,7 +27,7 @@ export const AccordionSummary = styled((props) => (
       <Iconify
         icon="solar:alt-arrow-right-linear"
         sx={{ color: "text.primary" }}
-        width={16}
+        width={14}
       />
     }
     {...props}
@@ -37,7 +37,7 @@ export const AccordionSummary = styled((props) => (
   borderRadius: "8px",
   flexDirection: "row-reverse",
   fontWeight: 500,
-  fontSize: "12px",
+  fontSize: "11px",
   color: "text.primary",
   "& .MuiAccordionSummary-expandIconWrapper.Mui-expanded": {
     transform: "rotate(90deg)",

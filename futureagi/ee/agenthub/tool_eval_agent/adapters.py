@@ -7,11 +7,13 @@ and normalizes it into a list of TranscriptMessage objects.
 
 import json
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 import structlog
 
 from simulate.models.test_execution import CallExecution
+from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 
 try:
     from ee.voice.services.types.voice import TranscriptMessage
@@ -223,6 +225,122 @@ class VapiToolCallAdapter(ToolCallDataAdapter):
         return result
 
 
+def _time_number(value: object) -> float | None:
+    """Keep finite clock values within the millisecond range of calendar dates."""
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and -1e15 < value < 1e15
+    ):
+        return float(value)
+    return None
+
+
+class LiveKitToolCallAdapter(ToolCallDataAdapter):
+    """Read the sealed trace on this call. Display-only transcript rows lack arguments and IDs."""
+
+    def get_tool_call_transcript(
+        self,
+        call_execution: CallExecution,
+        customer_call_id: str | None = None,
+        api_key: str | None = None,
+    ) -> list[TranscriptMessage]:
+        data = call_execution.provider_call_data
+        livekit = data.get("livekit") if isinstance(data, dict) else None
+        rows = livekit.get("tool_calls") if isinstance(livekit, dict) else None
+        if not isinstance(rows, list):
+            return []
+
+        messages: list[TranscriptMessage] = []
+        seen: set[str] = set()
+        for index, row in enumerate(
+            filter_tool_calls_for_call(rows, str(call_execution.id))
+        ):
+            name = row.get("name")
+            args = row.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = None
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(args, dict)
+                or row.get("input_omitted")
+            ):
+                logger.warning(
+                    "invalid_livekit_tool_call",
+                    call_execution_id=str(call_execution.id),
+                    index=index,
+                )
+                continue
+
+            # Sealed traces can lack provider IDs. Keep repeated invocations distinct.
+            identifier = row.get("tool_call_id") or row.get("span_id") or row.get("id")
+            call_id = (
+                identifier
+                if isinstance(identifier, str) and identifier.strip()
+                else f"livekit-{call_execution.id}-{index}"
+            )
+            if call_id in seen:
+                continue
+            seen.add(call_id)
+            # Ingestion rebases epoch seconds onto the recording clock.
+            offset = _time_number(row.get("start_time_ms"))
+            at = _time_number(row.get("at"))
+            if offset is not None:
+                start = offset / 1000
+            elif at is not None and call_execution.started_at:
+                start = at - call_execution.started_at.timestamp()
+            else:
+                # Untimed legacy rows retain trace order at the last known offset.
+                start = messages[-1].time if messages else 0.0
+            messages.append(
+                TranscriptMessage(
+                    role="tool_call",
+                    content=name.strip(),
+                    time=start,
+                    tool_call_id=call_id,
+                    arguments=args,
+                )
+            )
+            if row.get("ok") is False or row.get("refused") or row.get("error"):
+                result = {
+                    key: row[key]
+                    for key in ("ok", "refused", "refusal_code", "error", "result")
+                    if key in row
+                }
+            elif "result" in row and not row.get("output_omitted"):
+                result = row["result"]
+            else:
+                continue
+            end = _time_number(row.get("ended_at"))
+            duration = max(0.0, end - at) if at is not None and end is not None else 0.0
+            messages.append(
+                TranscriptMessage(
+                    role="tool_call_result",
+                    content=json.dumps(result),
+                    time=start + duration,
+                    tool_call_id=call_id,
+                )
+            )
+
+        if messages:
+            for turn in call_execution.transcripts.filter(
+                speaker_role__in=["user", "assistant"]
+            ).order_by("start_time_ms"):
+                messages.append(
+                    TranscriptMessage(
+                        role=turn.speaker_role,
+                        content=turn.content,
+                        time=turn.start_time_ms / 1000,
+                    )
+                )
+            messages.sort(key=lambda message: message.time)
+        return messages
+
+
 class ChatToolCallAdapter:
     """Extracts tool call data from ChatMessageModel (TEXT agents).
 
@@ -242,7 +360,7 @@ class ChatToolCallAdapter:
             call_execution=call_execution,
             role=ChatMessageModel.RoleChoices.ASSISTANT,
             deleted=False,
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
         if not chat_messages.exists():
             logger.warning(
@@ -358,10 +476,12 @@ class ChatToolCallAdapter:
 
 def get_tool_call_adapter(provider: str) -> ToolCallDataAdapter:
     """Factory — returns the right adapter for the customer's voice provider."""
-    adapters = {
+    adapters: dict[str, Callable[[], ToolCallDataAdapter]] = {
         ProviderChoices.VAPI: VapiToolCallAdapter,
-        # Future: ProviderChoices.SOME_OTHER → SomeOtherToolCallAdapter
+        ProviderChoices.LIVEKIT: LiveKitToolCallAdapter,
     }
+    if provider == "livekit_bridge":
+        provider = ProviderChoices.LIVEKIT
     adapter_cls = adapters.get(provider)
     if not adapter_cls:
         raise ValueError(f"No tool call adapter for provider: {provider}")

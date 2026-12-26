@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "facebook-pages"
-version: "1.0.0"
+version: "1.0.1"
 name: "Facebook Pages"
 description: "Meta Facebook Pages Graph API for publishing posts, videos, comment replies, and page metrics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.facebook.com/docs/pages-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.facebook.com/docs/pages-api/"

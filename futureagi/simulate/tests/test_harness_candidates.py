@@ -108,7 +108,7 @@ def _certify(
         HostedHarnessJob.no_workspace_objects.filter(id=entry["job_id"]).update(
             state=HostedHarnessJob.State.COMPLETED
         )
-    key = f"bundles/{uuid.uuid4().hex}.tar.gz"
+    key = f"harness-bundles/{uuid.uuid4().hex}.tar.gz"
     archives.put_archive(
         key,
         archives.pack_archive(

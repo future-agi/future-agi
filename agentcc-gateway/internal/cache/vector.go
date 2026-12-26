@@ -100,7 +100,8 @@ func isDistinctiveToken(tok string) bool {
 	hasDigit := false
 	hasUpper := false
 	hasLower := false
-	hasSep := false
+	hasHyphen := false
+	hasUnderscore := false
 	for _, r := range tok {
 		switch {
 		case unicode.IsDigit(r):
@@ -109,13 +110,16 @@ func isDistinctiveToken(tok string) bool {
 			hasUpper = true
 		case unicode.IsLower(r):
 			hasLower = true
-		case r == '-' || r == '_':
-			hasSep = true
+		case r == '-':
+			hasHyphen = true
+		case r == '_':
+			hasUnderscore = true
 		}
 	}
-	// Any token with a digit (numbers, IDs, versions, dates, "R3GR-CLEAN7")
-	// or an all-caps/mixed hyphenated code ("R3GR-CLEAN", "API_KEY") is distinctive.
-	return hasDigit || (hasSep && hasUpper && !hasLower)
+	// Any token with a digit (numbers, IDs, versions, dates, "R3GR-CLEAN7"),
+	// an underscore identifier ("user_alice", "API_KEY"), or an all-caps
+	// hyphenated code ("R3GR-CLEAN") is distinctive.
+	return hasDigit || hasUnderscore || (hasHyphen && hasUpper && !hasLower)
 }
 
 // CosineSimilarity computes the cosine similarity between two vectors.

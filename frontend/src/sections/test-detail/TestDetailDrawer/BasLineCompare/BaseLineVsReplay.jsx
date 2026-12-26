@@ -17,6 +17,7 @@ const TestDetailDrawerScenarioTable = lazy(
       "src/sections/test-detail/TestDetailDrawer/TestDetailDrawerScenarioTable"
     ),
 );
+import CompareError from "./CompareError";
 import { transformToConversations } from "./common";
 
 const Header = ({ scenarioName, sessionId }) => {
@@ -116,17 +117,23 @@ RecordingPlayer.propTypes = {
 };
 
 export default function BaseLineVsReplay({ rowData }) {
-  const { data: baselineVsReplayData, isLoading: isLoadingBaselineVsReplay } =
-    useQuery({
-      queryKey: ["baseline-vs-replay", rowData?.id],
-      queryFn: () => {
-        return axios.get(
-          endpoints.testExecutions.compareExecutions(rowData?.id),
-        );
-      },
-      select: (response) => response.data.result,
-      enabled: !!rowData?.id,
-    });
+  const {
+    data: baselineVsReplayData,
+    isLoading: isLoadingBaselineVsReplay,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["baseline-vs-replay", rowData?.id],
+    queryFn: () => {
+      return axios.get(endpoints.testExecutions.compareExecutions(rowData?.id));
+    },
+    select: (response) => response.data.result,
+    enabled: !!rowData?.id,
+    meta: { errorHandled: true },
+  });
+  const recordings = baselineVsReplayData?.comparison_recordings;
+  const failed = !!error && !baselineVsReplayData;
 
   return (
     <Box
@@ -142,13 +149,17 @@ export default function BaseLineVsReplay({ rowData }) {
         scenarioName={rowData?.scenario}
         sessionId={rowData?.session_id ?? rowData?.sessionId}
       />
-      <Suspense fallback={<PerformanceMetricsSkeleton />}>
-        <PerformanceMetrics
-          data={baselineVsReplayData?.comparison_metrics}
-          isLoading={isLoadingBaselineVsReplay}
-          simulationCallType={rowData?.simulation_call_type}
-        />
-      </Suspense>
+      {failed ? (
+        <CompareError error={error} onRetry={refetch} retrying={isFetching} />
+      ) : (
+        <Suspense fallback={<PerformanceMetricsSkeleton />}>
+          <PerformanceMetrics
+            data={baselineVsReplayData?.comparison_metrics}
+            isLoading={isLoadingBaselineVsReplay}
+            simulationCallType={rowData?.simulation_call_type}
+          />
+        </Suspense>
+      )}
       <Suspense fallback={<TestDetailDrawerScenarioTableSkeleton />}>
         <Box
           sx={{
@@ -160,7 +171,7 @@ export default function BaseLineVsReplay({ rowData }) {
           <TestDetailDrawerScenarioTable data={rowData} />
         </Box>
       </Suspense>
-      {baselineVsReplayData?.comparisonRecordings && (
+      {recordings && (
         <Stack gap={1.5}>
           <Typography
             typography="m3"
@@ -173,33 +184,35 @@ export default function BaseLineVsReplay({ rowData }) {
             <Grid item xs={12} md={6}>
               <RecordingPlayer
                 label="Baseline Call"
-                recordings={baselineVsReplayData.comparisonRecordings.baseline}
+                recordings={recordings.baseline}
                 id={`baseline-${rowData?.id}`}
               />
             </Grid>
             <Grid item xs={12} md={6}>
               <RecordingPlayer
                 label="Simulated Call"
-                recordings={baselineVsReplayData.comparisonRecordings.simulated}
+                recordings={recordings.simulated}
                 id={`simulated-${rowData?.id}`}
               />
             </Grid>
           </Grid>
         </Stack>
       )}
-      <Suspense fallback={<CompareConversationSkeleton />}>
-        <CompareConversation
-          data={
-            isLoadingBaselineVsReplay
-              ? null
-              : transformToConversations(
-                  baselineVsReplayData?.comparisonTranscripts,
-                )
-          }
-          isLoading={isLoadingBaselineVsReplay}
-          simulationCallType={rowData?.simulation_call_type}
-        />
-      </Suspense>
+      {!failed && (
+        <Suspense fallback={<CompareConversationSkeleton />}>
+          <CompareConversation
+            data={
+              isLoadingBaselineVsReplay
+                ? null
+                : transformToConversations(
+                    baselineVsReplayData?.comparison_transcripts,
+                  )
+            }
+            isLoading={isLoadingBaselineVsReplay}
+            simulationCallType={rowData?.simulation_call_type}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 }

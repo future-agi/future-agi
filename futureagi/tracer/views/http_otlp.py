@@ -4,7 +4,6 @@ import structlog
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,7 +13,8 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
-from tracer.utils.parsers import ProtobufParser
+from tracer.utils.otlp_file_evidence import sanitize_otlp_json
+from tracer.utils.parsers import IngestSafeJSONParser, ProtobufParser
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 logger = structlog.get_logger(__name__)
@@ -44,7 +44,7 @@ class OTLPTraceHTTPView(APIView):
     and Langfuse SDK Basic auth (Authorization: Basic base64(pk:sk)).
     """
 
-    parser_classes = [ProtobufParser, JSONParser]
+    parser_classes = [ProtobufParser, IngestSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -76,7 +76,24 @@ class OTLPTraceHTTPView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = str(workspace.id) if workspace else None
 
-            request_json = json.dumps(request.data)
+            # Scrub the wire attributes before serializing anything to Redis.
+            request_data = sanitize_otlp_json(request.data)
+
+            from tracer.utils.gateway_zdr import strip_gateway_spans_from_otlp_payload
+
+            payload_data, remaining_spans, dropped_zdr = (
+                strip_gateway_spans_from_otlp_payload(request_data, organization_id)
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+                if remaining_spans == 0:
+                    return Response({}, status=200)
+
+            request_json = json.dumps(payload_data)
             payload_key = payload_storage.store(request_json, ttl=PAYLOAD_DEFAULT_TTL)
 
             logger.info(

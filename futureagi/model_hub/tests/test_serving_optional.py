@@ -15,6 +15,7 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -605,6 +606,31 @@ class TestEmbeddingEvalPreprocessing:
 
         assert inputs["_model_serving_url"] == "http://ml-host:9000"
 
+    @pytest.mark.parametrize(
+        "eval_name", ["embedding_similarity", "semantic_list_contains"]
+    )
+    def test_a_private_serving_address_does_not_fail_the_eval(
+        self, eval_name, monkeypatch
+    ):
+        """The backend scores the built-in evals, so the sandbox's network
+        rules do not decide whether they run."""
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        monkeypatch.setenv("MODEL_SERVING_URL", "http://10.0.0.5:8080")
+        inputs = preprocess_inputs(eval_name, {"output": "a", "expected": "b"})
+
+        assert inputs["_model_serving_url"] == "http://10.0.0.5:8080"
+
+    def test_a_public_serving_address_is_left_to_the_sandbox(self, monkeypatch):
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        monkeypatch.setenv("MODEL_SERVING_URL", "https://8.8.8.8")
+        inputs = preprocess_inputs(
+            "embedding_similarity", {"output": "a", "expected": "b"}
+        )
+
+        assert inputs["_model_serving_url"] == "https://8.8.8.8"
+
     def test_clip_score_fails_fast_without_model_serving(self, model_serving_down):
         from evaluations.engine.preprocessing import preprocess_inputs
 
@@ -637,10 +663,13 @@ class TestEmbeddingEvalPreprocessing:
             assert preprocessing.preprocess_inputs("broken", {"x": 1}) == {"x": 1}
 
 
+def _system_code(name):
+    return yaml.safe_load((SYSTEM_EVALS / f"{name}.yaml").read_text())["config"]["code"]
+
+
 def _system_eval(name):
-    code = yaml.safe_load((SYSTEM_EVALS / f"{name}.yaml").read_text())["config"]["code"]
     namespace = {}
-    exec(code, namespace)  # noqa: S102 - trusted repo fixture
+    exec(_system_code(name), namespace)  # noqa: S102 - trusted repo fixture
     return namespace["evaluate"]
 
 
@@ -672,6 +701,313 @@ class TestEmbeddingEvalCodeUsesTheConfiguredUrl:
 
         assert result["score"] == 1.0
         assert paths == ["/model/v1/embed"]
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Embedding system evals: scored in the backend, not in the sandbox
+# ─────────────────────────────────────────────────────────────────────
+
+PRIVATE_SERVING_URL = "http://10.0.0.5:8080"
+IMAGE_DATA_URI = "data:image/png;base64,AAAA"
+IMAGE_VECTOR = [3.0, 4.0]
+
+
+def _text_vector(text):
+    """A small embedding that differs between texts, longer than an image's."""
+    return [1.0 + len(text), 1.0 + text.count("e"), 1.0 + text.count(" ")]
+
+
+class _FakeEmbedder:
+    def texts(self, texts):
+        return [_text_vector(text) for text in texts]
+
+    def image(self, url):
+        return IMAGE_VECTOR
+
+
+def _fake_urlopen(request, timeout=None):
+    """Model serving as the stored code calls it, with _FakeEmbedder's vectors."""
+    body = json.loads(request.data)
+    vectors = (
+        [IMAGE_VECTOR]
+        if "image" in body
+        else [_text_vector(text) for text in body["text"]]
+    )
+    payload = json.dumps({"embeddings": vectors}).encode()
+    return Mock(read=Mock(return_value=payload))
+
+
+def _code_evaluator(code, provenance):
+    from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
+
+    return CustomCodeEval(code=code, language="python", code_provenance=provenance)
+
+
+def _provenance(code, owner, flags=None, unsaved=False):
+    """Whose code the engine takes a template's ``code`` for."""
+    from evaluations.engine.instance import resolve_custom_code_spec
+
+    template = SimpleNamespace(
+        name="an eval",
+        owner=owner,
+        config={"code": code, **(flags or {})},
+        _state=SimpleNamespace(adding=unsaved),
+    )
+    return resolve_custom_code_spec(template)[2]
+
+
+@pytest.fixture
+def sandbox():
+    """The code executor's client, answering every run with a 0.5 score."""
+    with patch(
+        "agentic_eval.core_evals.fi_evals.function.functions.CodeExecution"
+    ) as execution:
+        execution.return_value.language = "python"
+        execution.return_value.execute.return_value = {
+            "status": "success",
+            "data": {"result": 0.5, "reason": "from the sandbox"},
+        }
+        yield execution
+
+
+BUILT_INS = [
+    (
+        "embedding_similarity",
+        {"output": "the cat sat", "expected": "a cat was sitting"},
+    ),
+    (
+        "semantic_list_contains",
+        {"output": "Refunds take five days.", "expected": '["money back"]'},
+    ),
+]
+
+
+class TestBuiltInEmbeddingEvalsScoreInTheBackend:
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_the_backend_calls_a_private_model_server(
+        self, name, inputs, embed_server, sandbox, monkeypatch
+    ):
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        base_url, paths = embed_server  # A loopback address.
+        monkeypatch.setenv("MODEL_SERVING_URL", base_url)
+        monkeypatch.setattr(serving_client, "_serving_client", None)
+
+        run_params = preprocess_inputs(name, dict(inputs))
+        result = _code_evaluator(_system_code(name), "system")._evaluate(**run_params)
+
+        assert result["metrics"][0]["value"] == 1.0
+        assert paths == ["/model/v1/embed"]
+        sandbox.assert_not_called()
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_an_earlier_stored_version_is_scored_the_same_way(
+        self, name, inputs, embed_server, sandbox, monkeypatch
+    ):
+        """A template that is not refreshed yet, or a pinned version, can hold
+        the code from before the address was configurable."""
+        base_url, paths = embed_server
+        monkeypatch.setenv("MODEL_SERVING_URL", base_url)
+        monkeypatch.setattr(serving_client, "_serving_client", None)
+        code = _system_code(name).replace(
+            '(kwargs.get("_model_serving_url") or "http://serving:8080").rstrip("/")',
+            '"http://serving:8080"',
+        )
+        assert "_model_serving_url" not in code
+
+        result = _code_evaluator(code, "system")._evaluate(**inputs)
+
+        assert result["metrics"][0]["value"] == 1.0
+        assert paths == ["/model/v1/embed"]
+        sandbox.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "name, output, expected, settings",
+        [
+            ("embedding_similarity", "the cat sat", "a cat was sitting", {}),
+            ("embedding_similarity", "same", "same", {}),
+            ("embedding_similarity", "", "x", {}),
+            ("embedding_similarity", "x", "  ", {}),
+            ("embedding_similarity", None, "x", {}),
+            ("embedding_similarity", "x", None, {}),
+            ("embedding_similarity", 5, "five", {}),
+            ("embedding_similarity", ["a", "b"], "a b", {}),
+            ("embedding_similarity", IMAGE_DATA_URI, IMAGE_DATA_URI, {}),
+            ("embedding_similarity", IMAGE_DATA_URI, "a cat", {}),
+            (
+                "semantic_list_contains",
+                "Refunds take five days. Call us.",
+                '["money back", "call us"]',
+                {},
+            ),
+            (
+                "semantic_list_contains",
+                "Refunds take five days. Call us.",
+                "money back, five days",
+                {"similarity_threshold": 0.9999},
+            ),
+            (
+                "semantic_list_contains",
+                "Refunds take five days. Call us.",
+                ["money back", "call us"],
+                {"similarity_threshold": "0.9999", "match_all": True},
+            ),
+            ("semantic_list_contains", "", "x", {}),
+            ("semantic_list_contains", "text", "", {}),
+            ("semantic_list_contains", "text", "[]", {}),
+            ("semantic_list_contains", "text", None, {}),
+            ("semantic_list_contains", "text 7", 7, {}),
+            ("semantic_list_contains", "!!!", "wow", {}),
+        ],
+    )
+    def test_the_score_and_reason_are_the_stored_codes(
+        self, name, output, expected, settings
+    ):
+        from agentic_eval.core_evals.fi_evals.function.embedding_evals import (
+            score_builtin,
+        )
+
+        with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            stored = _system_eval(name)(
+                None,
+                output,
+                expected,
+                None,
+                _model_serving_url="http://serving.test",
+                **settings,
+            )
+        scored = score_builtin(
+            name, {"output": output, "expected": expected, **settings}, _FakeEmbedder()
+        )
+
+        assert "error" not in stored["reason"].lower()
+        assert scored == {"result": stored["score"], "reason": stored["reason"]}
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_a_failed_call_is_an_error_that_does_not_name_the_address(
+        self, name, inputs, sandbox, monkeypatch
+    ):
+        monkeypatch.setenv("MODEL_SERVING_URL", _closed_port_url())
+        monkeypatch.setattr(serving_client, "_serving_client", None)
+
+        with pytest.raises(ValueError) as excinfo:
+            _code_evaluator(_system_code(name), "system")._evaluate(**inputs)
+
+        message = str(excinfo.value)
+        assert "the model server did not answer the request" in message
+        assert "127.0.0.1" not in message
+        sandbox.assert_not_called()
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_an_unchanged_copy_counts_as_the_built_in(self, name, inputs):
+        assert _provenance(_system_code(name), "user") == "system"
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_a_changed_copy_is_refused_when_serving_is_private(
+        self, name, inputs, sandbox, monkeypatch
+    ):
+        """It would score its connection error as a 0."""
+        from agentic_eval.core_evals.fi_utils.exceptions import (
+            CodeEvalInternalServiceError,
+        )
+
+        monkeypatch.setenv("MODEL_SERVING_URL", PRIVATE_SERVING_URL)
+        code = _system_code(name) + "\n# changed\n"
+
+        with pytest.raises(CodeEvalInternalServiceError, match=f"built-in {name} eval"):
+            _code_evaluator(code, "user")._evaluate(**inputs)
+
+        sandbox.assert_not_called()
+
+    def test_a_changed_copy_runs_when_serving_is_public(self, sandbox, monkeypatch):
+        monkeypatch.setenv("MODEL_SERVING_URL", "https://8.8.8.8")
+        code = _system_code("embedding_similarity") + "\n# changed\n"
+
+        result = _code_evaluator(code, "user")._evaluate(output="a", expected="b")
+
+        assert result["metrics"][0]["value"] == 0.5
+        assert sandbox.call_args.kwargs["code"] == code
+
+    def test_a_users_own_eval_of_the_same_name_runs_as_written(
+        self, sandbox, monkeypatch
+    ):
+        from evaluations.engine.preprocessing import preprocess_inputs
+
+        monkeypatch.setenv("MODEL_SERVING_URL", PRIVATE_SERVING_URL)
+        code = "def evaluate(output, expected, **kwargs):\n    return output == 'a'\n"
+
+        run_params = preprocess_inputs(
+            "embedding_similarity", {"output": "a", "expected": "b"}
+        )
+        result = _code_evaluator(code, "user")._evaluate(**run_params)
+
+        assert result["metrics"][0]["value"] == 0.5
+        assert sandbox.call_args.kwargs["code"] == code
+
+    @pytest.mark.parametrize("flags", [{}, {"function_eval": True}])
+    def test_an_unchanged_copy_of_the_earlier_code_is_scored_in_the_backend(
+        self, flags, embed_server, sandbox, monkeypatch
+    ):
+        """The refresh of the built-in does not touch a copy made before it."""
+        from agentic_eval.core_evals.fi_evals.function.earlier_builtin_code import (
+            EARLIER_BUILTIN_CODE,
+        )
+
+        base_url, paths = embed_server
+        monkeypatch.setenv("MODEL_SERVING_URL", base_url)
+        monkeypatch.setattr(serving_client, "_serving_client", None)
+        [code] = EARLIER_BUILTIN_CODE
+        provenance = _provenance(code, "user", flags)
+
+        result = _code_evaluator(code, provenance)._evaluate(output="a", expected="b")
+
+        assert provenance == "system"
+        assert result["metrics"][0]["value"] == 1.0
+        assert paths == ["/model/v1/embed"]
+        sandbox.assert_not_called()
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    @pytest.mark.parametrize(
+        "owner, flags, unsaved",
+        [
+            ("user", {}, False),
+            ("user", {"function_eval": True}, False),
+            ("user", {"original_eval_type_id": "EmbeddingSimilarity"}, False),
+            # The default owner of a template built in memory.
+            ("system", {}, True),
+        ],
+    )
+    def test_changed_code_never_counts_as_the_built_in(
+        self, owner, flags, unsaved, name, inputs
+    ):
+        """The backend would score the built-in eval in place of the change."""
+        code = _system_code(name) + "\n# changed\n"
+
+        assert _provenance(code, owner, flags, unsaved) == "user"
+
+    @pytest.mark.parametrize("name, inputs", BUILT_INS)
+    def test_a_saved_system_template_keeps_its_own_earlier_code(self, name, inputs):
+        code = _system_code(name) + "\n# earlier\n"
+
+        assert _provenance(code, "system") == "system"
+
+    def test_a_very_long_output_is_refused_before_it_is_embedded(self):
+        from agentic_eval.core_evals.fi_evals.function import embedding_evals
+
+        embedder = Mock()
+        with pytest.raises(embedding_evals.EmbeddingError, match="Too much text"):
+            embedding_evals.semantic_list_contains("a\n" * 5000, "x", embedder)
+
+        embedder.texts.assert_not_called()
+
+    def test_the_comparison_has_a_time_limit(self, monkeypatch):
+        from agentic_eval.core_evals.fi_evals.function import embedding_evals
+
+        monkeypatch.setattr(embedding_evals, "_COMPARE_TIMEOUT_SECONDS", -1)
+        with pytest.raises(embedding_evals.EmbeddingError, match="took more than"):
+            embedding_evals.semantic_list_contains(
+                "Refunds take five days.", "money back", _FakeEmbedder()
+            )
 
 
 @pytest.mark.parametrize("model", ["/srv/model", "../model", "a/b/c", "http://x/m"])

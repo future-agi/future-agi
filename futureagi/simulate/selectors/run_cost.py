@@ -31,18 +31,23 @@ from simulate.selectors.run_resume import (
     native_has_usage_refusal,
     native_stopped_by_usage_limit,
 )
+from simulate.services.credit_cap_migration import job_dollar_cap
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
+    SIMULATION_CREDITS_PER_USD,
     _is_run_job,
     credits_decimal,
     credits_of,
     dimension_unit_usd,
     harness_consumption,
+    hosted_sandbox_rates_usd,
     is_billable_receipt,
     is_cloud_billing_active,
     native_sim_usd,
     provisional_sim_usd,
     provisional_sim_usd_batch,
+    sandbox_compute_usd,
+    voice_simulation_pricing_unit_usd,
     workspace_max_run_credits,
 )
 from simulate.services.hosted_harness import (
@@ -83,7 +88,9 @@ _SETTLED_EXECUTION_STATUSES = frozenset(
 UNCOUNTED_ITEMS: tuple[str, ...] = ("error_localizer", "eval_only_reruns")
 
 
-def _unavailable_estimate(reason: str, *, max_allowed: int | None) -> dict[str, Any]:
+def _unavailable_estimate(
+    reason: str, *, max_allowed: Decimal | int | None
+) -> dict[str, Any]:
     return {
         "available": False,
         "reason": reason,
@@ -113,7 +120,10 @@ def estimate_run(
         else None
     )
     try:
-        unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
+        if voice:
+            unit_usd = voice_simulation_pricing_unit_usd(org_id=env_org_id)
+        else:
+            unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
     except Exception:
         logger.exception(
             "run_estimate_price_lookup_failed environment_id=%s dimension=%s",
@@ -278,7 +288,7 @@ def _hosted_job_cost(
             "credits": None,
             "basis": "list_rate",
             "state": state,
-            "max_credits": job.max_credits,
+            "max_credits": job_dollar_cap(job),
             "limit_reached_at": job.limit_reached_at,
             "stopped_by": stopped_by,
             "not_started": not_started,
@@ -329,7 +339,7 @@ def _hosted_job_cost(
             "credits": None,
             "basis": "list_rate",
             "state": state,
-            "max_credits": job.max_credits,
+            "max_credits": job_dollar_cap(job),
             "limit_reached_at": job.limit_reached_at,
             "stopped_by": stopped_by,
             "not_started": not_started,
@@ -370,7 +380,7 @@ def _hosted_job_cost(
         "credits": total_credits,
         "basis": "list_rate",
         "state": state,
-        "max_credits": job.max_credits,
+        "max_credits": job_dollar_cap(job),
         "limit_reached_at": job.limit_reached_at,
         "stopped_by": stopped_by,
         "not_started": not_started,
@@ -401,7 +411,8 @@ def _hosted_job_cost(
         )
         try:
             rate_credits: float | None = float(
-                dimension_unit_usd(dimension, org_id=job_org_id) * Decimal("100")
+                dimension_unit_usd(dimension, org_id=job_org_id)
+                * SIMULATION_CREDITS_PER_USD
             )
         except Exception:
             logger.exception(
@@ -410,22 +421,57 @@ def _hosted_job_cost(
                 dimension,
             )
             rate_credits = None
-        result["by_action"] = [
+        try:
+            sbx_usd, sbx_usage = sandbox_compute_usd(job, org_id=job_org_id)
+            sbx_credits_dec = credits_decimal(sbx_usd)
+            vcpu_rate_usd, _ram_rate_usd = hosted_sandbox_rates_usd(org_id=job_org_id)
+            sbx_vcpu_rate_credits: float | None = float(
+                vcpu_rate_usd * SIMULATION_CREDITS_PER_USD
+            )
+        except Exception:
+            logger.exception("run_cost_sandbox_rate_lookup_failed job_id=%s", job.id)
+            sbx_credits_dec = Decimal("0.00")
+            sbx_usage = {"sandbox_vcpu_hours": Decimal("0")}
+            sbx_vcpu_rate_credits = None
+        has_sandbox_compute = (
+            sbx_credits_dec > 0
+            or (sbx_usage.get("sandbox_vcpu_hours") or 0) > 0
+            or (sbx_usage.get("sandbox_ram_gib_hours") or 0) > 0
+        )
+        sim_only_credits_dec = (
+            max(Decimal("0.00"), sim_credits_dec - sbx_credits_dec)
+            if has_sandbox_compute
+            else sim_credits_dec
+        )
+        by_action: list[dict[str, Any]] = [
             {
                 "action": "simulation",
                 "quantity": quantity,
                 "unit": unit,
                 "rate_credits": rate_credits,
-                "credits": float(sim_credits_dec),
+                "credits": float(sim_only_credits_dec),
             },
+        ]
+        if has_sandbox_compute:
+            by_action.append(
+                {
+                    "action": "sandbox compute",
+                    "quantity": float(sbx_usage.get("sandbox_vcpu_hours") or 0),
+                    "unit": "vcpu_hours",
+                    "rate_credits": sbx_vcpu_rate_credits,
+                    "credits": float(sbx_credits_dec),
+                }
+            )
+        by_action.append(
             {
                 "action": "evaluations",
                 "quantity": None,
                 "unit": None,
                 "rate_credits": None,
                 "credits": float(eval_credits_dec),
-            },
-        ]
+            }
+        )
+        result["by_action"] = by_action
         result["not_in_total"] = [
             {"item": "not_started", "count": not_started},
             {"item": "platform_failure", "count": platform_failure},

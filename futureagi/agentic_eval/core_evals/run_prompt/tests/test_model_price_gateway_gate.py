@@ -6,6 +6,7 @@
 """
 
 import copy
+from datetime import UTC, datetime
 
 import pytest
 
@@ -61,13 +62,14 @@ class TestNamedModelListPrices:
             ("command-r-plus", 2.50, 10.00),
             ("command-r-plus-08-2024", 2.50, 10.00),
             ("gpt-6.2-astra", 4.00, 20.00),
-            ("claude-mythos-5-2", 15.00, 75.00),
+            ("claude-mythos-5-2", 8.00, 40.00),
             ("gemini/gemini-4-carbon", 1.25, 10.00),
             ("gemini/gemini-4-hydrogen", 0.50, 3.00),
         ],
     )
     def test_list_price(self, model_name, input_rate, output_rate):
-        pricing = get_model_pricing(model_name)
+        # List prices in force during 2026 (some Gemini Flash rates change on 1 Jan 2027).
+        pricing = get_model_pricing(model_name, at=datetime(2026, 6, 1, tzinfo=UTC))
         assert pricing is not None
         assert pricing["input_per_1M_tokens"] == pytest.approx(input_rate)
         assert pricing["output_per_1M_tokens"] == pytest.approx(output_rate)

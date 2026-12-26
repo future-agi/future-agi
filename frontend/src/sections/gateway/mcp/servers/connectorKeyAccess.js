@@ -4,11 +4,11 @@ import Box from "@mui/material/Box";
 import { GATEWAY_MONO } from "../../utils/fonts";
 
 // Where keys reach the tools of a server added from the connector catalog.
-// The gateway leaves such a server out of what the organization's access
-// default serves, so keys reach its tools through the connector's own
-// virtual server, which applies its approvals.
+// The access default alone never serves such a server: keys reach its tools
+// through the connector's own virtual server, and through the organization
+// default when that lists it. Its approvals apply at both.
 export const CONNECTOR_KEY_ACCESS =
-  "Keys reach this connector's tools through its own virtual server, which applies its approvals, and never through the organization default. Copy the endpoint from MCP > Virtual servers.";
+  "Keys reach this connector's tools through its own virtual server, and at /mcp when the organization default includes it. Its approvals apply at both. Copy the endpoint from MCP > Virtual servers.";
 // Shown when no virtual server under the connector's slug has it as a
 // member: that virtual server was deleted, or edited to leave it out. The
 // slug is the connector's server id (every add path writes its own virtual

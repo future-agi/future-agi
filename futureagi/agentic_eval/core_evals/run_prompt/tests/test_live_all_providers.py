@@ -14,7 +14,7 @@ This module tests ALL models from the following providers:
 - Together AI (3 models)
 - Cohere (2 models)
 - DeepSeek (2 models)
-- Fireworks AI (5 models)
+- Fireworks AI (1 model)
 - AI21 (3 models)
 - Cerebras (2 models)
 
@@ -179,21 +179,14 @@ ANTHROPIC_MODELS = [
 
 # Groq Models
 GROQ_MODELS = [
-    "groq/llama3-8b-8192",
-    "groq/llama3-70b-8192",
     "groq/llama-3.3-70b-versatile",
     "groq/llama-3.1-8b-instant",
-    "groq/gemma2-9b-it",
     "groq/meta-llama/llama-4-scout-17b-16e-instruct",
     "groq/moonshotai/kimi-k2-instruct",
     "groq/openai/gpt-oss-120b",
     "groq/openai/gpt-oss-20b",
     "groq/meta-llama/llama-guard-4-12b",
     "groq/qwen/qwen3-32b",
-    "groq/meta-llama/llama-4-maverick-17b-128e-instruct",
-    "groq/compound-beta",
-    "groq/compound-beta-mini",
-    "groq/deepseek-r1-distill-llama-70b",
     "groq/allam-2-7b",
 ]
 
@@ -1576,11 +1569,7 @@ DEEPSEEK_REASONING_MODELS = [
 
 # Fireworks AI Models
 FIREWORKS_AI_MODELS = [
-    "fireworks_ai/accounts/fireworks/models/llama-v3p2-1b-instruct",
-    "fireworks_ai/accounts/fireworks/models/llama-v3p2-3b-instruct",
-    "fireworks_ai/accounts/fireworks/models/firefunction-v2",
-    "fireworks_ai/accounts/fireworks/models/mixtral-8x22b-instruct-hf",
-    "fireworks_ai/accounts/fireworks/models/qwen2-72b-instruct",
+    "fireworks_ai/accounts/fireworks/models/gpt-oss-120b",
 ]
 
 # AI21 Models
@@ -2202,7 +2191,7 @@ class TestFireworksAILiveAllModels:
     )
     def test_fireworks_ai_combined_parameters(self, temp, max_tok, top_p):
         """Test Fireworks AI with combined parameter variations."""
-        model = "fireworks_ai/accounts/fireworks/models/llama-v3p2-1b-instruct"
+        model = "fireworks_ai/accounts/fireworks/models/gpt-oss-120b"
         content, response = run_model_test(
             model_name=model,
             api_key=self.api_key,

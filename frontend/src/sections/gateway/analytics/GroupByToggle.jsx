@@ -4,6 +4,7 @@ import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
 import { SEGMENT_SX } from "./segmentStyle";
+import { useToggleGroupKeyboardNav } from "../components/useToggleGroupKeyboardNav";
 
 // "Group by" for an analytics tab: one compact segmented control on the
 // theme's type scale.
@@ -13,6 +14,11 @@ export default function GroupByToggle({
   onChange,
   label = "Group by",
 }) {
+  const { getItemProps } = useToggleGroupKeyboardNav({
+    values: options.map((opt) => opt.value),
+    value,
+    onSelect: onChange,
+  });
   return (
     <ToggleButtonGroup
       value={value}
@@ -25,8 +31,12 @@ export default function GroupByToggle({
         ...SEGMENT_SX,
       }}
     >
-      {options.map((opt) => (
-        <ToggleButton key={opt.value} value={opt.value}>
+      {options.map((opt, index) => (
+        <ToggleButton
+          key={opt.value}
+          value={opt.value}
+          {...getItemProps(opt.value, index)}
+        >
           {opt.label}
         </ToggleButton>
       ))}

@@ -6,6 +6,7 @@ import uuid
 
 from django.db import transaction
 from django.db.models import Count, F, Max, Min, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSIONS
@@ -652,11 +653,12 @@ def _recount(state: TraceGroupingIssueState, *, structural: bool = False) -> Non
         span_id__isnull=True,
         trace_session_id__isnull=True,
     )
+    effective_time = Coalesce("occurred_at", "finding__report__recorded_at")
     totals = memberships.aggregate(
         count=Count("finding_id", distinct=True),
         traces=Count("trace_id", distinct=True),
-        first=Min("finding__report__recorded_at"),
-        last=Max("finding__report__recorded_at"),
+        first=Min(effective_time),
+        last=Max(effective_time),
     )
     cluster.error_count = totals["count"] or 0
     cluster.total_events = totals["count"] or 0
@@ -666,17 +668,27 @@ def _recount(state: TraceGroupingIssueState, *, structural: bool = False) -> Non
     cluster.error_ids = []
     cluster.first_seen = totals["first"]
     cluster.last_seen = totals["last"]
-    cluster.save(
-        update_fields=[
-            "error_count",
-            "total_events",
-            "unique_traces",
-            "error_ids",
-            "first_seen",
-            "last_seen",
-            "updated_at",
-        ]
-    )
+    update_fields = [
+        "error_count",
+        "total_events",
+        "unique_traces",
+        "error_ids",
+        "first_seen",
+        "last_seen",
+        "updated_at",
+    ]
+    if not cluster.issue_category:
+        derived_category = (
+            memberships.exclude(finding__category__isnull=True)
+            .exclude(finding__category="")
+            .order_by("id")
+            .values_list("finding__category", flat=True)
+            .first()
+        )
+        if derived_category:
+            cluster.issue_category = derived_category[:100]
+            update_fields.append("issue_category")
+    cluster.save(update_fields=update_fields)
     from tracer.services.feed_escalation import request_evaluation
 
     request_evaluation(cluster.pk, structural=structural)
@@ -702,12 +714,21 @@ def _new_issue(
     if len(prototype_scopes) != 1:
         raise GroupingConflict("grouping prototypes cross execution scopes")
     test_execution_id = next(iter(prototype_scopes))
+    prototype_category = (
+        TraceInvestigationFinding.no_workspace_objects.filter(id__in=prototype_ids)
+        .exclude(category__isnull=True)
+        .exclude(category="")
+        .order_by("ordinal", "id")
+        .values_list("category", flat=True)
+        .first()
+    )
     cluster = TraceErrorGroup.no_workspace_objects.create(
         id=cluster_id,
         project_id=scope.project_id,
         cluster_id=display_id,
         source="scanner",
         issue_group="Investigation findings",
+        issue_category=prototype_category[:100] if prototype_category else None,
         eval_target_type=None,
         error_type=mechanism["mechanism"][:200],
         title=mechanism.get("title", mechanism["mechanism"])[:1000],

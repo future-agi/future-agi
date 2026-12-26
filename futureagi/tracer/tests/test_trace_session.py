@@ -19,6 +19,7 @@ from rest_framework import status
 from tracer.models.observation_span import EvalLogger, EvalTargetType, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+from tracer.services.attachments import session_deletion
 from tracer.services.clickhouse.bounded_graph_reads import (
     BoundedGraphReadError,
     GraphCandidateSample,
@@ -50,6 +51,9 @@ SESSION_ROLLUP_RESULT_COLUMNS = [
 # direct dispatcher call that reads or schedules a snapshot passes both too.
 GRAPH_ORGANIZATION_ID = str(uuid.uuid4())
 GRAPH_WORKSPACE_ID = str(uuid.uuid4())
+
+# Bound at import, before the suite's autouse stub replaces it.
+deleted_survivor_ids = session_deletion.deleted_survivor_ids
 
 
 def _create_session_with_span(project, name, created_at=None):
@@ -255,6 +259,41 @@ class TestTraceSessionRetrieveAPI:
             response = auth_client.get(f"/tracer/trace-session/{session_id}/")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize(
+        "stored,served", [("Refund flow", "Refund flow"), ("", None)]
+    )
+    def test_retrieve_session_carries_its_name(
+        self, auth_client, trace_session, stored, served
+    ):
+        """The session window names a session reached with Next or Prev, which
+        is not the row it was opened from."""
+        TraceSession.objects.filter(id=trace_session.id).update(name=stored)
+        response = auth_client.get(f"/tracer/trace-session/{trace_session.id}/")
+        assert get_result(response)["session_metadata"]["name"] == served
+
+    @pytest.mark.parametrize(
+        "display_name,external,served",
+        [
+            ("Renamed here", "sess-7", "Renamed here"),
+            (None, "sess-7", "sess-7"),
+            (None, None, None),
+        ],
+    )
+    def test_retrieve_ch_only_session_carries_its_name(
+        self, auth_client, observe_project, display_name, external, served
+    ):
+        with mock.patch(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            return_value={
+                "project_id": str(observe_project.id),
+                "external_session_id": external,
+                "display_name": display_name,
+            },
+        ):
+            response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["name"] == served
 
     def test_retrieve_session_has_navigation_fields(self, auth_client, trace_session):
         """Session detail response includes previous/next session IDs in session_metadata."""
@@ -1847,6 +1886,51 @@ class TestTraceSessionWorkspaceScopeAPI:
         else:
             resolve_session_fields.assert_not_called()
 
+    def test_session_id_filter_values_leave_out_deleted_sessions(
+        self, auth_client, observe_project, monkeypatch
+    ):
+        # ClickHouse still holds a live row of all three: a Postgres delete
+        # does not mark it, and one more span makes a collector row live again.
+        kept = str(uuid.uuid4())
+        deleted_in_postgres = TraceSession.objects.create(
+            project=observe_project, name="deleted in Postgres"
+        )
+        TraceSession.objects.filter(id=deleted_in_postgres.id).update(deleted=True)
+        deleted_collector_session = uuid.uuid4()
+        TraceSessionOverlay._base_manager.create(
+            trace_session_id=deleted_collector_session,
+            project_id=observe_project.id,
+            deleted=True,
+        )
+        stored = [str(deleted_in_postgres.id), kept, str(deleted_collector_session)]
+        analytics = mock.Mock()
+        analytics.execute_ch_query.return_value = mock.Mock(
+            data=[{"val": value, "label": value} for value in stored]
+        )
+        monkeypatch.setattr(
+            session_deletion, "deleted_survivor_ids", deleted_survivor_ids
+        )
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.trace_session_dict_reader."
+                "resolve_session_fields",
+                return_value={},
+            ),
+        ):
+            response = auth_client.get(
+                "/tracer/trace-session/get_session_filter_values/",
+                {"project_id": str(observe_project.id), "column": "session_id"},
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        payload = get_result(response)
+        assert payload["values"] == [{"value": kept, "label": kept}]
+        assert payload["next"] is False
+
     def test_identity_filter_deadline_exhaustion_is_a_typed_sanitized_503(
         self, auth_client, observe_project
     ):
@@ -2891,6 +2975,41 @@ class TestTraceSessionCHOnlyDestroyPath:
         row = call_args.args[1][0]
         is_deleted_col_idx = 5
         assert row[is_deleted_col_idx] == 1
+
+    def test_delete_ch_only_session_retires_its_collector_spans(
+        self, auth_client, observe_project
+    ):
+        """The list, count and export aggregate live spans, so the
+        delete must tombstone the session's collector traces (keyed by the
+        survivor id), as the public thread delete does."""
+        session_id = uuid.uuid4()
+        survivor_id = str(uuid.uuid4())
+
+        with (
+            mock.patch(
+                "tracer.views.trace_session._resolve_ch_session_fields",
+                return_value={
+                    "project_id": observe_project.id,
+                    "canonical_session_id": survivor_id,
+                    "external_session_id": "ext-session-1",
+                    "first_seen": timezone.now(),
+                    "bookmarked": False,
+                    "display_name": None,
+                },
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.curated_writer._get_client"
+            ) as mock_ch_client,
+            mock.patch(
+                "tracer.services.clickhouse.v2.span_writer."
+                "retire_session_spans_on_commit"
+            ) as retire,
+        ):
+            mock_ch_client.return_value = mock.Mock()
+            response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        retire.assert_called_once_with(observe_project.id, [survivor_id])
 
     def test_delete_ch_only_session_not_found_returns_404(
         self, auth_client, observe_project

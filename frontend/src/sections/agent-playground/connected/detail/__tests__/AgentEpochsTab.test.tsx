@@ -6,6 +6,7 @@ import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
 import type { AgentChoice } from "src/sections/simulate/epochs/NewEpochDrawer";
 
@@ -145,25 +146,33 @@ vi.mock(
   },
 );
 
+// The test setup lets everyone run; here the role decides.
+vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
+
 const { default: AgentEpochsTab } = await import("../AgentEpochsTab");
 const { emptyDescriptionFor, pickerReasonFor } = await import(
   "../agentEpochsHelpers"
 );
 
-function renderTab(url = `/dashboard/agents/connected/${AGENT_ID}/epochs`) {
+function renderTab(
+  url = `/dashboard/agents/connected/${AGENT_ID}/epochs`,
+  role?: string,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[url]}>
-        <Routes>
-          <Route
-            path="/dashboard/agents/connected/:agentId/epochs"
-            element={children}
-          />
-        </Routes>
-      </MemoryRouter>
+      <AuthContext.Provider value={{ authenticated: true, role } as never}>
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route
+              path="/dashboard/agents/connected/:agentId/epochs"
+              element={children}
+            />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
     </QueryClientProvider>
   );
   return render(<AgentEpochsTab />, { wrapper: Wrapper });
@@ -231,6 +240,27 @@ describe("AgentEpochsTab", () => {
     await user.click(screen.getByRole("option", { name: "No grouping" }));
     expect(screen.queryByTestId(/^epoch-group-/)).toBeNull();
   });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "keeps New epoch off for %s, with the reason",
+    (role) => {
+      renderTab(undefined, role);
+      expect(screen.getByTestId("agent-epochs-new-button")).toBeDisabled();
+      expect(
+        screen.getByLabelText("You don't have permission to start runs."),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(["workspace_member", "Member"])(
+    "opens New epoch for %s",
+    async (role) => {
+      const user = userEvent.setup();
+      renderTab(undefined, role);
+      await user.click(screen.getByTestId("agent-epochs-new-button"));
+      expect(screen.getByTestId("mock-new-epoch-drawer")).toBeInTheDocument();
+    },
+  );
 
   it("opens NewEpochDrawer with the mapped preset agent and backTo path", async () => {
     const user = userEvent.setup();

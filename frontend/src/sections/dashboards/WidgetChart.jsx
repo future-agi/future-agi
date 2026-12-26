@@ -86,9 +86,21 @@ function QueryReadStatus({
   hasSnapshot,
   retryUnavailable,
   pollingPaused,
+  omittedGroups = 0,
 }) {
   if (!unavailable || (hasSnapshot && !retryUnavailable && !pollingPaused)) {
-    return null;
+    if (!omittedGroups) return null;
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ width: "100%", px: 1, pt: 0.5, textAlign: "center" }}
+      >
+        {omittedGroups === 1
+          ? "1 group with a link is not shown because it could not be checked for private recordings."
+          : `${omittedGroups} groups with links are not shown because they could not be checked for private recordings.`}
+      </Typography>
+    );
   }
 
   return (
@@ -112,6 +124,7 @@ QueryReadStatus.propTypes = {
   hasSnapshot: PropTypes.bool,
   retryUnavailable: PropTypes.bool,
   pollingPaused: PropTypes.bool,
+  omittedGroups: PropTypes.number,
 };
 
 const getDashboardSnapshot = (response, signature) => {
@@ -635,6 +648,12 @@ export default function WidgetChart({
     };
   }, [axisConfig?.leftY, renderableMetrics]);
 
+  // The metrics of a widget share its groups, so the largest count names them.
+  const omittedCounts = renderableMetrics.map(
+    ({ metric }) => metric?.breakdown_values_omitted || 0,
+  );
+  const omittedGroups = Math.max(0, ...omittedCounts);
+
   const isDark = theme.palette.mode === "dark";
   const makeFormatter =
     (cfg, fallbackDecimals = autoDecimals, includeUnit = true) =>
@@ -721,6 +740,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {showHistogram && (
           <Box
@@ -763,6 +783,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -794,6 +815,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -827,6 +849,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Stack
           direction="row"
@@ -975,12 +998,13 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <table
           style={{
             width: "100%",
             borderCollapse: "collapse",
-            fontSize: "12px",
+            fontSize: "11px",
           }}
         >
           <thead>
@@ -990,7 +1014,7 @@ export default function WidgetChart({
                   textAlign: "left",
                   padding: "6px 10px",
                   fontWeight: 600,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   borderBottom: `2px solid ${theme.palette.divider}`,
                   position: "sticky",
@@ -1008,7 +1032,7 @@ export default function WidgetChart({
                     sx={{
                       display: "block",
                       fontWeight: 400,
-                      fontSize: "11px",
+                      fontSize: "10px",
                       color: "text.disabled",
                       whiteSpace: "nowrap",
                     }}
@@ -1024,7 +1048,7 @@ export default function WidgetChart({
                     textAlign: "right",
                     padding: "6px 10px",
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: theme.palette.text.secondary,
                     borderBottom: `2px solid ${theme.palette.divider}`,
                     position: "sticky",
@@ -1089,7 +1113,7 @@ export default function WidgetChart({
                     style={{
                       padding: "5px 10px",
                       fontWeight: 500,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: theme.palette.text.primary,
                       position: "sticky",
                       left: 0,
@@ -1112,7 +1136,7 @@ export default function WidgetChart({
                           textAlign: "right",
                           padding: "5px 10px",
                           fontVariantNumeric: "tabular-nums",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color:
                             val && val !== 0
                               ? theme.palette.text.primary
@@ -1149,6 +1173,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <WidgetPieCharts
           groups={pieGroups}
@@ -1183,6 +1208,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {/* Legend */}
         <Stack
@@ -1208,7 +1234,7 @@ export default function WidgetChart({
                 sx={{
                   color: "text.secondary",
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {s.name}
@@ -1234,7 +1260,7 @@ export default function WidgetChart({
               flexShrink: 0,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Metric
@@ -1245,7 +1271,7 @@ export default function WidgetChart({
               flex: 1,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Value
@@ -1276,7 +1302,7 @@ export default function WidgetChart({
                     minWidth: 140,
                     flexShrink: 0,
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.primary",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -1344,7 +1370,7 @@ export default function WidgetChart({
                       minWidth: 60,
                       textAlign: "right",
                       fontWeight: 600,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                       fontVariantNumeric: "tabular-nums",
                       flexShrink: 0,
@@ -1382,6 +1408,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Alert severity="warning" sx={{ width: "100%" }}>
           {outOfRangeWarning}
@@ -1514,7 +1541,7 @@ export default function WidgetChart({
       ...(!isHorizontal && chartTimeWindow ? chartTimeWindow : {}),
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         datetimeUTC: false,
         ...(!isHorizontal && {
           datetimeFormatter: {
@@ -1530,7 +1557,7 @@ export default function WidgetChart({
       ...(axisConfig?.xAxis?.label && {
         title: {
           text: axisConfig.xAxis.label,
-          style: { fontSize: "12px", color: theme.palette.text.secondary },
+          style: { fontSize: "11px", color: theme.palette.text.secondary },
         },
       }),
       crosshairs: {
@@ -1567,11 +1594,11 @@ export default function WidgetChart({
           ...(leftCfg.label && {
             title: {
               text: leftCfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: formatVal,
           },
         };
@@ -1598,11 +1625,11 @@ export default function WidgetChart({
           ...(cfg.label && {
             title: {
               text: cfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: makeFormatter(cfg),
           },
         };
@@ -1654,7 +1681,7 @@ export default function WidgetChart({
           shared: true,
           intersect: false,
           theme: theme.palette.mode,
-          style: { fontSize: "12px" },
+          style: { fontSize: "11px" },
           x: {
             format: "MMM dd, yyyy",
           },
@@ -1666,7 +1693,13 @@ export default function WidgetChart({
               const cfg = seriesUnit
                 ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }
                 : leftAxisFormatConfig;
-              return makeFormatter(cfg)(val);
+              return escapeHtml(String(makeFormatter(cfg)(val) ?? ""));
+            },
+            title: {
+              formatter: (seriesName) =>
+                seriesName != null && String(seriesName) !== ""
+                  ? `${escapeHtml(String(seriesName))}: `
+                  : "",
             },
           },
         }
@@ -1701,14 +1734,14 @@ export default function WidgetChart({
                 theme,
                 pct >= 0 ? "success" : "danger",
               ).fg;
-              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
+              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:13px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:11px">from previous</span></div>`;
             }
             return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                             <div style="padding:14px 16px;flex:1">
-                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
-                <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
+                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
+                <div style="font-size:11px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                 <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                  <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                  <span style="font-weight:600;font-size:18px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                 </div>
                 ${changeHtml}
               </div>
@@ -1761,6 +1794,7 @@ export default function WidgetChart({
         hasSnapshot={Boolean(renderableSnapshot)}
         retryUnavailable={retryUnavailable}
         pollingPaused={pollingPaused}
+        omittedGroups={omittedGroups}
       />
       {legendNames.length > 1 && (
         <ChartLegend

@@ -1,13 +1,17 @@
 package ipacl
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 func newRC(clientIP string) *models.RequestContext {
@@ -222,6 +226,73 @@ func TestPlugin_InvalidEntries_Skipped(t *testing.T) {
 	}
 }
 
+// An allow list that is on and has entries, none of them usable, still
+// restricts: it denies every address instead of reading as "no allow list".
+func TestPlugin_AllowListWithNoUsableEntry_Denies(t *testing.T) {
+	bad := []string{"203.0.113.0/33", ""}
+	cases := []struct {
+		name string
+		node config.IPACLConfig
+		org  *tenant.IPACLConfig
+		want pipeline.Action
+	}{
+		{"org list", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Allow: bad}, pipeline.ShortCircuit},
+		{"org list turned off", config.IPACLConfig{}, &tenant.IPACLConfig{Allow: bad}, pipeline.Continue},
+		{"org list with no entry", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true}, pipeline.Continue},
+		{"org deny list only", config.IPACLConfig{}, &tenant.IPACLConfig{Enabled: true, Deny: bad}, pipeline.Continue},
+		{"node list", config.IPACLConfig{Enabled: true, Allow: bad}, nil, pipeline.ShortCircuit},
+		{"node list turned off", config.IPACLConfig{Allow: bad}, nil, pipeline.Continue},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			defer slog.SetDefault(prev)
+
+			tenants := tenant.NewStore()
+			tenants.Set("org-a", &tenant.OrgConfig{IPACL: tc.org})
+			p := New(tc.node, tenants)
+			for range 2 {
+				if got := orgAction(p, "8.8.8.8"); got != tc.want {
+					t.Fatalf("action = %d, want %d", got, tc.want)
+				}
+			}
+			// Said once per list, not on every request.
+			warnings := 0
+			if tc.want == pipeline.ShortCircuit {
+				warnings = 1
+			}
+			if got := strings.Count(logs.String(), "denying all requests"); got != warnings {
+				t.Fatalf("%d warnings that all requests are denied, want %d:\n%s", got, warnings, logs.String())
+			}
+		})
+	}
+}
+
+func TestPlugin_OrgAllowListWithOneBadEntry_EnforcesTheGoodOne(t *testing.T) {
+	tenants := tenant.NewStore()
+	tenants.Set("org-a", &tenant.OrgConfig{IPACL: &tenant.IPACLConfig{
+		Enabled: true, Allow: []string{"203.0.113.0/33", "198.51.100.0/24"},
+	}})
+	p := New(config.IPACLConfig{}, tenants)
+	for ip, want := range map[string]pipeline.Action{
+		"198.51.100.7": pipeline.Continue,
+		"203.0.113.7":  pipeline.ShortCircuit,
+	} {
+		if got := orgAction(p, ip); got != want {
+			t.Errorf("%s: action = %d, want %d", ip, got, want)
+		}
+	}
+}
+
+func orgAction(p *Plugin, ip string) pipeline.Action {
+	rc := newRC(ip)
+	defer rc.Release()
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-a"
+	return p.ProcessRequest(context.Background(), rc).Action
+}
+
 func TestPlugin_Counts(t *testing.T) {
 	p := New(config.IPACLConfig{
 		Enabled: true,
@@ -309,5 +380,27 @@ func TestParseCIDROrIP_Invalid(t *testing.T) {
 	}
 	if parseCIDROrIP("") != nil {
 		t.Fatal("expected nil for empty input")
+	}
+}
+
+// The console refuses what this parser cannot read; both sides pin this list
+// (futureagi/agentcc/tests/test_org_ip_acl_validation.py).
+func TestParseCIDROrIP_SameSyntaxAsConsole(t *testing.T) {
+	for _, s := range []string{
+		"203.0.113.7", " 203.0.113.7 ", "203.0.113.9/24", "203.0.113.0/024", "0.0.0.0/0",
+		"2001:db8::1", "2001:db8::/32", "::ffff:203.0.113.7",
+	} {
+		if parseCIDROrIP(s) == nil {
+			t.Errorf("%q: expected it to parse", s)
+		}
+	}
+	for _, s := range []string{
+		"203.0.113.0/33", "", "office", "203.0.113", "203.0.113.07", "203.0.113.0/255.255.255.0",
+		"203.0.113.0/", "203.0.113.0/+24", "203.0.113.0 /24", "203.0.113.1-203.0.113.9",
+		"fe80::1%eth0", "fe80::%eth0/64", "2001:db8::/129", "*",
+	} {
+		if parseCIDROrIP(s) != nil {
+			t.Errorf("%q: expected it to be refused", s)
+		}
 	}
 }

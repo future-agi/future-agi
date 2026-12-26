@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cube-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cube Cloud"
 description: "Universal semantic layer providing governed metrics, caching, and SQL/REST APIs."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cube.dev/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cube.dev/docs"

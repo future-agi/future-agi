@@ -96,7 +96,7 @@ const Row = ({ label, value, steps, depth }) => {
             {container && (
               <Iconify
                 icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-                width={14}
+                width={13}
               />
             )}
             {label}
@@ -184,7 +184,7 @@ const PrettyTable = ({ value }) => {
         >
           {keys[0]}
         </Typography>
-        <CellMarkdown text={v[keys[0]]} fontSize={14} />
+        <CellMarkdown text={v[keys[0]]} fontSize={13} />
       </Box>
     );
   return (

@@ -8,6 +8,7 @@ is ready when test module-level imports execute.
 
 import os
 import sys
+from pathlib import Path
 
 
 def pytest_configure(config):
@@ -41,3 +42,43 @@ def pytest_configure(config):
         # Tests that need Django will fail with a clear import error; tests
         # that only mock at the unit level will still pass.
         pass
+
+
+def pytest_plugin_registered(plugin, manager):
+    """Give the bare name ``conftest`` back to the backend root conftest.
+
+    agentic_eval has no ``__init__.py``, so pytest's prepend import mode loads
+    this file under the bare module name ``conftest``, the same name as the
+    backend root ``futureagi/conftest.py``. When a backend session also
+    collects agentic_eval paths, pytest drops the root module from
+    ``sys.modules`` and this module takes the name. Backend tests and
+    conftests then fail at ``from conftest import WorkspaceAwareAPIClient``
+    (and the other shared helpers), because they get this module instead.
+
+    Nothing imports helpers from this module, so as soon as pytest has
+    registered it, point the name back at the root module pytest already
+    registered. This runs at registration, before pytest imports any other
+    conftest or test module. Do not re-import the root conftest: that would
+    make a second copy of its client registry and fixtures. When agentic_eval
+    runs on its own pytest.ini, the root conftest is not registered and
+    nothing changes.
+    """
+    this_file = Path(__file__).resolve()
+    plugin_file = getattr(plugin, "__file__", None)
+    if plugin_file is None or Path(plugin_file).resolve() != this_file:
+        return
+    holder_file = getattr(sys.modules.get("conftest"), "__file__", None)
+    if holder_file is None or Path(holder_file).resolve() != this_file:
+        return
+    root_file = this_file.parents[1] / "conftest.py"
+    root = next(
+        (
+            registered
+            for registered in manager.get_plugins()
+            if getattr(registered, "__file__", None)
+            and Path(registered.__file__).resolve() == root_file
+        ),
+        None,
+    )
+    if root is not None:
+        sys.modules["conftest"] = root

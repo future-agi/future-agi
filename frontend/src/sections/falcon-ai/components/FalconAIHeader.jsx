@@ -19,8 +19,13 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { importWithRecovery } from "src/utils/chunkRecovery";
 import useFalconStore from "../store/useFalconStore";
 import { captureFalconRequest } from "../store/falconRequestGuard";
+import { skillIcon } from "../helpers/skillIcon";
 import { useFalconContext } from "../hooks/useFalconContext";
-import { fetchConversations, getConversation } from "../hooks/useFalconAPI";
+import {
+  checkStreamStatus,
+  fetchConversations,
+  getConversation,
+} from "../hooks/useFalconAPI";
 import SkillEditorDialog from "./SkillEditorDialog";
 
 const CONTEXT_ICONS = {
@@ -148,6 +153,18 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
     const isSelectionCurrent = setCurrentConversation(conv.id);
     const isRequestCurrent = captureFalconRequest({ conversation: true });
     const isCurrent = () => isSelectionCurrent() && isRequestCurrent();
+    // Returning to a chat whose reply is still being written locks its
+    // message box behind Stop again, the same as the chat list does. Applied
+    // on its own so a slow or failed history lookup cannot hide it.
+    checkStreamStatus(conv.id)
+      .then((s) => {
+        if (!isCurrent()) return;
+        // Only "running" locks the box; any other status leaves it usable.
+        setStreaming(s.result?.stream_status === "running", null);
+      })
+      .catch(() => {
+        // Non-critical: the chat stays usable.
+      });
     try {
       const data = await getConversation(conv.id);
       if (!isCurrent()) return;
@@ -230,7 +247,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             variant="subtitle1"
             sx={{
               fontWeight: 600,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               letterSpacing: "-0.01em",
             }}
@@ -238,7 +255,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             {headerTitle}
           </Typography>
           {showChatTitle && (
-            <Typography sx={{ fontSize: 13, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
               with Falcon AI
             </Typography>
           )}
@@ -249,7 +266,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 size="small"
                 icon={
                   CONTEXT_ICONS[context.page] ? (
-                    <Iconify icon={CONTEXT_ICONS[context.page]} width={14} />
+                    <Iconify icon={CONTEXT_ICONS[context.page]} width={13} />
                   ) : undefined
                 }
                 label={CONTEXT_LABELS[context.page]}
@@ -277,7 +294,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:widget-linear" width={20} />
+            <Iconify icon="solar:widget-linear" width={18} />
           </IconButton>
           <IconButton
             size="small"
@@ -288,7 +305,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:history-linear" width={20} />
+            <Iconify icon="solar:history-linear" width={18} />
           </IconButton>
           <IconButton
             size="small"
@@ -299,7 +316,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:pen-new-square-linear" width={20} />
+            <Iconify icon="solar:pen-new-square-linear" width={18} />
           </IconButton>
           {onClose && (
             <IconButton
@@ -311,7 +328,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 "&:hover": { color: "text.primary" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           )}
         </Box>
@@ -342,7 +359,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             sx={{
               color: "text.disabled",
               fontWeight: 600,
-              fontSize: 12,
+              fontSize: 11,
               textTransform: "none",
               letterSpacing: 0,
             }}
@@ -353,7 +370,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
 
         {(!skills || skills.length === 0) && (
           <Box sx={{ px: 2, py: 1.5 }}>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               No skills configured yet
             </Typography>
           </Box>
@@ -367,16 +384,16 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
               <Iconify
-                icon={skill.icon || "solar:star-linear"}
-                width={16}
+                icon={skillIcon(skill.icon, "solar:star-linear")}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </ListItemIcon>
             <ListItemText
               primary={skill.name}
               secondary={skill.description || null}
-              primaryTypographyProps={{ fontSize: 12 }}
-              secondaryTypographyProps={{ fontSize: 12, noWrap: true }}
+              primaryTypographyProps={{ fontSize: 11 }}
+              secondaryTypographyProps={{ fontSize: 11, noWrap: true }}
             />
           </MenuItem>
         ))}
@@ -396,14 +413,14 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
           <ListItemIcon sx={{ minWidth: 28 }}>
             <Iconify
               icon="solar:add-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Create Skill"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
             }}
           />
@@ -444,7 +461,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
@@ -452,7 +469,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
             }}
             sx={{
               "& .MuiInputBase-root": {
-                fontSize: 12,
+                fontSize: 11,
                 height: 34,
                 borderRadius: "8px",
               },
@@ -472,7 +489,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 textAlign: "center",
                 py: 3,
                 color: "text.disabled",
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               {historySearch ? "No matching chats" : "No chat history"}
@@ -498,7 +515,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 primary={conv.title || "Untitled"}
                 primaryTypographyProps={{
                   noWrap: true,
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: conv.id === currentConversationId ? 500 : 400,
                 }}
               />
@@ -510,7 +527,7 @@ export default function FalconAIHeader({ onClose, mode = "sidebar" }) {
                 textAlign: "center",
                 py: 1,
                 color: "text.disabled",
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               Loading...

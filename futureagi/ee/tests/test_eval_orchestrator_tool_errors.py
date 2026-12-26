@@ -48,7 +48,20 @@ def _make_orchestrator(**config_overrides) -> EvalOrchestrator:
         "reasoning": "Simple check.",
         "available_resources": {},
     }
-    return EvalOrchestrator(eval_config=EvalConfig(**defaults), scout_brief=brief)
+    return EvalOrchestrator(
+        eval_config=EvalConfig(**defaults),
+        scout_brief={
+            **brief,
+            "available_resources": {
+                **(defaults.get("available_resources") or {}),
+                **(
+                    {"knowledge_bases": [{"id": defaults["kb_id"]}]}
+                    if defaults.get("kb_id")
+                    else {}
+                ),
+            },
+        },
+    )
 
 
 def _run_two_turn_loop(
@@ -88,6 +101,7 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
     marker = "SENSITIVE_MCP_BACKEND_MARKER_8d4f"
     orch = _make_orchestrator(
         user=SimpleNamespace(pk="user-1"),
+        workspace=SimpleNamespace(id="ws-1", organization_id="org-1"),
         available_resources={
             "mcp_tools": [{"name": "lookup_policy", "description": "Lookup"}]
         },
@@ -107,11 +121,15 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
 
     with (
         patch(
-            "ee.falcon_ai.models.MCPConnector.objects.filter",
+            "ee.falcon_ai.models.MCPConnector.no_workspace_objects.filter",
             return_value=connector_qs,
         ),
         patch(
             "ee.falcon_ai.mcp_tools._caller_has_connector_access",
+            return_value=True,
+        ),
+        patch(
+            "ee.falcon_ai.mcp_tools._caller_may_run_tool",
             return_value=True,
         ),
         patch(

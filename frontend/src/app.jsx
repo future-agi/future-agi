@@ -17,12 +17,11 @@ import { useScrollToTop } from "src/hooks/use-scroll-to-top";
 
 import { releaseBootSplash } from "src/components/loading-screen";
 import { MotionLazy } from "src/components/animate/motion-lazy";
-import { SettingsDrawer, SettingsProvider } from "src/components/settings";
+import { SettingsProvider } from "src/components/settings/context";
 
 import { AuthProvider } from "src/auth/context/jwt";
 import { WorkspaceProvider } from "src/contexts/WorkspaceContext";
 import { OrganizationProvider } from "src/contexts/OrganizationContext";
-import { LocalizationProvider } from "./locales";
 import { SnackbarProvider } from "./components/snackbar";
 import {
   MutationCache,
@@ -30,11 +29,10 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { queryDevtoolsVisible } from "./utils/queryDevtools";
+import { deploymentInfoQueryOptions } from "./hooks/useDeploymentMode";
 import { ErrorBoundary } from "react-error-boundary";
 import ErrorFallback from "./pages/ErrorFallback";
-import UploadLimitNotification from "./components/rate-limit-modal/RateLimitModal";
 import { WebSocketProvider } from "./components/websocket/use-socket";
 import { registerGlobalCleanup } from "./utils/memory-management";
 import * as Sentry from "@sentry/react";
@@ -43,7 +41,18 @@ import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
 import { handleError } from "./utils/queryErrorHandler";
-import ObserveQueryDevtools from "./components/ObserveQueryDevtools";
+
+const SettingsDrawer = React.lazy(
+  () => import("src/components/settings/drawer"),
+);
+const UploadLimitNotification = React.lazy(
+  () => import("./components/rate-limit-modal/RateLimitModal"),
+);
+const ReactQueryDevtools = React.lazy(() =>
+  import("@tanstack/react-query-devtools").then((m) => ({
+    default: m.ReactQueryDevtools,
+  })),
+);
 
 // ----------------------------------------------------------------------
 const queryClient = new QueryClient({
@@ -69,6 +78,12 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Start fetching deployment-info immediately at boot so auth routes do not
+// wait for React mount before beginning the request.
+if (typeof window !== "undefined") {
+  queryClient.prefetchQuery(deploymentInfoQueryOptions()).catch(() => {});
+}
 
 // R3 G0: the React Query Devtools palm-tree bubble sat over content on every
 // screen. It renders only with `?rqdevtools=1` (remembered for the tab;
@@ -140,61 +155,65 @@ export default function App() {
         <OrganizationProvider>
           <WorkspaceProvider>
             <WebSocketProvider>
-              <LocalizationProvider>
-                <SettingsProvider
-                  defaultSettings={{
-                    themeMode: "system", // 'light' | 'dark' | 'system'
-                    themeDirection: "ltr", //  'rtl' | 'ltr'
-                    themeContrast: "default", // 'default' | 'bold'
-                    themeLayout: "vertical", // 'vertical' | 'horizontal' | 'mini'
-                    themeColorPresets: "purple", // 'default' | 'cyan' | 'purple' | 'blue' | 'orange' | 'red'
-                    themeStretch: false,
-                  }}
-                >
-                  <ThemeProvider>
-                    {PrototypeLabel && (
-                      <Suspense fallback={null}>
-                        <PrototypeLabel />
-                      </Suspense>
-                    )}
-                    <MotionLazy>
-                      <SnackbarProvider>
-                        <AudioPlaybackProvider>
+              <SettingsProvider
+                defaultSettings={{
+                  themeMode: "system", // 'light' | 'dark' | 'system'
+                  themeDirection: "ltr", //  'rtl' | 'ltr'
+                  themeContrast: "default", // 'default' | 'bold'
+                  themeLayout: "vertical", // 'vertical' | 'horizontal' | 'mini'
+                  themeColorPresets: "purple", // 'default' | 'cyan' | 'purple' | 'blue' | 'orange' | 'red'
+                  themeStretch: false,
+                }}
+              >
+                <ThemeProvider>
+                  {PrototypeLabel && (
+                    <Suspense fallback={null}>
+                      <PrototypeLabel />
+                    </Suspense>
+                  )}
+                  <MotionLazy>
+                    <SnackbarProvider>
+                      <AudioPlaybackProvider>
+                        <Suspense fallback={null}>
                           <SettingsDrawer />
-                          <ErrorBoundary
-                            FallbackComponent={({
-                              error,
-                              resetErrorBoundary,
-                            }) => {
-                              return (
-                                <ErrorFallback
-                                  error={error}
-                                  resetErrorBoundary={() => {
-                                    resetErrorBoundary();
-                                    clearChunkReloadAttempt();
-                                    window.location.reload();
-                                  }}
-                                />
-                              );
-                            }}
-                            onError={logError}
-                          >
-                            <DefaultDocumentTitle />
-                            <Router />
+                        </Suspense>
+                        <ErrorBoundary
+                          FallbackComponent={({
+                            error,
+                            resetErrorBoundary,
+                          }) => {
+                            return (
+                              <ErrorFallback
+                                error={error}
+                                resetErrorBoundary={() => {
+                                  resetErrorBoundary();
+                                  clearChunkReloadAttempt();
+                                  window.location.reload();
+                                }}
+                              />
+                            );
+                          }}
+                          onError={logError}
+                        >
+                          <DefaultDocumentTitle />
+                          <Router />
+                          <Suspense fallback={null}>
                             <UploadLimitNotification />
-                          </ErrorBoundary>
-                        </AudioPlaybackProvider>
-                      </SnackbarProvider>
-                    </MotionLazy>
-                  </ThemeProvider>
-                </SettingsProvider>
-              </LocalizationProvider>
+                          </Suspense>
+                        </ErrorBoundary>
+                      </AudioPlaybackProvider>
+                    </SnackbarProvider>
+                  </MotionLazy>
+                </ThemeProvider>
+              </SettingsProvider>
             </WebSocketProvider>
           </WorkspaceProvider>
         </OrganizationProvider>
       </AuthProvider>
       {SHOW_QUERY_DEVTOOLS && showRqDevtools && (
-        <ReactQueryDevtools initialIsOpen={false} />
+        <Suspense fallback={null}>
+          <ReactQueryDevtools initialIsOpen={false} />
+        </Suspense>
       )}
     </QueryClientProvider>
   );

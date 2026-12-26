@@ -53,6 +53,13 @@ def admin_user(db, organization, workspace):
         organization=organization,
         organization_role=OrganizationRoles.ADMIN,
     )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
         user=admin,
@@ -71,6 +78,13 @@ def member_user(db, organization, workspace):
         name="Member User",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
     )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
@@ -1863,10 +1877,11 @@ class TestUserRoleUpdateSetsLevel:
             User.objects.get(id=target.id).organization_role == OrganizationRoles.MEMBER
         )
 
-    def test_legacy_account_promotion_records_org_level(
+    def test_fk_only_target_without_membership_is_refused(
         self, auth_client, organization, second_workspace
     ):
-        # An account with no membership row, read from the legacy user fields.
+        # An account linked only by User.organization with no membership row
+        # must not be granted an active membership via role update.
         target = User.objects.create_user(
             email="legacy-target@futureagi.com",
             password="memberpassword123",
@@ -1879,11 +1894,13 @@ class TestUserRoleUpdateSetsLevel:
             auth_client, target, OrganizationRoles.ADMIN, second_workspace
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        assert _org_level(target, organization) == Level.ADMIN
-        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_ADMIN
-        refreshed = User.objects.get(id=target.id)
-        assert refreshed.get_membership_level(organization) == Level.ADMIN
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not OrganizationMembership.all_objects.filter(
+            user=target, organization=organization
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace=second_workspace
+        ).exists()
 
     @pytest.mark.parametrize("target_org_level", [Level.ADMIN, Level.OWNER])
     def test_org_demotion_leaves_no_workspace_admin_row_in_any_workspace(
@@ -2325,15 +2342,15 @@ class TestUserRoleUpdateSetsLevel:
         )
         assert response.status_code == status.HTTP_200_OK
 
-        # Current cancel behaviour for an account active elsewhere: the org
-        # row is soft-deleted and the workspace rows are left in place,
-        # inactive. A separate change will tighten the cancel path; until
-        # then, the rows this endpoint wrote must not be active.
+        # For an account active elsewhere that is not a member here, cancel
+        # soft-deletes the org row and this organization's workspace rows,
+        # including the one this endpoint wrote. Its rows in the other
+        # organization are kept.
         assert not OrganizationMembership._base_manager.filter(
             user=target, organization=organization, deleted=False
         ).exists()
         remaining = _ws_membership(target, second_workspace)
-        assert remaining.deleted is False
+        assert remaining.deleted is True
         assert remaining.is_active is False
         assert not WorkspaceMembership._base_manager.filter(
             user=target, workspace__organization=organization, is_active=True
@@ -3464,3 +3481,193 @@ class TestManageTeamViewDelete:
             user=member_user, workspace=workspace
         )
         assert ws_membership.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestShownWorkspaceName:
+    """A rename in the page changes only display_name: mails and messages use
+    it, and a row without one keeps its stored name."""
+
+    @pytest.fixture(params=["Research", ""], ids=["renamed", "no-display-name"])
+    def shown(self, request, workspace):
+        Workspace.objects.filter(pk=workspace.pk).update(display_name=request.param)
+        # The signed-in client works in this same object.
+        workspace.display_name = request.param
+        return request.param or workspace.name
+
+    @pytest.fixture
+    def mails(self, monkeypatch):
+        import accounts.views.workspace_management as wm
+
+        sent = []
+        monkeypatch.setattr(
+            wm,
+            "email_helper",
+            lambda subject, template, context, to: sent.append(
+                (subject, context["workspace_name"])
+            ),
+        )
+        return sent
+
+    def test_workspace_invitation(self, auth_client, workspace, shown, mails):
+        response = _workspace_invite(
+            auth_client,
+            "shownname@futureagi.com",
+            workspace,
+            OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert [name for _subject, name in mails] == [shown]
+
+    def test_resent_invitation(
+        self, auth_client, organization, inactive_user, shown, mails
+    ):
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert mails == [
+            (
+                f"You are invited to join {organization.name} - {shown} - Future AGI",
+                shown,
+            )
+        ]
+
+    def test_onboarding_invitation(self, auth_client, workspace, shown, mails):
+        response = auth_client.post(
+            "/accounts/team/users/",
+            {
+                "members": [
+                    {
+                        "email": "shownteam@futureagi.com",
+                        "name": "Shown Team",
+                        "organization_role": OrganizationRoles.MEMBER,
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        assert [name for _subject, name in mails] == [shown]
+
+    def test_removed_from_the_current_workspace(
+        self, auth_client, member_user, organization, shown
+    ):
+        kept = Workspace.objects.create(name="Kept", organization=organization)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=kept
+        )
+        response = auth_client.post(
+            "/accounts/user/delete/", {"user_id": str(member_user.id)}, format="json"
+        )
+        assert response.json()["result"]["message"] == (
+            f"User removed from workspace '{shown}' successfully"
+        )
+
+    @pytest.mark.parametrize("invited", [False, True], ids=["member", "invited"])
+    def test_removed_from_one_workspace(
+        self, auth_client, member_user, organization, workspace, shown, invited
+    ):
+        kept = Workspace.objects.create(name="Kept", organization=organization)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=kept
+        )
+        if invited:
+            member_user.organization = Organization.objects.create(name="Home")
+            member_user.save()
+        url = f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"
+        noun = "Invited member" if invited else "Member"
+
+        removed = auth_client.delete(url)
+        again = auth_client.delete(url)
+
+        assert removed.json()["result"]["message"] == (
+            f"{noun} removed from workspace '{shown}' successfully."
+        )
+        assert again.status_code == status.HTTP_400_BAD_REQUEST
+        assert again.json()["result"] == f"{noun} is not part of workspace '{shown}'"
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOnboardingFindsTheWorkspace:
+    """POST /accounts/team/users/ with a workspace name updates the workspace
+    of that name and creates one only when there is none."""
+
+    @pytest.fixture
+    def beta(self, organization, user):
+        return Workspace.objects.create(name="Beta", organization=organization)
+
+    def _post(self, client, **workspace):
+        response = client.post(
+            "/accounts/team/users/", {"workspace": workspace}, format="json"
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        return response.json()["result"]["workspace"]
+
+    @pytest.mark.parametrize("name", ["Research", "Beta"], ids=["shown", "stored"])
+    def test_renamed_workspace_is_found_and_keeps_its_name(
+        self, auth_client, organization, beta, name
+    ):
+        Workspace.objects.filter(pk=beta.pk).update(display_name="Research")
+        count = Workspace.objects.filter(organization=organization).count()
+
+        found = self._post(auth_client, name=name)
+
+        assert found == {
+            "id": str(beta.id),
+            "name": "Beta",
+            "display_name": "Research",
+        }
+        assert Workspace.objects.filter(organization=organization).count() == count
+        # A display name in the request still renames it.
+        assert (
+            self._post(auth_client, name=name, display_name="Lab")["display_name"]
+            == "Lab"
+        )
+
+    def test_row_without_a_display_name_is_found(self, auth_client, beta):
+        Workspace.objects.filter(pk=beta.pk).update(display_name="")
+        assert self._post(auth_client, name="Beta")["id"] == str(beta.id)
+
+    @pytest.mark.parametrize("name", ["Research", "Beta"], ids=["shown", "stored"])
+    def test_found_workspace_keeps_its_description(self, auth_client, beta, name):
+        """Only a description in the request replaces the stored one."""
+        Workspace.objects.filter(pk=beta.pk).update(
+            display_name="Research", description="Kept"
+        )
+        self._post(auth_client, name=name)
+        beta.refresh_from_db()
+        assert beta.description == "Kept"
+
+        self._post(auth_client, name=name, description="New")
+        beta.refresh_from_db()
+        assert beta.description == "New"
+
+        self._post(auth_client, name=name, description="")
+        beta.refresh_from_db()
+        assert beta.description == ""
+
+    def test_stored_name_is_found_before_a_shown_one(
+        self, auth_client, organization, beta
+    ):
+        """A request that found a workspace before renames counted still does."""
+        Workspace.objects.filter(pk=beta.pk).update(display_name="Research")
+        Workspace.objects.create(
+            name="Other", display_name="Beta", organization=organization
+        )
+        assert self._post(auth_client, name="Beta")["id"] == str(beta.id)
+
+    def test_unknown_name_creates_a_workspace(self, auth_client, organization, beta):
+        created = self._post(auth_client, name="Gamma")
+        assert created["id"] != str(beta.id)
+        assert (created["name"], created["display_name"]) == ("Gamma", "Gamma")

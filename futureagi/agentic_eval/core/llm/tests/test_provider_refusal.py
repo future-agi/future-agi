@@ -110,3 +110,238 @@ class TestCallLlmProviderRefusal:
             evaluator._evaluate(required_keys=["input"], input="hello")
 
         assert caught.value is refusal
+
+
+class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
+    def _make_direct_llm(self, model="anthropic/claude-opus-4-6"):
+        llm = _make_llm(api_key="sk-test-secret-1234567890", model=model)
+        llm.provider = "anthropic"
+        llm.is_judge = False
+        llm.last_finish_reason = None
+        llm._gateway_client = None
+        llm._async_gateway_client = None
+        llm._requires_managed_transport = lambda _m=None: False
+        llm._prepare_completion_payload = lambda messages, *_a, **_kw: {
+            "model": llm.model_name,
+            "messages": list(messages),
+            "max_tokens": llm.max_tokens,
+            "temperature": llm.temperature,
+        }
+        llm._given_key_arguments = lambda: {"api_key": llm.api_key}
+        return llm
+
+    @pytest.mark.parametrize(
+        ("make_exc", "expected_status"),
+        [
+            (
+                lambda: litellm.BadRequestError(
+                    message="bad schema", model="gpt-5", llm_provider="openai"
+                ),
+                400,
+            ),
+            (
+                lambda: litellm.AuthenticationError(
+                    message="bad api key sk-secret123456",
+                    model="gpt-5",
+                    llm_provider="openai",
+                ),
+                401,
+            ),
+            (
+                lambda: litellm.PermissionDeniedError(
+                    message="forbidden",
+                    model="gpt-5",
+                    llm_provider="openai",
+                    response=__import__("httpx").Response(
+                        403,
+                        request=__import__("httpx").Request(
+                            "POST", "https://api.openai.com/v1/chat/completions"
+                        ),
+                    ),
+                ),
+                403,
+            ),
+            (
+                lambda: litellm.APIError(
+                    status_code=413,
+                    message="payload too large",
+                    model="gpt-5",
+                    llm_provider="openai",
+                ),
+                413,
+            ),
+            (
+                lambda: litellm.UnprocessableEntityError(
+                    message="unprocessable",
+                    model="gpt-5",
+                    llm_provider="openai",
+                    response=__import__("httpx").Response(
+                        422,
+                        request=__import__("httpx").Request(
+                            "POST", "https://api.openai.com/v1/chat/completions"
+                        ),
+                    ),
+                ),
+                422,
+            ),
+            (
+                lambda: litellm.RateLimitError(
+                    message="spend cap exceeded for this org",
+                    model="gpt-5",
+                    llm_provider="openai",
+                ),
+                429,
+            ),
+        ],
+    )
+    def test_sync_does_not_retry_or_fallback_on_non_retryable_errors(
+        self, monkeypatch, make_exc, expected_status
+    ):
+        llm = self._make_direct_llm()
+        calls = []
+
+        def fail_once(**_kw):
+            calls.append(1)
+            raise make_exc()
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", fail_once)
+        with (
+            patch.object(llm, "_handle_final_fallback") as fallback,
+            patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
+        ):
+            with pytest.raises(ProviderRequestRefusalError) as caught:
+                llm._get_completion_content([{"role": "user", "content": "hi"}])
+
+        assert len(calls) == 1
+        assert caught.value.status_code == expected_status
+        assert "sk-secret123456" not in str(caught.value)
+        fallback.assert_not_called()
+        sleep.assert_not_called()
+
+    def test_async_does_not_retry_or_fallback_on_401(self, monkeypatch):
+        import asyncio
+
+        llm = self._make_direct_llm()
+        calls = []
+
+        async def fail_once(**_kw):
+            calls.append(1)
+            raise litellm.AuthenticationError(
+                message="invalid api key", model="gpt-5", llm_provider="openai"
+            )
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.acompletion", fail_once)
+        with patch.object(llm, "_handle_final_fallback_async") as fallback:
+            with pytest.raises(ProviderRequestRefusalError) as caught:
+                asyncio.run(
+                    llm._get_completion_content_async(
+                        [{"role": "user", "content": "hi"}]
+                    )
+                )
+
+        assert len(calls) == 1
+        assert caught.value.status_code == 401
+        fallback.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("model", "error", "message"),
+        [
+            ("", litellm.BadRequestError, "LLM Provider NOT provided"),
+            ("some-model", litellm.AuthenticationError, "invalid platform key"),
+            ("some-model", litellm.ContextWindowExceededError, "prompt is too long"),
+        ],
+    )
+    def test_a_refused_platform_model_goes_straight_to_the_fallback_models(
+        self, monkeypatch, model, error, message
+    ):
+        """With no key of the caller's own, as 'Write with AI' runs: on a
+        self-hosted install with only an OpenAI key the platform's first model
+        has no name, and litellm answers 400."""
+        import asyncio
+
+        llm = self._make_direct_llm(model=model)
+        llm.api_key = None
+        llm._given_key_arguments = lambda: {}
+        calls = []
+
+        def refuse(**_kw):
+            calls.append(1)
+            raise error(message=message, model=model, llm_provider="")
+
+        async def refuse_async(**_kw):
+            refuse()
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", refuse)
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.litellm.acompletion", refuse_async
+        )
+        messages = [{"role": "user", "content": "hi"}]
+        with (
+            patch.object(llm, "_handle_final_fallback", return_value="ok") as fallback,
+            patch.object(
+                llm, "_handle_final_fallback_async", return_value="ok"
+            ) as fallback_async,
+            patch("agentic_eval.core.llm.llm.time.sleep") as sleep,
+            patch("agentic_eval.core.llm.llm.asyncio.sleep") as sleep_async,
+        ):
+            assert llm._get_completion_content(messages) == "ok"
+            assert len(calls) == 1
+            assert asyncio.run(llm._get_completion_content_async(messages)) == "ok"
+            assert len(calls) == 2
+
+        fallback.assert_called_once()
+        fallback_async.assert_called_once()
+        sleep.assert_not_called()
+        sleep_async.assert_not_called()
+
+    def test_transient_503_retries_and_falls_back_with_fallback_model_pricing(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from agentic_eval.core.utils.model_config import ModelConfigs
+
+        llm = self._make_direct_llm(model="custom/primary-model")
+        primary_calls = []
+
+        def fake_completion(**kwargs):
+            if kwargs["model"] == "custom/primary-model":
+                primary_calls.append(1)
+                raise litellm.ServiceUnavailableError(
+                    message="overloaded",
+                    model="custom/primary-model",
+                    llm_provider="openai",
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+                usage=SimpleNamespace(
+                    prompt_tokens=100, completion_tokens=50, total_tokens=150
+                ),
+            )
+
+        priced_models = []
+
+        def fake_calc_cost(model_name, _usage, at=None):
+            priced_models.append(model_name)
+            return {
+                "prompt_cost": 0.001,
+                "completion_cost": 0.002,
+                "total_cost": 0.003,
+                "pricing_source": "available_models",
+            }
+
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.litellm.completion", fake_completion
+        )
+        monkeypatch.setattr(
+            "agentic_eval.core.llm.llm.calculate_total_cost", fake_calc_cost
+        )
+        with (
+            patch("agentic_eval.core.llm.llm.RETRY_DELAY", 0),
+            patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        ):
+            out = llm._get_completion_content([{"role": "user", "content": "hi"}])
+
+        assert out == "ok"
+        assert len(primary_calls) == 3
+        assert priced_models == [ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name]

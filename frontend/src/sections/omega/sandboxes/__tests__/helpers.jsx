@@ -232,6 +232,13 @@ export function fakeApi(overrides = {}) {
     hibernate: vi.fn(async () => ({ ...sandbox, state: "hibernated" })),
     resume: vi.fn(async () => sandbox),
     listFiles: vi.fn(async () => ({ path: "", entries: [] })),
+    watchFiles: vi.fn((_id, options = {}) => {
+      options?.onOpen?.({ attempt: 1, mode: "stream" });
+      return {
+        close: vi.fn(),
+        done: new Promise(() => {}),
+      };
+    }),
     readFile: vi.fn(async () => ({
       path: "a.txt",
       encoding: "utf8",

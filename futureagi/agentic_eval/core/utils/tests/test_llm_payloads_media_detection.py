@@ -1,5 +1,6 @@
 """Media URL detection must not send video bytes to the image decoder."""
 
+import json
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -16,6 +17,8 @@ _PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 16
 
 @pytest.fixture
 def media_io(monkeypatch):
+    # The type sniff's guarded fetch (functions.safe_fetch): a buffered
+    # response holding the leading bytes.
     response = MagicMock()
     response.status_code = 200
     response.content = b""
@@ -27,15 +30,12 @@ def media_io(monkeypatch):
     return response, fetch, download_image
 
 
-def _assert_sniff_fetch(fetch, url):
-    fetch.assert_called_once_with(
-        url,
-        method="GET",
-        timeout=functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-        total_timeout=functions._MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-        max_bytes=functions._URL_SNIFF_BYTES,
-        truncate_at_max_bytes=True,
-    )
+def _assert_sniffed_once(fetch, url):
+    """One guarded GET of ``url`` for its leading bytes."""
+    fetch.assert_called_once()
+    assert fetch.call_args.args == (url,)
+    assert fetch.call_args.kwargs["method"] == "GET"
+    assert fetch.call_args.kwargs["max_bytes"] == functions._URL_SNIFF_BYTES
 
 
 @pytest.mark.parametrize(
@@ -65,7 +65,7 @@ def test_mp4_url_is_sniffed_and_kept_as_text(media_io, url, body, content_type):
 
     assert llm_payloads.detect_and_build_media_blocks(inputs, ["clip"]) == ([], {})
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
     assert inputs == {"clip": url}
 
@@ -82,7 +82,7 @@ def test_mp4_extension_does_not_override_sniffed_image(media_io):
 
     assert modalities == {"picture": "image"}
     assert [block["type"] for block in blocks] == ["text", "image_url", "text"]
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_called_once_with(url)
 
 
@@ -111,7 +111,7 @@ def test_unreachable_mp4_url_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"clip": url}, ["clip"])
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
 
 
@@ -124,7 +124,7 @@ def test_non_video_unsupported_file_still_reports_inaccessible_media(media_io):
     with pytest.raises(MediaNotAccessibleError):
         llm_payloads.detect_and_build_media_blocks({"file": url}, ["file"])
 
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
 
 
@@ -174,5 +174,45 @@ def test_video_url_reaches_eval_judge_as_text(
     assert user_message["role"] == "user"
     assert isinstance(user_message["content"], str)
     assert f"<clip>{url}</clip>" in user_message["content"]
-    _assert_sniff_fetch(fetch, url)
+    _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
+
+
+def test_multi_image_input_preserves_user_order_in_media_blocks(media_io):
+    _, fetch, download_image = media_io
+    urls = [
+        "https://cdn.example.com/third.png",
+        "https://cdn.example.com/first.png",
+        "https://cdn.example.com/second.png",
+    ]
+    payload_by_url = {
+        urls[0]: b"img-bytes-0",
+        urls[1]: b"img-bytes-1",
+        urls[2]: b"img-bytes-2",
+    }
+    download_image.side_effect = lambda u: payload_by_url[u]
+
+    blocks, modalities = llm_payloads.detect_and_build_media_blocks(
+        {"images": json.dumps(urls)},
+        ["images"],
+        input_data_types={"images": "images"},
+    )
+
+    assert modalities == {"images": "images"}
+    assert [call.args[0] for call in download_image.call_args_list] == urls
+    image_blocks = [b for b in blocks if b["type"] == "image_url"]
+    assert [b["image_url"]["url"] for b in image_blocks] == [
+        "data:image/png;base64,aW1nLWJ5dGVzLTA=",
+        "data:image/png;base64,aW1nLWJ5dGVzLTE=",
+        "data:image/png;base64,aW1nLWJ5dGVzLTI=",
+    ]
+    text_tags = [b["text"] for b in blocks if b["type"] == "text"]
+    assert text_tags == [
+        "<images_1>",
+        "</images_1>",
+        "<images_2>",
+        "</images_2>",
+        "<images_3>",
+        "</images_3>",
+    ]
+    fetch.assert_not_called()

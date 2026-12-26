@@ -94,8 +94,8 @@ const columns = [
               src={icon}
               data-testid={`modality-icon-${row.original.id}`}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 flexShrink: 0,
                 color: "text.secondary",
               }}

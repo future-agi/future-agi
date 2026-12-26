@@ -1,9 +1,8 @@
-// The Providers > Cache card shows only what the gateway applies for an
-// org's cache: on or off and the default TTL (NG-15, as the Org Config Cache
-// tab and its summary). The backend, max entries, semantic and edge settings
-// are never read for an org, so the card does not show them. Whether this
-// gateway runs response caching at all comes from its own
-// org_sections_enforced (contract K2).
+// The Providers > Cache card shows what the gateway applies for an org's
+// cache: on or off, default TTL, and opt-in semantic cache toggle/threshold.
+// Backend, max entries, and edge settings are never read for an org, so the
+// card does not show them. Whether this gateway runs response caching at all
+// comes from its own org_sections_enforced (contract K2).
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
@@ -25,7 +24,7 @@ const STORED = {
   default_ttl: "5m",
   backend: "redis",
   max_entries: 5000,
-  semantic: { enabled: true, backend: "qdrant" },
+  semantic: { enabled: true, threshold: 0.92, backend: "qdrant" },
   edge: { enabled: true },
 };
 
@@ -36,7 +35,7 @@ function valueOf(label) {
 }
 
 describe("Providers > Cache card (NG-15)", () => {
-  it("shows Enabled and Default TTL, and no backend, max entries, semantic or edge line", () => {
+  it("shows Enabled, Default TTL, and Semantic cache, and no backend, max entries, or edge line", () => {
     render(
       <CacheStatusView
         config={{ cache: STORED, org_sections_enforced: ["cache"] }}
@@ -45,16 +44,30 @@ describe("Providers > Cache card (NG-15)", () => {
     );
     expect(valueOf("Enabled")).toBe("Yes");
     expect(valueOf("Default TTL")).toBe("5m");
-    for (const label of [
-      "L1 Backend",
-      "Max Entries",
-      "Semantic Cache",
-      "Edge Cache",
-    ]) {
+    expect(valueOf("Semantic cache")).toBe("On (threshold 0.92)");
+    for (const label of ["L1 Backend", "Max Entries", "Edge Cache"]) {
       expect(screen.queryByText(label)).toBeNull();
     }
     expect(screen.queryByText(/Off on this gateway/)).toBeNull();
     expect(screen.queryByText(/enforcement unknown/i)).toBeNull();
+  });
+
+  it("shows Semantic cache as Off by default when cache.semantic is omitted", () => {
+    render(
+      <CacheStatusView
+        config={{
+          cache: { enabled: true, default_ttl: "5m" },
+          org_sections_enforced: ["cache"],
+        }}
+        gatewayId="gw-1"
+      />,
+    );
+    expect(valueOf("Semantic cache")).toBe("Off");
+    expect(
+      screen.getByText(
+        /Enabled, default TTL, and semantic cache settings apply only where this gateway runs its cache\./,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says caching is off on this gateway when the gateway does not enforce cache", () => {

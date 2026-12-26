@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "ghost-cms"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.2"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -32,10 +33,10 @@ auth:
       hosts:
         - "ghost.io"
         - "ghost.org"
-      hostMatch: "subdomain"
+      hostMatch: "self_hosted"
       placeholder: "https://your-publication.ghost.io"
       label: "Ghost site URL"
-      help: "Your Ghost(Pro) site URL under ghost.io or ghost.org, e.g. https://your-publication.ghost.io."
+      help: "Your Ghost(Pro) or self-hosted Ghost site URL, e.g. https://your-publication.ghost.io or https://blog.your-company.com."
       helpUrl: "https://ghost.org/docs/admin-api/"
   verify:
     tool: "list_posts"

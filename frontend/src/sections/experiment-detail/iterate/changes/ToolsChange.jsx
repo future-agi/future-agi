@@ -58,8 +58,12 @@ const ToolsChange = ({ dock }) => {
         onClick={() => setAdvanced((v) => !v)}
         endIcon={
           <Iconify
-            icon={advanced ? "mdi:chevron-up" : "mdi:chevron-down"}
-            width={16}
+            icon={
+              advanced
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={14}
           />
         }
         sx={{

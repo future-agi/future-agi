@@ -10,7 +10,6 @@ import {
   Typography,
   Button,
   Chip,
-  Drawer,
   IconButton,
   TextField,
   FormHelperText,
@@ -42,7 +41,7 @@ import FilterErrorBoundary from "src/components/ComplexFilter/FilterErrorBoundar
 import { mappingChipLabel } from "src/sections/evals/utils/evalMappingPath";
 import { EvalPickerDrawer, serializeEvalConfig } from "../../EvalPicker";
 import { useTaskEvalAttributeInventory } from "../use_task_eval_attribute_inventory";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 // ── Configured Eval Card ──
 
@@ -101,7 +100,7 @@ const ConfiguredEvalCard = ({ evalItem, onRemove }) => {
         onClick={onRemove}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Box>
   );
@@ -312,24 +311,19 @@ const NewTaskDrawerV2 = ({
     [project, addEval],
   );
 
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
-        sx={coveredDrawerSx(covered)}
         variant="temporary"
         onClose={handleClose}
         PaperProps={{
           sx: {
-            width: { xs: "100%", sm: "100%", md: "640px" },
             height: "100vh",
             position: "fixed",
             zIndex: 10,
             boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
           },
         }}
       >
@@ -361,7 +355,7 @@ const NewTaskDrawerV2 = ({
               <Typography
                 variant="h6"
                 fontWeight={600}
-                sx={{ fontSize: "16px" }}
+                sx={{ fontSize: "14px" }}
               >
                 New Task
               </Typography>
@@ -371,13 +365,13 @@ const NewTaskDrawerV2 = ({
                 color="primary"
                 target="_blank"
                 rel="noopener noreferrer"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 Learn more
               </Link>
             </Box>
             <IconButton onClick={handleClose} sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Box>
 
@@ -494,7 +488,7 @@ const NewTaskDrawerV2 = ({
                         disabled={!isProjectSelected}
                         onClick={() => setEvalPickerOpen(true)}
                         startIcon={
-                          <Iconify icon="solar:add-linear" width={16} />
+                          <Iconify icon="solar:add-linear" width={14} />
                         }
                         sx={{
                           alignSelf: "flex-start",
@@ -507,7 +501,7 @@ const NewTaskDrawerV2 = ({
                         <Typography
                           variant="caption"
                           color="text.secondary"
-                          sx={{ fontSize: "12px" }}
+                          sx={{ fontSize: "11px" }}
                         >
                           Select a project first to add evaluations.
                         </Typography>
@@ -544,7 +538,7 @@ const NewTaskDrawerV2 = ({
                             <Typography
                               variant="body2"
                               color="text.disabled"
-                              sx={{ fontSize: "12px" }}
+                              sx={{ fontSize: "11px" }}
                             >
                               No evaluations added yet
                             </Typography>
@@ -577,7 +571,7 @@ const NewTaskDrawerV2 = ({
             </form>
           </Box>
         </Box>
-      </Drawer>
+      </SideDrawer>
 
       {/* Eval Picker Drawer */}
       <EvalPickerDrawer

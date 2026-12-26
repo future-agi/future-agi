@@ -402,6 +402,10 @@ def test_assign_multiple_labels_rejects_version_from_other_workspace(
     )
 
     assert own_response.status_code == http_status.HTTP_200_OK
+    assert _result(own_response) == {
+        "message": "Labels assigned successfully",
+        "moved_from_versions": {"Production": ["v1"]},
+    }
     assert _version_label_ids(own_v1) == set()
     assert _version_label_ids(own_v2) == {production_label.id}
     assert _version_label_ids(other_v1) == {production_label.id}
@@ -497,12 +501,15 @@ def test_assign_labels_locks_parent_template_before_version(
     locking = [
         query["sql"]
         for query in captured.captured_queries
-        if "FOR UPDATE" in query["sql"]
+        if "FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"]
     ]
-    assert len(locking) == 2, locking
+    assert len(locking) >= 3, locking
     assert 'FROM "model_hub_prompttemplate"' in locking[0]
-    assert 'FOR UPDATE OF "model_hub_prompttemplate"' in locking[0]
+    assert 'FOR NO KEY UPDATE OF "model_hub_prompttemplate"' in locking[0]
     assert 'FROM "model_hub_promptversion"' in locking[1]
+    assert 'FOR NO KEY UPDATE OF "model_hub_promptversion"' in locking[1]
+    assert 'FROM "model_hub_promptlabelhead"' in locking[-1]
+    assert "FOR UPDATE" in locking[-1]
     assert _label_version_ids(label) == {second.id}
 
 

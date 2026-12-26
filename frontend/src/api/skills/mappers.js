@@ -132,6 +132,18 @@ export const mapSkill = (value) =>
           : {}),
       }
     : null;
+// A library row found by a file-text search shows one match: the file, its
+// version and the masked snippet. The rest of that match, and any further
+// match, is dropped.
+export const mapSkillLibraryRow = (value) => {
+  const skill = mapSkill(value);
+  const first = Array.isArray(value.content_matches)
+    ? value.content_matches[0]
+    : undefined;
+  if (!first) return skill;
+  const { path, version, snippet } = first;
+  return { ...skill, contentMatches: [{ path, version, snippet }] };
+};
 export const mapPage = (value, mapper) => ({
   results: (value.results || []).map(mapper),
   count: value.count,
@@ -148,6 +160,14 @@ export const mapPage = (value, mapper) => ({
         },
       }
     : {}),
+});
+// Only a file-text search reports how many skills it left out of the search;
+// every other list page has no contentSearchWithheld.
+const withheldFromSearch = (count) =>
+  Number.isInteger(count) ? { contentSearchWithheld: count } : {};
+export const mapSkillLibraryPage = (value) => ({
+  ...withheldFromSearch(value.content_search_withheld),
+  ...mapPage(value, (row) => mapSkillLibraryRow(row)),
 });
 export const mapDraft = (value) =>
   value
@@ -199,6 +219,24 @@ export const mapCompare = (value) => ({
     ...(file.to_text !== undefined ? { toText: file.to_text } : {}),
   })),
 });
+// The recorded outcome of one label move; null until the evidence settled it.
+export const mapConsequence = (value) =>
+  value
+    ? {
+        outcome: value.outcome,
+        verdict: value.verdict,
+        windowHours: value.window_hours,
+        windowComplete: value.window_complete,
+        trigger: value.trigger ?? null,
+        evidence: {
+          beforeTraces: value.evidence?.before_traces ?? null,
+          afterTraces: value.evidence?.after_traces ?? null,
+          agents: value.evidence?.agents ?? null,
+          truncated: Boolean(value.evidence?.truncated),
+        },
+        evaluatedAt: value.evaluated_at,
+      }
+    : null;
 export const mapLabelEvent = (value) => ({
   eventId: value.event_id,
   label: value.label,
@@ -208,6 +246,7 @@ export const mapLabelEvent = (value) => ({
   releaseRevision: value.release_revision,
   note: value.note,
   createdAt: value.created_at,
+  consequence: mapConsequence(value.consequence),
 });
 export const mapUsage = (value) => ({
   days: value.days,

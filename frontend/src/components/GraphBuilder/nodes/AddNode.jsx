@@ -34,7 +34,7 @@ const AddNode = ({ id }) => {
       >
         <SvgColor
           src="/assets/icons/components/ic_add.svg"
-          sx={{ width: "16px", height: "16px", color: "common.white" }}
+          sx={{ width: "14px", height: "14px", color: "common.white" }}
         />
       </Box>
       <Box

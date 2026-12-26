@@ -3,50 +3,14 @@
  * and fast client-side search/pagination helpers.
  */
 
+import { UNREACHABLE_CONNECTOR_HOSTS } from "./unreachable-hosts";
+
+export { UNREACHABLE_CONNECTOR_HOSTS };
 export const ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable";
 
 const VERIFIED_TIERS = new Set(["verified", "optimized"]);
 const OAUTH_AUTH_KINDS = new Set(["oauth", "oauth2", "mcp_oauth"]);
 const MANAGED_AUTH_KINDS = new Set(["managed", "none", "instant"]);
-
-export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
-  "admin.cloud-ara.tyk.io",
-  "api.acryldata.io",
-  "api.acumatica.com",
-  "api.ada.cx",
-  "api.agiloft.com",
-  "api.alation.com",
-  "api.anaqua.com",
-  "api.anomalo.com",
-  "api.appdynamics.com",
-  "api.asknicely.com",
-  "api.auditboard.com",
-  "api.bardeen.ai",
-  "api.benchling.com",
-  "api.beyondtrustcloud.com",
-  "api.blackline.com",
-  "api.blueprismcloud.com",
-  "api.camunda.io",
-  "api.chronosphere.io",
-  "api.collibra.com",
-  "api.coupahost.com",
-  "api.cyberark.com",
-  "api.dataiku.com",
-  "api.delighted.com",
-  "api.docebo.com",
-  "api.gainsightcloud.com",
-  "api.glean.com",
-  "api.gooddata.com",
-  "api.humanloop.com",
-  "api.icertis.com",
-  "api.immuta.com",
-  "api.instana.io",
-  "api.jitterbit.com",
-  "api.kubecost.com",
-  "api.lakefs.cloud",
-  "moodledemo.net",
-  "test.salesforce.com",
-]);
 
 export function extractProviderHost(urlTemplate) {
   if (typeof urlTemplate !== "string") return null;

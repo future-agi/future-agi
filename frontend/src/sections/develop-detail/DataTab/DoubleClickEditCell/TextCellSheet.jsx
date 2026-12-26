@@ -119,7 +119,9 @@ const TextCellSheet = ({ open, params, onClose, onCellValueChanged }) => {
   const sheetRef = useRef(null);
   const { api, node, column, event } = params || {};
   const title =
-    params?.colDef?.headerName || params?.colDef?.col?.name || "Edit value";
+    params?.colDef?.headerName ||
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.name ||
+    "Edit value";
 
   useEffect(() => {
     if (open) setText(params?.value == null ? "" : String(params.value));

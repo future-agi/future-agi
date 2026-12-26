@@ -926,3 +926,74 @@ class TestSDKTokenEndpointCodeReplay:
         assert foreign.status_code == 400
         assert foreign.json()["error"] == "invalid_grant"
         assert owner_exchange.status_code == 200, owner_exchange.text
+
+
+@pytest.mark.django_db
+class TestOAuthCodeRedirectBindingAndCleanup:
+    def test_code_exchange_requires_matching_redirect_uri(self, user, workspace):
+        from django.core.cache import cache
+        from rest_framework.test import APIClient
+
+        cache.clear()
+        _code_exchange_fixture(
+            user,
+            workspace,
+            client_id="redir-1",
+            code_value="redir-code-1",
+            secret="redir-secret",
+        )
+
+        omitted = APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": "redir-code-1",
+                "client_id": "redir-1",
+                "client_secret": "redir-secret",
+            },
+            format="json",
+            REMOTE_ADDR="198.51.100.8",
+        )
+        assert omitted.status_code == 400
+        assert omitted.json()["error"] == "invalid_grant"
+
+        empty = APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": "redir-code-1",
+                "client_id": "redir-1",
+                "client_secret": "redir-secret",
+                "redirect_uri": "",
+            },
+            format="json",
+            REMOTE_ADDR="198.51.100.8",
+        )
+        assert empty.status_code == 400
+        assert empty.json()["error"] == "invalid_request"
+
+        mismatched = APIClient().post(
+            "/mcp/oauth/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": "redir-code-1",
+                "client_id": "redir-1",
+                "client_secret": "redir-secret",
+                "redirect_uri": "https://other.example/callback",
+            },
+            format="json",
+            REMOTE_ADDR="198.51.100.8",
+        )
+        assert mismatched.status_code == 400
+        assert mismatched.json()["error"] == "invalid_grant"
+
+        matched = _post_code_exchange(
+            "redir-code-1", "redir-1", "redir-secret", remote_addr="198.51.100.8"
+        )
+        assert matched.status_code == 200
+        assert matched.json()["access_token"]
+
+    def test_provider_does_not_expose_auto_approve(self):
+        from mcp_server.oauth_provider import FutureAGIOAuthProvider
+
+        assert not hasattr(FutureAGIOAuthProvider, "_auto_approve")

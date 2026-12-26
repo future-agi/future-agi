@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import TestsTab from "./TestsTab";
@@ -1731,5 +1731,279 @@ describe("result rows (UXF-12)", () => {
     fireEvent.click(within(table).getByLabelText("Actions for Eligible refund"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Inspect" }));
     expect(onSelectionChange).toHaveBeenCalledWith({ caseId: ids.case, attemptId: null });
+  });
+});
+
+describe("revise from failures", () => {
+  // The tested draft's only attempt fails its answer check.
+  const failTestedAttempt = () => {
+    api.results.data.results[0].variants[0].attempts[0].answerVerdict = "fail";
+  };
+  const reviseAction = () =>
+    screen.queryByRole("button", { name: "Revise from failures" });
+  const proposalCandidate = {
+    kind: "assist_proposal",
+    proposalId: "proposal-1",
+    digest: "sha256:proposal",
+  };
+
+  it("is offered once a run that needs changes has finished, with its failing test cases", () => {
+    const onReviseFailures = vi.fn();
+    const results = (
+      <TestRunResults skillId={ids.skill} runId={ids.run} onReviseFailures={onReviseFailures} />
+    );
+    failTestedAttempt();
+    mount(results);
+    // Expectations met: there is nothing to revise.
+    expect(reviseAction()).toBeNull();
+    cleanup();
+    api.run.data.decision.state = "needs_changes";
+    mount(results);
+    fireEvent.click(reviseAction());
+    expect(onReviseFailures).toHaveBeenCalledWith([ids.case], ids.run);
+    cleanup();
+    // While the run is still going, the action waits for it.
+    api.run.data.status = "running";
+    mount(results);
+    expect(reviseAction()).toBeNull();
+    cleanup();
+    // Without a handler (assistance unavailable) it is never shown.
+    api.run.data.status = "completed";
+    mount(<TestRunResults skillId={ids.skill} runId={ids.run} />);
+    expect(reviseAction()).toBeNull();
+  });
+
+  it("sends at most 10 failing test cases, the most one revision accepts", () => {
+    const onReviseFailures = vi.fn();
+    api.run.data.decision.state = "needs_changes";
+    api.results.data.results = Array.from({ length: 12 }, (_, index) => {
+      const row = structuredClone(caseResult);
+      row.caseId = `failing-case-${index}`;
+      row.title = `Failing case ${index}`;
+      row.variants[0].attempts[0].routingVerdict = "fail";
+      return row;
+    });
+    mount(<TestRunResults skillId={ids.skill} runId={ids.run} onReviseFailures={onReviseFailures} />);
+    fireEvent.click(reviseAction());
+    expect(onReviseFailures).toHaveBeenCalledWith(
+      Array.from({ length: 10 }, (_, index) => `failing-case-${index}`),
+      ids.run,
+    );
+  });
+
+  // A finished proposal check whose proposal failed a test case, in the decision state where a
+  // draft run offers a revision.
+  const proposalCheckRun = () => {
+    Object.assign(api.run.data, {
+      assistProposalId: "proposal-1",
+      base: { draftRevision: 7, version: null, digest: "sha256:base" },
+      candidate: { draftRevision: null, version: null, digest: "sha256:proposal" },
+      validity: "diagnostic",
+      validityReasons: ["assistance_exposure"],
+      answerComparisons: [{ baseline: "base", matchedCases: 1, expectedCases: 1, deltaPercentagePoints: null }],
+    });
+    api.run.data.decision.state = "needs_changes";
+    api.results.data.results[0].variants[1].variant = "base";
+    failTestedAttempt();
+  };
+
+  it("names a proposal check's two arms and never offers to revise the proposal", () => {
+    proposalCheckRun();
+    mount(<TestRunResults skillId={ids.skill} runId={ids.run} onReviseFailures={vi.fn()} />);
+    const table = screen.getByRole("table", { name: "Test case comparisons" });
+    expect(within(table).getByRole("columnheader", { name: "Proposal" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Base draft r7" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Against Base draft r7: 1\/1 matched test cases · No answer delta reported/),
+    ).toBeInTheDocument();
+    expect(reviseAction()).toBeNull();
+  });
+
+  it("never offers to revise a proposal from a failed attempt in its drawer", () => {
+    const results = (
+      <TestRunResults
+        skillId={ids.skill}
+        runId={ids.run}
+        initialCaseId={ids.case}
+        initialAttemptId={ids.attempt}
+        onReviseFailures={vi.fn()}
+      />
+    );
+    const drawer = () =>
+      screen.getByRole("dialog", { name: "Eligible refund" });
+    const drawerActions = () =>
+      within(drawer()).queryAllByRole("button", {
+        name: "Revise from failures",
+      });
+    api.attempt.data.answerVerdict = "fail";
+    // The same failed attempt of a draft run is offered from the drawer.
+    mount(results);
+    expect(drawerActions()).not.toHaveLength(0);
+    cleanup();
+    proposalCheckRun();
+    mount(results);
+    // The attempt evidence has loaded beside where the action would be.
+    expect(
+      within(drawer()).getAllByRole("button", { name: "Review this check" }),
+    ).not.toHaveLength(0);
+    expect(drawerActions()).toHaveLength(0);
+  });
+
+  it("is not offered once the run's detailed evidence has expired", () => {
+    api.run.data.decision.state = "needs_changes";
+    api.run.data.payloadExpired = true;
+    failTestedAttempt();
+    mount(
+      <TestRunResults
+        skillId={ids.skill}
+        runId={ids.run}
+        onReviseFailures={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/Detailed evidence expired. Summary counts/),
+    ).toBeInTheDocument();
+    expect(reviseAction()).toBeNull();
+  });
+
+  it("offers a revision from a failed attempt of the tested draft, never from a baseline arm", () => {
+    const onReviseFailures = vi.fn();
+    const drawer = (
+      <TestAttemptDrawer
+        open
+        onClose={vi.fn()}
+        skillId={ids.skill}
+        runId={ids.run}
+        attemptId={ids.attempt}
+        onReviseFailures={onReviseFailures}
+      />
+    );
+    mount(drawer);
+    // No verdict failed.
+    expect(reviseAction()).toBeNull();
+    cleanup();
+    api.attempt.data.deliveryVerdict = "fail";
+    mount(drawer);
+    fireEvent.click(reviseAction());
+    expect(onReviseFailures).toHaveBeenCalledWith([ids.case]);
+    cleanup();
+    api.attempt.data.variant = "base";
+    mount(drawer);
+    expect(screen.getByText("Base draft · attempt 1")).toBeInTheDocument();
+    expect(reviseAction()).toBeNull();
+  });
+
+  it("checks a proposal against its base draft only, as a diagnostic, and lists changed cases before the tick", async () => {
+    // The server compares the frozen original failures with the test cases selected now.
+    const warnings = [
+      {
+        code: "case_changed",
+        message: `Case ${ids.case} has changed. This check tests its selected contents, not the original failure.`,
+      },
+      {
+        code: "case_omitted",
+        message: "Original failing case removed-case is not included in this check.",
+      },
+    ];
+    api.preview.mockResolvedValueOnce({
+      ...structuredClone(preview),
+      warnings,
+      assistProposalId: "proposal-1",
+      candidate: { skillId: ids.skill, digest: "candidate-digest", version: null, draftRevision: null },
+    });
+    mount(setup({ draft: undefined, candidate: proposalCandidate, verification: { baseRevision: 7 } }));
+    expect(screen.getByText(/Checking the AI proposal against base draft r7/)).toBeInTheDocument();
+    expect(screen.getByText(/^Compared with base draft r7 only\./)).toBeInTheDocument();
+    expect(screen.queryByText("Compare with")).toBeNull();
+    await configure();
+    // A two-arm check takes no other skills.
+    expect(screen.queryByLabelText("Add published competitor")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Preview answer check" }));
+    await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
+    expect(api.preview.mock.calls[0][0]).toMatchObject({
+      candidate: proposalCandidate,
+      cases: { kind: "saved", caseIds: [ids.case] },
+      baselines: ["base"],
+      competitors: [],
+      purpose: "diagnostic",
+      parentRunId: null,
+    });
+    // A diagnostic send tick makes no answer-key claim.
+    const tick = await screen.findByLabelText(/^Send this file and 1 test case to Fixture, up to \$0\.10\.$/);
+    const inOrder = [...document.body.querySelectorAll("*")];
+    warnings.forEach(({ message }) => {
+      const notice = screen.getByText(message);
+      expect(notice).toBeVisible();
+      expect(inOrder.indexOf(notice)).toBeLessThan(inOrder.indexOf(tick));
+    });
+    expect(screen.getByRole("button", { name: "Run answer check" })).toBeDisabled();
+    // The proposal arm is named in the file list, so its rows open the proposal's own files.
+    expect(
+      screen.getByRole("row", { name: "View SKILL.md (refund-policy · proposal)" }),
+    ).toBeInTheDocument();
+    expect(api.create).toHaveBeenCalledTimes(0);
+  });
+
+  it("asks for a repeated answer check when the failing test cases exceed an answer check", () => {
+    mount(
+      setup({
+        draft: undefined,
+        candidate: proposalCandidate,
+        verification: { baseRevision: 7 },
+        caseIds: [ids.case, "case-b", "case-c", "case-d"],
+      }),
+    );
+    expect(
+      screen.getByText("Choose Repeated answer check under More options to check all 4 test cases."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Select at most/)).toBeNull();
+  });
+
+  it("says when a proposal can no longer be checked, and shows no plan", async () => {
+    api.preview.mockRejectedValueOnce({ code: "evidence_expired", response: { status: 410 } });
+    mount(setup({ draft: undefined, candidate: proposalCandidate, verification: { baseRevision: 7 } }));
+    await configure();
+    fireEvent.click(screen.getByRole("button", { name: "Preview answer check" }));
+    expect(
+      await screen.findByText(/This proposal or its original failing test cases have expired/),
+    ).toBeVisible();
+    expect(screen.queryByText("Before this runs")).toBeNull();
+    expect(api.create).toHaveBeenCalledTimes(0);
+  });
+
+  function CurrentLocation() {
+    const location = useLocation();
+    return <p data-testid="current-location">{location.pathname + location.search}</p>;
+  }
+  const mountTestsTab = () =>
+    render(
+      <MemoryRouter initialEntries={[`/dashboard/skills/${ids.skill}?tab=tests&run=${ids.run}`]}>
+        <Routes>
+          <Route path="/dashboard/skills/:skillId" element={<TestsTab skill={api.skill} />} />
+          <Route path="/dashboard/skills/:skillId/edit" element={<CurrentLocation />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it("opens revise assistance in the editor with the run and its failing test cases", () => {
+    api.run.data.decision.state = "needs_changes";
+    failTestedAttempt();
+    mountTestsTab();
+    fireEvent.click(reviseAction());
+    expect(screen.getByTestId("current-location")).toHaveTextContent(
+      `/dashboard/skills/${ids.skill}/edit?assist=revise&run=${ids.run}&cases=${ids.case}`,
+    );
+  });
+
+  it.each([
+    ["AI assistance is off", () => { api.options.data.assistEnabled = false; }],
+    ["the user can't run tests", () => { api.skill.permissions.canRunTests = false; }],
+  ])("is not offered on the Tests tab when %s", (_, arrange) => {
+    api.run.data.decision.state = "needs_changes";
+    failTestedAttempt();
+    arrange();
+    mountTestsTab();
+    expect(screen.getByText("Selected result")).toBeInTheDocument();
+    expect(reviseAction()).toBeNull();
   });
 });

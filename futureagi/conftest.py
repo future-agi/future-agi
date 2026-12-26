@@ -32,8 +32,33 @@ EE_AVAILABLE = has_ee("ee")
 _EE_CLOUD_DIR = _project_root / "ee" / "cloud"
 
 
+# Session suites that create their own databases; only the owned-session
+# Backend CI job sets FI_OWNED_SESSION_TESTS=1 and runs them. Every other run
+# (shards, collection, GCE legs) leaves them uncollected instead of failing.
+# Keep in step with .ci/owned-session-modules.txt (.ci/test_owned_sessions.py).
+OWNED_SESSION_MODULES = frozenset(
+    {
+        "model_hub/tests/test_ch25_annotation_queue_session_validation_sliceE.py",
+        "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py",
+        "tracer/tests/test_ch25_session_eval_candidate_and_target_sliceC.py",
+        "tracer/tests/test_ch25_session_trace_ids_sliceD.py",
+        "tracer/tests/test_ch25_trace_session_fields_reader.py",
+    }
+)
+
+
+def _is_owned_session_module(collection_path) -> bool:
+    try:
+        relative = Path(collection_path).resolve().relative_to(_project_root.resolve())
+    except ValueError:
+        return False
+    return relative.as_posix() in OWNED_SESSION_MODULES
+
+
 def pytest_ignore_collect(collection_path, config):
     """Keep cloud-only suites out of non-cloud test runs.
+
+    The owned session suites are collected only when FI_OWNED_SESSION_TESTS=1.
 
     ee/cloud tests exercise Django apps (ee.cloud.control_plane, cloud
     billing/temporal) that only cloud-mode settings install. Collecting
@@ -41,6 +66,8 @@ def pytest_ignore_collect(collection_path, config):
     isn't in an application in INSTALLED_APPS"), so ignore the tree unless
     the control-plane app is installed.
     """
+    if _is_owned_session_module(collection_path):
+        return None if os.getenv("FI_OWNED_SESSION_TESTS") == "1" else True
     try:
         Path(collection_path).relative_to(_EE_CLOUD_DIR)
     except ValueError:
@@ -164,10 +191,21 @@ def pytest_configure(config):
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
-    _configure_xdist_worker(config)
-    # Under -n the controller runs no tests; each worker applies its own schema.
-    if not _is_xdist_controller(config):
-        _apply_ch25_schema_for_tests()
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Owned session suites create their own database; an xdist worker
+        # would reset a shared worker database first, so refuse -n here.
+        if getattr(config, "workerinput", None):
+            raise pytest.UsageError("owned session suites run without pytest -n")
+        # Before pytest-django's db fixture can create or migrate anything.
+        from tracer.tests.owned_session_db import preflight_owned_session_settings
+
+        preflight_owned_session_settings()
+        os.environ["FI_SKIP_CH25_MIGRATION"] = "1"
+    else:
+        _configure_xdist_worker(config)
+        # Under -n the controller runs no tests; each worker applies its own schema.
+        if not _is_xdist_controller(config):
+            _apply_ch25_schema_for_tests()
 
 
 def pytest_unconfigure(config):
@@ -635,6 +673,8 @@ def _ch_test_apply_v2_schema(
             environ.get("CH25_PASSWORD") or environ.get("CH_PASSWORD") or "",
             "--ch-database",
             database,
+            # Test databases carry the full schema, gated files included.
+            apply_schema.ALLOW_GATED_FLAG,
         ]
     )
     assert rc == 0, f"v2 schema apply failed with rc={rc}"
@@ -714,6 +754,8 @@ def _apply_ch25_schema_for_tests():
                 ch_user,
                 "--ch-database",
                 ch_db,
+                # Test databases carry the full schema, gated files included.
+                _v2_apply.ALLOW_GATED_FLAG,
             ]
         )
         if rc not in (0, 2):
@@ -850,6 +892,10 @@ def _drop_legacy_ch_spans_mvs():
     Runs AFTER Django startup (pytest fixture order guarantees this) so the
     drop sticks; the same MVs are not re-created by anything else.
     """
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Only the owned fixture may write CH schema in this mode.
+        yield
+        return
     try:
         import clickhouse_connect
 
@@ -894,6 +940,10 @@ def _ensure_test_score_tenant_column():
     release. This fixture runs only under pytest and inherits the same
     fail-closed test-target policy as all other ClickHouse test mutations.
     """
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Only the owned fixture may write CH schema in this mode.
+        yield
+        return
     try:
         import clickhouse_connect
 

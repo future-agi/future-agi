@@ -7,15 +7,19 @@ pg_blocking_pids proves the interleaving rather than relying on a sleep.
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 from django.db import close_old_connections, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.eval_tasks.activities import _requeue_lost_entry_sync
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
@@ -42,6 +46,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture(autouse=True)
 def external_edges(monkeypatch):
     assert connection.vendor == "postgresql"
+    # A collector delete imports the task modules before it takes a lock. Made
+    # first by the second connection, that could take longer than
+    # ``blocked_query`` waits for it; the routes import them.
+    load_urlconf_outside_workspace()
     monkeypatch.setattr("tfc.ee_gates.forget_analysis_evidence", lambda run_id: None)
     monkeypatch.setattr(
         "tracer.services.project_deletion._pause_eval_task_workflows", lambda ids: None
@@ -147,6 +155,9 @@ def worker(operation, ready, pid):
 
 
 def blocked_query(pid):
+    # Postgres reads the query before it looks at the locks, so one look can
+    # name the statement before the one that waits: two looks have to agree.
+    seen = None
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         with connection.cursor() as cursor:
@@ -157,8 +168,9 @@ def blocked_query(pid):
                 [pid],
             )
             row = cursor.fetchone()
-        if row:
+        if row and row == seen:
             return row[0]
+        seen = row
         time.sleep(0.02)
     pytest.fail("second connection did not block on the expected fence")
 
@@ -272,7 +284,32 @@ def test_buffered_reconcile_cannot_write_after_retirement(
         # Retirement has updated the task, but the outer delete is uncommitted.
         apply.set()
         sql = blocked_query(pid[0])
-        assert EvalTask._meta.db_table in sql and "FOR UPDATE" in sql
+        assert sql.lstrip().upper().startswith("SELECT ")
+        assert EvalTask._meta.db_table in sql
+        # Prove the row lock via pg_stat_activity/pg_locks rather than a
+        # "FOR UPDATE" suffix that pg_stat_activity.query truncates at 1024 B.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT wait_event_type, pg_backend_pid() = ANY(pg_blocking_pids(pid)) "
+                "FROM pg_stat_activity WHERE pid = %s",
+                [pid[0]],
+            )
+            wait_event_type, blocked_by_us = cursor.fetchone()
+            assert wait_event_type == "Lock" and blocked_by_us
+            cursor.execute(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND NOT granted "
+                "    AND locktype IN ('transactionid', 'tuple')"
+                "), EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND granted AND mode = 'RowShareLock' "
+                "    AND relation = %s::regclass"
+                ")",
+                [pid[0], pid[0], EvalTask._meta.db_table],
+            )
+            waiting_on_row_lock, holds_row_share_on_task = cursor.fetchone()
+            assert waiting_on_row_lock and holds_row_share_on_task
         return sweep(results)
 
     monkeypatch.setattr(reconciler, "resolve_desired_rows", resolve_then_wait)
@@ -296,6 +333,213 @@ def test_buffered_reconcile_cannot_write_after_retirement(
             result.result(timeout=10)
     source.reader.list_root_spans_by_trace_ids.assert_not_called()
     assert_retired(source)
+
+
+@pytest.fixture
+def delete_collector_trace(source, monkeypatch):
+    """The delete of a trace known only by its id: a collector's trace has no
+    Postgres row, but Ask runs and eval results that point at it."""
+    from tracer.services import trace_delete
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", mock.Mock())
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *args: [])
+    return lambda **deleted: trace_delete._retire_ch_only_dependents(
+        source.project, [str(source.trace.id)], **deleted
+    )
+
+
+def _results(source, **filters):
+    return EvalLogger._base_manager.filter(trace=source.trace, **filters)
+
+
+def test_a_collector_delete_takes_the_project_before_what_it_looks_for(
+    source, delete_collector_trace
+):
+    """An Ask run that read the trace while the delete waited goes with the
+    rest, results and all."""
+    add_membership(source)
+    ready, pid = Event(), []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            Project._base_manager.select_for_update(no_key=True).get(
+                pk=source.project.pk
+            )
+            result = pool.submit(worker, delete_collector_trace, ready, pid)
+            assert ready.wait(5)
+            assert Project._meta.db_table in blocked_query(pid[0])
+            assert_no_descendant_writes(
+                pid[0],
+                (EvalLogger, EvalTask, InstantEvalRun, InsightRun, TraceAnnotation),
+            )
+            late, _, _ = instant(
+                source.project, timezone.now(), row_id=str(source.trace.id)
+            )
+            _failing_eval(source.config, source.span, str(late.id))
+        result.result(timeout=10)
+    late.refresh_from_db()
+    assert late.deleted
+    assert _results(source, deleted=True).count() == 2
+
+
+def test_a_collector_delete_takes_the_results_of_the_ask_run_it_ends(
+    source, delete_collector_trace
+):
+    """Ending the run marks its eval task deleted: its results are still
+    found, and go with it."""
+    entry, _ = add_membership(source)
+
+    delete_collector_trace()
+
+    source.task.refresh_from_db()
+    entry.refresh_from_db()
+    assert source.task.deleted and entry.deleted
+
+
+@pytest.mark.parametrize(
+    ("run", "result", "goes"),
+    [("before", "before", True), ("before", "since", True), ("since", "since", False)],
+)
+def test_a_collector_delete_takes_the_results_of_an_ask_run_that_had_ended(
+    source, delete_collector_trace, run, result, goes
+):
+    """The delete of another trace ended the run and left its results on this
+    one. They go now, however new, but for a run made since the deletion:
+    that one read what was sent again."""
+    cutoff, minute = timezone.now(), timedelta(minutes=1)
+    at = {"before": cutoff - minute, "since": cutoff + minute}
+    entry, _ = add_membership(source)
+    EvalTask._base_manager.filter(pk=source.task.pk).update(created_at=at[run])
+    _results(source).update(created_at=at[result])
+    assert retention.fence_analysis_sources(source.project) == 1
+    entry.refresh_from_db()
+    assert not entry.deleted
+
+    delete_collector_trace(cutoff=cutoff)
+
+    entry.refresh_from_db()
+    assert entry.deleted is goes
+
+
+@pytest.mark.parametrize("timed", [False, True])
+def test_a_result_stored_during_a_collector_delete_is_swept_with_the_rest(
+    source, delete_collector_trace, timed
+):
+    """A reconcile that holds the Ask run's task stores the result it has
+    read. The delete waits for it, so its sweep must come after that wait,
+    and take it though it is newer than the deletion."""
+    ready, pid, pending = Event(), [], []
+    root_response = source.reader.list_root_spans_by_trace_ids.return_value
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def roots(*args, **kwargs):
+            deleted = {"cutoff": timezone.now()} if timed else {}
+            pending.append(
+                pool.submit(
+                    worker, lambda: delete_collector_trace(**deleted), ready, pid
+                )
+            )
+            assert ready.wait(5)
+            assert EvalTask._meta.db_table in blocked_query(pid[0])
+            return root_response
+
+        source.reader.list_root_spans_by_trace_ids.side_effect = roots
+        assert reconciler.reconcile(source.task).created == 1
+        pending[0].result(timeout=10)
+
+    assert _results(source, deleted=True).count() == 1
+    assert not _results(source, deleted=False).exists()
+
+
+def test_a_collector_delete_keeps_what_a_task_that_goes_on_stored_since(
+    source, delete_collector_trace
+):
+    """The trace can be sent again: an eval task that is no Ask run reads it
+    then, and only what was stored before the deletion goes."""
+
+    def stored():
+        task = EvalTask.objects.create(
+            project=source.project,
+            name="Answers",
+            filters={},
+            sampling_rate=100,
+            run_type=source.task.run_type,
+            row_type="traces",
+        )
+        return _failing_eval(source.config, source.span, str(task.id))
+
+    before = stored()
+    cutoff = timezone.now()
+    since = stored()
+
+    delete_collector_trace(cutoff=cutoff)
+
+    before.refresh_from_db()
+    since.refresh_from_db()
+    assert (before.deleted, since.deleted) == (True, False)
+
+
+def test_a_late_collector_delete_tells_the_runs_that_ended_since_by_their_age(
+    source, delete_collector_trace
+):
+    """Another delete has ended two Ask runs by the time this one takes the
+    project, and both hold a result newer than this deletion. The run made
+    before it read the spans it deleted; the one made since read the trace
+    sent again, and keeps its result."""
+    older, _, _ = instant(source.project, timezone.now())
+    cutoff = timezone.now()
+    newer, _, _ = instant(source.project, timezone.now())
+    results = [
+        _failing_eval(source.config, source.span, str(task.id))
+        for task in (older, newer)
+    ]
+    for task in (older, newer):
+        retention._retire_instant_task(
+            task.id, organization_id=source.project.organization_id
+        )
+
+    delete_collector_trace(cutoff=cutoff)
+
+    for result in results:
+        result.refresh_from_db()
+    assert [result.deleted for result in results] == [True, False]
+
+
+def test_a_collector_delete_does_not_go_through_every_run_that_has_ended(
+    source, delete_collector_trace
+):
+    """A project keeps its ended Ask runs for good, and this holds the
+    project: it asks only about tasks with a result on the trace."""
+    entry, _ = add_membership(source)
+    other, _, _ = instant(source.project, timezone.now())
+    retention._retire_instant_task(
+        other.id, organization_id=source.project.organization_id
+    )
+
+    with CaptureQueriesContext(connection) as asked:
+        delete_collector_trace(cutoff=timezone.now())
+
+    entry.refresh_from_db()
+    assert entry.deleted
+    assert not [query for query in asked if str(other.id) in query["sql"]]
+
+
+def test_a_collector_delete_takes_a_result_the_read_replica_does_not_have_yet(
+    lagging_replica,  # noqa: F811
+    source,
+    delete_collector_trace,
+):
+    """The run's only result on the trace was stored just before the delete.
+    The delete succeeds, so nothing looks for it again."""
+    lagging_replica.freeze()
+    entry, member = add_membership(source)
+    assert not _results(source).exists()
+
+    delete_collector_trace(cutoff=timezone.now())
+
+    for row in (source.task, entry, member):
+        row.refresh_from_db(using="default")
+        assert row.deleted
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])
@@ -545,6 +789,98 @@ def test_version_api_retires_analysis_evals_and_preserves_direct_cascade(
     assert other.analysis_source_generation == 0
     assert InstantEvalRow.objects.filter(task=other_task).exists()
     assert InstantEvalAnswer.objects.filter(task=other_task).exists()
+
+
+def test_mixed_two_project_bulk_delete_fences_and_retires_each_project(
+    source, auth_client
+):
+    """A single bulk delete spanning two projects acquires each project's fence
+    and retires both projects' derived evaluation state without skipping either."""
+    second_project = Project.objects.create(
+        name="Second bulk-deleted project",
+        organization=source.project.organization,
+        workspace=source.project.workspace,
+        model_type=source.project.model_type,
+        trace_type=source.project.trace_type,
+    )
+    second_version = ProjectVersion.objects.create(
+        project=second_project, name="Second project run", version="v1"
+    )
+    second_session = TraceSession.objects.create(project=second_project)
+    second_trace = Trace.objects.create(
+        project=second_project,
+        project_version=second_version,
+        session=second_session,
+    )
+    second_span = ObservationSpan.objects.create(
+        id=uuid.uuid4().hex[:16],
+        project=second_project,
+        trace=second_trace,
+        project_version=second_version,
+        name="second-project span",
+        observation_type="llm",
+        start_time=timezone.now(),
+    )
+    second_task, second_run, second_row = instant(
+        second_project, timezone.now(), row_id=str(second_trace.id)
+    )
+    second_task.filters = {RUN_MARKER: str(second_run.id)}
+    second_task.save(update_fields=["filters"])
+    second_config = source.config.__class__.objects.create(
+        name="Second project eval",
+        project=second_project,
+        eval_template=source.config.eval_template,
+    )
+    second_task.evals.add(second_config)
+    second_eval = _failing_eval(second_config, second_span, str(second_task.id))
+    _, second_insight, second_unit = report(second_project, timezone.now())
+    second_unit.unit_id = str(second_session.id)
+    second_unit.save(update_fields=["unit_id"])
+    second_source = SimpleNamespace(
+        project=second_project,
+        version=second_version,
+        trace=second_trace,
+        span=second_span,
+        task=second_task,
+        run=second_run,
+        row=second_row,
+        insight=second_insight,
+        config=second_config,
+    )
+
+    untouched_project = Project.objects.create(
+        name="Untouched third project",
+        organization=source.project.organization,
+        workspace=source.project.workspace,
+        model_type=source.project.model_type,
+        trace_type=source.project.trace_type,
+    )
+    untouched_trace = Trace.objects.create(project=untouched_project)
+    untouched_task, _, _ = instant(
+        untouched_project, timezone.now(), row_id=str(untouched_trace.id)
+    )
+
+    ids = [str(source.version.id), str(second_version.id)]
+    response = auth_client.post(
+        "/tracer/project-version/delete_runs/", {"ids": ids}, format="json"
+    )
+    assert response.status_code == 200
+    assert set(response.json()["result"]["deleted_ids"]) == set(ids)
+
+    # Both projects fenced and retired.
+    assert_retired(source)
+    assert_retired(second_source)
+    for obj in (source.version, second_version, second_eval):
+        obj.refresh_from_db()
+        assert obj.deleted is True
+
+    # Third unaffected project untouched.
+    untouched_project.refresh_from_db()
+    untouched_task.refresh_from_db()
+    assert untouched_project.analysis_source_generation == 0
+    assert untouched_task.deleted is False
+    assert InstantEvalRow.objects.filter(task=untouched_task).exists()
+    assert InstantEvalAnswer.objects.filter(task=untouched_task).exists()
 
 
 @pytest.mark.parametrize("edge", ["trace", "version"])

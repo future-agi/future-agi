@@ -11,17 +11,20 @@ import (
 	"time"
 )
 
-// The generated worker checks its cache before the gateway authenticates the
-// request, so the cache key is the only thing between one caller and another
-// caller's cached response. These tests run the generated script in Node with
-// a Cache API that matches on the key URL alone, the way Cloudflare's does,
-// and an upstream that answers every call with a fresh, numbered reply.
+// The generated worker serves a cached response only after the gateway has
+// authenticated the request and answered its If-None-Match with 304, and its
+// cache key keeps one caller's entries apart from another's. These tests run
+// the generated script in Node with a Cache API that matches on the key URL
+// alone, the way Cloudflare's does, and an upstream that answers every full
+// call with a fresh, numbered reply and a conditional call with 304 only for
+// an ETag it issued to the same credential, path and body.
 
 // workerHarness imports the generated worker, stands in for caches.default
 // and fetch, runs the steps it is given in order, and prints one result per
 // step. The fake upstream sets x-agentcc-cache from the request's
 // x-test-gateway-cache header ("none" leaves it off), so a step can say what
-// the gateway's own response cache reported.
+// the gateway's own response cache reported; it marks every full reply
+// public with an ETag, so only the worker decides what is stored.
 const workerHarness = `
 import { readFileSync } from "node:fs";
 import worker from "./worker.mjs";
@@ -41,16 +44,46 @@ globalThis.caches = {
         body: await response.text(),
       });
     },
+    async delete(request) {
+      return store.delete(new URL(request.url).href);
+    },
   },
 };
 
+// The caller a request names: its credential, path and body. The gateway's
+// ETag is scoped the same way, so a 304 is only for the caller it was issued to.
+function caller(url, init) {
+  const u = new URL(url);
+  return JSON.stringify([
+    init.headers.get("authorization") || "",
+    init.headers.get("x-api-key") || "",
+    init.headers.get("x-goog-api-key") || "",
+    u.pathname + u.search,
+    init.body,
+  ]);
+}
+
 let upstreamCalls = 0;
+let answers = 0;
+const issued = new Map();
 globalThis.fetch = async (url, init) => {
   upstreamCalls++;
   const headers = { "content-type": "application/json" };
   const gatewayCache = init.headers.get("x-test-gateway-cache") || "miss";
+  const ifNoneMatch = init.headers.get("if-none-match");
+  if (ifNoneMatch && issued.get(ifNoneMatch) === caller(url, init)) {
+    headers["etag"] = ifNoneMatch;
+    headers["cache-control"] = "public, max-age=60";
+    headers["x-agentcc-cache"] = "hit_conditional";
+    return new Response(null, { status: 304, headers });
+  }
+  answers++;
+  const etag = '"etag-' + answers + '"';
+  issued.set(etag, caller(url, init));
+  headers["etag"] = etag;
+  headers["cache-control"] = "public, max-age=60";
   if (gatewayCache !== "none") headers["x-agentcc-cache"] = gatewayCache;
-  return new Response(JSON.stringify({ answer: "upstream answer " + upstreamCalls }), { status: 200, headers });
+  return new Response(JSON.stringify({ answer: "upstream answer " + answers }), { status: 200, headers });
 };
 
 const steps = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -157,7 +190,9 @@ func TestGeneratedWorker_CacheNeverCrossesCredentials(t *testing.T) {
 		t.Fatalf("org A's first call should go upstream: %+v", a1)
 	}
 	// Without this the rest would pass against a worker that never caches.
-	if a2 := got["a2"]; a2.Edge != "hit" || a2.Answer != a1.Answer || a2.UpstreamCalls != 1 {
+	// The repeat is revalidated with the gateway (one more call, a 304) and
+	// then served from the edge cache, not answered again.
+	if a2 := got["a2"]; a2.Edge != "hit" || a2.Answer != a1.Answer || a2.UpstreamCalls != 2 {
 		t.Fatalf("org A's repeat should be served from the edge cache: %+v", a2)
 	}
 	for _, name := range []string{"b1", "xapi", "anon1", "anon2", "otherpath"} {
@@ -166,7 +201,7 @@ func TestGeneratedWorker_CacheNeverCrossesCredentials(t *testing.T) {
 			t.Errorf("%s was served org A's cached response: %+v", name, r)
 		}
 	}
-	if anon2 := got["anon2"]; anon2.UpstreamCalls != got["anon1"].UpstreamCalls+1 {
+	if anon1, anon2 := got["anon1"], got["anon2"]; anon2.Edge != "miss" || anon2.Answer == anon1.Answer {
 		t.Errorf("a request with no credential must never be stored: %+v", anon2)
 	}
 }
@@ -221,8 +256,8 @@ func TestGeneratedWorker_GeminiQueryKeyIsACredential(t *testing.T) {
 	}
 }
 
-// Without Node the behaviour above is not run, so pin the shape of the key in
-// the script itself.
+// Without Node the behaviour above is not run, so pin the shape of the key
+// and the store rule in the script itself.
 func TestGenerateCacheKeyIncludesCredential(t *testing.T) {
 	result := Generate(testConfig())
 	for _, want := range []string{
@@ -230,9 +265,9 @@ func TestGenerateCacheKeyIncludesCredential(t *testing.T) {
 		`request.headers.get("x-api-key")`,
 		`request.headers.get("x-goog-api-key")`,
 		`url.searchParams.get("key")`,
-		`credentialHash + "\n" + url.pathname + url.search + "\n" + body`,
-		`if (cacheKey) {`,
-		`GATEWAY_CACHEABLE.has(proxyResponse.headers.get("x-agentcc-cache")`,
+		`url.search,`,
+		`const canUseCache = CACHE_ENABLED && !isStream && !isAsync && hasAuth && !reqNoStore;`,
+		`if (!GATEWAY_CACHEABLE.has(agentccCache)) return false;`,
 	} {
 		if !strings.Contains(result, want) {
 			t.Errorf("generated worker is missing %s", want)

@@ -74,11 +74,13 @@ func cardLoader(providerID string, pc config.ProviderConfig) (func(time.Time) (*
 	if err != nil {
 		return nil, "", err
 	}
+	RecordPriceCard(providerID, card, cardClock())
 	load := func(now time.Time) (*catalog.Snapshot, error) {
 		c, err := read()
 		if err != nil {
 			return nil, err
 		}
+		RecordPriceCard(providerID, c, now)
 		return c.Snapshot(providerID, now), nil
 	}
 	return load, card.UpstreamSlug, nil

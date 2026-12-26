@@ -22,12 +22,38 @@ from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
-from ee.usage.services.metering import _get_cached_plan
+from ee.usage.services.metering import get_cached_plan
 
 logger = structlog.get_logger(__name__)
 
 CACHE_TTL = 300  # 5 min
 CACHE_MISS = object()
+
+# Plan marker of the per-org rows usage migration 0044 writes so organizations
+# that existed before the pricing change keep what they had. Any other per-org
+# row for the same feature is a later, explicit choice and wins over it.
+GRANDFATHERED_PLAN = "grandfathered"
+
+
+def _is_retention_window(feature: str) -> bool:
+    return feature.startswith("retention_") and feature.endswith("_days")
+
+
+def _longer_window(
+    plan_days: int | bool | None, kept_days: int | None
+) -> int | bool | None:
+    """The plan's retention window, or the grandfathered one when it is longer.
+
+    A grandfathered window is a floor. It must not hold an organization below the
+    longer window of a plan it moved to later. -1 is unlimited.
+    """
+    if kept_days is None:
+        return plan_days
+    if plan_days is None:
+        return kept_days
+    if -1 in (plan_days, kept_days):
+        return -1
+    return max(plan_days, kept_days)
 
 
 def _cache_get(key: str) -> Any:
@@ -94,7 +120,9 @@ class Entitlements:
             except (ValueError, TypeError):
                 pass
 
-        # 2. DB org override
+        # 2. DB org override (an explicit row beats a grandfathered one)
+        from django.db.models import Q
+
         from ee.usage.models.usage import PlanEntitlement
 
         # Privacy-sensitive uncached lookups must not observe replica lag.
@@ -104,10 +132,30 @@ class Entitlements:
             else PlanEntitlement.objects.using("default")
         )
         override = (
-            rows.filter(feature=feature, organization_id=org_id, deleted=False)
+            rows.filter(
+                ~Q(plan=GRANDFATHERED_PLAN),
+                feature=feature,
+                organization_id=org_id,
+                deleted=False,
+            )
             .values("value_int", "value_bool")
             .first()
         )
+        kept_days: int | None = None
+        if not override:
+            override = (
+                rows.filter(
+                    feature=feature,
+                    organization_id=org_id,
+                    deleted=False,
+                    plan=GRANDFATHERED_PLAN,
+                )
+                .values("value_int", "value_bool")
+                .first()
+            )
+            if override and _is_retention_window(feature):
+                kept_days = override["value_int"]
+                override = None
         if override:
             val = (
                 override["value_int"]
@@ -122,9 +170,9 @@ class Entitlements:
 
         # 3. DB plan default
         plan = (
-            _get_cached_plan(org_id)
+            get_cached_plan(org_id)
             if use_cache
-            else _get_cached_plan(org_id, use_cache=False)
+            else get_cached_plan(org_id, use_cache=False)
         )
         default = (
             rows.filter(
@@ -156,6 +204,7 @@ class Entitlements:
                 if default["value_int"] is not None
                 else default["value_bool"]
             )
+            val = _longer_window(val, kept_days)
             if use_cache:
                 _cache_setex(
                     cache_key, CACHE_TTL, str(val) if val is not None else "__none__"
@@ -164,7 +213,7 @@ class Entitlements:
 
         # 4. billing.yaml fallback
         config = BillingConfig.get()
-        val = config.get_entitlement_default(feature, plan)
+        val = _longer_window(config.get_entitlement_default(feature, plan), kept_days)
         if use_cache:
             _cache_setex(
                 cache_key, CACHE_TTL, str(val) if val is not None else "__none__"
@@ -394,7 +443,7 @@ def _find_upgrade_cta(org_id: str, feature: str) -> UpgradeCTA | None:
             text="Add Security Pack",
             plan="business",
         )
-    plan = _get_cached_plan(org_id)
+    plan = get_cached_plan(org_id)
     config = BillingConfig.get()
 
     # Plan upgrade order

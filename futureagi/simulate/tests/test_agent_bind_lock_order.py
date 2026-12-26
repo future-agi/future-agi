@@ -5,6 +5,7 @@ rising order (job, agent, the agent's runtime rows)."""
 import hashlib
 import re
 import threading
+import uuid
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
@@ -72,7 +73,10 @@ RANKS = {JOB: 2, DEFINITION: 3, RUNTIME: 4, PROJECT: "P"}
 _ROW_LOCK = re.compile(r"\bFOR (?:NO KEY )?UPDATE\b")
 _FROM = re.compile(r'\bFROM\s+"([^"]+)"')
 _UPDATE = re.compile(r'^\s*UPDATE\s+"([^"]+)"')
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_UUID = re.compile(
+    r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -392,7 +396,7 @@ class _Ranks:
             known = [one for one in params if one in self.definitions]
             return (kind, known[0]) if known else None
         if kind in (JOB, PROJECT):
-            ids = [one for one in params if _UUID.fullmatch(one)]
+            ids = [str(uuid.UUID(one)) for one in params if _UUID.fullmatch(one)]
             return (kind, ids[0]) if ids else None
         return None
 

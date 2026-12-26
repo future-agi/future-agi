@@ -22,7 +22,7 @@ export default function ContractEditDialog({ edit, onClose, onConfirm }) {
         open
         onClose={onClose}
         title={E.removeTitle(list.noun, list.id(position))}
-        content={E.removeExplain(list.noun, edit.text)}
+        content={E.removeExplain(list.noun)}
         action={
           <Button
             size="small"

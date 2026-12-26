@@ -374,6 +374,8 @@ def test_sensitive_key_detection():
     assert _is_sensitive_key("password")
     assert _is_sensitive_key("environment_values")
     assert _is_sensitive_key("credential_values")
+    assert _is_sensitive_key("vapi_public_key")
+    assert _is_sensitive_key("public_api_key")
     # Loops over submitted values name their local for this rule.
     assert _is_sensitive_key("secret_value")
     assert not _is_sensitive_key("user_id")

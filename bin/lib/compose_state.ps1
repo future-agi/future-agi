@@ -526,7 +526,7 @@ function Test-ComposeServiceSender {
   param([string]$Service)
   $names = [string[]]@('app', 'backend', 'worker',
     'postgres-schema-bootstrap', 'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap',
-    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init')
+    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init', 'post-rollout-reconcile')
   if ([Array]::IndexOf($names, $Service) -ge 0) { return $true }
   return $Service.StartsWith('worker-', [StringComparison]::Ordinal)
 }

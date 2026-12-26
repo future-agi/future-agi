@@ -44,6 +44,7 @@ import {
   GraphMLTasks,
 } from "src/utils/constant";
 import HuggingFaceDetailDrawer from "./HuggingFaceDetailDrawer";
+import { hfRequestFields } from "./hfLaunchModel";
 import CustomRowCountSlider from "src/components/custom-slider/CustomRowCountSlider";
 import PaginationBox from "src/components/custom-pagination/PaginationBox";
 import { SortIcon } from "src/components/custom-components/FilterChip";
@@ -395,15 +396,19 @@ const HuggingFaceView = () => {
         [PropertyName.addSelectedRows]: data?.num_rows,
       });
 
+      // Import the commit the subset and split options were read from.
+      const revisionFields = hfRequestFields(loadedDataset?.data?.result);
       if (location.state) {
         createHuggingRow({
           ...data,
+          ...revisionFields,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
         });
       } else {
         createHuggingFaceDataset({
           ...data,
+          ...revisionFields,
           num_rows: data?.num_rows,
           huggingface_dataset_name:
             huggingFaceDetail?.data?.result?.dataset?.id,
@@ -477,7 +482,7 @@ const HuggingFaceView = () => {
 
           {/* Computer Vision */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -509,7 +514,7 @@ const HuggingFaceView = () => {
 
           {/* Natural Language Processing */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -542,7 +547,7 @@ const HuggingFaceView = () => {
 
           {/* Audio */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -575,7 +580,7 @@ const HuggingFaceView = () => {
 
           {/* Tabular */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -608,7 +613,7 @@ const HuggingFaceView = () => {
 
           {/* Reinforcement Learning */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -641,7 +646,7 @@ const HuggingFaceView = () => {
 
           {/* Others */}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -677,7 +682,7 @@ const HuggingFaceView = () => {
       return (
         <>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -707,7 +712,7 @@ const HuggingFaceView = () => {
 
           <Box sx={{}}>
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight="500"
               color="text.primary"
               mb={1}
@@ -732,7 +737,7 @@ const HuggingFaceView = () => {
           </Box>
 
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="500"
             color="text.primary"
             mb={2}
@@ -825,7 +830,7 @@ const HuggingFaceView = () => {
             startIcon={
               <Iconify
                 icon="solar:alt-arrow-left-linear"
-                width="20px"
+                width="18px"
                 sx={{ color: "text.primary" }}
               />
             }
@@ -849,7 +854,7 @@ const HuggingFaceView = () => {
             style={{ width: "51px", marginBottom: "27px" }}
           />
           <Typography
-            fontSize="20px"
+            fontSize="18px"
             fontWeight="600"
             color="text.primary"
             mb={2}
@@ -857,7 +862,7 @@ const HuggingFaceView = () => {
             Experiment with Hugging Face Dataset 🤗
           </Typography>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight="400"
             color="text.secondary"
             mb={3}
@@ -964,8 +969,8 @@ const HuggingFaceView = () => {
                 alignItems: "center",
               }}
             >
-              <Typography fontSize="12px" color="text.secondary">
-                <b style={{ fontSize: "12px" }}>Total Datasets : </b>
+              <Typography fontSize="11px" color="text.secondary">
+                <b style={{ fontSize: "11px" }}>Total Datasets : </b>
                 {huggingFaceList?.data?.result?.total_datasets || 0}
               </Typography>
 
@@ -985,7 +990,7 @@ const HuggingFaceView = () => {
                 }}
               >
                 <SortIcon />
-                <Typography fontSize="12px" color="text.primary" ml={1}>
+                <Typography fontSize="11px" color="text.primary" ml={1}>
                   Sort: {sortOption}
                 </Typography>
               </ButtonBase>
@@ -1031,7 +1036,7 @@ const HuggingFaceView = () => {
                   label={filter.label}
                   onDelete={() => handleFilterChipDelete(filter)}
                   deleteIcon={
-                    <Iconify icon="solar:close-linear" width={16} height={16} />
+                    <Iconify icon="solar:close-linear" width={14} height={14} />
                   }
                   sx={{
                     backgroundColor: "primary.main",
@@ -1106,7 +1111,7 @@ const HuggingFaceView = () => {
                       <FaceItem onClick={() => onDataSetClick(item?.id)}>
                         <Typography
                           flex={1}
-                          fontSize="12px"
+                          fontSize="11px"
                           color="text.primary"
                           fontWeight="500"
                           mb={1}

@@ -1,6 +1,6 @@
 // W5-8 Traces view (RV-14; W5-SCOPE §7 C6): one run's traces, one per try,
-// with the summary line `30 traces · 4 errors · p50 2.1 s · $0.09`, filters
-// Status and Failed eval, and Open (the trace drawer).
+// with the summary line `30 traces · 4 errors · p50 2.1 s · $0.09`, the filter
+// Status, and Open (the trace drawer).
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { keepPreviousData } from "@tanstack/react-query";
@@ -55,7 +55,6 @@ export default function TracesView(props) {
 
 function TracesViewContent({ runId }) {
   const [status, setStatus] = useState("");
-  const [failedEval, setFailedEval] = useState("");
   const [openTrace, setOpenTrace] = useState(null);
   // The page offset belongs to one run: another run starts at its first page.
   const [paging, setPaging] = useState({ runId, offset: 0 });
@@ -64,7 +63,7 @@ function TracesViewContent({ runId }) {
     status,
     offset,
   });
-  const filtered = Boolean(status || failedEval);
+  const filtered = Boolean(status);
   const paged = Boolean(data && (data.offset > 0 || data.has_more));
 
   return (
@@ -75,7 +74,8 @@ function TracesViewContent({ runId }) {
       <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
         <Typography variant="subtitle2" data-testid="run-traces-summary">
           {data
-            ? summaryLine(data.summary)
+            ? // The line adds up the traces on this page only.
+              `${paged ? "This page: " : ""}${summaryLine(data.summary)}`
             : isLoading
               ? "Loading traces…"
               : ""}
@@ -107,24 +107,6 @@ function TracesViewContent({ runId }) {
             </MenuItem>
           ))}
         </TextField>
-        <TextField
-          select
-          size="small"
-          label="Failed eval"
-          value={failedEval}
-          onChange={(e) => setFailedEval(e.target.value)}
-          sx={{ minWidth: 200 }}
-          disabled={!data?.failed_evals?.length}
-          SelectProps={{ displayEmpty: true }}
-          InputLabelProps={{ shrink: true }}
-        >
-          <MenuItem value="">Any eval</MenuItem>
-          {(data?.failed_evals ?? []).map((f) => (
-            <MenuItem key={f.key} value={f.key}>
-              {f.name} · {f.count.toLocaleString()}
-            </MenuItem>
-          ))}
-        </TextField>
       </Stack>
       {isError ? (
         <Stack direction="row" alignItems="center" gap={1}>
@@ -147,7 +129,7 @@ function TracesViewContent({ runId }) {
         <Table
           size="small"
           stickyHeader
-          // Headers and the row label never wrap (`Row 10`, `First error`).
+          // Headers and the row label never wrap.
           sx={{
             "& th": { whiteSpace: "nowrap" },
             "& td:first-of-type": { whiteSpace: "nowrap" },
@@ -161,8 +143,6 @@ function TracesViewContent({ runId }) {
               <TableCell align="right">Duration</TableCell>
               <TableCell align="right">Tokens</TableCell>
               <TableCell align="right">Cost</TableCell>
-              <TableCell>Failed evals</TableCell>
-              <TableCell>First error</TableCell>
               <TableCell />
             </TableRow>
           </TableHead>
@@ -191,28 +171,6 @@ function TracesViewContent({ runId }) {
                   {t.tokens != null ? t.tokens.toLocaleString() : "–"}
                 </TableCell>
                 <TableCell align="right">{fmtCost(t.cost_usd)}</TableCell>
-                <TableCell>
-                  {t.failed_evals.length
-                    ? t.failed_evals
-                        .map(
-                          (k) =>
-                            data.failed_evals.find((f) => f.key === k)?.name ??
-                            k,
-                        )
-                        .join(", ")
-                    : "–"}
-                </TableCell>
-                <TableCell
-                  sx={{
-                    maxWidth: 260,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                  title={t.first_error ?? ""}
-                >
-                  {t.first_error ?? "–"}
-                </TableCell>
                 <TableCell align="right">
                   <Button size="small" onClick={() => setOpenTrace(t)}>
                     Open
@@ -222,11 +180,19 @@ function TracesViewContent({ runId }) {
             ))}
             {data && !data.results.length ? (
               <TableRow>
-                <TableCell colSpan={9}>
-                  <Typography variant="body2" color="text.secondary">
+                <TableCell colSpan={7}>
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    data-testid="run-traces-empty"
+                  >
                     {filtered
-                      ? "No traces match these filters."
-                      : "This run has no traces yet."}
+                      ? "No traces match this filter."
+                      : data.not_joined?.length
+                        ? `Traces were recorded for this run, but ${data.not_joined.length.toLocaleString()} could not be joined to span data.`
+                        : data.items_with_trace === 0
+                          ? "No traces were recorded for this run (tracing was disabled or no trace IDs were attached)."
+                          : "This run has no traces yet."}
                   </Typography>
                 </TableCell>
               </TableRow>

@@ -702,6 +702,11 @@ def test_org_config_save_refuses_inline_key_policy_mistyped_remediation(
 def test_org_config_save_accepts_inline_key_policy_supported_modes(
     auth_client, organization, mode
 ):
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization,
+        name="Inline key",
+        gateway_key_id="gateway-key-1",
+    )
     _seed(organization, {"checks": {}})
     with patch(ORG_PUSH, return_value=True) as push:
         response = auth_client.post(
@@ -739,6 +744,11 @@ def test_activate_refuses_older_version_with_inline_key_policy_mistyped_remediat
 def test_activate_allows_older_version_with_inline_key_policy_supported_modes(
     auth_client, organization, mode
 ):
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization,
+        name="Inline key",
+        gateway_key_id="gateway-key-1",
+    )
     old = AgentccOrgConfig.no_workspace_objects.create(
         organization=organization,
         version=1,

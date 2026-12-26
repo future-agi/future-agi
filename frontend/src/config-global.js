@@ -1,5 +1,3 @@
-import { paths } from "src/routes/paths";
-
 // API
 // ----------------------------------------------------------------------
 
@@ -64,31 +62,21 @@ function readRuntimeString(name, buildValue) {
   return typeof value === "string" && value.trim() ? value : buildValue;
 }
 
-// Runtime > build-time, so self-hosted images can receive an AG Grid license
-// key via container env (docker-entrypoint.sh) without rebuilding the bundle.
-export function resolveAgGridLicenseKey(
-  runtime = (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) ||
-    {},
-  env = import.meta.env,
-) {
-  const key =
-    runtime.VITE_AG_GRID_LICENSE_KEY || env.VITE_AG_GRID_LICENSE_KEY || "";
-  return typeof key === "string" ? key.trim() : "";
-}
-
 export function resolveContainerImageWorldsEnabled() {
-  // Runtime > build-time; defaults to false until hosted sandbox execution ships.
+  // Runtime > build-time; on by default unless explicitly disabled ("0"/"false"/"no"/"off").
   const runtime =
     (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const runtimeValue = String(
+    runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED ?? "",
+  ).trim();
   const raw =
-    runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED !== undefined
-      ? runtime.VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+    runtimeValue !== ""
+      ? runtimeValue
       : import.meta.env.VITE_CONTAINER_IMAGE_WORLDS_ENABLED;
-  return (
-    String(raw ?? "")
-      .trim()
-      .toLowerCase() === "true"
-  );
+  const normalized = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  return !["0", "false", "no", "off"].includes(normalized);
 }
 
 function resolveDeployControlPlane() {
@@ -117,6 +105,9 @@ export const DEV_BUILD = Boolean(import.meta.env.DEV);
 /** /config.js did not load, so the API address is unknown (see apiHostFor). */
 export const RUNTIME_CONFIG_MISSING = API.missing;
 export const HELP_LINK = resolveHelpLink();
+// Runtime > build-time, so self-hosted images can receive an AG Grid licence
+// key via container env (docker-entrypoint.sh) without rebuilding the bundle.
+// Empty, the grids run on AG Grid Community (see utils/ag-grid-license.js).
 export const AG_GRID_LICENSE_KEY = readRuntimeString(
   "VITE_AG_GRID_LICENSE_KEY",
   import.meta.env.VITE_AG_GRID_LICENSE_KEY,
@@ -179,6 +170,3 @@ export const MAPBOX_API = import.meta.env.VITE_MAPBOX_API;
 
 // Launch page linked from the waitlist "Post on X" text.
 export const WAITLIST_LAUNCH_URL = "https://futureagi.com";
-
-// ROOT PATH AFTER LOGIN SUCCESSFUL
-export const PATH_AFTER_LOGIN = paths.dashboard.falconAI; // as '/dashboard/falcon-ai'

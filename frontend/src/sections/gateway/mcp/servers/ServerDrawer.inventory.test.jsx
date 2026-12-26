@@ -9,6 +9,10 @@ import ServerDrawer from "./ServerDrawer";
 // server card's count, apart from Served tools: on a new organization the
 // default endpoint serves none of them, and the server still shows its tools.
 
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("./ServedToolsPanel", () => ({
   default: () => (
     <section aria-label="Live served tools">

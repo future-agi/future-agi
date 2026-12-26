@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "seam-iot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Seam"
 description: "Unify smart locks, PIN access codes, mobile keys, and thermostats across brands via Seam."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.seam.co/latest/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.seam.co/latest/api"

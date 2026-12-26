@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hevo-data"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hevo Data"
 description: "Automated no-code ELT pipelines, schema mapping, and warehouse loading."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.hevodata.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.hevodata.com"

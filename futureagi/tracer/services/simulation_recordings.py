@@ -112,6 +112,7 @@ unavailable rather than served.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import uuid
@@ -937,6 +938,39 @@ def strict_mode_payload(payload: dict) -> dict:
     return withhold_every_url(payload)
 
 
+def served_alike_in_strict_mode(value: Any) -> bool:
+    """Whether strict mode leaves ``value`` as it is: ``strict_mode_payload``
+    of a copy of a dict, ``strict_mode_value`` of a copy of anything else,
+    equals it. Such a value is served the same whatever its trace's
+    recording verdict, so it needs none. A value too deep to copy or compare
+    needs one."""
+    try:
+        if isinstance(value, dict):
+            return bool(strict_mode_payload(copy.deepcopy(value)) == value)
+        return bool(strict_mode_value(copy.deepcopy(value)) == value)
+    except RecursionError:
+        return False
+
+
+def verdict_free_trace_keys(
+    rows: Iterable[tuple[TraceKey | None, bool]],
+) -> tuple[frozenset[TraceKey], bool]:
+    """From each row's ``(trace key, needs a verdict)``: the traces no row of
+    which needs a verdict, and whether any row needs one. A row with no trace
+    key always needs one: it is gated by its own links."""
+    free: set[TraceKey] = set()
+    held: set[TraceKey] = set()
+    any_needed = False
+    for key, needs_verdict in rows:
+        if key is None or needs_verdict:
+            any_needed = True
+            if key is not None:
+                held.add(key)
+        else:
+            free.add(key)
+    return frozenset(free - held), any_needed
+
+
 # --- The evidence read -----------------------------------------------------------
 
 # Bounds of the evidence read, set from a run that measured the read at these
@@ -1000,6 +1034,13 @@ class TraceEvidenceUnavailable(RuntimeError):
 
     The read it serves is unavailable: a caller answers it with its
     unavailable path, never with the rows as they would be without the gate.
+    """
+
+
+class TraceEvidenceLaneDeclined(TraceEvidenceUnavailable):
+    """No evidence read was sent: the client's server keeps its own read-only
+    mode, which drops the statement's caps. A standing lane setting, not a
+    transient failure, so a retry would be refused the same way.
     """
 
 
@@ -1165,11 +1206,12 @@ def _holds_settings_clause(sql: str) -> bool:
 
 
 def _require_own_settings_honoured(client: Any) -> None:
-    """Raise ``TraceEvidenceUnavailable`` where ``client`` keeps its server's
-    read-only mode, which drops a statement's own settings."""
+    """Raise ``TraceEvidenceLaneDeclined`` (a ``TraceEvidenceUnavailable``)
+    where ``client`` keeps its server's read-only mode, which drops a
+    statement's own settings."""
     if getattr(client, "server_enforced_readonly", False):
         logger.warning("trace_evidence_read_lane_declined")
-        raise TraceEvidenceUnavailable("evidence caps need a client that sends them")
+        raise TraceEvidenceLaneDeclined("evidence caps need a client that sends them")
 
 
 def evidence_execute(
@@ -1339,7 +1381,8 @@ _TEXT_TOKENS = tuple(
     )
 )
 # ``attributes_extra`` also holds the flat marks and the raw provider log.
-_EXTRA_TOKENS = (*_TEXT_TOKENS, _MARK_PREFIX, f'"{_RAW_LOG_KEY}"')
+_EXTRA_TOKENS_WITHOUT_RAW_LOG = (*_TEXT_TOKENS, _MARK_PREFIX)
+_EXTRA_TOKENS = (*_EXTRA_TOKENS_WITHOUT_RAW_LOG, f'"{_RAW_LOG_KEY}"')
 # The top-level span attributes the resolver reads; a row decided from its
 # text hands these over with its ``attributes_extra``.
 _ATTRIBUTE_KEYS = tuple(
@@ -1773,7 +1816,9 @@ EVIDENCE_COLUMNS: tuple[str, ...] = (
 )
 
 
-def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
+def evidence_candidate_aliases(
+    *, provider_ids: bool = True
+) -> tuple[tuple[str, str], ...]:
     """The candidate test of the evidence read: ``WITH`` aliases as
     ``(name, expression)`` pairs, in order, ending in ``ev_cand``, whether a
     row is one the read decodes.
@@ -1781,14 +1826,22 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
     A row is a candidate where a typed map key is a link spelling or a
     ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
     ``resource_attrs`` path is one; ``attributes_extra``, or the
-    ``eval_attributes`` or ``metadata`` attribute text, holds a token; or it
-    has a ``raw_log`` attribute. The one source of the test: the staged
-    evidence statement (``evidence_row_select_sql``), the alias form
-    (``evidence_aliases_sql``), and the detail's candidate probe
+    ``eval_attributes`` or ``metadata`` attribute text, holds a token; or,
+    when ``provider_ids`` is true, it has a ``raw_log`` attribute (when
+    ``provider_ids`` is false, ``raw_log`` selects a row only where its text
+    holds a direct link or simulation-mark token). The one source of the
+    test: the staged evidence statement (``evidence_row_select_sql``), the
+    alias form (``evidence_aliases_sql``), and the detail's candidate probe
     (``candidate_probe_statement``) are all built from it.
     """
     key_test = _named("ev_key")
     text_tokens = _sql_array(_TEXT_TOKENS)
+    extra_tokens = _EXTRA_TOKENS if provider_ids else _EXTRA_TOKENS_WITHOUT_RAW_LOG
+    raw_test = (
+        f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"
+        if provider_ids
+        else f"multiSearchAny(attrs_string[{_sql_text(_RAW_LOG_KEY)}], {text_tokens})"
+    )
     path_test = _named("ev_path")
     return (
         (
@@ -1798,7 +1851,7 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
                 for column in ("attrs_string", "attrs_number", "attrs_bool")
             ),
         ),
-        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})"),
+        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(extra_tokens)})"),
         (
             "ev_c_s_eval",
             f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
@@ -1808,7 +1861,7 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
             "ev_c_s_meta",
             f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
         ),
-        ("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"),
+        ("ev_c_s_raw", raw_test),
         ("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))"),
         ("ev_c_r", recording_resource_path_sql()),
         (
@@ -1901,6 +1954,10 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
     ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
+    ("ev_set_overflow", "set_overflow_mode"),
+    ("ev_group_by_overflow", "group_by_overflow_mode"),
+    ("ev_result_overflow", "result_overflow_mode"),
+    ("ev_distinct_overflow", "distinct_overflow_mode"),
 )
 
 
@@ -1913,11 +1970,14 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
 PROBE_ROW_SETTINGS: tuple[tuple[str, str], ...] = (
     ("ev_final", "getSetting('final')"),
     ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
+    ("ev_limit", "getSetting('limit')"),
+    ("ev_offset", "getSetting('offset')"),
+    ("ev_result_filter", "toString(getSetting('additional_result_filter'))"),
 )
 
 
-@lru_cache(maxsize=1)
-def candidate_probe_statement() -> str:
+@lru_cache(maxsize=2)
+def candidate_probe_statement(*, provider_ids: bool = True) -> str:
     """The candidate probe of a detail: ``ev_candidate``, whether any
     physical row of each listed trace, every version included, is a
     candidate of the evidence read, by the read's own candidate test
@@ -1941,8 +2001,13 @@ def candidate_probe_statement() -> str:
     row_settings = ", ".join(
         f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
     )
+    aliases = (
+        evidence_candidate_aliases()
+        if provider_ids
+        else evidence_candidate_aliases(provider_ids=False)
+    )
     return (
-        f"WITH\n    {_aliases_sql(evidence_candidate_aliases())}\n"
+        f"WITH\n    {_aliases_sql(aliases)}\n"
         f"SELECT {_KEY_COLUMNS}, max(ev_cand) AS ev_candidate, "
         f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}, "
         f"{row_settings}\n"
@@ -1950,7 +2015,7 @@ def candidate_probe_statement() -> str:
     )
 
 
-def capped_candidate_probe_statement() -> str:
+def capped_candidate_probe_statement(*, provider_ids: bool = True) -> str:
     """``candidate_probe_statement`` as a detail sends it: under the settings
     of the evidence statement of one trace (``evidence_statement_settings``),
     its read and result caps included, at half its memory cap, written in
@@ -1968,7 +2033,10 @@ def capped_candidate_probe_statement() -> str:
         **evidence_statement_settings(1),
         "max_memory_usage": EVIDENCE_MAX_MEMORY_USAGE // 2,
     }
-    return f"{candidate_probe_statement()}\n{_settings_clause(settings)}"
+    return (
+        f"{candidate_probe_statement(provider_ids=provider_ids)}\n"
+        f"{_settings_clause(settings)}"
+    )
 
 
 def evidence_statement(cap: int) -> str:
@@ -2359,6 +2427,59 @@ def read_trace_evidence(
         raise TraceEvidenceUnavailable("trace evidence unavailable") from exc
 
 
+def _names_a_call(evidence: TraceEvidence) -> bool:
+    return any(
+        element.links or _stripped(element.provider_call_id) or element.origin
+        for found in evidence.elements.values()
+        for element in found
+    )
+
+
+def read_page_trace_evidence(
+    spans: Iterable[tuple[Any, ...]],
+    page_keys: Iterable[Any],
+    verdict_free_keys: Iterable[Any] = (),
+    *,
+    execute: EvidenceExecute,
+    deadline: ReadDeadline,
+    missing: Literal["unavailable", "strict"] = "unavailable",
+    memo: dict | None = None,
+) -> TraceEvidence:
+    """The evidence of a page's traces (``read_trace_evidence``), leaving
+    out, where it can, the traces no row of which needs a verdict.
+
+    ``spans`` are the page's own rows, as ``spans_name_a_link`` reads them,
+    ``page_keys`` its traces and ``verdict_free_keys`` those every row of
+    which strict mode leaves as it is (``served_alike_in_strict_mode``).
+    Where a row of the page names a call or a mark, every trace is read in
+    one read, as without them. Otherwise the other traces are read first,
+    and the verdict-free ones in a second read, under the same deadline and
+    memo, only where the first names a call, a provider call id or an origin
+    mark: a mark on a verdict-free trace may then withhold a call another
+    row's trace names. A verdict-free trace left unread has no verdict, so
+    the gate serves its rows in strict mode, which leaves them as they are.
+    """
+    keys = _scope_keys(page_keys)
+    free = set(_scope_keys(verdict_free_keys))
+
+    def read(scope: list[TraceKey]) -> TraceEvidence:
+        return read_trace_evidence(
+            scope, execute=execute, deadline=deadline, missing=missing, memo=memo
+        )
+
+    if not free or spans_name_a_link(spans, provider_ids=True):
+        return read(keys)
+    first = read([key for key in keys if key not in free])
+    rest = [key for key in keys if key in free]
+    if not rest or not _names_a_call(first):
+        return first
+    second = read(rest)
+    return TraceEvidence(
+        elements={**first.elements, **second.elements},
+        strict={**first.strict, **second.strict},
+    )
+
+
 def read_resource_marked_traces(
     keys: Iterable[Any], *, execute: EvidenceExecute, deadline: ReadDeadline
 ) -> frozenset[TraceKey]:
@@ -2441,20 +2562,42 @@ def _final_is_off(value: Any) -> bool:
     return type(value) is str and value in ("0", "false")
 
 
+def _zero_setting(value: Any) -> bool:
+    """Whether ``value``, a numeric limit or offset setting as the probe
+    returns it, is zero: ``0`` or ``"0"``, each of its own type. No other
+    value is, so ``False``, ``0.0`` and ``None`` are not."""
+    if type(value) is int:
+        return value == 0
+    return type(value) is str and value == "0"
+
+
 def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
     """Whether the candidate probe's ``row`` says it ran with a setting that
     can hide a stored row of the trace from it (``PROBE_ROW_SETTINGS``):
-    ``final`` other than off (``_final_is_off``), under which it sees only the
-    latest version of each row, or any table filter, a value other than the
-    text of none (``_NO_TABLE_FILTERS``). Both are read first, so a row
-    without one of them raises ``KeyError``."""
-    final, filters = [row[name] for name, _ in PROBE_ROW_SETTINGS]
+    ``final`` other than off (``_final_is_off``), any table filter other than
+    none (``_NO_TABLE_FILTERS``), a non-zero ``limit`` or ``offset``
+    (``_zero_setting``), or a non-empty ``additional_result_filter``. Every
+    setting is read first, so a row without one of them raises ``KeyError``."""
+    final, filters, limit, offset, result_filter = [
+        row[name] for name, _ in PROBE_ROW_SETTINGS
+    ]
     no_filters = type(filters) is str and filters in _NO_TABLE_FILTERS
-    return not (_final_is_off(final) and no_filters)
+    no_result_filter = type(result_filter) is str and result_filter == ""
+    return not (
+        _final_is_off(final)
+        and no_filters
+        and _zero_setting(limit)
+        and _zero_setting(offset)
+        and no_result_filter
+    )
 
 
 def _detail_trace_needs_read(
-    analytics: Any, key: TraceKey, deadline: ReadDeadline
+    analytics: Any,
+    key: TraceKey,
+    deadline: ReadDeadline,
+    *,
+    provider_ids: bool = False,
 ) -> bool:
     """Whether the evidence read of the trace ``key`` runs, by one probe of
     every stored row of it, older and deleted versions included
@@ -2496,7 +2639,7 @@ def _detail_trace_needs_read(
     try:
         remaining_ms = deadline.remaining_ms(_QUERY_TIMEOUT_MS)
         result = analytics.execute_ch_query(
-            capped_candidate_probe_statement(),
+            capped_candidate_probe_statement(provider_ids=provider_ids),
             _key_params([key]),
             timeout_ms=remaining_ms,
             settings={**_READ_SETTINGS, "max_result_rows": 2},
@@ -2628,7 +2771,9 @@ def read_detail_trace_evidence(
     # or a table filter that may have hidden a row from it, and an overrun of
     # its own caps.
     linked = spans_may_link_a_call(organization, list(spans), memo)
-    if not linked and not _detail_trace_needs_read(analytics, key, wall()):
+    if not linked and not _detail_trace_needs_read(
+        analytics, key, wall(), provider_ids=False
+    ):
         return DetailTraceEvidence()
     try:
         evidence = read_trace_evidence([key], execute=evidence_execute, deadline=wall())
@@ -2870,7 +3015,10 @@ def withhold_trace_headers(
     others do not start the read); elsewhere each row is gated by its own
     links. Where it is read, a row whose trace has no row in the trace store
     is served in strict mode. A withheld row is served with no URL at all
-    (``strict_mode_payload``). A read or a probe that fails raises
+    (``strict_mode_payload``). A row strict mode leaves as it is
+    (``served_alike_in_strict_mode``) needs no verdict: where every row is
+    one, nothing is read or asked, and elsewhere its trace is read only as
+    ``read_page_trace_evidence`` says. A read or a probe that fails raises
     ``TraceEvidenceUnavailable``. Changes the rows in place.
     """
     rows = [row for row in headers or () if isinstance(row, dict)]
@@ -2884,6 +3032,14 @@ def withhold_trace_headers(
         )
         for row in rows
     ]
+    # A row strict mode leaves as it is is served alike whatever its trace's
+    # verdict.
+    verdict_free, any_needed = verdict_free_trace_keys(
+        (key, key is None or not served_alike_in_strict_mode(row))
+        for row, key in zip(rows, keys, strict=True)
+    )
+    if not any_needed:
+        return
     metadata = [row.get("metadata") for row in rows]
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
@@ -2892,7 +3048,65 @@ def withhold_trace_headers(
     evidence: TraceEvidence | None = None
     # A trace marked only in the resource attributes of its spans names
     # nothing in its row: one bounded probe of the page's traces finds it, and
-    # is asked only where nothing else starts the read.
+    # is asked only where nothing else starts the read. A trace that needs no
+    # verdict is left out of it: here the organization has no call that a mark
+    # on it could withhold from another row.
+    if trace_keys and (
+        spans_may_link_a_call(
+            organization, list(zip(attributes, metadata, strict=True)), memo
+        )
+        or read_resource_marked_traces(
+            [key for key in trace_keys if key not in verdict_free],
+            execute=execute,
+            deadline=deadline,
+        )
+    ):
+        evidence = read_page_trace_evidence(
+            list(zip(attributes, metadata, strict=True)),
+            trace_keys,
+            verdict_free,
+            execute=execute,
+            deadline=deadline,
+            missing="strict",
+        )
+    gate = TracePageRecordingGate(
+        organization,
+        attributes,
+        keys,
+        span_metadata=metadata,
+        evidence=evidence,
+        memo=memo,
+    )
+    for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
+        gate.payload(row, row_attributes, key)
+
+
+def trace_header_is_withheld(
+    organization,
+    header: Mapping[str, Any],
+    execute: EvidenceExecute,
+    memo: dict | None = None,
+    *,
+    deadline: ReadDeadline,
+) -> bool:
+    """Return True when a single trace row ``header`` is known to be withheld
+    under the same evidence and metadata rules as ``withhold_trace_headers``.
+
+    A write uses this to leave URLs out of the stored row, which cannot be
+    undone, so a trace the read set aside with no verdict (``strict``) is
+    decided by the row's own metadata alone. Every read still serves such a
+    trace in strict mode.
+    """
+    row = dict(header)
+    key = (
+        (_key_text(row["project"]), _key_text(row["id"]))
+        if row.get("project") and row.get("id")
+        else None
+    )
+    metadata = [row.get("metadata")]
+    attributes: list[dict] = [{}]
+    trace_keys = [key] if key is not None else []
+    evidence: TraceEvidence | None = None
     if trace_keys and (
         spans_may_link_a_call(
             organization, list(zip(attributes, metadata, strict=True)), memo
@@ -2905,13 +3119,15 @@ def withhold_trace_headers(
     gate = TracePageRecordingGate(
         organization,
         attributes,
-        keys,
+        [key],
         span_metadata=metadata,
         evidence=evidence,
         memo=memo,
     )
-    for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
-        gate.payload(row, row_attributes, key)
+    no_verdict = evidence is not None and key in evidence.strict
+    if gate.withholds_trace(key) and not no_verdict:
+        return True
+    return gate._gate.withholds(attributes[0], metadata=metadata[0])
 
 
 def trace_row_metadata(trace_id, project_id) -> Any:

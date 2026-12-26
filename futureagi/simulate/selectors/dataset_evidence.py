@@ -18,6 +18,7 @@ from django.db.models.functions import Left, Length
 
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_row_state import shown_rows
 from simulate.pydantic_schemas.evidence_import import FACT_ROLES, DatasetColumns
 from simulate.utils.transcript_parse import (
     MAX_TRANSCRIPT_CHARS,
@@ -91,12 +92,13 @@ def dataset_columns(dataset: Dataset, ids) -> dict[str, Column]:
 
 
 def dataset_row_ids(dataset: Dataset, *, exclude: list[str], cap: int) -> list[str]:
-    """Every row of ``dataset`` but ``exclude``, in the dataset's order: a
-    select-all. One more than ``cap`` at most, so the caller can refuse a
-    selection over it without counting the whole dataset."""
+    """Every row the grid of ``dataset`` shows (it hides archived rows) but
+    ``exclude``, in the dataset's order: a select-all. One more than ``cap`` at
+    most, so the caller can refuse a selection over it without counting the
+    whole dataset."""
     return [
         str(one)
-        for one in Row.no_workspace_objects.filter(dataset=dataset)
+        for one in shown_rows(Row.no_workspace_objects.filter(dataset=dataset))
         .exclude(id__in=exclude)
         .order_by("order", "id")
         .values_list("id", flat=True)[: cap + 1]

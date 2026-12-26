@@ -265,7 +265,22 @@ class TestEvalPromptConnectorScope:
         ):
             scout_prompt, orchestrator_prompt = _capture_eval_prompts(context)
 
+        # Unbound workspace fails closed for all workspace connectors.
         for prompt in (scout_prompt, orchestrator_prompt):
+            assert "member_ws_tool" not in prompt
+            assert "sibling_secret_tool" not in prompt
+            assert "Sibling private workspace tool" not in prompt
+
+        scoped_context = ToolContext(user=member, organization=org, workspace=workspace)
+        with restored_workspace_context(
+            workspace=workspace,
+            organization=org,
+            user=member,
+            no_workspace_access=False,
+        ):
+            scoped_scout, scoped_orch = _capture_eval_prompts(scoped_context)
+
+        for prompt in (scoped_scout, scoped_orch):
             assert "member_ws_tool" in prompt
             assert "sibling_secret_tool" not in prompt
             assert "Sibling private workspace tool" not in prompt

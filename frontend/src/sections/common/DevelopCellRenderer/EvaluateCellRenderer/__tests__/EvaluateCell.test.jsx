@@ -12,34 +12,42 @@ describe("EvaluateCell unit", () => {
   it.each([
     [0, "0"],
     [0.75, "0.75"],
-  ])("renders the SCORE result %s without treating zero as empty", (value, text) => {
-    render(
-      <EvaluateCell
-        value={value}
-        dataType="float"
-        originType="evaluation"
-        cellData={{ valueInfos: { output: "score", data: { result: value } } }}
-      />,
-    );
+  ])(
+    "renders the SCORE result %s without treating zero as empty",
+    (value, text) => {
+      render(
+        <EvaluateCell
+          value={value}
+          dataType="float"
+          originType="evaluation"
+          cellData={{
+            valueInfos: { output: "score", data: { result: value } },
+          }}
+        />,
+      );
 
-    expect(screen.getByText(text, { exact: true })).toBeVisible();
-  });
+      expect(screen.getByText(text, { exact: true })).toBeVisible();
+    },
+  );
 
   it.each([
     [0, "0%"],
     [0.75, "75%"],
-  ])("renders the stored score %s when data.result is absent", (value, text) => {
-    render(
-      <EvaluateCell
-        value={value}
-        dataType="float"
-        originType="evaluation"
-        cellData={{ valueInfos: { output: "score", data: {} } }}
-      />,
-    );
+  ])(
+    "renders the stored score %s when data.result is absent",
+    (value, text) => {
+      render(
+        <EvaluateCell
+          value={value}
+          dataType="float"
+          originType="evaluation"
+          cellData={{ valueInfos: { output: "score", data: {} } }}
+        />,
+      );
 
-    expect(screen.getByText(text, { exact: true })).toBeVisible();
-  });
+      expect(screen.getByText(text, { exact: true })).toBeVisible();
+    },
+  );
 
   it.each([
     ["missing data", { output: "score" }],
@@ -78,10 +86,37 @@ describe("EvaluateCell unit", () => {
         value={value}
         dataType="boolean"
         originType="evaluation"
-        cellData={{ valueInfos: { output: "pass/fail", data: { result: value } } }}
+        cellData={{
+          valueInfos: { output: "pass/fail", data: { result: value } },
+        }}
       />,
     );
 
     expect(screen.getByText(value, { exact: true })).toBeVisible();
+  });
+
+  it("renders skipped N/A pass/fail result without pass/fail styling or lowercase corruption", () => {
+    const { container } = render(
+      <EvaluateCell
+        value="N/A"
+        dataType="boolean"
+        originType="evaluation"
+        cellData={{
+          valueInfos: {
+            output: "Pass/Fail",
+            failure: null,
+            metadata: JSON.stringify({ status: "skipped", skipped: true }),
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("N/A", { exact: true })).toBeVisible();
+    expect(screen.queryByText("N/a")).toBeNull();
+    const cellBox = container.firstChild;
+    expect(cellBox).toBeTruthy();
+    expect(window.getComputedStyle(cellBox).backgroundColor).not.toMatch(
+      /rgb\(0,|rgb\(38,|rgb\(217,|rgb\(232,/,
+    );
   });
 });

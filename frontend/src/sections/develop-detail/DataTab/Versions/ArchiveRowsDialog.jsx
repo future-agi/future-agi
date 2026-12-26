@@ -14,8 +14,10 @@ import CustomTooltip from "src/components/tooltip";
 
 /**
  * W3-3 `Archive…`: archiving needs a reason (`Why archive these 3 rows?`).
- * Archived rows stay in the dataset's history, leave the grid, runs and
- * counts, and come back with Restore.
+ * Archived rows stay in the dataset and its history, leave the grid, its
+ * "all rows" actions and new experiments, and come back with Restore. Runs of
+ * a whole generated column still cover them, and are charged for them: the
+ * text says so.
  */
 export default function ArchiveRowsDialog({ open, count, onClose, onArchive }) {
   const [reason, setReason] = useState("");
@@ -32,8 +34,10 @@ export default function ArchiveRowsDialog({ open, count, onClose, onArchive }) {
       </DialogTitle>
       <DialogContent>
         <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
-          Archived rows leave the grid, new runs and row counts. Their history
-          stays, and Restore brings them back.
+          Archived rows leave the grid and new experiments. Running a whole
+          prompt, evaluation or other generated column still includes them and
+          their cost. Their history stays. To bring one back, show Status:
+          Archived and restore it.
         </Typography>
         <TextField
           autoFocus

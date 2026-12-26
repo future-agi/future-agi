@@ -45,7 +45,6 @@ vi.mock("src/hooks/use-drawer-stack", () => ({
   useDrawerCovered: () => false,
   coveredDrawerSx: () => ({}),
 }));
-vi.mock("./PromptDrawer/GeneratePrompt", () => ({ default: () => null }));
 vi.mock("./NewPrompt/ImprovePrompt/ImprovePrompt", () => ({ default: () => null }));
 vi.mock("./NewPrompt/TopMenu", () => ({ default: mocks.topMenu }));
 vi.mock("./NewPrompt/PromptGenerate/Results", () => ({ default: () => null }));

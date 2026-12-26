@@ -248,7 +248,12 @@ export default function AlertConfiguration({
           },
           { isDark, theme },
         );
-      } else if (selectedThresHoldType === "percentage_change") {
+      } else if (
+        // Both are drawn with the status of each period behind the line.
+        ["percentage_change", "anomaly_detection"].includes(
+          selectedThresHoldType,
+        )
+      ) {
         chartConfig = getCompareChartConfig(
           fetchedData?.data,
           { seriesName, unitKey: alertType },
@@ -306,7 +311,7 @@ export default function AlertConfiguration({
             ...xAxisRange,
             labels: {
               datetimeUTC: false,
-              style: { fontSize: "12px", colors: theme.palette.text.tertiary },
+              style: { fontSize: "11px", colors: theme.palette.text.tertiary },
             },
           },
           tooltip: { ...options.tooltip, x: { format: "dd MMM HH:mm" } },

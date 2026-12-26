@@ -16,6 +16,16 @@ export { COPY_INSTRUCTIONS, copyNameOf } from "./editableCopy";
 export const NOT_BETTER =
   "The draft does not agree better on rows it never saw. Publishing it may only fit these labels.";
 
+const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const LABEL_SOURCE_KEY = new RegExp(`^${UUID}:${UUID}$`, "i");
+
+/**
+ * The address's `source` when it names a label source (`<uuid>:<uuid>`), else
+ * null: the test panel writes its own `source=dataset` in the same address.
+ */
+export const labelSourceOf = (value) =>
+  LABEL_SOURCE_KEY.test(value ?? "") ? value : null;
+
 /** 0.8438 -> "84%"; null -> "–". */
 export const pctText = (v) =>
   v == null || !Number.isFinite(Number(v)) ? "–" : `${Math.round(v * 100)}%`;
@@ -99,8 +109,14 @@ export function agreementReportForView(report) {
     disagreements: (report.disagreements ?? []).map((item) => ({
       row_id: item.row_id,
       row_label: item.row_id,
-      human: verdict(item.human),
-      judge: verdict(item.judge),
+      human: {
+        ...verdict(item.human),
+        ...(item.human_note ? { note: item.human_note } : {}),
+      },
+      judge: {
+        ...verdict(item.judge),
+        ...(item.judge_reason ? { reason: item.judge_reason } : {}),
+      },
     })),
   };
 }
@@ -179,17 +195,36 @@ export function binRows(bins, from, to) {
   return (bins ?? []).slice(lo, hi + 1).flatMap((b) => b.row_ids ?? []);
 }
 
+const rowsText = (n, kind) => `${n} ${kind} ${n === 1 ? "row" : "rows"}`;
+
 /**
- * The compare confirm: both judges re-scored on the labelled rows, each
- * call priced by the one estimator (custom models at their own prices).
+ * The confirm before another judge scores rows: only its own calls (the
+ * current judge keeps its stored scores), priced by the one estimator, and
+ * where the scores go.
  */
-export function compareConfirm(n, currentModel, otherModel, customPrices) {
-  const cost = judgeCallsCost(n, [currentModel, otherModel], customPrices);
-  return {
-    calls: cost.calls,
-    usd: cost.usd,
-    text: `Score ${n} labelled rows with ${otherModel} and again with ${currentModel ?? "the current judge"} · ${cost.calls} judge calls · ${costClause(cost)}`,
-  };
+export function scoreJudgeConfirm(
+  n,
+  model,
+  { kind = "labelled", datasetName, customPrices } = {},
+) {
+  const cost = judgeCallsCost(n, [model], customPrices);
+  return `Score ${rowsText(n, kind)} with ${model} · ${cost.calls} judge ${cost.calls === 1 ? "call" : "calls"} · ${costClause(cost)}. The scores are saved as an evaluation on ${datasetName || "the dataset"} and charged like any evaluation run.`;
+}
+
+/**
+ * How many of the rows another judge has a stored score for, in words:
+ * `gpt-4o has a stored score for 3 of 4 labelled rows · 1 failed`.
+ */
+export function coverageLine(coverage, model, kind = "labelled") {
+  if (!coverage) return "";
+  const { total, scored, running, failed } = coverage;
+  return [
+    `${model} has a stored score for ${scored} of ${rowsText(total, kind)}`,
+    running ? `${running} being scored` : null,
+    failed ? `${failed} failed` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Improve step 1: both inputs typed and valid, else the disabled reason. */

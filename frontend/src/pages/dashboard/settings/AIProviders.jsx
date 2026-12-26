@@ -4,11 +4,12 @@ import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
-import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Button, Typography, useTheme } from "@mui/material";
 import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { customModelsQuery } from "src/api/model/custom-models";
 import { ShowComponent } from "src/components/show";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -24,7 +25,6 @@ import {
   normalizeProviderStatus,
   providerMatchesSearch,
   emptyStateContent,
-  DIRECT_PROVIDER_CALL_NOTICE,
 } from "src/components/custom-model-dropdown/KeysHelper";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import EmptyState from "src/components/empty-state";
@@ -102,17 +102,10 @@ const ConfigureProviders = () => {
   });
 
   const searchDebounce = useDebounce(searchQuery.trim(), 300);
-  const { data: customModalsData } = useQuery({
-    queryKey: ["customModals"],
-    queryFn: async () => {
-      const { data } = await axios.get(
-        endpoints.settings.customModal.getCustomModal,
-      );
-      return data;
-    },
-  });
+  const { data: customModalsData } = useQuery(customModelsQuery);
 
   const {
+    deleteNoun,
     openDeleteModal,
     setOpenDeleteModal,
     handleDeleteApiKey,
@@ -279,9 +272,6 @@ const ConfigureProviders = () => {
         <Box sx={outerBoxStyles}>
           {/* Unsearched list: a search or ?provider= link can't hide it */}
           <ProviderKeyAuthBanner providers={data} />
-          <Alert severity="info" role="note" sx={{ mb: 2, flexShrink: 0 }}>
-            {DIRECT_PROVIDER_CALL_NOTICE}
-          </Alert>
 
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
@@ -319,7 +309,7 @@ const ConfigureProviders = () => {
                 disabled={!RolePermission.API_KEYS[PERMISSIONS.CREATE][role]}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />
@@ -458,7 +448,7 @@ const ConfigureProviders = () => {
         edit={false}
       />
       <ConfirmDialog
-        content="Are you sure you want to delete this API key?"
+        content={`Are you sure you want to delete this ${deleteNoun}?`}
         action={
           <LoadingButton
             loading={isDeleting}
@@ -481,7 +471,7 @@ const ConfigureProviders = () => {
         }
         open={!!openDeleteModal}
         onClose={() => setOpenDeleteModal(null)}
-        title="Delete API key"
+        title={`Delete ${deleteNoun}`}
       />
     </Box>
   );

@@ -12,12 +12,18 @@ import (
 )
 
 // Registry holds all Prometheus-compatible metrics.
+type counterFuncEntry struct {
+	help string
+	fn   func() int64
+}
+
 type Registry struct {
-	startTime  time.Time
-	counters   sync.Map // name → *CounterVec
-	histograms sync.Map // name → *Histogram
-	gauges     sync.Map // name -> *gauge
-	gaugeVecs  sync.Map // name -> *GaugeVec
+	startTime    time.Time
+	counters     sync.Map // name → *CounterVec
+	counterFuncs sync.Map // name → *counterFuncEntry
+	histograms   sync.Map // name → *Histogram
+	gauges       sync.Map // name -> *gauge
+	gaugeVecs    sync.Map // name -> *GaugeVec
 
 	collectorsMu sync.Mutex
 	collectors   map[string]Collector
@@ -59,6 +65,14 @@ func NewRegistry() *Registry {
 	r := &Registry{startTime: time.Now()}
 	r.registerVideo()
 	return r
+}
+
+// RegisterCounterFunc registers an unlabelled counter evaluated on scrape.
+func (r *Registry) RegisterCounterFunc(name, help string, fn func() int64) {
+	if name == "" || fn == nil {
+		return
+	}
+	r.counterFuncs.Store(name, &counterFuncEntry{help: help, fn: fn})
 }
 
 // CounterInc increments a counter by 1.
@@ -133,6 +147,20 @@ func (r *Registry) Render() string {
 		raw, _ := r.histograms.Load(name)
 		h := raw.(*Histogram)
 		h.render(&b, name)
+	}
+
+	var fnNames []string
+	r.counterFuncs.Range(func(key, _ any) bool {
+		fnNames = append(fnNames, key.(string))
+		return true
+	})
+	sort.Strings(fnNames)
+	for _, name := range fnNames {
+		raw, _ := r.counterFuncs.Load(name)
+		cf := raw.(*counterFuncEntry)
+		fmt.Fprintf(&b, "# HELP %s %s\n", name, cf.help)
+		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
+		fmt.Fprintf(&b, "%s %d\n", name, cf.fn())
 	}
 
 	r.renderCollected(&b)

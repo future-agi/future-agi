@@ -129,8 +129,13 @@ def sanitize_provider_refusal_message(
             if resp is not None:
                 try:
                     body = resp.json()
-                except (ValueError, TypeError, AttributeError):
-                    body = getattr(resp, "text", None)
+                except Exception:  # noqa: BLE001
+                    # An unparsable body, or a streamed one never read
+                    # (httpx.ResponseNotRead is a RuntimeError).
+                    try:
+                        body = getattr(resp, "text", None)
+                    except Exception:  # noqa: BLE001
+                        body = None
         raw_msg = _extract_body_message(body)
         if raw_msg:
             break
@@ -148,6 +153,11 @@ def sanitize_provider_refusal_message(
                 candidate = parsed
         raw_msg = candidate
 
+    # httpx's own status text names the request URL and a docs link.
+    raw_msg = re.sub(r"\s+for url '[^']*'", "", raw_msg)
+    raw_msg = re.sub(r"\s*For more information check:\s*\S+", "", raw_msg)
+    # Redact any remaining URLs (such as internal gateway routes quoted in error bodies).
+    raw_msg = re.sub(r"https?://[^\s'\"<>]+", "[redacted-url]", raw_msg)
     cleaned = re.sub(r"litellm\.\w+:\s*", "", raw_msg)
     cleaned = re.sub(r"litellm\.\w+\s*", "", cleaned)
     cleaned = re.sub(r"^(?:OpenAIException|APIError)\s*-\s*", "", cleaned)

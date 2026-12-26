@@ -13,14 +13,17 @@ import {
 //   runs      compare page only: run ids (≤ 8)
 //   baseline  run id deltas are measured against
 //   diff      off | baseline | expected
-//   agg       avg | median | pass | na_rate | mode | max | pass_at_k |
-//             pass_hat_k | at_least:<n> (W1-8 trial reducers)
+//   agg       avg | median | lowest | highest | pass | na_rate | mode |
+//             max | pass_at_k | pass_hat_k | at_least:<n> (W1-8 trial
+//             reducers; `max` is the per-try Best, `highest` the largest
+//             row value)
 //   show      all | regressed | improved | changed
 //   filters   pill JSON (§3.10.5)
 //   filter    the filter bar's strict expression of the results read
 //             (`and(...)` of `op(field, value)`); ANDed with the movement
 //             pills' expression in the read
 //   sort      §3.10.6 sort string
+//   metric    originating/focused metric key (e.g. from leaderboard compare links)
 //   row, run, dtab, trial   the result drawer
 // R2 (read through readR2Params; the keys above keep their meaning):
 //   vs        the drawer's right-hand trace: `<runId>`, `<runId>@<trial>`,
@@ -31,6 +34,8 @@ export const DIFF_MODES = ["off", "baseline", "expected"];
 export const AGG_MODES = [
   "avg",
   "median",
+  "lowest",
+  "highest",
   "pass",
   "na_rate",
   // W1-8: trial reducers (`at_least:<n>` too, aggModeOf); `run` = each
@@ -116,6 +121,7 @@ export function readResultsState(searchParams) {
     pills: parsePills(get("filters")),
     filter: (get("filter") ?? "").trim(),
     sort: offeredSort(get("sort") || "order"),
+    metric: (get("metric") ?? "").trim() || null,
     row: get("row") || null,
     run: get("run") || null,
     dtab: get("dtab") || "compare",

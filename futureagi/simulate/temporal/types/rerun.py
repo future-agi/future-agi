@@ -67,6 +67,10 @@ class RerunCoordinatorState:
     # Preserved across continue-as-new so we can cancel already-launched children.
     all_call_ids: list[str] = field(default_factory=list)
 
+    # Per-call launch attempt counts so relaunched -r2+ children stay
+    # cancellable across continue-as-new checkpoints.
+    launch_counts: dict[str, int] = field(default_factory=dict)
+
 
 @dataclass
 class RerunCoordinatorOutput:
@@ -158,3 +162,4 @@ class CancelRerunCallsInput:
     call_execution_ids: list[str]
     rerun_id: str
     reason: str = "Cancelled by user"
+    child_workflow_ids: list[str] = field(default_factory=list)

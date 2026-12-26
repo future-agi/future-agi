@@ -33,7 +33,7 @@ type b3AnthFailingTranslator struct {
 	translation.InboundTranslator
 }
 
-func (b3AnthFailingTranslator) StreamEventsFromCanonical(context.Context, <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
+func (b3AnthFailingTranslator) StreamEventsFromCanonical(context.Context, *models.RequestContext, <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
 	events := make(chan []byte, 2)
 	errs := make(chan error, 1)
 	go func() {

@@ -4,7 +4,8 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 
-from agent_playground.models.choices import NodeType
+from agent_playground.models.choices import GraphVersionStatus
+from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 
@@ -113,6 +114,26 @@ class TestPromptTemplateNodeModel:
         # PTN should also be soft-deleted
         prompt_template_node.refresh_from_db()
         assert prompt_template_node.deleted is True
+
+    @pytest.mark.parametrize("deleted", ["prompt_template", "prompt_version"])
+    @pytest.mark.parametrize(
+        "status", [GraphVersionStatus.ACTIVE, GraphVersionStatus.INACTIVE]
+    )
+    def test_a_saved_version_keeps_the_node_of_a_deleted_prompt(
+        self, request, prompt_template_node, node, graph_version, status, deleted
+    ):
+        """Only drafts lose the node: a saved version never changes."""
+        GraphVersion.no_workspace_objects.filter(pk=graph_version.pk).update(
+            status=status
+        )
+        prompt = request.getfixturevalue(deleted)
+        prompt.deleted = True
+        prompt.save()
+
+        node.refresh_from_db()
+        assert node.deleted is False
+        prompt_template_node.refresh_from_db()
+        assert prompt_template_node.deleted is False
 
     def test_soft_delete_hides_from_queryset(self, prompt_template_node):
         """Soft-deleted PromptTemplateNode is hidden by no_workspace_objects."""

@@ -18,8 +18,8 @@ import {
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { useCreateSavedView } from "src/api/project/saved-views";
-import useImagineStore from "./useImagineStore";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import useImagineStore, { mergeWidgetUpdate } from "./useImagineStore";
+import { createFalconStore } from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
 import SuggestedPrompts from "./SuggestedPrompts";
@@ -28,6 +28,9 @@ import {
   stripTraceContent,
 } from "./consolidatePrompts";
 import { showsInView } from "./widgetOrigin";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // Applies one Falcon widget event to a tab's widgets. A widget whose content
 // comes with the event is stamped with the trace and project its request was
@@ -47,7 +50,7 @@ function applyWidgetEvent(widgets, data, source) {
   if (action === "update") {
     return widgets.map((w) => {
       if (w.id !== incoming.id) return w;
-      const updated = { ...w, ...incoming };
+      const updated = mergeWidgetUpdate(w, incoming);
       return "config" in incoming
         ? stamp(updated)
         : { ...updated, _source: w._source };
@@ -60,13 +63,7 @@ function applyWidgetEvent(widgets, data, source) {
     : [...widgets, next];
 }
 
-// Falcon's messages for this tab's own conversation, or none while Falcon
-// holds another, so a save never folds another view's chat into its prompts.
-function getOwnMessages() {
-  const { currentConversationId, messages } = useFalconStore.getState();
-  const own = useImagineStore.getState().conversationId;
-  return own && own === currentConversationId ? messages : [];
-}
+// Falcon's messages are read per panel via chatRef.current.getMessages().
 
 /**
  * Imagine with AI — horizontal split tab inside the trace detail drawer.
@@ -95,7 +92,7 @@ export default function ImagineTab({
     if (savedViewId) return savedWidgets ?? [];
     const { viewOwners, getDraft } = useImagineStore.getState();
     if (viewOwners[viewKey]?.mounted) return [];
-    return getDraft(draftId) ?? [];
+    return getDraft(draftId, { projectId, traceId }) ?? [];
   };
   const [widgets, setWidgets] = useState(viewWidgets);
   const [shownViewKey, setShownViewKey] = useState(viewKey);
@@ -109,8 +106,18 @@ export default function ImagineTab({
   const [showChat, setShowChat] = useState(!readOnly);
 
   const chatRef = useRef(null);
+  // Each ImagineTab owns an isolated Falcon store so opening or toggling chat
+  // preserves its own thread and never mutates the global Falcon sidebar.
+  const panelStore = useMemo(() => createFalconStore(), []);
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
+  // The server refuses a Viewer a saved view and an analysis of its own.
+  const isViewer = !useCanStartRuns();
+  // Nor may a Viewer start a conversation: without a stored one the chat has
+  // nowhere to send. It stays shut, also when the view before this one had it
+  // open.
+  const chatOff = isViewer && !savedConversationId;
+  const chatOpen = showChat && !chatOff;
 
   // This tab's claim on its view's requests (see useImagineStore.viewOwners),
   // and whether it holds the view's own token or, opened beside another tab
@@ -132,13 +139,18 @@ export default function ImagineTab({
   // until this tab claims the one it opened.
   const requestOwner = owner.viewKey === viewKey ? owner.token : null;
   const ownsView = owner.viewKey === viewKey && owner.ownsView;
+  // Scope each Falcon conversation to this drawer instance, view, and project.
+  const conversationKey = `${projectId ?? ""}::${viewKey}::${requestOwner ?? "pending"}`;
 
-  // An unsaved draft survives its host remounting this tab.
+  // An unsaved draft survives its host remounting this tab on the same trace
+  // and project, without leaking to another trace or project.
   useEffect(() => {
     if (!savedViewId && ownsView) {
-      useImagineStore.getState().keepDraft(draftId, widgets);
+      useImagineStore
+        .getState()
+        .keepDraft(draftId, widgets, { projectId, traceId });
     }
-  }, [savedViewId, draftId, widgets, ownsView]);
+  }, [savedViewId, draftId, widgets, ownsView, projectId, traceId]);
 
   // What this view shows and saves: one rule for both, so a save never writes
   // a widget the view did not show. See widgetOrigin.showsInView.
@@ -154,14 +166,15 @@ export default function ImagineTab({
     [widgets, traceId, projectId, savedViewId],
   );
 
-  // A saved view brings its own conversation, or none, so chatting on it
-  // never continues another view's thread. A draft's is set by reset() and
-  // its chat.
+  // A saved view brings its own conversation, or none, scoped to this drawer
+  // and project so chatting on it never continues another drawer's or project's thread.
   useEffect(() => {
-    if (savedViewId) {
-      useImagineStore.getState().setConversationId(savedConversationId ?? null);
+    if (savedViewId && requestOwner) {
+      useImagineStore
+        .getState()
+        .setConversationId(savedConversationId ?? null, conversationKey);
     }
-  }, [savedViewId, savedConversationId]);
+  }, [savedViewId, savedConversationId, requestOwner, conversationKey]);
 
   // Falcon's widgets for a request this tab's chat sent, with the trace and
   // project that request was sent for.
@@ -206,6 +219,14 @@ export default function ImagineTab({
   const [saveAnchorEl, setSaveAnchorEl] = useState(null);
   const [saveName, setSaveName] = useState("");
 
+  // Messages from this tab's own chat store, or none while it holds another
+  // conversation, so a save never folds another view's chat into its prompts.
+  const getOwnMessages = useCallback(() => {
+    const { currentConversationId, messages } = panelStore.getState();
+    const own = useImagineStore.getState().getConversationId(conversationKey);
+    return own && own === currentConversationId ? messages : [];
+  }, [panelStore, conversationKey]);
+
   // Auto-generate a name from widget titles + first user message
   const suggestedName = useMemo(() => {
     const titles = shownWidgets.map((w) => w.title).filter(Boolean);
@@ -216,7 +237,7 @@ export default function ImagineTab({
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     return `Imagine View — ${new Date().toLocaleDateString()}`;
-  }, [shownWidgets]);
+  }, [shownWidgets, getOwnMessages]);
 
   const handleSaveClick = useCallback(
     (e) => {
@@ -259,7 +280,9 @@ export default function ImagineTab({
         tab_type: "imagine",
         config: {
           widgets: consolidatedWidgets,
-          conversation_id: useImagineStore.getState().conversationId,
+          conversation_id: useImagineStore
+            .getState()
+            .getConversationId(conversationKey),
         },
       },
       {
@@ -310,17 +333,17 @@ export default function ImagineTab({
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={32}
+          width={29}
           sx={{ color: "common.white" }}
         />
       </Box>
 
-      <Typography fontSize={12} fontWeight={600} color="text.primary">
+      <Typography fontSize={11} fontWeight={600} color="text.primary">
         Imagine with AI
       </Typography>
 
       <Typography
-        fontSize={12}
+        fontSize={11}
         color="text.secondary"
         textAlign="center"
         maxWidth={360}
@@ -330,10 +353,12 @@ export default function ImagineTab({
         visualizations from your trace data — charts, tables, graphs, anything.
       </Typography>
 
-      <SuggestedPrompts
-        onSelect={handlePromptSelect}
-        prompts={suggestedPrompts}
-      />
+      {!chatOff && (
+        <SuggestedPrompts
+          onSelect={handlePromptSelect}
+          prompts={suggestedPrompts}
+        />
+      )}
     </Box>
   );
 
@@ -362,55 +387,67 @@ export default function ImagineTab({
         }}
       >
         {/* Save View */}
-        <ButtonBase
-          onClick={handleSaveClick}
-          disabled={isSaving || !shownWidgets.length}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 1,
-            py: 0.25,
-            borderRadius: "4px",
-            border: "1px solid",
-            borderColor: "border.hover",
-            fontSize: 12,
-            fontWeight: 500,
-            color: shownWidgets.length ? "text.primary" : "text.disabled",
-            "&:hover": {
-              bgcolor: "action.hover",
-              borderColor: "border.active",
-            },
-          }}
-        >
-          <Iconify icon="solar:diskette-linear" width={14} />
-          {isSaving ? "Saving..." : "Save View"}
-        </ButtonBase>
+        <ViewerLock locked={isViewer} title={viewerCant("save or share views")}>
+          <ButtonBase
+            onClick={handleSaveClick}
+            disabled={isViewer || isSaving || !shownWidgets.length}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "border.hover",
+              fontSize: 11,
+              fontWeight: 500,
+              color:
+                shownWidgets.length && !isViewer
+                  ? "text.primary"
+                  : "text.disabled",
+              "&:hover": {
+                bgcolor: "action.hover",
+                borderColor: "border.active",
+              },
+            }}
+          >
+            <Iconify icon="solar:diskette-linear" width={13} />
+            {isSaving ? "Saving..." : "Save View"}
+          </ButtonBase>
+        </ViewerLock>
 
         {/* Falcon toggle */}
-        <ButtonBase
-          onClick={() => setShowChat((prev) => !prev)}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 1,
-            py: 0.25,
-            borderRadius: "4px",
-            border: "1px solid",
-            borderColor: showChat ? "primary.main" : "divider",
-            fontSize: 12,
-            fontWeight: 500,
-            color: showChat ? "primary.main" : "text.secondary",
-            bgcolor: showChat ? "action.hover" : "transparent",
-            "&:hover": {
-              bgcolor: showChat ? "action.selected" : "action.hover",
-            },
-          }}
+        <ViewerLock
+          locked={chatOff}
+          title={viewerCant("build views with Imagine")}
         >
-          <Iconify icon="solar:stars-minimalistic-linear" width={14} />
-          Chat
-        </ButtonBase>
+          <ButtonBase
+            onClick={() => setShowChat((prev) => !prev)}
+            disabled={chatOff}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: chatOpen ? "primary.main" : "divider",
+              fontSize: 11,
+              fontWeight: 500,
+              color: chatOpen ? "primary.main" : "text.secondary",
+              bgcolor: chatOpen ? "action.hover" : "transparent",
+              "&:hover": {
+                bgcolor: chatOpen ? "action.selected" : "action.hover",
+              },
+              "&.Mui-disabled": { color: "text.disabled" },
+            }}
+          >
+            <Iconify icon="solar:stars-minimalistic-linear" width={13} />
+            Chat
+          </ButtonBase>
+        </ViewerLock>
       </Box>
 
       {/* Main content — horizontal split: canvas left, chat right */}
@@ -432,11 +469,13 @@ export default function ImagineTab({
             traceId={traceId}
             projectId={projectId}
             savedViewId={savedViewId}
+            onSaveView={!savedViewId && !isViewer ? handleSaveClick : undefined}
+            canRerun={!isViewer}
           />
         </Box>
 
         {/* Chat panel — right side, toggleable */}
-        {showChat && (
+        {chatOpen && (
           <>
             {/* Resizable vertical divider */}
             <Box
@@ -483,7 +522,9 @@ export default function ImagineTab({
                 key={viewKey}
                 viewKey={viewKey}
                 requestOwner={requestOwner}
+                conversationKey={conversationKey}
                 ref={chatRef}
+                store={panelStore}
                 traceId={traceId}
                 projectId={projectId}
                 entityType={entityType}
@@ -515,7 +556,7 @@ export default function ImagineTab({
         <Box sx={{ px: 0.5, py: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               fontFamily: "'IBM Plex Sans', sans-serif",
@@ -525,7 +566,7 @@ export default function ImagineTab({
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontFamily: "'IBM Plex Sans', sans-serif",
               mt: 0.25,
@@ -550,7 +591,7 @@ export default function ImagineTab({
             autoFocus
             InputProps={{
               sx: {
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 borderRadius: "4px",
               },

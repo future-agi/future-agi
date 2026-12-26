@@ -30,6 +30,7 @@ import {
   parseSampleSize,
   sampleSizeProblem,
   sampleSizes,
+  topicRefusal,
   withSampleChoice,
 } from "../askPopulation";
 import {
@@ -47,7 +48,7 @@ import {
   unansweredBounds,
   UNANSWERED_BOUND_SHARE,
 } from "../askFilter";
-import { rerunScope, seedScope } from "../askScope";
+import { rerunScope, seedScope, seedTopic } from "../askScope";
 import { presetWindow, windowItem } from "src/sections/projects/observeScope";
 
 const C1 = "config-1";
@@ -117,6 +118,24 @@ describe("an answers row as a record", () => {
       duration_ms: null,
       error: null,
     });
+  });
+
+  it("keeps the marker of an excerpt whose input could not be read", () => {
+    const gone = toRecord(
+      row(
+        "s3",
+        "2026-10-13T14:20:00Z",
+        {},
+        { excerpt: "", content_unavailable: ["input"] },
+      ),
+      "sessions",
+    );
+    expect(gone.content_unavailable).toEqual(["input"]);
+    expect(gone.excerpt).toBe("");
+    // A row that was read has no marker at all, not an empty one.
+    expect(record("s4", "2026-10-13T14:30:00Z")).not.toHaveProperty(
+      "content_unavailable",
+    );
   });
 });
 
@@ -606,6 +625,75 @@ describe("a new question's scope", () => {
     expect(scope.ids).toEqual(["s1", "s2"]);
     expect(scope.label).toBe("2 selected sessions");
   });
+
+  it("asks about every session of a topic in the hand-over's dates, named for it", () => {
+    const window = ["2026-10-01T00:00:00.000Z", "2026-10-31T00:00:00.000Z"];
+    const scope = seedScope(
+      {
+        unit: "sessions",
+        topic: {
+          lens: "want",
+          topicId: "topic-1",
+          name: "Refund status",
+          total: 12480,
+        },
+        dateOption: "Custom",
+        window,
+        label: "Refund status",
+        source: "Topics",
+      },
+      "sessions",
+      NOW,
+    );
+    expect(scope.topic).toEqual({
+      lens: "want",
+      topic_id: "topic-1",
+      name: "Refund status",
+      total: 12480,
+    });
+    expect(scope.label).toBe("Refund status");
+    // Read by the server, so nothing is handed over by id.
+    expect(scope.ids).toBeUndefined();
+    expect(scope).toMatchObject({ dateOption: "Custom", window, filters: [] });
+
+    // A preset is read up to now.
+    const week = seedScope(
+      {
+        unit: "sessions",
+        topic: { lens: "want", topicId: "topic-1", name: "Refund status" },
+        dateOption: "7D",
+        window,
+      },
+      "sessions",
+      NOW,
+    );
+    expect(week).toMatchObject({
+      dateOption: "7D",
+      window: presetWindow("7D", NOW),
+      label: "Refund status",
+      topic: { topic_id: "topic-1", total: null },
+    });
+  });
+
+  it("keeps a topic over ids handed over with it", () => {
+    const scope = seedScope(
+      {
+        unit: "sessions",
+        topic: { lens: "short", topicId: "topic-2", name: "Card declined" },
+        population: [{ id: "s1" }],
+      },
+      "sessions",
+      NOW,
+    );
+    expect(scope.topic.topic_id).toBe("topic-2");
+    expect(scope.ids).toBeUndefined();
+  });
+
+  it("reads a hand-over without a whole topic as before", () => {
+    expect(seedTopic({ topic: { name: "No id" } })).toBeNull();
+    expect(seedTopic({ topic: { topicId: "t1" } })).toBeNull();
+    expect(seedTopic(null)).toBeNull();
+  });
 });
 
 describe("a run's scope asked again", () => {
@@ -653,6 +741,48 @@ describe("a run's scope asked again", () => {
     expect(
       rerunScope({ filters, ids: ["u1"], label: "1 selected user" }, {}, NOW),
     ).toMatchObject({ filters, label: "1 selected user" });
+  });
+
+  it("asks a topic again by its topic, its preset moved to now", () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          ids: null,
+          topic,
+        },
+        {},
+        NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(presetWindow("7D", NOW))],
+      window: presetWindow("7D", NOW),
+      datePreset: "7D",
+      label: "Refund status",
+      topic,
+    });
+    // A custom range is read again as it was.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "Custom",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
   });
 });
 
@@ -826,5 +956,44 @@ describe("a sample size typed in", () => {
     // The fixed sizes the menu offers stay as they were.
     expect(sampleSizes(estimate)).toEqual([1000]);
     expect(withSampleChoice(estimate, { size: null })).toBe(estimate);
+  });
+});
+
+describe("a topic the server won't count", () => {
+  it("is said in the server's words for its topic refusals only", () => {
+    // As the app's axios rejects: the error envelope, with its status.
+    expect(
+      topicRefusal({
+        code: "topic_unit_mismatch",
+        message: "This topic counts calls; ask about calls.",
+        statusCode: 400,
+      }),
+    ).toBe("This topic counts calls; ask about calls.");
+    expect(
+      topicRefusal({
+        code: "topics_off",
+        result: "Topics isn't on.",
+        statusCode: 404,
+      }),
+    ).toBe("Topics isn't on.");
+    // A raw Axios error carries the envelope under its response.
+    expect(
+      topicRefusal({
+        response: {
+          status: 404,
+          data: {
+            code: "topic_not_found",
+            message: "That topic isn't in this project.",
+          },
+        },
+      }),
+    ).toBe("That topic isn't in this project.");
+    // Any other failure keeps the page's own words, and its retry.
+    expect(
+      topicRefusal({ code: "not_found", message: "Project not found" }),
+    ).toBeNull();
+    expect(topicRefusal(new Error("count failed"))).toBeNull();
+    expect(topicRefusal(undefined)).toBeNull();
+    expect(topicRefusal({ code: "topics_off" })).toBeNull();
   });
 });

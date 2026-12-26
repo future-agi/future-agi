@@ -2,7 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -886,5 +886,268 @@ describe("historical task composite mappings", () => {
         expect.objectContaining({ mapping: {} }),
       ),
     );
+  });
+});
+
+describe("the spend limit, run condition and result webhook", () => {
+  const savedTask = {
+    name: "Saved task",
+    project_id: projectId,
+    run_type: "continuous",
+    row_type: "spans",
+    sampling_rate: 100,
+    filters_applied: {},
+    evals_applied: [{ id: "cfg-1", name: "Groundedness", mapping: {} }],
+    weekly_spend_limit_usd: "12.5",
+    webhook_configured: true,
+    webhook_condition: {
+      eval_config_id: "cfg-1",
+      operator: "lt",
+      value: 0.5,
+    },
+  };
+  const mount = (task) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TaskForm savedTask={task} />
+      </QueryClientProvider>,
+    );
+
+  it("offers all three on a new task", () => {
+    mount();
+    expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: /Run condition/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Webhook URL")).toHaveValue("");
+  });
+
+  it("shows what a saved task has, without the webhook's address", () => {
+    mount(savedTask);
+    expect(screen.getByLabelText("Weekly spend limit")).toHaveValue("12.5");
+    expect(screen.getByTestId("task-webhook-saved")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+    expect(screen.getByLabelText("Webhook evaluation")).toHaveValue("cfg-1");
+    expect(screen.getByLabelText("Webhook operator")).toHaveValue("lt");
+    expect(screen.getByLabelText("Webhook value")).toHaveValue("0.5");
+  });
+
+  it("keeps the decimals of an amount while it is typed", async () => {
+    const user = userEvent.setup();
+    mount();
+    const limit = screen.getByLabelText("Weekly spend limit");
+    await user.type(limit, "12.50");
+    expect(limit).toHaveValue("12.50");
+    await user.clear(limit);
+    await user.type(limit, "1,2x.5.");
+    expect(limit).toHaveValue("12.5");
+  });
+
+  it("says that session tasks take no condition and no webhook", () => {
+    mount({
+      ...savedTask,
+      row_type: "sessions",
+      webhook_configured: false,
+      webhook_condition: null,
+    });
+    expect(screen.getByLabelText("Weekly spend limit")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Run condition/ })).toBeNull();
+    expect(screen.queryByLabelText("Webhook URL")).toBeNull();
+    expect(
+      screen.getByText("Results of session tasks are not sent to a webhook."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the evaluator version a task runs", () => {
+  const configId = "00000000-0000-4000-8000-0000000009c1";
+  const version = (number, isDefault, model) => ({
+    id: `00000000-0000-4000-8000-0000000009a${number}`,
+    version_number: number,
+    is_default: isDefault,
+    criteria: `Prompt of version ${number}`,
+    model,
+    config_snapshot: { rule_prompt: `Prompt of version ${number}`, model },
+    created_by_name: "",
+    created_at: "2026-09-01T12:01:02Z",
+  });
+  const runConfig = {
+    model: "picked-model",
+    data_injection: { span_context: true },
+    version_pin: "v1",
+    pinned_version_id: version(1).id,
+  };
+  // One evals_applied row of EvalTaskDetailsEvalSerializer, saved by an earlier
+  // release: its settings name a version, and no run of the task reads that.
+  const pinnedEval = {
+    id: configId,
+    name: "Pinned earlier",
+    pinned_version: null,
+    pinned_version_number: null,
+    template_id: "template-r8",
+    templateId: "template-r8",
+    mapping: {},
+    model: "picked-model",
+    config: { version_pin: "v1", mapping: {}, run_config: runConfig },
+    error_localizer: false,
+    evalType: "agent",
+    templateType: "single",
+    outputType: "pass_fail",
+  };
+
+  afterEach(() => {
+    mocks.versions.data = { versions: [] };
+  });
+
+  async function openEvaluator(evaluator, { hasDefault = true } = {}) {
+    mocks.parentDetail = {
+      data: {
+        ...mocks.detail.data,
+        eval_type: "agent",
+        instructions: "Grade the span",
+      },
+    };
+    mocks.versions.data = {
+      versions: [
+        version(2, hasDefault, "template-model"),
+        version(1, false, "picked-model"),
+      ],
+    };
+    mocks.patch.mockResolvedValue({
+      data: { status: true, result: { id: configId } },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <TaskForm
+          savedTask={{
+            name: "Task with a pick",
+            project_id: projectId,
+            run_type: "historical",
+            row_type: "spans",
+            sampling_rate: 100,
+            filters_applied: {},
+            evals_applied: [evaluator],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Edit evaluation" }));
+    await screen.findByTestId("eval-picker-pin-status");
+    return user;
+  }
+
+  const status = () => screen.getByTestId("eval-picker-pin-status");
+  const choose = async (option) => {
+    fireEvent.mouseDown(
+      screen.getByRole("combobox", { name: "Saved eval version" }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("listbox")).getByRole("option", {
+        name: option,
+      }),
+    );
+  };
+  // Saves the drawer and returns the request the page sent.
+  const save = async (user) => {
+    const update = () =>
+      screen.getByRole("button", { name: "Update Evaluation" });
+    await waitFor(() => expect(update()).toBeEnabled());
+    await user.click(update());
+    await waitFor(() =>
+      expect(mocks.patch).toHaveBeenCalledWith(
+        `/configs/${configId}/`,
+        expect.any(Object),
+      ),
+    );
+    return mocks.patch.mock.lastCall[1];
+  };
+
+  // Older evaluators can have saved versions and none marked as the default.
+  it.each([true, false])(
+    "shows an earlier pick that never ran as the default version, and saves it so (default version marked: %s)",
+    async (hasDefault) => {
+      const user = await openEvaluator(pinnedEval, { hasDefault });
+      expect(status()).toHaveTextContent("Auto · Default (V2)");
+      expect(screen.queryByText(/V1 · pinned/)).not.toBeInTheDocument();
+
+      const body = await save(user);
+      expect(body.pinned_version).toBeNull();
+      expect(body.config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("version_pin");
+      expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+      // The model stays the one the card shows and the runs use.
+      expect(body.model).toBe("picked-model");
+    },
+  );
+
+  it("saves the chosen version with its own model and shows it on the card and on reopening", async () => {
+    const user = await openEvaluator({
+      ...pinnedEval,
+      model: "template-model",
+      config: {
+        mapping: {},
+        run_config: {
+          model: "template-model",
+          data_injection: { span_context: true },
+        },
+      },
+    });
+    await choose(/^V1\b/);
+    await waitFor(() => expect(status()).toHaveTextContent("Pinned · V1"));
+
+    const body = await save(user);
+    expect(body.pinned_version).toBe(version(1).id);
+    expect(body.model).toBe("picked-model");
+    expect(body.config.run_config.model).toBe("picked-model");
+    expect(body.config.run_config).not.toHaveProperty("pinned_version_id");
+
+    expect(await screen.findByText("V1 · pinned")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("eval-picker-pin-status"),
+      ).not.toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole("button", { name: "Edit evaluation" }));
+    expect(
+      await screen.findByTestId("eval-picker-pin-status"),
+    ).toHaveTextContent("Pinned · V1");
+  });
+
+  it("reopens on the stored version, and choosing the default version removes it", async () => {
+    const user = await openEvaluator({
+      ...pinnedEval,
+      pinned_version: version(1).id,
+      pinned_version_number: 1,
+    });
+    expect(screen.getByText("V1 · pinned")).toBeInTheDocument();
+    await waitFor(() => expect(status()).toHaveTextContent("Pinned · V1"));
+
+    await choose(/Default version/);
+    await waitFor(() =>
+      expect(status()).toHaveTextContent("Auto · Default (V2)"),
+    );
+    const body = await save(user);
+    expect(body.pinned_version).toBeNull();
+  });
+
+  it("says that another choice of version evaluates and bills the task's results again", async () => {
+    const note = /already has are evaluated again.*billed again/;
+    const user = await openEvaluator(pinnedEval);
+    expect(screen.queryByText(note)).toBeNull();
+
+    // The version that runs by default already: the results still carry the
+    // earlier choice.
+    await choose(/^V2\b/);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await choose(/Default version/);
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+
+    await choose(/^V1\b/);
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect((await save(user)).pinned_version).toBe(version(1).id);
   });
 });

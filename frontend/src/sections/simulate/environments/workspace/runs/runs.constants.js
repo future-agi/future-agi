@@ -91,6 +91,16 @@ export const waitingCapacityLabel = (status, capacityQueue) => {
   return pos ? `Waiting for capacity · ${pos}` : "Waiting for capacity";
 };
 
+export const waitingCapacityTail = (reason) =>
+  reason === "org_capacity"
+    ? "Starts automatically when a slot frees up"
+    : "Starts automatically when a sandbox frees up";
+
+export const waitingCapacityTooltip = (reason) =>
+  reason === "org_capacity"
+    ? `Waiting for capacity for your organization. ${waitingCapacityTail(reason)}.`
+    : `Waiting for capacity. ${waitingCapacityTail(reason)}.`;
+
 // An eval's or CSAT's scoring state, as the v3 calls API sends it. `error` is
 // what older payloads sent for a failed eval.
 export const SCORING_STATUS = {

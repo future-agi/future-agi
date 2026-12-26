@@ -35,4 +35,36 @@ describe("FalconAIFab restoration (F1)", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(useFalconStore.getState().isSidebarOpen).toBe(true);
   });
+
+  const renderAt = (route) =>
+    render(
+      <MemoryRouter initialEntries={[route]}>
+        <FalconAIFab />
+      </MemoryRouter>,
+    );
+
+  // The hub's tab row keeps its own assistant button for phones only, where
+  // this one is hidden.
+  it.each([
+    "/dashboard/insights/p1/topics",
+    "/dashboard/insights/ask",
+    "/dashboard/insights",
+  ])("shows on the Insights hub at %s", (route) => {
+    renderAt(route);
+    const fab = screen.getByTestId("falcon-ai-fab");
+    expect(fab.getAttribute("aria-label")).toBe("Chat (⌘K)");
+    fireEvent.click(fab);
+    expect(useFalconStore.getState().isSidebarOpen).toBe(true);
+  });
+
+  it.each(["/dashboard/skills", "/dashboard/skills/s1"])(
+    "stays hidden on Skills at %s, which has its own assistant button",
+    (route) => {
+      renderAt(route);
+      expect(screen.queryByTestId("falcon-ai-fab")).toBeNull();
+      // Cmd+K still opens the assistant there.
+      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      expect(useFalconStore.getState().isSidebarOpen).toBe(true);
+    },
+  );
 });

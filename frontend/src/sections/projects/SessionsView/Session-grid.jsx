@@ -1,5 +1,5 @@
 import { Box, LinearProgress, Link, Skeleton, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import React, {
@@ -74,7 +74,7 @@ const getSessionGridThemeParams = (theme) => ({
   wrapperBorder: { width: 0 },
   wrapperBorderRadius: 0,
   rowBorder: { width: 1, color: theme.palette.border.subtle },
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerFontWeight: theme.typography.fontWeightMedium,
   headerBackgroundColor: "transparent",
   headerTextColor: theme.palette.text.primary,
@@ -204,7 +204,8 @@ const SessionGrid = React.forwardRef(
       }
     }, [gridApiRef, resetPagination]);
     useEffect(() => {
-      const refreshRows = () => {
+      const refreshRows = (event) => {
+        if (event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
@@ -279,7 +280,7 @@ const SessionGrid = React.forwardRef(
         suppressSizeToFit: false,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
         },
       }),

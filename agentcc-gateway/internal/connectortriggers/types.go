@@ -32,6 +32,7 @@ type VerifiedEvent struct {
 	ID, Digest   string
 	Envelope     []byte
 	DigestReplay bool
+	StickyReplay bool
 }
 
 type Error struct {

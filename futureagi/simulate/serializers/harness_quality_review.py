@@ -25,6 +25,10 @@ class HarnessScenarioQualityReviewSerializer(serializers.Serializer):
     reviewed_at = serializers.DateTimeField(allow_null=True)
     stale = serializers.BooleanField()
 
+    class Meta:
+        # A scenario row's quality_review is null until someone reviews it.
+        swagger_schema_fields = {"x-nullable": True}
+
 
 class HarnessQualityReviewCountsSerializer(serializers.Serializer):
     total = serializers.IntegerField(min_value=0)

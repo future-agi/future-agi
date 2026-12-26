@@ -285,7 +285,10 @@ export const jobToBuildProgress = (job) => {
             status.failure?.person_message ||
             status.failure?.message ||
             readable(failStage || ""),
-          retryable: status.failure?.domain === "infrastructure",
+          retryable:
+            typeof status.failure?.retryable === "boolean"
+              ? status.failure.retryable
+              : status.failure?.domain === "infrastructure",
         };
   }
 

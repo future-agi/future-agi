@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "plytix"
-version: "1.0.0"
+version: "1.0.1"
 name: "Plytix PIM"
 description: "SMB-friendly Product Information Management (PIM) for product catalogs, assets, and channel feeds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.plytix.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.plytix.com/"

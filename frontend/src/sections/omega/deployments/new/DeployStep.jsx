@@ -19,9 +19,7 @@ import { formatBytes, PROJECT_MANIFEST } from "../lib/bundle";
 import { isBusy, shortDigest } from "../lib/format";
 import { deploymentPath } from "../lib/links";
 import {
-  DEFAULT_SCALING,
   formatSampleRate,
-  maxConcurrentCalls,
   normalizeScaling,
   normalizeTracing,
 } from "../lib/scalingTracing";
@@ -53,7 +51,7 @@ function Row({ label, children }) {
 
 Row.propTypes = { label: PropTypes.node, children: PropTypes.node };
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /** What will be sent, before it is sent. */
 export function DeployReview({ bundle, settings, env }) {
@@ -103,19 +101,15 @@ export function DeployReview({ bundle, settings, env }) {
       <Row label="Scaling">
         <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
           {scaling.minReplicas}–{scaling.maxReplicas} replicas ·{" "}
-          {DEFAULT_SCALING.concurrencyPerReplica}/replica server default (up to{" "}
-          {maxConcurrentCalls({
-            ...scaling,
-            concurrencyPerReplica: DEFAULT_SCALING.concurrencyPerReplica,
-          }).toLocaleString("en-US")}{" "}
-          concurrent) ·{" "}
           {scaling.minReplicas === 0
-            ? `scale-to-zero after ${DEFAULT_SCALING.idleScaleToZeroSeconds}s server default ($0 idle)`
+            ? "scale-to-zero ($0 idle)"
             : `always warm (~$${scaling.minReplicas * 28}/mo)`}
         </Box>
       </Row>
       <Row label="Observe tracing">
-        {tracing.enabled ? (
+        {!settings.tracing ? (
+          "Stays as this deployment has it now"
+        ) : tracing.enabled ? (
           <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
             On →{" "}
             <Box component="span" sx={mono}>

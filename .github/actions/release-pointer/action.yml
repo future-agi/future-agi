@@ -1,0 +1,61 @@
+# Release pairing guard and pointer derivation for satellite repositories
+# (futureagi-sdk, traceAI, ee). Intended for pinned calls
+# (future-agi/future-agi/.github/actions/release-pointer@<sha>) so release
+# pairing logic comes from a fixed commit rather than the PR's own checkout.
+name: Derive release pointer
+description: Validates release-line pairing safety and derives the release/dev-<sha9> pointer for release-please PRs into main.
+inputs:
+  event:
+    description: GitHub event name triggering the workflow run.
+    required: false
+    default: ${{ github.event_name }}
+  head:
+    description: Pull request head branch name, empty outside pull requests.
+    required: false
+    default: ${{ github.head_ref }}
+  base:
+    description: Pull request base branch name, empty outside pull requests.
+    required: false
+    default: ${{ github.base_ref }}
+  ref:
+    description: Full Git ref (refs/heads/... or refs/tags/...).
+    required: false
+    default: ${{ github.ref }}
+  ref-name:
+    description: Short Git ref name.
+    required: false
+    default: ${{ github.ref_name }}
+  sha:
+    description: Full 40-character SHA of the commit under test.
+    required: false
+    default: ${{ github.sha }}
+  head-sha:
+    description: Full 40-character SHA of the pull request head commit when available.
+    required: false
+    default: ${{ github.event.pull_request.head.sha }}
+  release-gate:
+    description: >-
+      "true" only for the release certification run (release-images.yml calling
+      Backend CI at the vX.Y.Z tag it publishes), which keeps its existing
+      pairing. Empty reads RELEASE_GATE from the job environment.
+    required: false
+    default: ""
+outputs:
+  pointer:
+    description: Derived release/dev-<sha9> pointer or empty string.
+    value: ${{ steps.derive.outputs.pointer }}
+runs:
+  using: composite
+  steps:
+    - id: derive
+      shell: bash
+      env:
+        GITHUB_EVENT_NAME: ${{ inputs.event }}
+        HEAD: ${{ inputs.head }}
+        BASE: ${{ inputs.base }}
+        GITHUB_REF: ${{ inputs.ref }}
+        GITHUB_REF_NAME: ${{ inputs.ref-name }}
+        GITHUB_SHA: ${{ inputs.sha }}
+        PR_HEAD_SHA: ${{ inputs.head-sha }}
+        INPUT_RELEASE_GATE: ${{ inputs.release-gate }}
+      run: RELEASE_GATE="${INPUT_RELEASE_GATE:-${RELEASE_GATE:-}}" python3 -I "$GITHUB_ACTION_PATH/release-pointer.py"

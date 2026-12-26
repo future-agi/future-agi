@@ -27,17 +27,23 @@ import {
   IconButton,
   ButtonBase,
   Button,
+  Link,
 } from "@mui/material";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
+import LoadFailedState from "src/components/load-failed-state";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
+import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import { formatBalance } from "src/sections/settings/BillingV2/gateway-credits/format";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
+import { fMoney } from "./usage-pricing";
+import { formatTierRange, formatUsageUnit } from "./usage-units";
 
 // ── Config ────────────────────────────────────────────────────────────────
 
@@ -62,6 +68,21 @@ const DIMENSION_CONFIG = {
     colorIndex: 6,
     label: "Gateway Cache Hits",
   },
+  simulation: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
+  },
+  rl_environment_model_usd: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
+  },
+  simulate_text_tokens: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
+  },
   text_sim_tokens: {
     icon: "solar:file-search-linear",
     colorIndex: 3,
@@ -79,17 +100,128 @@ const DIMENSION_CONFIG = {
   },
 };
 
+const SIMULATION_DIMENSION_KEYS = new Set([
+  "text_sim_tokens",
+  "simulate_text_tokens",
+  "voice_sim_minutes",
+  "rl_environment_model_usd",
+]);
+
+const SIMULATION_SUBLABEL_BY_KEY = {
+  text_sim_tokens: "Text",
+  simulate_text_tokens: "Text",
+  voice_sim_minutes: "Voice",
+  rl_environment_model_usd: "Model credits",
+};
+
+const OLD_SIMULATION_KEYS = new Set(["text_sim_tokens", "voice_sim_minutes"]);
+
+// A plan from before Pricing V2 gives each of these meters its own allowance
+// and price steps. The new plans send neither.
+const hasOldPlanTerms = (dim) =>
+  OLD_SIMULATION_KEYS.has(dim.key) &&
+  (Number(dim.free_allowance || 0) > 0 || dim.tier_breakdown?.length > 0);
+
+/**
+ * Fold separate Text/Voice/RL Simulation dimensions into a single unified
+ * Simulation usage card while retaining every source dimension for drill-down.
+ *
+ * Heterogeneous quantities (tokens, minutes, USD) are never summed together;
+ * the folded card aggregates by USD cost while preserving per-source metrics
+ * in ``simulation_breakdown`` and ``source_dimensions``.
+ *
+ * Organizations on an older plan keep one card per meter: a card in USD cannot
+ * show an allowance of tokens or minutes.
+ */
+export function foldSimulationDimensions(dimensions) {
+  if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
+  const simDims = dimensions.filter((d) =>
+    SIMULATION_DIMENSION_KEYS.has(d?.key),
+  );
+  if (simDims.length === 0 || simDims.some(hasOldPlanTerms)) return dimensions;
+
+  const primary =
+    simDims.find((d) => d.key === "rl_environment_model_usd") ||
+    simDims.find(
+      (d) =>
+        Number(d.estimated_cost || 0) > 0 || Number(d.current_usage || 0) > 0,
+    ) ||
+    simDims[0];
+
+  // Each cost comes in whole cents, their float sum does not:
+  // 1.1 + 2.2 = 3.3000000000000003.
+  const totalCost =
+    Math.round(
+      simDims.reduce((sum, d) => sum + Number(d.estimated_cost || 0), 0) * 100,
+    ) / 100;
+  const hasActivity = simDims.some(
+    (d) => Number(d.current_usage || 0) > 0 || Number(d.estimated_cost || 0) > 0,
+  );
+
+  let unified;
+  if (simDims.length === 1) {
+    unified = {
+      ...primary,
+      key: "simulation",
+      source_key: primary.key,
+      display_name: "Simulation",
+      estimated_cost: totalCost,
+      has_activity: hasActivity,
+      source_dimensions: simDims,
+    };
+  } else {
+    const subMetrics = simDims.map((d) => ({
+      key: d.key,
+      label: SIMULATION_SUBLABEL_BY_KEY[d.key] || d.display_name || d.key,
+      usage: d.current_usage_raw ?? d.current_usage ?? 0,
+      current_usage: Number(d.current_usage || 0),
+      projected_usage: Number(d.projected_usage || 0),
+      unit: d.display_unit || "",
+      estimated_cost: Number(d.estimated_cost || 0),
+    }));
+    unified = {
+      key: "simulation",
+      source_key: primary.key,
+      display_name: "Simulation",
+      display_unit: "USD",
+      current_usage: totalCost,
+      current_usage_raw: totalCost,
+      projected_usage: 0,
+      free_allowance: 0,
+      estimated_cost: totalCost,
+      has_activity: hasActivity,
+      // The card is in USD, its price steps are in the unit of their meter.
+      tier_breakdown: simDims.flatMap((d) =>
+        (d.tier_breakdown || []).map((tier) => ({
+          ...tier,
+          unit: d.display_unit,
+        })),
+      ),
+      simulation_breakdown: subMetrics,
+      source_dimensions: simDims,
+    };
+  }
+
+  const out = [];
+  let inserted = false;
+  for (const dim of dimensions) {
+    if (SIMULATION_DIMENSION_KEYS.has(dim?.key)) {
+      if (!inserted) {
+        out.push(unified);
+        inserted = true;
+      }
+    } else {
+      out.push(dim);
+    }
+  }
+  return out;
+}
+
 // Each dimension keeps one data-palette slot so its colour matches everywhere.
 const dimensionColor = (theme, config) =>
   config.colorIndex === undefined
     ? undefined
     : seriesColor(theme, config.colorIndex);
-
-function getSingularUnit(unit) {
-  if (!unit) return "unit";
-  if (/^[A-Z]+$/.test(unit)) return unit;
-  return unit.endsWith("s") ? unit.slice(0, -1) : unit;
-}
 
 function formatTierRate(rateStr) {
   if (rateStr == null) return "$0";
@@ -129,7 +261,8 @@ function formatUsageNumber(value, unit, { exact = false } = {}) {
 }
 
 function formatUsage(value, unit, options) {
-  return `${formatUsageNumber(value, unit, options)} ${unit}`;
+  const unitName = formatUsageUnit(unit, normalizeUsageValue(value, unit));
+  return `${formatUsageNumber(value, unit, options)} ${unitName}`;
 }
 
 function parseTierRate(rate) {
@@ -281,6 +414,12 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
 
+  const tierUnits = new Set(
+    (dim.tier_breakdown || []).map((tier) => tier.unit || dim.display_unit),
+  );
+  const rangeUnit =
+    tierUnits.size === 1 ? formatUsageUnit([...tierUnits][0]) : "";
+
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
       <Box sx={{ p: 2.5 }}>
@@ -305,7 +444,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
             >
               <Iconify
                 icon={config.icon || "solar:pie-chart-2-linear"}
-                width={20}
+                width={18}
                 sx={{ color }}
               />
             </Box>
@@ -359,45 +498,62 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
           alignItems="center"
           mt={0.5}
         >
-          <Typography variant="caption" color="text.secondary">
-            <Box
-              component="span"
-              sx={{ fontWeight: 600, color: "text.primary" }}
+          {Array.isArray(dim.simulation_breakdown) &&
+          dim.simulation_breakdown.length > 0 ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="simulation-unified-usage-summary"
             >
-              {formatUsage(displayedCurrentUsage, dim.display_unit, {
-                exact: showExactCurrentUsage,
-              })}
-            </Box>
-            {freeAllowance > 0 && billableUsage <= 0 && (
-              <>
-                {" "}
-                of{" "}
-                {formatUsage(freeAllowance, dim.display_unit, {
+              {dim.simulation_breakdown
+                .map(
+                  (part) =>
+                    `${part.label}: ${formatUsage(part.usage, part.unit, { exact: true })}`,
+                )
+                .join(" · ")}{" "}
+              · Sandbox compute + model credits
+            </Typography>
+          ) : (
+            <Typography variant="caption" color="text.secondary">
+              <Box
+                component="span"
+                sx={{ fontWeight: 600, color: "text.primary" }}
+              >
+                {formatUsage(displayedCurrentUsage, dim.display_unit, {
                   exact: showExactCurrentUsage,
-                })}{" "}
-                free
-              </>
-            )}
-            {freeAllowance > 0 && billableUsage > 0 && (
-              <>
-                {" "}
-                (
-                {formatUsageNumber(freeAllowance, dim.display_unit, {
-                  exact: true,
-                })}{" "}
-                free +{" "}
-                {formatUsageNumber(billableUsage, dim.display_unit, {
-                  exact: true,
-                })}{" "}
-                billed)
-              </>
-            )}
-          </Typography>
+                })}
+              </Box>
+              {freeAllowance > 0 && billableUsage <= 0 && (
+                <>
+                  {" "}
+                  of{" "}
+                  {formatUsage(freeAllowance, dim.display_unit, {
+                    exact: showExactCurrentUsage,
+                  })}{" "}
+                  free
+                </>
+              )}
+              {freeAllowance > 0 && billableUsage > 0 && (
+                <>
+                  {" "}
+                  (
+                  {formatUsageNumber(freeAllowance, dim.display_unit, {
+                    exact: true,
+                  })}{" "}
+                  free +{" "}
+                  {formatUsageNumber(billableUsage, dim.display_unit, {
+                    exact: true,
+                  })}{" "}
+                  billed)
+                </>
+              )}
+            </Typography>
+          )}
           {projectedUsage > currentUsage && (
             <Stack direction="row" spacing={0.5} alignItems="center">
               <Iconify
                 icon="solar:graph-up-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled" }}
               />
               <Typography variant="caption" color="text.disabled">
@@ -430,7 +586,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
               <Iconify
                 icon="solar:alt-arrow-down-linear"
                 sx={{
-                  fontSize: 16,
+                  fontSize: 13,
                   color: "primary.main",
                   transform: expanded ? "rotate(180deg)" : "none",
                   transition: "transform 0.2s",
@@ -460,7 +616,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${dim.display_unit})` : ""}`}
+                    {`Range${rangeUnit ? ` (${rangeUnit})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -500,14 +656,20 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                     }}
                   >
                     <Typography variant="caption" color="text.secondary">
-                      {tier.range}
+                      {formatTierRange(tier.range)}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="text.secondary"
                       sx={{ textAlign: "right" }}
                     >
-                      {fUsage(tier.usage, dim.display_unit)}
+                      {fUsage(
+                        tier.usage,
+                        formatUsageUnit(
+                          tier.unit || dim.display_unit,
+                          tier.usage,
+                        ),
+                      )}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -515,7 +677,8 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
                       sx={{ textAlign: "right" }}
                     >
                       {formatTierRate(tier.rate)}/
-                      {getSingularUnit(dim.display_unit)}
+                      {formatUsageUnit(tier.unit || dim.display_unit, 1) ||
+                        "unit"}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -548,9 +711,24 @@ const dimensionPropType = PropTypes.shape({
     PropTypes.shape({
       range: PropTypes.string,
       rate: PropTypes.string,
+      unit: PropTypes.string,
       cost: PropTypes.number,
     }),
   ),
+  source_key: PropTypes.string,
+  has_activity: PropTypes.bool,
+  simulation_breakdown: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string,
+      label: PropTypes.string,
+      usage: PropTypes.number,
+      current_usage: PropTypes.number,
+      projected_usage: PropTypes.number,
+      unit: PropTypes.string,
+      estimated_cost: PropTypes.number,
+    }),
+  ),
+  source_dimensions: PropTypes.arrayOf(PropTypes.object),
 });
 
 DimensionCard.propTypes = {
@@ -685,7 +863,14 @@ function getPeriodMonthCount(rangeValue) {
 
 // ── Main Component ────────────────────────────────────────────────────────
 
-export default function UsageSummaryV2() {
+UsageSummaryV2.propTypes = {
+  // The gateway credit summary, when the organization has credits.
+  credits: PropTypes.shape({
+    available_usd: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  }),
+};
+
+export default function UsageSummaryV2({ credits = null }) {
   const theme = useTheme();
   const queryClient = useQueryClient();
   const [timeRange, setTimeRange] = useState("current");
@@ -709,7 +894,12 @@ export default function UsageSummaryV2() {
     setIsRefreshing(false);
   }, [queryClient]);
 
-  const { data: overview, isLoading } = useQuery({
+  const {
+    data: overview,
+    isLoading,
+    refetch: refetchOverview,
+    isRefetching: isRefetchingOverview,
+  } = useQuery({
     queryKey: ["v2-usage-overview", periodParams],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageOverview, {
@@ -747,13 +937,27 @@ export default function UsageSummaryV2() {
     return overview.plan || "—";
   }, [overview]);
 
-  const daysRemaining = useMemo(() => {
-    if (overview?.plan === "free") return null;
+  const daysToPeriodEnd = useMemo(() => {
     if (!overview?.billing_period_end) return null;
     const end = new Date(overview.billing_period_end);
     const now = new Date();
-    return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
+    return Math.ceil((end - now) / (1000 * 60 * 60 * 24));
   }, [overview]);
+  // An organization without a stored billing period gets the first month of the
+  // chosen range instead. For 3M to 12M that month is over: it is neither the
+  // billing period nor the range on the page.
+  const isPeriodOver = daysToPeriodEnd !== null && daysToPeriodEnd < 0;
+  const daysRemaining =
+    daysToPeriodEnd === null ||
+    isPeriodOver ||
+    ["free", "developer"].includes(overview?.plan)
+      ? null
+      : Math.max(0, daysToPeriodEnd);
+
+  const displayDimensions = useMemo(
+    () => foldSimulationDimensions(overview?.dimensions),
+    [overview?.dimensions],
+  );
 
   const freeTierSavings = useMemo(() => {
     if (!overview?.dimensions) return 0;
@@ -769,10 +973,16 @@ export default function UsageSummaryV2() {
     }, 0);
   }, [overview, periodMonthCount]);
 
-  const activeDimensions = useMemo(() => {
-    if (!overview?.dimensions) return 0;
-    return overview.dimensions.filter((d) => (d.current_usage || 0) > 0).length;
-  }, [overview]);
+  const activeDimensions = useMemo(
+    () =>
+      displayDimensions.filter(
+        (d) =>
+          (d.current_usage || 0) > 0 ||
+          (d.estimated_cost || 0) > 0 ||
+          Boolean(d.has_activity),
+      ).length,
+    [displayDimensions],
+  );
 
   if (isLoading) {
     return (
@@ -799,6 +1009,17 @@ export default function UsageSummaryV2() {
     );
   }
 
+  // A failed read must not show $0 of charges and "No usage data yet".
+  if (!overview) {
+    return (
+      <LoadFailedState
+        title="Usage couldn't be loaded"
+        onRetry={refetchOverview}
+        retrying={isRefetchingOverview}
+      />
+    );
+  }
+
   const addonFeesUsd =
     typeof overview?.addon_fees_usd === "number"
       ? overview.addon_fees_usd
@@ -808,16 +1029,17 @@ export default function UsageSummaryV2() {
   const planAndAddonFeeTotal = Number(
     overview?.platform_fee ?? addonFeesUsd ?? 0,
   );
-  const showPlanAndAddonFeesRow =
-    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
-      {/* Pending add-on cancellation notice */}
+      {/* Pending cancellation notice. Boost, Scale and Enterprise are add-ons;
+          Team and Business are the plan itself. */}
       {overview?.pending_cancel && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
+          You&apos;ve requested to cancel your{" "}
+          {overview.is_v2_subscription === true ? "plan" : "add-on"}. Your plan
+          will become inactive
           {overview.cancel_at
             ? ` on ${new Date(overview.cancel_at).toLocaleDateString()}`
             : " at the end of the current billing cycle"}
@@ -864,7 +1086,7 @@ export default function UsageSummaryV2() {
                 border: "none",
               }}
             />
-            {overview?.billing_period_start && (
+            {overview?.billing_period_start && !isPeriodOver && (
               <Typography variant="body2" color="text.secondary">
                 {overview.billing_period_start} — {overview.billing_period_end}
               </Typography>
@@ -876,6 +1098,30 @@ export default function UsageSummaryV2() {
                 variant="outlined"
               />
             )}
+          </Stack>
+          <Stack
+            direction="row"
+            spacing={2}
+            alignItems="center"
+            mt={1}
+            data-testid="usage-plan-and-credit-links"
+          >
+            <Link
+              href={paths.dashboard.settings.pricing}
+              variant="body2"
+              underline="hover"
+            >
+              View plan &amp; rates
+            </Link>
+            <Link
+              href={paths.dashboard.settings.billing}
+              variant="body2"
+              underline="hover"
+            >
+              {overview?.custom_contract
+                ? "Contract & credit terms"
+                : "Credits & billing terms"}
+            </Link>
           </Stack>
         </Box>
 
@@ -929,6 +1175,17 @@ export default function UsageSummaryV2() {
               Includes {fCurrency(addonFeesUsd)} add-on fees
             </Typography>
           )}
+          {credits?.available_usd != null && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              mt={0.25}
+              data-testid="usage-gateway-credits"
+            >
+              AI Gateway credit balance: {formatBalance(credits.available_usd)}
+            </Typography>
+          )}
         </Box>
       </Stack>
 
@@ -960,7 +1217,7 @@ export default function UsageSummaryV2() {
             >
               <Iconify
                 icon="solar:refresh-linear"
-                width={20}
+                width={18}
                 sx={
                   isRefreshing
                     ? {
@@ -977,7 +1234,7 @@ export default function UsageSummaryV2() {
           </Tooltip>
           <Tooltip title="Export usage data as CSV" arrow>
             <IconButton size="small" onClick={handleExportCSV}>
-              <Iconify icon="solar:download-minimalistic-linear" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -995,14 +1252,15 @@ export default function UsageSummaryV2() {
           },
           {
             label: "Free tier savings",
-            value: freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0",
+            // Computed here, so to the cent: fCurrency keeps every digit.
+            value: freeTierSavings > 0 ? fMoney(freeTierSavings) : "$0",
             hint: "included with your plan",
             tooltip: "How much you're saving from free tier allowances",
           },
           {
             label: "Active products",
             value: `${activeDimensions}`,
-            hint: `of ${overview?.dimensions?.length || 0} available`,
+            hint: `of ${displayDimensions.length} available`,
             tooltip: "Products with usage this billing period",
           },
           {
@@ -1028,7 +1286,7 @@ export default function UsageSummaryV2() {
       </Stack>
 
       <Stack spacing={2}>
-        {overview?.dimensions?.map((dim) => (
+        {displayDimensions.map((dim) => (
           <DimensionCard
             key={dim.key}
             dim={dim}
@@ -1095,7 +1353,7 @@ export default function UsageSummaryV2() {
       </Stack>
 
       {/* Empty state */}
-      {(!overview?.dimensions || overview.dimensions.length === 0) && (
+      {displayDimensions.length === 0 && (
         <Section variant="panel" sx={{ p: 0 }}>
           <EmptyState
             icon="solar:pie-chart-2-linear"
@@ -1110,9 +1368,9 @@ export default function UsageSummaryV2() {
       <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
-      {overview?.dimensions?.length > 0 && (
+      {displayDimensions.length > 0 && (
         <DimensionDetail
-          dimensions={overview.dimensions}
+          dimensions={displayDimensions}
           period={periodParams.period}
           periodEnd={periodParams.period_end}
         />
@@ -1132,9 +1390,26 @@ DimensionDetail.propTypes = {
 function DimensionDetail({ dimensions, period, periodEnd }) {
   const theme = useTheme();
   const [selectedDim, setSelectedDim] = useState(dimensions[0]?.key || "");
+  const [selectedSourceKey, setSelectedSourceKey] = useState("");
 
-  const selected = dimensions.find((d) => d.key === selectedDim);
+  const selected =
+    dimensions.find((d) => d.key === selectedDim) || dimensions[0] || null;
   if (!selected) return null;
+
+  const sourceDims =
+    Array.isArray(selected.source_dimensions) &&
+    selected.source_dimensions.length > 1
+      ? selected.source_dimensions
+      : null;
+  const activeSource = sourceDims
+    ? sourceDims.find((d) => d.key === selectedSourceKey) ||
+      sourceDims.find((d) => d.key === selected.source_key) ||
+      sourceDims[0]
+    : selected;
+  const detailDimensionKey = activeSource.source_key || activeSource.key;
+  const detailLabel = sourceDims
+    ? `${selected.display_name} (${SIMULATION_SUBLABEL_BY_KEY[activeSource.key] || activeSource.display_name || activeSource.key})`
+    : selected.display_name;
 
   const config = DIMENSION_CONFIG[selected.key] || {};
 
@@ -1145,17 +1420,17 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
       </Typography>
 
       {/* Dimension selector tabs */}
-      <Stack direction="row" spacing={1} mb={3} flexWrap="wrap" useFlexGap>
+      <Stack direction="row" spacing={1} mb={sourceDims ? 1.5 : 3} flexWrap="wrap" useFlexGap>
         {dimensions.map((dim) => {
           const dc = DIMENSION_CONFIG[dim.key] || {};
-          const isActive = dim.key === selectedDim;
+          const isActive = dim.key === selected.key;
           return (
             <Chip
               key={dim.key}
               icon={
                 <Iconify
                   icon={dc.icon || "solar:pie-chart-2-linear"}
-                  width={16}
+                  width={14}
                   sx={{
                     color: isActive
                       ? "common.white"
@@ -1165,7 +1440,10 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
               }
               label={dim.display_name}
               variant={isActive ? "filled" : "outlined"}
-              onClick={() => setSelectedDim(dim.key)}
+              onClick={() => {
+                setSelectedDim(dim.key);
+                setSelectedSourceKey(dim.source_key || "");
+              }}
               size="small"
               sx={{
                 cursor: "pointer",
@@ -1181,6 +1459,36 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
         })}
       </Stack>
 
+      {sourceDims && (
+        <Stack
+          direction="row"
+          spacing={1}
+          mb={3}
+          flexWrap="wrap"
+          useFlexGap
+          data-testid="simulation-source-selector"
+        >
+          {sourceDims.map((src) => {
+            const isSourceActive = src.key === activeSource.key;
+            const subLabel =
+              SIMULATION_SUBLABEL_BY_KEY[src.key] ||
+              src.display_name ||
+              src.key;
+            return (
+              <Chip
+                key={src.key}
+                label={subLabel}
+                size="small"
+                variant={isSourceActive ? "filled" : "outlined"}
+                onClick={() => setSelectedSourceKey(src.key)}
+                data-testid={`simulation-source-chip-${src.key}`}
+                sx={{ cursor: "pointer" }}
+              />
+            );
+          })}
+        </Stack>
+      )}
+
       {/* Chart */}
       <Section variant="panel" sx={{ p: 2.5, mb: 3 }}>
         <Stack
@@ -1190,33 +1498,40 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           mb={2}
         >
           <Typography variant="subtitle2" fontWeight={600}>
-            Daily usage — {selected.display_name}
+            Daily usage — {detailLabel}
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="caption" color="text.disabled">
-              {fUsage(selected.current_usage, selected.display_unit)} total
+              {fUsage(
+                activeSource.current_usage,
+                formatUsageUnit(
+                  activeSource.display_unit,
+                  activeSource.current_usage,
+                ),
+              )}{" "}
+              total
             </Typography>
           </Stack>
         </Stack>
         <UsageChart
-          dimension={selectedDim}
+          dimension={detailDimensionKey}
           period={period}
           periodEnd={periodEnd}
-          freeAllowance={selected.free_allowance}
-          displayUnit={selected.display_unit}
+          freeAllowance={activeSource.free_allowance}
+          displayUnit={activeSource.display_unit}
         />
       </Section>
 
       {/* Workspace breakdown */}
       <Section variant="panel" sx={{ p: 2.5 }}>
         <Typography variant="subtitle2" fontWeight={600} mb={2}>
-          Usage by workspace — {selected.display_name}
+          Usage by workspace — {detailLabel}
         </Typography>
         <WorkspaceBreakdown
-          dimension={selectedDim}
+          dimension={detailDimensionKey}
           period={period}
           periodEnd={periodEnd}
-          displayUnit={selected.display_unit}
+          displayUnit={activeSource.display_unit}
         />
       </Section>
     </Box>

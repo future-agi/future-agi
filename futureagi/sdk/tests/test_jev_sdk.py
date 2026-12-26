@@ -304,6 +304,7 @@ def _standalone(user, workspace, template, model, eval_config=None, result=None)
                 user,
                 workspace,
                 eval_config=eval_config,
+                organization=user.organization,
             )
         except Exception as exc:
             error = exc
@@ -435,6 +436,7 @@ def test_a_standalone_run_refused_for_two_models_emits_no_usage_event(
                 user,
                 workspace,
                 eval_config=ORDINARY_RUN_SETTING,
+                organization=user.organization,
             )
     refusal = raised.value.args[0]
     assert isinstance(refusal, DecisionMappingError)

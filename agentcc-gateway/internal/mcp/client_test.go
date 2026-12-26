@@ -279,7 +279,9 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	cfg := ClientConfig{ServerID: "crash-loop", TransportType: "stdio"}
 	cfg.Command, cfg.Args = stdioHelperCommand("--marker", marker, "--exit-after-handshake")
 	c := NewClient(cfg)
-	c.reconnectBase = 200 * time.Millisecond
+	// Each gap also holds a child start, which under -race is long and uneven
+	// enough to swamp a 200 ms step; the delays scale with it.
+	c.reconnectBase = raceSlowdown * 200 * time.Millisecond
 	t.Cleanup(func() { c.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -287,7 +289,8 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 		t.Fatalf("connect: %v", err)
 	}
 	var starts []int64
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(starts) < 4; time.Sleep(50 * time.Millisecond) {
+	window := raceSlowdown * 15 * time.Second
+	for deadline := time.Now().Add(window); time.Now().Before(deadline) && len(starts) < 4; time.Sleep(50 * time.Millisecond) {
 		starts = starts[:0]
 		for _, l := range readMarker(marker) {
 			if f := strings.Split(l, "_"); f[0] == "start" && len(f) == 3 {
@@ -297,12 +300,13 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 		}
 	}
 	if len(starts) < 4 {
-		t.Fatalf("%d child starts in 15 s; the crash loop was not reconnected", len(starts))
+		t.Fatalf("%d child starts in %s; the crash loop was not reconnected", len(starts), window)
 	}
-	// Delays 200, 400 and 800 ms: the third gap is about 600 ms longer than
-	// the first. A backoff that restarts at 200 ms keeps the gaps equal.
+	// Delays 200, 400 and 800 ms (times raceSlowdown): the third gap is about
+	// 600 ms longer than the first. A backoff that restarts at 200 ms keeps
+	// the gaps equal.
 	first, third := starts[1]-starts[0], starts[3]-starts[2]
-	if third-first < 400 {
+	if third-first < raceSlowdown*400 {
 		t.Errorf("gaps between child starts %d ms then %d ms: the backoff did not grow across reconnects", first, third)
 	}
 }

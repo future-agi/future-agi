@@ -211,10 +211,42 @@ every run until the key is added. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where FI_COLLECTOR_ADMIN_TOKEN lives, as a futureagi.secretEnv dict in JSON:
+the chart's Secret when generated or set in secrets.extra, else
+secrets.existingSecret (optional so existing Secrets without it keep starting
+while /metrics stays closed with 401 and /healthz stays minimal). */}}
+{{- define "futureagi.collectorAdminTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "FI_COLLECTOR_ADMIN_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" (include "futureagi.secretName" .) "key" "FI_COLLECTOR_ADMIN_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" .Values.secrets.existingSecret "key" "FI_COLLECTOR_ADMIN_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
 inline, else with the application keys. */}}
 {{- define "futureagi.gatewayPoolSecretName" -}}
 {{- if .Values.secrets.gatewayPoolMasterKey -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPER lives: the chart's Secret when it is given
+inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPepperSecretName" -}}
+{{- if or .Values.secrets.apiSecretPepper (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPERS_RETIRED lives: the chart's Secret when it
+is given inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPeppersRetiredSecretName" -}}
+{{- if or .Values.secrets.apiSecretPeppersRetired (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
 {{- include "futureagi.secretName" . -}}
 {{- else -}}
 {{- include "futureagi.appSecretName" . -}}
@@ -319,6 +351,25 @@ REDIS_PASSWORD variable defined earlier in the same env list. */}}
 {{- $scheme := ternary "rediss" "redis" (and (eq $root.Values.redis.mode "external") $root.Values.redis.external.tls) -}}
 {{- $auth := ternary ":$(REDIS_PASSWORD)@" "" (eq (include "futureagi.redis.auth" $root) "true") -}}
 {{- printf "%s://%s%s:%s/%d" $scheme $auth (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root) (int .db) -}}
+{{- end -}}
+
+{{/* "true" when the workers and the backend count usage: their
+USAGE_EVENTS_ENABLED, which extraEnv can set over config.usageEvents. */}}
+{{- define "futureagi.usageEvents" -}}
+{{- $v := .Values -}}
+{{- $set := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) (dict "USAGE_EVENTS_ENABLED" $v.config.usageEvents) -}}
+{{- has (get $set "USAGE_EVENTS_ENABLED" | toString | trim | lower) (list "true" "1" "yes" "on") -}}
+{{- end -}}
+
+{{/* The Redis URL of usage events, counters and pauses: the REDIS_URL that the
+workers and the backend run with. fi-collector and the gateway follow it. */}}
+{{- define "futureagi.redis.usageUrl" -}}
+{{- $v := .Values -}}
+{{- $url := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = include "futureagi.redis.url" (dict "root" . "db" 0) -}}{{- end -}}
+{{- $url -}}
 {{- end -}}
 
 {{- define "futureagi.temporal.address" -}}

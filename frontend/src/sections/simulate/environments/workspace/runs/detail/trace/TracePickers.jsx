@@ -49,14 +49,14 @@ export function TraceGroupByPicker({
           startIcon={
             <Iconify
               icon={current.icon}
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -92,7 +92,7 @@ export function TraceGroupByPicker({
             }}
             sx={{ py: 0.75, gap: 0.75 }}
           >
-            <Iconify icon={g.icon} width={16} />
+            <Iconify icon={g.icon} width={14} />
             <Typography sx={{ typography: "s2", flex: 1 }}>
               {g.label}
             </Typography>
@@ -200,14 +200,14 @@ export function TraceColumnsPicker({
           startIcon={
             <Iconify
               icon="solar:widget-4-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -280,7 +280,7 @@ export function TraceColumnsPicker({
           sx={columnItemSx}
         >
           <ListItemIcon>
-            <Iconify icon="solar:restart-linear" width={16} />
+            <Iconify icon="solar:restart-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             primary="Reset to defaults"

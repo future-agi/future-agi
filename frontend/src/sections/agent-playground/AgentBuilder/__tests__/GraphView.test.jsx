@@ -67,6 +67,8 @@ vi.mock("../nodes", () => ({
   PromptNode: () => <div />,
   AgentNode: () => <div />,
   EvalNode: () => <div />,
+  HttpRequestNode: () => <div />,
+  ApiStepNode: () => <div />,
 }));
 
 vi.mock("../edges", () => ({

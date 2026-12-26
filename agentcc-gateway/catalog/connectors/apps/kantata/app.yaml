@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kantata"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kantata"
 description: "Professional services cloud for project workspaces, staffing, and time entries."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.mavenlink.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.mavenlink.com"

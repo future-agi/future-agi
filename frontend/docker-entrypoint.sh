@@ -12,13 +12,33 @@ CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
 VITE_AG_GRID_LICENSE_KEY
+VITE_OMEGA_DEPLOY_CONTROL_PLANE
+VITE_SDK_PRERELEASE_INSTALL
 VITE_OMEGA_CONSOLE
 VITE_OMEGA_CONSOLE_URL
 AGENTCC_GATEWAY_PORT
+VITE_OMEGA_HUB_CONSOLE
+VITE_OMEGA_CONSOLE_REMIX
 VITE_HELP_LINK
 VITE_GOOGLE_SITE_KEY
+VITE_OMEGA_CLI_PACKAGE
+VITE_OMEGA_STUDIO_DOCS_URL
+VITE_MIXPANEL_SESSION_REPLAY_PERCENT
 VITE_INSIGHTS_HUB
+VITE_TOPICS_TAB
+VITE_TOPICS_EXPLORE
+VITE_TOPICS_LIVE
+VITE_TOPICS_CLOSE_LOOP
+VITE_WHY_EXPLAINER
 VITE_SKILL_TRACES
+VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+VITE_SKILL_CONFLICT_COMPARE
+VITE_SKILL_LINK_TOOLS
+VITE_SKILL_INSTALL_DECISIONS
+VITE_SKILL_ROTATION
+VITE_SKILLS_IMPORT_REVIEW
+VITE_PROMPT_SKILL_NAV
+VITE_SKILL_LIBRARY_ORDERING
 VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES
 VITE_INTERACTIVE_REQUEST_TIMEOUT_MS
 VITE_ADD_QUEUE_CONTINUATION_MAX_PAGES
@@ -104,9 +124,9 @@ if [ "${FRONTEND_CONFIG_ONLY:-false}" = true ]; then
 fi
 
 http_enabled=${FRONTEND_HTTP_ENABLED:-true}
-http_port=${FRONTEND_HTTP_PORT:-80}
+http_port=${FRONTEND_HTTP_PORT:-8080}
 tls_enabled=${FRONTEND_TLS_ENABLED:-false}
-tls_port=${FRONTEND_TLS_PORT:-443}
+tls_port=${FRONTEND_TLS_PORT:-8443}
 reload_interval=${FRONTEND_TLS_RELOAD_INTERVAL:-30}
 cert_file=${FRONTEND_TLS_CERT_FILE:-}
 key_file=${FRONTEND_TLS_KEY_FILE:-}
@@ -209,6 +229,10 @@ check_port() {
     echo "[entrypoint] $1 must be a port from 1 to 65535" >&2
     exit 1
   fi
+  # Overrides written up to v1.68 still set 80 and 443.
+  if [ "$2" -lt 1024 ]; then
+    echo "[entrypoint] warning: $1 is $2, but this image now listens on 8080 (HTTP) and 8443 (HTTPS) by default and the shipped Compose files publish 8080: nothing answers on a published port whose container port differs" >&2
+  fi
 }
 
 if [ "$http_enabled" = true ]; then check_port FRONTEND_HTTP_PORT "$http_port"; fi
@@ -232,6 +256,10 @@ if [ "$tls_enabled" = true ]; then
     esac
     if [ ! -s "$path" ] || [ ! -r "$path" ]; then
       echo "[entrypoint] TLS file missing, empty or unreadable: $path" >&2
+      # Up to v1.68 this image ran as root and read a root-owned key.
+      if [ -e "$path" ] && [ ! -r "$path" ]; then
+        echo "[entrypoint] this image runs as uid $(id -u), no longer as root: on the host, make the file mounted at $path readable to that uid (chown $(id -u))" >&2
+      fi
       exit 1
     fi
   done
@@ -252,6 +280,14 @@ fi
 {
   if [ "$http_enabled" = true ]; then
     printf 'listen %s;\nlisten [::]:%s;\n' "$http_port" "$http_port"
+  fi
+  # Compose files up to v1.68 follow `latest` and publish container port 80:
+  # answer there too where the runtime lets any uid bind it (Docker sets
+  # ip_unprivileged_port_start to 0).
+  if [ "$http_enabled" = true ] && [ "$http_port" -ne 80 ] \
+    && { [ "$tls_enabled" != true ] || [ "$tls_port" -ne 80 ]; } \
+    && [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)" -le 80 ]; then
+    printf 'listen 80;\nlisten [::]:80;\n'
   fi
   if [ "$tls_enabled" = true ]; then
     printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$tls_port" "$tls_port"
@@ -343,14 +379,31 @@ EOF
     cat <<EOF
 location ^~ /omega/console/ {
 $(omega_proxy_pass omega_console_upstream "$omega_console_upstream")
-    # Comes after any set: break also stops set directives below it.
-    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    # No URI on proxy_pass and no rewrite: the gateway's Console listener serves
+    # only /omega/console/..., so the prefix must reach it unchanged.
+    # A header of its own drops the server-level UI headers here
+    # (X-Frame-Options DENY, frame-ancestors 'none'), which would stop this UI
+    # from framing the Console: the Console sends its own CSP, whose
+    # frame-ancestors names the UI origin (OMEGA_CONSOLE_FRAME_ANCESTORS).
+    proxy_hide_header X-Content-Type-Options;
+    add_header X-Content-Type-Options "nosniff" always;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+  else
+    # Unconfigured: an honest 404, so the frame shows its setup panel
+    # instead of this UI's own index.html.
+    cat <<'EOF'
+location ^~ /omega/console/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_console_not_configured"}';
 }
 EOF
   fi

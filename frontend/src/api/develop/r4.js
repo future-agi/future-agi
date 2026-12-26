@@ -66,23 +66,29 @@ const pollOf = (poll) => (poll && poll > 0 ? poll : false);
 
 /** GET the run-source catalog (cards, entries, counts, models). */
 export function useRunSourceCatalog(opts = {}) {
+  const { enabled = true, ...rest } = opts;
   return useQuery({
     queryKey: r4Keys.catalog(),
     queryFn: () => axios.get(E().catalog),
     select: result,
+    // No catalog entry while the backend does not serve it: send nothing.
+    enabled: Boolean(E()?.catalog) && enabled,
     staleTime: 5 * 60_000,
-    ...opts,
+    ...rest,
   });
 }
 
-/** GET one voice call (CallValue). */
+/** Whether the server can read one call by its id (this release can't). */
+export const callReadServed = () => typeof E()?.call === "function";
+
+/** GET one voice call (CallValue); sends nothing where no route serves it. */
 export function useCall(callId, opts = {}) {
   const { enabled = true, ...rest } = opts;
   return useQuery({
     queryKey: r4Keys.call(callId),
     queryFn: () => axios.get(E().call(callId)),
     select: result,
-    enabled: Boolean(callId) && enabled,
+    enabled: Boolean(callId) && callReadServed() && enabled,
     staleTime: 60_000,
     ...rest,
   });
@@ -156,23 +162,36 @@ export function useRunActivity(runId, { poll, offset = 0, ...opts } = {}) {
 /** GET a run's aggregate paths (T); `compare` adds the second run. */
 export function useRunPaths(runId, { compare, ...opts } = {}) {
   const { enabled = true, ...rest } = opts;
-  // `held`: this build's backend has no paths route (launch hold list /
-  // absent-path guard), so no request is sent and the Paths tab says
-  // "Not available in this release" (as useRunConfigs does for the runs list).
-  const url = runId ? E().runPaths(runId) : null;
-  const absent = url && isLaunchBuild() ? absentTemplateOf(url) : null;
+  // `held`: this build's backend has no paths route (unserved endpoint, launch
+  // hold list / absent-path guard, or the 404/501 of an older server), so no
+  // invalid request throws and the Paths tab says "Not available in this
+  // release". The route's own 404 (`not_found`) is about the run.
+  const runPathsEndpoint =
+    typeof E()?.runPaths === "function" ? E().runPaths : null;
+  const url = runId && runPathsEndpoint ? runPathsEndpoint(runId) : null;
+  const absent =
+    !runPathsEndpoint ||
+    Boolean(url && isLaunchBuild() && absentTemplateOf(url));
   const q = useQuery({
     queryKey: r4Keys.paths(runId, compare),
     queryFn: () =>
-      axios.get(E().runPaths(runId), {
+      axios.get(runPathsEndpoint(runId), {
         params: compare ? { compare } : undefined,
       }),
     select: result,
     enabled: Boolean(runId) && enabled && !absent,
-    placeholderData: keepPreviousData,
+    // The server reads every trace of the run (up to 15 s): no silent second
+    // read on failure, and no new one on each return to the tab. The views
+    // say what failed and offer Retry themselves.
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorHandled: true },
     ...rest,
   });
-  return { ...q, held: Boolean(absent) };
+  const errStatus = q.error?.statusCode ?? q.error?.response?.status ?? null;
+  const unavailable =
+    (errStatus === 404 && q.error?.code !== "not_found") || errStatus === 501;
+  return { ...q, held: Boolean(absent || unavailable) };
 }
 
 /** GET a dataset's voice summary (X). */
@@ -188,6 +207,8 @@ export function useVoiceSummary(
     select: result,
     enabled: Boolean(datasetId) && enabled,
     placeholderData: keepPreviousData,
+    // Every reader leaves its voice part out when this read fails.
+    meta: { errorHandled: true },
     ...rest,
   });
 }
@@ -207,14 +228,8 @@ export function useRunControl() {
   });
 }
 
-/** POST a simulated upload `{rows: 1|"all"}` (prototype). */
-export function useSimulateUpload() {
-  return useMutation({
-    mutationFn: ({ runId, rows }) => post(E().simulateUpload(runId), { rows }),
-  });
-}
-
-/** POST rerun with changes `{params, recipe?, scope, row_ids, trials}`. */
+/** POST rerun with changes `{params, recipe?, scope, row_ids, trials}`.
+ * Prototype only: no server route (RerunWithChangesDialog). */
 export function useRerunRun() {
   return useMutation({
     mutationFn: ({ runId, ...body }) => post(E().rerun(runId), body),

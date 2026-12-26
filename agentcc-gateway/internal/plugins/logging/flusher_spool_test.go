@@ -346,3 +346,119 @@ func (f *LogFlusher) bufferedIDs() []string {
 	}
 	return ids
 }
+
+func spoolWithMaxBytesForTest(t *testing.T, maxBytes int64) *logspool.Store {
+	t.Helper()
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR unset: a synthetic Redis is required")
+	}
+	db, _ := strconv.Atoi(os.Getenv("TEST_REDIS_DB"))
+	c, err := redisstate.NewClient(redisstate.Config{Address: addr, DB: db})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	prefix := "flusherspool:" + hex.EncodeToString(b[:]) + ":"
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if keys, _ := c.Redis().Keys(ctx, prefix+"*").Result(); len(keys) > 0 {
+			c.Redis().Del(ctx, keys...)
+		}
+		c.Close()
+	})
+	return logspool.NewStore(c, prefix, "monthly", maxBytes)
+}
+
+func TestFlusherCountsSpoolEvictedRecords(t *testing.T) {
+	probe := NewLogFlusher("http://127.0.0.1:0", spoolTestSecret, time.Hour, 100)
+	firstBatchRecs := []TraceRecord{spoolRecord("evict-1"), spoolRecord("evict-2"), spoolRecord("evict-3")}
+	entries, err := probe.spoolEntries(firstBatchRecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampleBatch, skipped, err := logspool.NewBatch(spoolTestKey, time.Now(), entries, nil)
+	if err != nil || skipped != 0 {
+		t.Fatalf("NewBatch = %v, skipped %d", err, skipped)
+	}
+	rawBatch, err := json.Marshal(sampleBatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Allow batch 1 (3 records) to fit, but force batch 2 (2 records) to evict batch 1.
+	store := spoolWithMaxBytesForTest(t, int64(len(rawBatch))+32)
+	wh := newSpoolWebhook(t, http.StatusBadRequest)
+	f := spooledFlusher(t, wh.URL, store, 100)
+
+	for _, rec := range firstBatchRecs {
+		f.Enqueue(rec)
+	}
+	f.flush()
+	if got := pending(t, store); got != 1 {
+		t.Fatalf("pending after first flush = %d, want 1", got)
+	}
+	if got := f.Dropped(); got != 0 {
+		t.Fatalf("Dropped() before eviction = %d, want 0", got)
+	}
+
+	f.Enqueue(spoolRecord("keep-1"))
+	f.Enqueue(spoolRecord("keep-2"))
+	f.flush()
+
+	if got := pending(t, store); got != 1 {
+		t.Fatalf("pending after eviction = %d, want 1", got)
+	}
+	if got := f.Dropped(); got != 3 {
+		t.Fatalf("Dropped() after eviction = %d, want 3", got)
+	}
+	f.spoolMu.Lock()
+	sizeEvictedBatches := f.dropped[logspool.ReasonSize]
+	f.spoolMu.Unlock()
+	if sizeEvictedBatches != 1 {
+		t.Fatalf("dropped[%q] = %d batches, want 1", logspool.ReasonSize, sizeEvictedBatches)
+	}
+}
+
+func TestFlusherCountsNoRequestIDSkipsAndFailedSpillDrops(t *testing.T) {
+	t.Run("no_request_id_skips", func(t *testing.T) {
+		store := spoolForTest(t)
+		wh := newSpoolWebhook(t, http.StatusBadRequest)
+		f := spooledFlusher(t, wh.URL, store, 100)
+
+		f.Enqueue(spoolRecord(""))
+		f.Enqueue(spoolRecord(""))
+		f.Enqueue(spoolRecord("valid-1"))
+		f.flush()
+
+		if got := f.Dropped(); got != 2 {
+			t.Fatalf("Dropped() after no_request_id skips = %d, want 2", got)
+		}
+		f.spoolMu.Lock()
+		skipped := f.dropped[reasonNoRequestID]
+		f.spoolMu.Unlock()
+		if skipped != 2 {
+			t.Fatalf("dropped[%q] = %d, want 2", reasonNoRequestID, skipped)
+		}
+	})
+
+	t.Run("failed_spill", func(t *testing.T) {
+		// Tiny maxBytes (64B) forces Put to fail with ErrTooLarge inside spoolSpill.
+		store := spoolWithMaxBytesForTest(t, 64)
+		wh := newSpoolWebhook(t, http.StatusOK)
+		f := spooledFlusher(t, wh.URL, store, 2)
+
+		// Fill buffer to 2*maxBuffer (4), then enqueue 2 records into f.spill.
+		for i := 0; i < 4; i++ {
+			f.Enqueue(spoolRecord("buf-" + strconv.Itoa(i)))
+		}
+		f.Enqueue(spoolRecord("spill-1"))
+		f.Enqueue(spoolRecord("spill-2"))
+
+		f.spoolSpill()
+		if got := f.Dropped(); got != 2 {
+			t.Fatalf("Dropped() after failed spoolSpill = %d, want 2", got)
+		}
+	})
+}

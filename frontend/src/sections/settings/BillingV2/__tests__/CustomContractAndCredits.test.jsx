@@ -48,6 +48,9 @@ vi.mock("../PaymentMethods", () => ({
 vi.mock("../BudgetManager", () => ({
   default: () => <div data-testid="mock-budget-manager" />,
 }));
+vi.mock("../SpendLimitPanel", () => ({
+  default: () => <div data-testid="mock-spend-limit" />,
+}));
 vi.mock("../DataRetentionSection", () => ({
   default: () => <div data-testid="mock-data-retention" />,
 }));
@@ -104,7 +107,7 @@ const ENTERPRISE_MERCURY_CONTRACT = {
   billing_cycle_months: 3,
   contract_price_usd: 15000.0,
   payment_rail: "mercury_bank_transfer",
-  payment_rail_label: "Direct Bank Transfer (Mercury)",
+  payment_rail_label: "Direct Bank Transfer (ACH / Wire)",
   wire_instructions:
     "Bank: Example Bank (TEST)\nRouting: 000000001\nAccount: 000000000001\nMemo: ACME-Q4",
   contract_start_date: "2026-10-01",
@@ -176,7 +179,7 @@ describe("CustomContractAndCreditsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders Enterprise Custom quarterly Mercury Bank Transfer, wire instructions, invoice, and custom limits", async () => {
+  it("renders Enterprise Custom quarterly Direct Bank Transfer, wire instructions, invoice, and custom limits", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -198,7 +201,7 @@ describe("CustomContractAndCreditsCard", () => {
     expect(within(card).getByText("Pending Bank Transfer")).toBeInTheDocument();
     expect(
       within(card).getByText(
-        "Billed quarterly (every 3 months) · Direct Bank Transfer (Mercury)",
+        "Billed quarterly (every 3 months) · Direct Bank Transfer (ACH / Wire)",
       ),
     ).toBeInTheDocument();
 

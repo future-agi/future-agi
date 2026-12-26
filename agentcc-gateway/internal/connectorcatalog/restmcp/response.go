@@ -2,6 +2,7 @@ package restmcp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -109,6 +110,22 @@ func (t *Tool) shapeSuccess(vendor string, status int, header http.Header, body 
 			Text: fmt.Sprintf("Done: %s answered HTTP %d with no content.", vendor, status)}}}
 	}
 	if !isJSON(header.Get("Content-Type"), body) {
+		if mt, _, err := mime.ParseMediaType(header.Get("Content-Type")); err == nil && strings.HasPrefix(mt, "audio/") {
+			encoded := base64.StdEncoding.EncodeToString(body)
+			envelope := map[string]any{
+				"content_type": mt,
+				"byte_length":  len(body),
+				"encoding":     "base64",
+				"data_base64":  encoded,
+			}
+			text := encodeJSON(envelope)
+			if len(text) > t.maxBytes {
+				envelope["truncated"] = true
+				envelope["data_base64"] = capText(encoded, max(64, t.maxBytes-256))
+				text = encodeJSON(envelope)
+			}
+			return &toolResult{Content: []textContent{{Type: "text", Text: text}}, Structured: json.RawMessage(text)}
+		}
 		if !utf8.Valid(body) {
 			return &toolResult{Content: []textContent{{Type: "text", Text: fmt.Sprintf(
 				"%s answered HTTP %d with %d bytes of %s, which is not text; the runtime returns text and JSON only.",

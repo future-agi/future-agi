@@ -344,11 +344,12 @@ def _spec_from_catalog_entry(entry: Mapping[str, Any]) -> BenchmarkSpec:
     raw_access_status = str(
         entry.get("access_status") or BenchmarkAccessStatus.AVAILABLE
     )
-    access_status = (
-        BenchmarkAccessStatus.NEEDS_ACCESS
-        if raw_access_status == BenchmarkAccessStatus.NEEDS_ACCESS
-        else BenchmarkAccessStatus.AVAILABLE
-    )
+    if raw_access_status == BenchmarkAccessStatus.NEEDS_ACCESS:
+        access_status = BenchmarkAccessStatus.NEEDS_ACCESS
+    elif raw_access_status == BenchmarkAccessStatus.COMING_SOON:
+        access_status = BenchmarkAccessStatus.COMING_SOON
+    else:
+        access_status = BenchmarkAccessStatus.AVAILABLE
     return BenchmarkSpec(
         id=str(entry["id"]),
         name=str(entry["name"]),
@@ -511,7 +512,11 @@ def _private_spec_from_listing(row: HarnessPrivateBenchmarkListing) -> Benchmark
             "Listed · Needs access"
             if (row.access_status or BenchmarkAccessStatus.NEEDS_ACCESS)
             == BenchmarkAccessStatus.NEEDS_ACCESS
-            else "Available"
+            else (
+                "Coming soon"
+                if row.access_status == BenchmarkAccessStatus.COMING_SOON
+                else "Available"
+            )
         ),
         access_note=row.access_note
         or "Private repository benchmark. Connect repository access before importing.",
@@ -689,18 +694,64 @@ def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> Benchm
     )
 
 
-def _catalog_entry_for_spec(spec: BenchmarkSpec) -> dict[str, Any]:
+def _catalog_entry_for_spec(
+    spec: BenchmarkSpec,
+    *,
+    catalog_by_name: Mapping[str, dict[str, Any]] | None = None,
+    catalog_by_suite_digest: Mapping[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    from simulate.services import rl_catalog_seed
+
     entry = spec.as_catalog_dict()
     entry["source_mode"] = _default_source_mode(spec)
     entry["world_runtime"] = _default_world_runtime(spec)
+    is_builtin = spec.family != "private"
+    catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
+        name=spec.id,
+        is_system=is_builtin,
+        by_name=catalog_by_name,
+        by_suite_digest=catalog_by_suite_digest,
+    )
+    if catalog_meta is not None:
+        entry["license_spdx"] = catalog_meta["license_spdx"]
+        entry["license_label"] = catalog_meta["license_label"]
+        entry["commercial_use"] = catalog_meta["commercial_use"]
+        entry["backed_task_count"] = catalog_meta["backed_task_count"]
+        entry["evaluation_only"] = catalog_meta["evaluation_only"]
+        entry["module"] = catalog_meta["module"]
+        entry["attribution"] = catalog_meta["attribution"]
+    else:
+        spdx = str(spec.license or "").strip()
+        # Never infer commercial_use=True from a bare SPDX string without the catalog legal gate.
+        entry["license_spdx"] = spdx or None
+        entry["license_label"] = None
+        entry["commercial_use"] = None
+        entry["backed_task_count"] = None
+        entry["evaluation_only"] = bool(spec.test_only)
+        entry["module"] = None
+        entry["attribution"] = None
     return entry
 
 
 def list_importable_benchmarks(organization: Any = None) -> list[dict[str, Any]]:
     """List public benchmarks plus private repo benchmarks scoped strictly to ``organization``."""
-    public_entries = [_catalog_entry_for_spec(spec) for spec in _PUBLIC_BENCHMARK_SPECS]
+    from simulate.services import rl_catalog_seed
+
+    by_name, by_suite_digest = rl_catalog_seed.catalog_metadata_index()
+    public_entries = [
+        _catalog_entry_for_spec(
+            spec,
+            catalog_by_name=by_name,
+            catalog_by_suite_digest=by_suite_digest,
+        )
+        for spec in _PUBLIC_BENCHMARK_SPECS
+    ]
     private_entries = [
-        _catalog_entry_for_spec(spec)
+        _catalog_entry_for_spec(
+            spec,
+            catalog_by_name=by_name,
+            catalog_by_suite_digest=by_suite_digest,
+        )
         for spec in _org_private_benchmark_specs(organization)
     ]
     return [*public_entries, *private_entries]
@@ -788,11 +839,41 @@ def serialize_benchmark_import(
     )
     rl_allowed = not benchmark_import.test_only
     parity = benchmark_import.parity_report or {}
+    from simulate.benchmark_adaptation_notices import (
+        extract_benchmark_adaptation_notices,
+    )
+
     env_manifest = (
         (benchmark_import.locked_environment_release.manifest or {})
         if benchmark_import.locked_environment_release_id
         and benchmark_import.locked_environment_release
         else {}
+    )
+    suite_manifest = (
+        (benchmark_import.locked_suite_release.manifest or {})
+        if benchmark_import.locked_suite_release_id
+        and benchmark_import.locked_suite_release
+        else {}
+    )
+    env_job_meta = (
+        (benchmark_import.environment_job.payload or {}).get("metadata") or {}
+        if benchmark_import.environment_job_id
+        and benchmark_import.environment_job
+        and isinstance(benchmark_import.environment_job.payload, Mapping)
+        else {}
+    )
+    adaptation_result = (
+        env_job_meta.get("adaptation_result")
+        if isinstance(env_job_meta, Mapping)
+        else None
+    )
+    unadapted_tasks, grader_substitutions = extract_benchmark_adaptation_notices(
+        expected_grader_kind=spec.grader_kind,
+        parity=parity,
+        env_manifest=env_manifest,
+        suite_manifest=suite_manifest,
+        adaptation_result=adaptation_result,
+        runtime_config=benchmark_import.runtime_config,
     )
     source_mode = (
         parity.get("source_mode")
@@ -826,6 +907,15 @@ def serialize_benchmark_import(
                     "stage": str(linked_job.failure.get("stage") or "running"),
                 }
                 break
+    sanitized_parity: dict[str, Any] | None = None
+    if isinstance(benchmark_import.parity_report, Mapping):
+        sanitized_parity = dict(benchmark_import.parity_report)
+        if "unadapted_tasks" in sanitized_parity:
+            sanitized_parity["unadapted_tasks"] = unadapted_tasks
+        if "grader_substitutions" in sanitized_parity:
+            sanitized_parity["grader_substitutions"] = grader_substitutions
+        for legacy_key in ("dropped_tasks", "skipped_tasks"):
+            sanitized_parity.pop(legacy_key, None)
     return {
         "id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
@@ -863,7 +953,7 @@ def serialize_benchmark_import(
             else RL_TRAIN_SPLIT_MESSAGE
         ),
         "runtime_config": dict(benchmark_import.runtime_config or {}),
-        "parity": benchmark_import.parity_report,
+        "parity": sanitized_parity,
         "parity_matched": benchmark_import.parity_matched,
         "parity_job_id": (
             str(benchmark_import.parity_job_id)
@@ -907,6 +997,8 @@ def serialize_benchmark_import(
             if benchmark_import.created_at
             else None
         ),
+        "unadapted_tasks": unadapted_tasks,
+        "grader_substitutions": grader_substitutions,
     }
 
 
@@ -1111,6 +1203,13 @@ def create_benchmark_import(
             "benchmark_needs_access",
             spec.access_note
             or "Private repository benchmark. Connect repository access before importing.",
+            status_code=403,
+        )
+    if spec.access_status == BenchmarkAccessStatus.COMING_SOON:
+        raise HostedHarnessError(
+            "benchmark_coming_soon",
+            spec.access_note
+            or "This benchmark is coming soon and is not yet available to import.",
             status_code=403,
         )
     if spec.family == "private":
@@ -1475,6 +1574,25 @@ def _revert_failed_dispatch(
             HarnessBenchmarkImport.no_workspace_objects.filter(
                 id=import_id, lock_job_id=job_id
             ).update(**restore_fields)
+        meta = (
+            HarnessBenchmarkImport.no_workspace_objects.filter(id=import_id)
+            .values("organization_id", "workspace_id", "environment_job_id")
+            .first()
+        )
+        if meta is not None:
+            from simulate.utils.websocket_notifications import (
+                EnvironmentUpdateResource,
+                schedule_environment_update,
+            )
+
+            schedule_environment_update(
+                organization_id=meta["organization_id"],
+                workspace_id=meta["workspace_id"],
+                resource=EnvironmentUpdateResource.BENCHMARK_IMPORT,
+                environment_id=meta["environment_job_id"],
+                import_id=import_id,
+                state=previous_status,
+            )
 
 
 def run_benchmark_parity_check(

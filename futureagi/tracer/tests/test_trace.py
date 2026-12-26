@@ -369,6 +369,129 @@ class TestTraceCompareTracesAPI:
         # Check result has comparison data
         assert isinstance(data, dict) or isinstance(data, list)
 
+    def test_compare_traces_builds_only_the_input_it_serves(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        project,
+        project_version,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        """One input is served per request, so only its traces are built; the
+        eval names still cover every trace of the versions."""
+        from model_hub.models.evals_metric import EvalTemplate
+        from tracer.models.custom_eval_config import CustomEvalConfig
+        from tracer.models.observation_span import EvalLogger, ObservationSpan
+        from tracer.models.project_version import ProjectVersion
+
+        second = ProjectVersion.objects.create(
+            project=project, name="Second Run", version="v2", metadata={}
+        )
+        choice_config = CustomEvalConfig.objects.create(
+            name="Tone",
+            project=project,
+            eval_template=EvalTemplate.objects.create(
+                name="tone",
+                description="Tone",
+                organization=organization,
+                workspace=workspace,
+                config={"output": "choices"},
+                choices=["warm", "cold"],
+            ),
+            config={},
+            mapping={},
+            filters={},
+        )
+
+        def scored(name, version, score):
+            trace = Trace.objects.create(
+                project=project,
+                project_version=version,
+                name=name,
+                input={"prompt": name},
+            )
+            span = ObservationSpan.objects.create(
+                id=f"span-{uuid.uuid4().hex[:12]}",
+                trace=trace,
+                project=project,
+                project_version=version,
+                observation_type="llm",
+                name=name,
+            )
+            EvalLogger.objects.create(
+                trace=trace,
+                observation_span=span,
+                custom_eval_config=custom_eval_config,
+                output_float=score,
+            )
+            return trace, span
+
+        traces = {}
+        for name, score in (("alpha", 0.25), ("beta", 0.5)):
+            for version in (project_version, second):
+                trace, span = scored(name, version, score)
+                traces.setdefault(name, set()).add(str(trace.id))
+        # The choice eval ran on one trace of "beta" only.
+        EvalLogger.objects.create(
+            trace=trace,
+            observation_span=span,
+            custom_eval_config=choice_config,
+            output_str_list=["warm"],
+        )
+        # An input only one version ran is not compared.
+        scored("only-first", project_version, 1.0)
+
+        built = []
+        monkeypatch.setattr(
+            "tracer.views.trace.get_observation_spans",
+            lambda filters: built.append(str(filters["trace_id"])) or [],
+        )
+        monkeypatch.setattr(
+            "tracer.views.trace.TraceView._withhold_trace_rows",
+            lambda self, request, rows: None,
+        )
+        numeric_key = str(custom_eval_config.id)
+        choice_key = f"{choice_config.id}**warm"
+
+        served = {}
+        for index in (0, 1):
+            built.clear()
+            response = auth_client.post(
+                "/tracer/trace/compare_traces/",
+                {
+                    "project_version_ids": [str(project_version.id), str(second.id)],
+                    "index": index,
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.content
+            data = get_result(response)
+            assert data["total_traces"] == 2
+            assert data["index"] == index
+            assert data["total_eval_configs"] == {
+                numeric_key: "Test Custom Eval",
+                choice_key: "Tone - warm",
+            }
+            comparison = data["trace_comparison"]
+            assert list(comparison) == [str(project_version.id), str(second.id)]
+            (name,) = {row["input"]["prompt"] for row in comparison.values()}
+            assert {row["id"] for row in comparison.values()} == traces[name]
+            assert sorted(built) == sorted(traces[name])
+            served[name] = comparison
+
+        assert set(served) == {"alpha", "beta"}
+        for name, score in (("alpha", 25.0), ("beta", 50.0)):
+            for row in served[name].values():
+                assert row["evals_metrics"][numeric_key]["score"] == score
+        first_row, second_row = served["beta"].values()
+        assert choice_key not in first_row["evals_metrics"]
+        assert second_row["evals_metrics"][choice_key] == {
+            "score": 100.0,
+            "name": "Tone - warm",
+        }
+
 
 @pytest.mark.integration
 @pytest.mark.api

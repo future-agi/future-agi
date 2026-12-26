@@ -40,6 +40,7 @@ import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
 import { sectionEnforcement } from "../settings/sectionEnforcement";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 
 const TABS = [
   { slug: "usage", label: "Usage" },
@@ -120,11 +121,11 @@ export default function AnalyticsDashboardSection({
     );
   };
   const panelFetching = useIsFetching({ predicate: panelQuery }) > 0;
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const cacheOff =
-    sectionEnforcement(
-      useGatewayConfig(gatewayId, { meta: { errorHandled: true } }),
-      "cache",
-    ) === "not_enforced";
+    sectionEnforcement(gatewayConfig, "cache") === "not_enforced";
   // Only link to MCP > Tool calls when the tool-call explorer is available.
   const mcpStatus = useMCPStatus(gatewayId);
   const toolCallsAvailable =
@@ -204,17 +205,27 @@ export default function AnalyticsDashboardSection({
               )
             }
           />
-          <Button onClick={() => setCustomOpen(true)}>Custom interval</Button>
+          <Button variant="outlined" onClick={() => setCustomOpen(true)}>
+            Custom interval
+          </Button>
           <Button
+            variant="outlined"
             onClick={refresh}
             disabled={overview.isFetching || panelFetching}
           >
             Refresh
           </Button>
-          <Button onClick={copy}>Copy view link</Button>
+          <Button variant="outlined" onClick={copy}>
+            Copy view link
+          </Button>
         </>
       }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       {customOpen && (
         <CustomAnalyticsRangeDialog
           start={start}
@@ -264,7 +275,11 @@ export default function AnalyticsDashboardSection({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => overview.refetch()}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => overview.refetch()}
+              >
                 Try again
               </Button>
             }

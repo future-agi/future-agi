@@ -344,9 +344,10 @@ def test_one_private_receipt_for_a_mixed_batch(
     put = storage.put_object
     writes = []
 
-    def record_bucket(bucket, key, *args, **kwargs):
+    def record_bucket(*args, **kwargs):
+        bucket = args[0] if args else kwargs["bucket_name"]
         writes.append(bucket)
-        return put(bucket, key, *args, **kwargs)
+        return put(*args, **kwargs)
 
     monkeypatch.setattr(storage, "put_object", record_bucket)
     owner, request, scope = _case(user, workspace, kind)

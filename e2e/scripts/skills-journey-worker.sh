@@ -39,7 +39,7 @@ wheels=$(python3 -I e2e/stack/verify-skill-packages.py "$HOME/pair" "$pair_diges
 sdk_wheel="$HOME/pair/${wheels%%$'\n'*}"
 # Match the ordinary E2E job's Node and lockfile rather than Debian's Node 18.
 op=node-install
-node_container=$(docker create node:22.18.0-bookworm-slim)
+node_container=$(docker create mirror.gcr.io/library/node:22.18.0-bookworm-slim)
 docker cp "$node_container:/usr/local/bin/node" "$private/bin/node"
 docker cp "$node_container:/usr/local/lib/node_modules/npm" "$private/npm"
 docker rm "$node_container" >/dev/null

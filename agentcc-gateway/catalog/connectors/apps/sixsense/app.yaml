@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sixsense"
-version: "1.0.0"
+version: "1.0.1"
 name: "6sense"
 description: "Revenue AI platform surfacing dark-funnel buyer intent, buying stages, and predictive scores."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.6sense.com/hc/en-us/sections/360008456054-API-Documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.6sense.com/hc/en-us/sections/360008456054-API-Documentation"

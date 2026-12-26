@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
@@ -320,30 +321,45 @@ describe("useCompareRuns", () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps polling while a run still has calls being scored", async () => {
-    const scoring = (pending) => {
-      const response = compareRunsResponse();
-      response.runs[1].summary.scoring = {
-        ...response.runs[1].summary.scoring,
-        pending,
-      };
-      return response;
-    };
-    axios.get.mockResolvedValue({ data: scoring(1) });
-    const { result, unmount } = renderHook(
-      () => useCompareRuns("env-1", RUN_IDS),
-      { wrapper },
-    );
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const [query] = client
-      .getQueryCache()
-      .findAll({ queryKey: compareRunsKeyPrefix });
+  // Scoring that the server's sweep closes on a finished run sends no update, so
+  // a connected live socket changes nothing here.
+  it.each([
+    ["down", false],
+    ["connected", true],
+  ])(
+    "keeps polling while a run still has calls being scored, with the live socket %s",
+    async (_, connected) => {
+      const socket = vi
+        .spyOn(epoch, "useEpochSocket")
+        .mockReturnValue({ connected, workspaceConnected: connected });
+      try {
+        const scoring = (pending) => {
+          const response = compareRunsResponse();
+          response.runs[1].summary.scoring = {
+            ...response.runs[1].summary.scoring,
+            pending,
+          };
+          return response;
+        };
+        axios.get.mockResolvedValue({ data: scoring(1) });
+        const { result, unmount } = renderHook(
+          () => useCompareRuns("env-1", RUN_IDS),
+          { wrapper },
+        );
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
+        const [query] = client
+          .getQueryCache()
+          .findAll({ queryKey: compareRunsKeyPrefix });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
-    client.setQueryData(query.queryKey, scoring(0));
-    expect(query.options.refetchInterval(query)).toBe(false);
-    unmount();
-  });
+        expect(query.options.refetchInterval(query)).toBe(5000);
+        client.setQueryData(query.queryKey, scoring(0));
+        expect(query.options.refetchInterval(query)).toBe(false);
+        unmount();
+      } finally {
+        socket.mockRestore();
+      }
+    },
+  );
 
   it("stops polling once a refetch fails, though the last data is pending", async () => {
     const response = compareRunsResponse();
@@ -360,7 +376,7 @@ describe("useCompareRuns", () => {
     const [query] = client
       .getQueryCache()
       .findAll({ queryKey: compareRunsKeyPrefix });
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
 
     axios.get.mockRejectedValue({ statusCode: 400 });
     await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
@@ -370,4 +386,40 @@ describe("useCompareRuns", () => {
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
   });
+
+  // Someone grades run B again while the comparison is open, or opens it before
+  // the run is done: the server refuses until the run finishes.
+  it.each([false, true])(
+    "asks again while a run is unfinished (a comparison on screen: %s)",
+    async (onScreen) => {
+      if (onScreen)
+        axios.get.mockResolvedValueOnce({ data: compareRunsResponse() });
+      axios.get.mockRejectedValue({
+        statusCode: 400,
+        error: "comparison_run_unfinished",
+        message: "Compare this run once it finishes",
+        retryable: false,
+        execution_id: RUN.b,
+      });
+      const { result, unmount } = renderHook(
+        () => useCompareRuns("env-1", RUN_IDS),
+        { wrapper },
+      );
+      if (onScreen) {
+        await waitFor(() => expect(result.current.isSuccess).toBe(true));
+        await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
+      }
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      const [query] = client
+        .getQueryCache()
+        .findAll({ queryKey: compareRunsKeyPrefix });
+      expect(query.options.refetchInterval(query)).toBe(5000);
+
+      axios.get.mockResolvedValue({ data: compareRunsResponse() });
+      await client.refetchQueries({ queryKey: compareRunsKeyPrefix });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(query.options.refetchInterval(query)).toBe(false);
+      unmount();
+    },
+  );
 });

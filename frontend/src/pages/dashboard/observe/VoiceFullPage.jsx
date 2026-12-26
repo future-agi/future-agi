@@ -101,7 +101,7 @@ export default function VoiceFullPage() {
           gap={1.5}
         >
           <CircularProgress size={28} />
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             Loading voice call…
           </Typography>
         </Stack>
@@ -112,10 +112,10 @@ export default function VoiceFullPage() {
           sx={{ height: "100vh", px: 2, textAlign: "center" }}
           gap={1.5}
         >
-          <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
             We couldn&apos;t load this voice call.
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             The call may not exist or belong to a different project.
           </Typography>
           <Button size="small" variant="outlined" onClick={handleClose}>

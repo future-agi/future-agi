@@ -195,7 +195,7 @@ def test_denial_blocks_baseline_and_candidate_generation(
         agent_optimiser=agent, status="completed", input_data={}, result={}
     )
     execution = TestExecution.no_workspace_objects.create(
-        run_test=case.config.run_test, status="completed"
+        run_test=case.config.run_test, agent_optimiser=agent, status="completed"
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
         name="Synthetic prompt optimization",
@@ -342,7 +342,7 @@ def test_simulation_optimizer_activity_denial_is_terminal(
         agent_optimiser=agent, status="completed", input_data={}, result={}
     )
     execution = TestExecution.no_workspace_objects.create(
-        run_test=case.config.run_test, status="completed"
+        run_test=case.config.run_test, agent_optimiser=agent, status="completed"
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
         name="Synthetic terminal refusal",

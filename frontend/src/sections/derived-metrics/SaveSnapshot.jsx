@@ -125,7 +125,7 @@ export default function SaveSnapshot({
             color="inherit"
             variant="outlined"
             size="small"
-            startIcon={<Iconify icon="solar:camera-linear" width={16} />}
+            startIcon={<Iconify icon="solar:camera-linear" width={14} />}
             disabled={Boolean(reason) || save.isPending}
             onClick={() => {
               save.reset();

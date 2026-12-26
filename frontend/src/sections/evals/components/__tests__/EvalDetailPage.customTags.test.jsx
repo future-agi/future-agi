@@ -62,6 +62,7 @@ vi.mock("../EvalFeedbackTab", () => ({ default: () => null }));
 vi.mock("../EvalGroundTruthTab", () => ({ default: () => null }));
 vi.mock("../EvalUsageTab", () => ({ default: () => null }));
 vi.mock("../BulkDeleteDialog", () => ({ default: () => null }));
+vi.mock("../../types/TypedEvalDetail", () => ({ default: () => null }));
 vi.mock("../TestPlayground", async () => {
   const { forwardRef } = await import("react");
   return {
@@ -170,6 +171,17 @@ describe("Unit: EvalDetailPage tags", () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
     expect(input).toHaveValue("retry-tag");
     expect(mocks.createVersion).not.toHaveBeenCalled();
+  });
+
+  it("names a decision tree's type as the Evals list does", async () => {
+    mocks.detail = {
+      ...detail(),
+      eval_type: "dag",
+      config: { eval_type_id: "DecisionTreeEvaluator" },
+    };
+    render(<EvalDetailPage />);
+    expect(await screen.findByText("Decision tree")).toBeInTheDocument();
+    expect(screen.queryByText("LLM")).not.toBeInTheDocument();
   });
 
   it("does not expose custom entry on a system evaluation", async () => {

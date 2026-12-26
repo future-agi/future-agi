@@ -150,6 +150,18 @@ describe("alert filter contract", () => {
 const editFormValues = (detail) =>
   getDefaultAlertConfigValues(normalizeAlertDetail(detail));
 
+// An alert that does not send to PagerDuty or Dynatrace: nothing is filled in
+// and no key or token is said to be stored.
+const UNUSED_KEY_CHANNELS = {
+  pagerduty: { routingKey: "", configured: false },
+  dynatrace: {
+    environmentUrl: "",
+    savedEnvironmentUrl: "",
+    apiToken: "",
+    configured: false,
+  },
+};
+
 describe("saved alert config hydration", () => {
   it("hydrates the webhook method and exact stored destination", () => {
     const url = "https://receiver.example.test/alert";
@@ -164,6 +176,7 @@ describe("saved alert config hydration", () => {
       emails: [],
       slack: { webhookUrl: "", notes: "" },
       webhook: { url },
+      ...UNUSED_KEY_CHANNELS,
     });
   });
 
@@ -196,6 +209,7 @@ describe("saved alert config hydration", () => {
         notes: savedAlert.slack_notes,
       },
       webhook: { url: "" },
+      ...UNUSED_KEY_CHANNELS,
     });
 
     expect(values.alert_frequency).not.toBe(

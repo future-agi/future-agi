@@ -57,11 +57,11 @@ const AddTagsPopover = ({
     });
 
   const { mutate: saveTags, isPending } = useMutation({
-    mutationFn: (newTags) => {
+    mutationFn: async (newTags) => {
       if (isBulk) {
         // Merge with each item's existing tags to avoid overwriting.
         // Backend PATCH replaces tags[], so we compute the full set here.
-        return Promise.all(
+        const results = await Promise.allSettled(
           items.map((item) => {
             const existing = normalizeTags(item.currentTags || []);
             const merged = [...existing];
@@ -73,21 +73,35 @@ const AddTagsPopover = ({
               : patchTrace(item.id, merged);
           }),
         );
+        const refused = results.filter((r) => r.status === "rejected");
+        if (refused.length === results.length) throw refused[0].reason;
+        return { total: results.length, failed: refused.length };
       }
-      if (targetSpanId) {
-        return patchSpan(targetSpanId, newTags);
-      }
-      return patchTrace(targetTraceId, newTags);
+      const saved = targetSpanId
+        ? await patchSpan(targetSpanId, newTags)
+        : await patchTrace(targetTraceId, newTags);
+      // The server may change the tags it stores (it scrubs personal data).
+      const savedTags = saved?.data?.result?.tags ?? newTags;
+      return { total: 1, failed: 0, savedTags };
     },
-    onSuccess: () => {
-      enqueueSnackbar(
-        isBulk ? `Tags applied to ${items.length} items` : "Tags updated",
-        { variant: "success" },
-      );
+    // The counts come from the save itself: the selection may already be
+    // cleared when a save ends after the popover was closed.
+    onSuccess: ({ total, failed, savedTags }) => {
+      if (failed > 0) {
+        enqueueSnackbar(
+          `Tags applied to ${total - failed} of ${total} items. ${failed} could not be tagged.`,
+          { variant: "warning" },
+        );
+      } else {
+        enqueueSnackbar(
+          total > 1 ? `Tags applied to ${total} items` : "Tags updated",
+          { variant: "success" },
+        );
+      }
       // Refreshes the trace-detail drawer. The LLM tracing grid is AG-Grid
       // server-side (not React Query), so it relies on onSuccess instead.
       queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
-      onSuccess?.();
+      onSuccess?.(savedTags);
     },
     onError: () => {
       if (!isBulk) setTags(normalizeTags(seedTags));
@@ -139,7 +153,7 @@ const AddTagsPopover = ({
       transformOrigin={{ vertical: "top", horizontal: "right" }}
       slotProps={{ paper: { sx: { width: 320, p: 1.5, mt: 0.5 } } }}
     >
-      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
         {isBulk ? `Add tags to ${items.length} items` : "Tags"}
       </Typography>
 
@@ -165,7 +179,7 @@ const AddTagsPopover = ({
         disabled={isPending}
       />
 
-      <Typography sx={{ fontSize: 12, color: "text.disabled", mt: 0.75 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", mt: 0.75 }}>
         {isBulk
           ? "Tags will be added to every selected item"
           : "Double-click name to rename · Click dot to change color"}

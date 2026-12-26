@@ -93,7 +93,9 @@ def get_eval_reasons(
 
         # Fetch cell values for this reason column
         values_qs = (
-            Cell.objects.filter(dataset_id=dataset_id, column_id=column.id)
+            Cell.objects.filter(
+                dataset_id=dataset_id, column_id=column.id, row__deleted=False
+            )
             .order_by("row__order")
             .values_list("value", flat=True)
         )
@@ -123,7 +125,9 @@ def get_eval_reasons(
 
         # Fetch cell values for this evaluation column
         values_qs = (
-            Cell.objects.filter(dataset_id=dataset_id, column_id=column.id)
+            Cell.objects.filter(
+                dataset_id=dataset_id, column_id=column.id, row__deleted=False
+            )
             .order_by("row__order")
             .values_list("value", flat=True)
         )

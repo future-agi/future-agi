@@ -61,7 +61,9 @@ export default function SpendLimitCard() {
       enqueueSnackbar("Monthly spend limit updated", { variant: "success" });
     },
     onError: (err) => {
+      // The shared client rejects with the response body itself.
       const msg =
+        err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||
         err?.message ||
@@ -99,7 +101,8 @@ export default function SpendLimitCard() {
           </Typography>
           <Typography variant="body2" color="text.secondary">
             Set a hard monthly USD cap across your organization&apos;s billable
-            usage.
+            usage. Usage pauses when it reaches the cap. Plan and add-on fees do
+            not count toward it.
           </Typography>
         </Box>
 

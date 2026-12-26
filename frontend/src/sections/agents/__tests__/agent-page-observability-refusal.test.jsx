@@ -191,7 +191,11 @@ function rejectCreateWith(error) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  axios.get.mockResolvedValue({ data: {} });
+  axios.get.mockImplementation(async (url) =>
+    String(url).includes("/api/capabilities/")
+      ? { data: { voice_provider_import_enabled: true } }
+      : { data: {} },
+  );
   axios.post.mockResolvedValue({ data: {} });
 });
 

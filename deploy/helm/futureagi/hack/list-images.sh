@@ -109,6 +109,10 @@ PY
   done
 fi
 
+# Only the image references are read from this render. helm template cannot
+# read a generated FI_API_SECRET_PEPPER back and refuses one ("API key pepper"
+# in the README): a render-only value lets it run without cluster access.
+helm_args+=(--set-string secrets.apiSecretPepper=list-images-render-only-pepper-0000)
 "$helm" template futureagi "$chart" --namespace futureagi "${helm_args[@]}" >"$work/rendered.yaml" ||
   fail "helm template failed"
 

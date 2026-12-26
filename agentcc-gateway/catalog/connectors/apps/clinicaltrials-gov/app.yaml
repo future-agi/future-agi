@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clinicaltrials-gov"
-version: "1.0.0"
+version: "1.0.1"
 name: "ClinicalTrials.gov"
 description: "Search clinical trial protocols, recruiting sites, eligibility, and results on ClinicalTrials.gov."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://clinicaltrials.gov/data-api/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://clinicaltrials.gov/data-api/api"

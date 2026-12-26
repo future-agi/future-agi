@@ -60,7 +60,7 @@ const CallLogsHeader = ({ searchText, setSearchText }) => {
             <InputAdornment position="start">
               <SvgColor
                 src={`/assets/icons/custom/search.svg`}
-                sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                sx={{ width: "18px", height: "18px", color: "text.disabled" }}
               />
             </InputAdornment>
           ),
@@ -87,7 +87,7 @@ const CallLogsHeader = ({ searchText, setSearchText }) => {
           onClick={() => exportLogs()}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               src="/assets/icons/action_buttons/ic_download.svg"
               sx={{
                 color: "text.primary",

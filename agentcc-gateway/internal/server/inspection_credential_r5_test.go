@@ -54,7 +54,7 @@ func TestRuntimeR5CredentialPrecedence(t *testing.T) {
 			r.Header.Set("Authorization", tc.authorization)
 			r.Header.Set("x-api-key", tc.api)
 			r.Header.Set("x-goog-api-key", tc.google)
-			key, authorization := inspectionCredential(r, tc.mode, keys)
+			key, authorization, _ := inspectionCredential(r, tc.mode, keys)
 			got := ""
 			if key != nil {
 				got = key.ID

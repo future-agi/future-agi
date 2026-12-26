@@ -32,6 +32,17 @@ def _organization_without_simulation_calls(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_bookmarked_traces(monkeypatch):
+    """The trace list flags bookmarked rows from Postgres TraceOverlay.
+    These unit tests have no database behind them, so answer with no
+    bookmarked traces."""
+    monkeypatch.setattr(
+        "tracer.views.trace._bookmarked_trace_keys",
+        lambda pairs: set(),
+    )
+
+
 @pytest.mark.parametrize("cost", [None, 0.0, 0.60])
 def test_session_detail_metadata_preserves_sql_cost(monkeypatch, cost):
     session = "11111111-1111-4111-8111-111111111111"

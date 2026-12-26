@@ -42,13 +42,12 @@ export default function ErrorState({
             variant="outlined"
             color="inherit"
             size="small"
-            disabled={Boolean(retrying)}
             aria-busy={retrying ? "true" : undefined}
             startIcon={
               retrying ? (
                 <CircularProgress size={14} color="inherit" />
               ) : (
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               )
             }
             onClick={onRetry}

@@ -48,20 +48,29 @@ test('ERR-E2E-003: failed Slack reconnect can recover and the connection can be 
 
   await page.goto('/dashboard/settings/integrations', { waitUntil: 'domcontentloaded' });
   await page.getByText('E2E Slack Workspace', { exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Manage E2E Slack Workspace' })).toBeVisible({ timeout: UI_READY });
-  await page.route(`${E2E.slackMockUrl}/oauth/v2/authorize**`, async (route) => {
+  const dialog = page.getByRole('dialog', { name: 'Manage E2E Slack Workspace' });
+  await expect(dialog).toBeVisible({ timeout: UI_READY });
+  await page.context().route(`${E2E.slackMockUrl}/oauth/v2/authorize**`, async (route) => {
     await route.continue({ url: `${route.request().url()}&deny=1` });
   });
-  await page.getByRole('button', { name: 'Reconnect Slack' }).click();
-  await expect(page).toHaveURL(/slack=error/, { timeout: UI_READY });
-  await expect(page.getByText('Could not connect Slack. Please try again.')).toBeVisible({ timeout: UI_READY });
+  const deniedPopupPromise = page.waitForEvent('popup', { timeout: UI_READY });
+  await dialog.getByRole('button', { name: 'Reconnect Slack' }).click();
+  const deniedPopup = await deniedPopupPromise;
+  if (!deniedPopup.isClosed()) {
+    await deniedPopup.waitForEvent('close', { timeout: UI_READY });
+  }
+  await expect(dialog.getByText('Could not connect Slack. Please try again.')).toBeVisible({ timeout: UI_READY });
   const afterDenied = await actor.api.get<ConnectionList>(CONNECTIONS_PATH);
   expect(afterDenied.result.connections.find((connection) => connection.platform === 'slack')?.id).toBe(original!.id);
 
-  await page.unroute(`${E2E.slackMockUrl}/oauth/v2/authorize**`);
-  await page.getByText('E2E Slack Workspace', { exact: true }).click();
-  await page.getByRole('button', { name: 'Reconnect Slack' }).click();
-  await expect(page).toHaveURL(/slack=connected/, { timeout: UI_READY });
+  await page.context().unroute(`${E2E.slackMockUrl}/oauth/v2/authorize**`);
+  const successPopupPromise = page.waitForEvent('popup', { timeout: UI_READY });
+  await dialog.getByRole('button', { name: 'Reconnect Slack' }).click();
+  const successPopup = await successPopupPromise;
+  if (!successPopup.isClosed()) {
+    await successPopup.waitForEvent('close', { timeout: UI_READY });
+  }
+  await expect(dialog).toBeHidden({ timeout: UI_READY });
   const afterReconnect = await actor.api.get<ConnectionList>(CONNECTIONS_PATH);
   expect(afterReconnect.result.connections.find((connection) => connection.platform === 'slack')?.id).toBe(original!.id);
 

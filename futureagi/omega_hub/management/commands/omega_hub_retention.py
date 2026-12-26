@@ -8,6 +8,10 @@ One key's storage error never stops the run: it is logged and counted, every oth
 outbox cleanup still run, and the command fails at the end (so the scheduled run is marked failed
 and the next night retries). A bundle version still inside its object-lock retention is deferred,
 not failed: it is purged by a later run once the lock lapses.
+
+Where the bucket has no lifecycle (the object store bundled in the Standalone image), the run also
+carries out the raw lifecycle rule itself: raw versions noncurrent for a day are deleted
+(storage_provision.sweep_raw_versions).
 """
 
 from datetime import timedelta
@@ -17,7 +21,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from omega_hub.models import EmailOutbox, EmailOutboxStatus, Entry, Submission, Version
-from omega_hub.services import bundle_locks, storage
+from omega_hub.services import bundle_locks, storage, storage_provision
 
 logger = structlog.get_logger(__name__)
 
@@ -61,6 +65,18 @@ class Command(BaseCommand):
         counts = {"raw": 0, "files": 0, "deferred": 0, "failed": 0}
         locks = bundle_locks.renew_due(store, now=now, dry_run=dry_run)
         counts["failed"] += locks["failed"]
+        try:
+            sweep = storage_provision.sweep_raw_versions(
+                store, now=now, dry_run=dry_run
+            )
+        except Exception as exc:  # noqa: BLE001 - the rest of the run still goes ahead
+            logger.error(
+                "omega_hub_raw_version_expiry_failed",
+                key=storage_provision.RAW_PREFIX,
+                error=f"{exc.__class__.__name__}: {exc}"[:500],
+            )
+            sweep = {"applies": True, "expired": 0, "failed": 1}
+        counts["failed"] += sweep["failed"]
         raws = Submission.objects.filter(
             status__in=NOT_KEPT, updated_at__lt=now - timedelta(days=RAW_DAYS)
         ).exclude(raw_key="")
@@ -108,6 +124,11 @@ class Command(BaseCommand):
             if locks["applies"]
             else ""
         )
+        if sweep["applies"]:
+            renewal += (
+                f"; {'would expire' if dry_run else 'expired'} {sweep['expired']} noncurrent raw"
+                " versions"
+            )
         self.stdout.write(
             f"{verb} {counts['raw']} raw uploads, {counts['files']} removed-entry files, "
             f"and {outbox_count} old email rows; {counts['deferred']} locked bundle versions deferred, "
@@ -116,5 +137,6 @@ class Command(BaseCommand):
         if counts["failed"]:
             raise CommandError(
                 f"retention could not purge or renew {counts['failed']} key(s); see "
-                "omega_hub_retention_purge_failed and omega_hub_bundle_lock_renew_failed"
+                "omega_hub_retention_purge_failed, omega_hub_bundle_lock_renew_failed and "
+                "omega_hub_raw_version_expiry_failed"
             )

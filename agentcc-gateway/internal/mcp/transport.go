@@ -132,6 +132,19 @@ type AuthConfig struct {
 	Source HeaderSource
 }
 
+// Secrets returns the non-empty credential values configured for upstream MCP
+// authentication so error logs can redact them even without a recognised key shape.
+func (a AuthConfig) Secrets() []string {
+	var out []string
+	if a.Token != "" {
+		out = append(out, a.Token)
+	}
+	if a.Key != "" {
+		out = append(out, a.Key)
+	}
+	return out
+}
+
 // HeaderSource gives the credential headers of one upstream request. Its
 // errors never carry a credential.
 type HeaderSource interface {

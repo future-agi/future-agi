@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "appfigures"
-version: "1.0.0"
+version: "1.0.1"
 name: "Appfigures"
 description: "App store analytics, ASO keyword tracking, revenue reports, and review intel."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.appfigures.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.appfigures.com"

@@ -57,7 +57,7 @@ const PAYMENT_RAIL_LABELS = {
   comped: "Startup Program",
   stripe_card: "Stripe Card",
   stripe_invoice: "Stripe Invoice",
-  mercury_bank_transfer: "Direct Bank Transfer (Mercury)",
+  mercury_bank_transfer: "Direct Bank Transfer (ACH / Wire)",
   aws_marketplace: "AWS Marketplace",
   gcp_marketplace: "GCP Marketplace",
 };
@@ -598,7 +598,7 @@ export default function CustomContractAndCreditsCard({
               <Divider />
               <Typography typography="m3" fontWeight={600} color="text.primary">
                 {customContract?.payment_rail === "mercury_bank_transfer"
-                  ? "Direct Bank Transfer (Mercury)"
+                  ? "Direct Bank Transfer (ACH / Wire)"
                   : "Wire / ACH Transfer Instructions"}
               </Typography>
 
@@ -634,7 +634,7 @@ export default function CustomContractAndCreditsCard({
                               ? "solar:check-circle-linear"
                               : "solar:copy-linear"
                           }
-                          width={14}
+                          width={13}
                         />
                       }
                       onClick={handleCopyWire}

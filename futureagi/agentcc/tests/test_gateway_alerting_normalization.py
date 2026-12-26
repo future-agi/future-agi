@@ -116,6 +116,41 @@ class TestGatewayAlertingNormalization:
         assert rules[0]["channels"] == ["ops"]
 
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
+    def test_build_payload_carries_a_rule_filter(self, _mock_providers):
+        # The gateway narrows a rule by its filter, so the filter
+        # must survive the projection onto the contract, keys and all.
+        rule_filter = {
+            "api_keys": ["gw-checkout-prod", "checkout-prod"],
+            "metadata": {"application": ["checkout"], "featureId": ["f-9"]},
+            "status_classes": ["5xx", "provider"],
+        }
+        config = AgentccOrgConfig(
+            alerting={
+                "enabled": True,
+                "rules": [
+                    {
+                        "name": "checkout-errors",
+                        "metric": "error_count",
+                        "condition": ">",
+                        "threshold": 1,
+                        "filters": rule_filter,
+                    },
+                    {
+                        "name": "everything",
+                        "metric": "error_count",
+                        "condition": ">",
+                        "threshold": 1,
+                    },
+                ],
+            }
+        )
+
+        rules = _build_payload("org-123", config)["alerting"]["rules"]
+
+        assert rules[0]["filters"] == rule_filter
+        assert "filters" not in rules[1]
+
+    @patch("agentcc.services.config_push._assemble_providers", return_value={})
     def test_build_payload_strips_ui_only_channel_fields(self, _mock_providers):
         config = AgentccOrgConfig(
             alerting={

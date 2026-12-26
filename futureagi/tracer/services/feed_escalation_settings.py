@@ -50,7 +50,7 @@ def lock_policy(workspace_id) -> FeedEscalationPolicy:
         .first()
     )
     if row is None:
-        workspace = Workspace.no_workspace_objects.select_for_update().get(
+        workspace = Workspace.no_workspace_objects.select_for_update(no_key=True).get(
             pk=workspace_id
         )
         FeedEscalationPolicy.no_workspace_objects.get_or_create(workspace=workspace)

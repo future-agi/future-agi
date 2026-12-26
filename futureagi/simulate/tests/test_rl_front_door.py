@@ -962,6 +962,8 @@ class TestSweep:
             "cancelled_environment_deleted": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
+            "metering_keys_revoked": 0,
+            "metering_key_revoke_failures": 0,
         }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None
@@ -1145,7 +1147,8 @@ class TestBootLimits:
         assert response.status_code == 200, response.content
         assert order == ["lock", "count"]
         assert any(
-            "FOR UPDATE" in query["sql"] and "accounts_organization" in query["sql"]
+            "FOR NO KEY UPDATE" in query["sql"]
+            and "accounts_organization" in query["sql"]
             for query in queries.captured_queries
         )
 
@@ -2313,6 +2316,9 @@ class TestRlAccessContract:
             "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
             "locked": True,
             "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
             "sessions": [
                 {
                     "kind": "train_my_model",
@@ -2338,8 +2344,177 @@ class TestRlAccessContract:
         serializer = RlAccessResponseSerializer(data=body)
         assert serializer.is_valid(), serializer.errors
 
+    def test_whole_agent_row_fits_contract(self):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+
+        body = {
+            "environment_id": "6f1c2a90-0000-4000-8000-000000000000",
+            "locked": True,
+            "lock": None,
+            "trainer_key": None,
+            "rl_available": True,
+            "reason": None,
+            "sessions": [
+                {
+                    "kind": "whole_agent",
+                    "session_id": "6f1c2a90-0000-4000-8000-000000000001",
+                    "run_id": None,
+                    "episode_id": None,
+                    "task": "t1",
+                    "split": "train",
+                    "release": {"lock": "v1", "reward_version": "futureagi.reward.v2"},
+                    "reward_version": "futureagi.reward.v2",
+                    "weighted_reward_definition": "futureagi.reward.weighted_subgoals.v1",
+                    "training_run": "run-1",
+                    "round": 1,
+                    "checkpoint": "ckpt-1",
+                    "status": "complete",
+                    "ended": "end_conversation",
+                    "reward": 0.0,
+                    "scored": True,
+                    "grading": {"graded": True, "weighted_reward": {"value": 0.4}},
+                    "cancel_reason": None,
+                    "opened_at": None,
+                    "finished_at": None,
+                    "ended_at": None,
+                }
+            ],
+        }
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+
     def test_ready_rl_access_view_keeps_its_docstring(self):
         from simulate.views.rl_front_door import ReadyRlAccessView
 
         assert ReadyRlAccessView.__doc__
         assert ReadyRlAccessView.swagger_schema is None
+
+
+class TestWeightedRewardOptIn:
+    """U64-U68, U73: weighted reward session opt-in, validation, and /create relay."""
+
+    def test_rlsession_weighted_reward_default_is_empty(self, lock):
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            locked_version=lock,
+            sandbox_token="t-default",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+        )
+        assert session.weighted_reward == ""
+
+    def test_create_session_with_known_weighted_reward_stores_it(
+        self, trainer, lock, provider
+    ):
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.weighted_reward == rl_sessions.WEIGHTED_REWARD_V1
+
+    def test_create_session_with_unknown_weighted_reward_is_400_and_creates_no_row(
+        self, trainer, lock, provider
+    ):
+        before = RlSession.no_workspace_objects.count()
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD="futureagi.reward.weighted_subgoals.v9",
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "weighted_reward_invalid"
+        assert RlSession.no_workspace_objects.count() == before
+
+    @pytest.mark.parametrize("header_value", [None, "", "   "])
+    def test_create_session_without_or_blank_weighted_reward_defaults_empty(
+        self, trainer, lock, provider, header_value
+    ):
+        kwargs = {"HTTP_X_DEPLOYMENT": ENV, **STREAM}
+        if header_value is not None:
+            kwargs["HTTP_X_FI_WEIGHTED_REWARD"] = header_value
+        resp = trainer.post(f"{BASE}/create_session", **kwargs)
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.weighted_reward == ""
+
+    def test_create_relays_session_weighted_reward_and_record_start_does_not_receive_it(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+
+        seen_vetted = []
+        orig_record_start = rl_sessions.record_start
+
+        def spy_record_start(session, vetted, playable):
+            seen_vetted.append(dict(vetted))
+            return orig_record_start(session, vetted, playable)
+
+        monkeypatch.setattr(rl_sessions, "record_start", spy_record_start)
+
+        created = _create(trainer, sid, {"split": "train", "index": 0})
+        assert created.status_code == 200, created.content
+        assert (
+            provider.server.created["weighted_reward"] == rl_sessions.WEIGHTED_REWARD_V1
+        )
+        assert seen_vetted and "weighted_reward" not in seen_vetted[0]
+
+    def test_create_refuses_client_weighted_reward_when_session_did_not_ask(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        created = _create(
+            trainer,
+            sid,
+            {
+                "split": "train",
+                "index": 0,
+                "weighted_reward": rl_sessions.WEIGHTED_REWARD_V1,
+            },
+        )
+        assert created.status_code == 400
+        assert created.json()["error"] == "weighted_reward_header_required"
+        assert (
+            "Send X-FI-Weighted-Reward on create_session." in created.json()["message"]
+        )
+        assert provider.server is None
+
+    def test_create_refuses_mismatched_weighted_reward_when_session_opted_in(
+        self, trainer, lock, provider
+    ):
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        created = _create(
+            trainer,
+            sid,
+            {
+                "split": "train",
+                "index": 0,
+                "weighted_reward": "futureagi.reward.v2",
+            },
+        )
+        assert created.status_code == 400
+        assert created.json()["error"] == "weighted_reward_header_required"
+        assert (
+            "weighted_reward in /create body does not match X-FI-Weighted-Reward on create_session."
+            in created.json()["message"]
+        )
+        assert provider.server is None

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chainguard"
-version: "1.0.0"
+version: "1.0.1"
 name: "Chainguard"
 description: "Supply chain security delivering minimal zero-CVE container images and signed provenance."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://edu.chainguard.dev/chainguard/administration/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://edu.chainguard.dev/chainguard/administration/api/"

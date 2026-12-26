@@ -15,8 +15,9 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
@@ -35,12 +36,14 @@ from django.db.models import (
     QuerySet,
     Subquery,
     TextField,
+    UUIDField,
     Value,
     When,
     prefetch_related_objects,
 )
 from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
+from django.db.models.lookups import Exact
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
@@ -106,6 +109,7 @@ from simulate.services.harness_environment_evidence import (
     has_verified_system_prompt,
 )
 from simulate.services.harness_scenarios import (
+    actor_ids_named,
     call_actor_choice_labels,
     call_actor_entries,
 )
@@ -132,6 +136,12 @@ _RUN_STATES = frozenset(
         HostedHarnessJob.State.FINALIZING,
         HostedHarnessJob.State.CLEANING_UP,
     }
+)
+
+_KNOWN_STATES = (
+    _TERMINAL_FAILED
+    | _RUN_STATES
+    | {HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.PARKED}
 )
 
 # Transports that carry audio. A source that serves both voice and HTTP lists
@@ -166,6 +176,8 @@ _ROW_STAGE_KINDS = ("contract", "sub_goals")
 
 def annotate_for_list(
     queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None = None,
 ) -> QuerySet[HostedHarnessJob]:
     """Annotate an already-scoped job queryset for the list, without N+1 reads.
 
@@ -213,16 +225,16 @@ def annotate_for_list(
         annotate_design_phase(queryset)
         .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            # Removed rows included: an edit that removed every scenario leaves them.
+            scenarios_ever_registered=Exists(
+                HostedHarnessScenario.all_objects.filter(job_id=OuterRef("pk"))
+            ),
             simulation_run_count=Coalesce(Subquery(runs), 0)
             + Coalesce(Subquery(sdk_runs), 0),
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            sources_reading=Exists(_sources_reading_only()),
-            sources_applying=Exists(_sources_applying()),
-            sources_failed=Exists(_sources_failed()),
-            sources_needs_review=Exists(_sources_needs_review()),
-            sources_accepting=Exists(_sources_accepting()),
+            **(predicates or EnvironmentStatusPredicates()).sources,
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -318,12 +330,17 @@ def filter_for_list(
     queryset: QuerySet[HostedHarnessJob],
     *,
     search: str | None = None,
+    search_agent_name: bool = True,
     status: str | None = None,
     agent_type: str | None = None,
+    predicates: EnvironmentStatusPredicates | None = None,
 ) -> QuerySet[HostedHarnessJob]:
     term = (search or "").strip()
     if term:
         matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        if search_agent_name:
+            queryset = _with_list_agent_name(queryset)
+            matches |= Q(list_agent_name__icontains=term)
         try:
             matches |= Q(pk=uuid.UUID(term))
         except ValueError:
@@ -339,7 +356,7 @@ def filter_for_list(
             list_repository=KT("payload__source__repository"),
         ).filter(matches)
     if status:
-        queryset = queryset.filter(_status_q(status))
+        queryset = queryset.filter(_status_q(status, predicates))
     if agent_type:
         # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
         # ``list_name`` above, since its declared return type does not carry it.
@@ -406,9 +423,12 @@ def _with_agent_type(
             ),
             # Any design object, even an empty one, owns its modality.
             When(payload__metadata__design__contains={}, then=Value(None)),
-            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
-            When(_needs_computer_q(), then=Value(AGENT_TYPE_COMPUTER)),
-            When(_needs_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
+            When(Q(list_connector__in=_VOICE_CONNECTORS), then=Value(AGENT_TYPE_VOICE)),
+            When(_payload_desktop_q(), then=Value(AGENT_TYPE_COMPUTER)),
+            When(_payload_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
+            When(_contract_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            When(_contract_computer_q(), then=Value(AGENT_TYPE_COMPUTER)),
+            When(_contract_browser_q(), then=Value(AGENT_TYPE_BROWSER)),
             default=Value(AGENT_TYPE_CHAT),
             output_field=TextField(),
         )
@@ -419,13 +439,16 @@ def _blank_as_null(expression: Any) -> NullIf:
     return NullIf(Trim(expression), Value(""))
 
 
-def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
+def status_counts(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    predicates: EnvironmentStatusPredicates | None = None,
+) -> dict[str, int]:
     """Count list statuses, including automatic jobs waiting for dispatch."""
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
     queryset = deduplicate_environment_rows(queryset)
     parked = HostedHarnessJob.State.PARKED
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     state_rows = list(
         queryset.order_by()
         .values("state")
@@ -452,63 +475,33 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
         else 0
     )
     parked_approval_count = max(0, parked_count - needs_input_count)
-    in_flight = sum(count for state, count in by_state.items() if state not in known)
-
-    if in_flight == 0:
-        return {
-            STATUS_READING: 0,
-            STATUS_READING_SOURCES: 0,
-            STATUS_APPLYING_SOURCES: 0,
-            STATUS_SOURCE_FAILED: 0,
-            STATUS_NEEDS_REVIEW: 0,
-            STATUS_AWAITING_APPROVAL: parked_approval_count,
-            STATUS_NEEDS_INPUT: needs_input_count,
-            STATUS_RUNNING: running,
-            STATUS_COMPLETED: completed,
-            STATUS_FAILED: failed,
-            STATUS_BUILDING: automatic_building,
-        }
-
-    in_flight_counts = (
-        queryset.filter(~Q(state__in=known))
-        .order_by()
-        .aggregate(
-            reading=Count("id", filter=_status_q(STATUS_READING)),
-            reading_sources=Count("id", filter=_status_q(STATUS_READING_SOURCES)),
-            applying_sources=Count("id", filter=_status_q(STATUS_APPLYING_SOURCES)),
-            source_failed=Count("id", filter=_status_q(STATUS_SOURCE_FAILED)),
-            needs_review=Count("id", filter=_status_q(STATUS_NEEDS_REVIEW)),
-            awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
-        )
-    )
-    reading = in_flight_counts["reading"]
-    reading_sources = in_flight_counts["reading_sources"]
-    applying_sources = in_flight_counts["applying_sources"]
-    source_failed = in_flight_counts["source_failed"]
-    needs_review = in_flight_counts["needs_review"]
-    awaiting_in_flight = in_flight_counts["awaiting_approval"]
-    return {
-        STATUS_READING: reading,
-        STATUS_READING_SOURCES: reading_sources,
-        STATUS_APPLYING_SOURCES: applying_sources,
-        STATUS_SOURCE_FAILED: source_failed,
-        STATUS_NEEDS_REVIEW: needs_review,
-        STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
+    counts = {
+        STATUS_READING: 0,
+        STATUS_READING_SOURCES: 0,
+        STATUS_APPLYING_SOURCES: 0,
+        STATUS_SOURCE_FAILED: 0,
+        STATUS_NEEDS_REVIEW: 0,
+        STATUS_AWAITING_APPROVAL: parked_approval_count,
         STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
-        STATUS_BUILDING: (
-            in_flight
-            - reading
-            - reading_sources
-            - applying_sources
-            - source_failed
-            - needs_review
-            - awaiting_in_flight
-            + automatic_building
-        ),
+        STATUS_BUILDING: automatic_building,
     }
+    if not any(by_state[state] for state in by_state.keys() - _KNOWN_STATES):
+        return counts
+
+    # Automatic jobs were counted above. Missing JSON keys must stay in the normal set.
+    rows = (
+        queryset.exclude(state__in=_KNOWN_STATES)
+        .exclude(_automatic_q())
+        .order_by()
+        .values(list_status=(predicates or EnvironmentStatusPredicates()).in_flight)
+        .annotate(total=Count("id"))
+    )
+    for row in rows:
+        counts[row["list_status"]] += row["total"]
+    return counts
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -676,11 +669,7 @@ def _job_waits_on_source_review(job: HostedHarnessJob) -> bool:
     from simulate.services.harness_design_review import AWAITING_STAGE
     from simulate.services.harness_designs import AWAITING_REVIEW
 
-    if job.state in (
-        _TERMINAL_FAILED
-        | _RUN_STATES
-        | {HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.PARKED}
-    ):
+    if job.state in _KNOWN_STATES:
         return False
     return job.current_stage in (AWAITING_STAGE, AWAITING_REVIEW)
 
@@ -853,10 +842,87 @@ def job_stage_for(
     return job.current_stage
 
 
-def _status_q(status: str) -> Q:
-    automatic = Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
+class EnvironmentStatusPredicates:
+    """Share expressions across filtering, page annotations and counts per request."""
+
+    @cached_property
+    def sources(self) -> dict[str, Exists]:
+        return {
+            "sources_reading": Exists(_sources_reading_only()),
+            "sources_applying": Exists(_sources_applying()),
+            "sources_failed": Exists(_sources_failed()),
+            "sources_needs_review": Exists(_sources_needs_review()),
+            "sources_accepting": Exists(_sources_accepting()),
+        }
+
+    @cached_property
+    def in_flight(self) -> Case:
+        from simulate.services.harness_design_review import (
+            APPROVED,
+            AWAITING_STAGE,
+            READING,
+        )
+        from simulate.services.harness_designs import (
+            AWAITING_REVIEW,
+            DESIGN_JOBS,
+            PENDING_DISPATCH,
+            _proposals,
+        )
+
+        awaiting = Q(
+            Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+            payload__metadata__adaptation__mode="review",
+        )
+        design_asks = (
+            DESIGN_JOBS
+            & Exists(_proposals(OuterRef("pk")))
+            & ~Q(current_stage__in=(PENDING_DISPATCH, AWAITING_REVIEW))
+        )
+        waiting = _waiting_source_review_q()
+        # First match wins. A missing design status must not suppress approval.
+        return Case(
+            When(awaiting | design_asks, then=Value(STATUS_AWAITING_APPROVAL)),
+            When(
+                payload__metadata__design_review__status=READING,
+                then=Value(STATUS_READING),
+            ),
+            When(
+                waiting & self.sources["sources_applying"],
+                then=Value(STATUS_APPLYING_SOURCES),
+            ),
+            When(
+                waiting & self.sources["sources_reading"],
+                then=Value(STATUS_READING_SOURCES),
+            ),
+            When(
+                waiting & self.sources["sources_failed"],
+                then=Value(STATUS_SOURCE_FAILED),
+            ),
+            When(
+                waiting & self.sources["sources_needs_review"],
+                then=Value(STATUS_NEEDS_REVIEW),
+            ),
+            When(current_stage=AWAITING_STAGE, then=Value(STATUS_AWAITING_APPROVAL)),
+            When(
+                payload__metadata__design_review__status=APPROVED,
+                then=Value(STATUS_BUILDING),
+            ),
+            When(
+                Q(current_stage=AWAITING_REVIEW) & ~self.sources["sources_accepting"],
+                then=Value(STATUS_AWAITING_APPROVAL),
+            ),
+            default=Value(STATUS_BUILDING),
+        )
+
+
+def _automatic_q() -> Q:
+    return Q(Case(When(UNSTARTED_AUTO, then=True), default=False))
+
+
+def _status_q(status: str, predicates: EnvironmentStatusPredicates | None = None) -> Q:
+    automatic = _automatic_q()
+    normal = ~automatic & _normal_status_q(status, predicates)
     failed = Q(Case(When(AUTO_FAILED, then=True), default=False))
-    normal = ~automatic & _normal_status_q(status)
     if status == STATUS_BUILDING:
         return normal | (automatic & ~failed)
     if status == STATUS_FAILED:
@@ -864,122 +930,26 @@ def _status_q(status: str) -> Q:
     return normal
 
 
-def _normal_status_q(status: str) -> Q:
-    parked = HostedHarnessJob.State.PARKED
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
-    awaiting = Q(
-        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
-        payload__metadata__adaptation__mode="review",
-    )
-    from simulate.services.harness_design_review import (
-        APPROVED,
-        AWAITING_STAGE,
-        READING,
-    )
-    from simulate.services.harness_designs import (
-        AWAITING_REVIEW,
-        DESIGN_JOBS,
-        PENDING_DISPATCH,
-        _proposals,
-    )
-
-    sources_waiting = _waiting_source_review_q()
-    sources_applying = sources_waiting & Q(Exists(_sources_applying()))
-    sources_reading_only = sources_waiting & Q(Exists(_sources_reading_only()))
-    sources_failed = sources_waiting & Q(Exists(_sources_failed()))
-    sources_needs_review = sources_waiting & Q(Exists(_sources_needs_review()))
-    sources_reading_any = sources_applying | sources_reading_only
-    sources_blocked = sources_reading_any | sources_failed | sources_needs_review
-    sources_accepting = Q(current_stage=AWAITING_REVIEW) & Q(
-        Exists(_sources_accepting())
-    )
-    agent_reading = Q(
-        Case(
-            When(payload__metadata__design_review__status=READING, then=True),
-            default=False,
-        )
-    )
-    design_approved_review = Q(
-        Case(
-            When(payload__metadata__design_review__status=APPROVED, then=True),
-            default=False,
-        )
-    )
-    # An unfinished design or sourced build waits on the person only when its sources
-    # are ready for approval (or its design proposal is open). Reading, applying,
-    # failed, needs-review, and already-accepting sources never report awaiting_approval.
-    reviewing = (
-        Q(current_stage=AWAITING_REVIEW)
-        & ~agent_reading
-        & ~sources_blocked
-        & ~sources_accepting
-        & ~design_approved_review
-    )
-    dispatching = Q(current_stage=PENDING_DISPATCH)
-    proposal_open = Q(Exists(_proposals(OuterRef("pk"))))
-    design_waits = (
-        DESIGN_JOBS & proposal_open & ~dispatching & ~Q(current_stage=AWAITING_REVIEW)
-    )
-    # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
-    design_asks = Q(Case(When(design_waits, then=True), default=False))
-    waits = (
-        (Q(current_stage=AWAITING_STAGE) & ~sources_blocked & ~agent_reading)
-        | reviewing
-        | design_asks
-    )
-    adaptation_awaiting = Q(Case(When(awaiting, then=True), default=False))
-    in_flight_base = ~Q(state__in=known) & ~adaptation_awaiting & ~design_asks
-    in_flight_source_base = in_flight_base & ~agent_reading
-    in_flight_applying = in_flight_source_base & sources_applying
-    in_flight_reading_sources = (
-        in_flight_source_base & ~sources_applying & sources_reading_only
-    )
-    in_flight_source_failed = (
-        in_flight_source_base & ~sources_reading_any & sources_failed
-    )
-    in_flight_needs_review = (
-        in_flight_source_base
-        & ~sources_reading_any
-        & ~sources_failed
-        & sources_needs_review
-    )
+def _normal_status_q(status: str, predicates: EnvironmentStatusPredicates | None) -> Q:
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
+    parked = HostedHarnessJob.State.PARKED
     if status == STATUS_NEEDS_INPUT:
         return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
-    if status == STATUS_APPLYING_SOURCES:
-        return in_flight_applying
-    if status == STATUS_READING_SOURCES:
-        return in_flight_reading_sources
-    if status == STATUS_SOURCE_FAILED:
-        return in_flight_source_failed
-    if status == STATUS_NEEDS_REVIEW:
-        return in_flight_needs_review
-    if status == STATUS_AWAITING_APPROVAL:
-        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
-            ~Q(state__in=known) & (awaiting | waits)
-        )
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
         return Q(state__in=_TERMINAL_FAILED)
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
-    # CASE maps a missing JSON key to false before negation.
-    unasked = (
-        in_flight_base
-        & ~waits
-        & ~in_flight_applying
-        & ~in_flight_reading_sources
-        & ~in_flight_source_failed
-        & ~in_flight_needs_review
-    )
-    if status == STATUS_READING:
-        return unasked & agent_reading
-    return unasked & ~agent_reading
+    classification = (predicates or EnvironmentStatusPredicates()).in_flight
+    matches = ~Q(state__in=_KNOWN_STATES) & Q(Exact(classification, Value(status)))
+    if status == STATUS_AWAITING_APPROVAL:
+        return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | matches
+    return matches
 
 
-def _voice_q() -> Q:
+def _contract_voice_q() -> Q:
     snapshot_says_voice = (
         Q(list_snapshot_contract__isnull=False)
         & Q(list_snapshot_modality=AGENT_TYPE_VOICE)
@@ -991,9 +961,11 @@ def _voice_q() -> Q:
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return Q(list_connector__in=_VOICE_CONNECTORS) | (
-        Q(list_connector__in=("", "auto")) & contract_says_voice
-    )
+    return Q(list_connector__in=("", "auto")) & contract_says_voice
+
+
+def _voice_q() -> Q:
+    return Q(list_connector__in=_VOICE_CONNECTORS) | _contract_voice_q()
 
 
 # How the contract says an agent needs a browser or desktop/computer-use environment.
@@ -1029,9 +1001,9 @@ def _payload_has_browser(payload: dict[str, Any] | None) -> bool:
     return detect_surface_kind(payload, is_payload=True) == "browser"
 
 
-def _needs_browser_q() -> Q:
-    """Whether the contract or surface payload says a row needs a browser."""
-    payload_browser = (
+def _payload_browser_q() -> Q:
+    """Whether the surface payload settings say a row needs a browser."""
+    return (
         Q(payload__metadata__surface_works_by="page")
         | Q(payload__metadata__browser_local_world=True)
         | (
@@ -1047,22 +1019,36 @@ def _needs_browser_q() -> Q:
             & ~Q(payload__browser__allowed_sites=[])
         )
     )
-    return _contract_contains_q(_NEEDS_BROWSER) | payload_browser
+
+
+def _contract_browser_q() -> Q:
+    """Whether the contract says a row needs a browser."""
+    return _contract_contains_q(_NEEDS_BROWSER)
+
+
+def _needs_browser_q() -> Q:
+    """Whether the contract or surface payload says a row needs a browser."""
+    return _contract_browser_q() | _payload_browser_q()
+
+
+def _payload_desktop_q() -> Q:
+    """Whether the surface payload settings say a row needs a desktop environment."""
+    return Q(payload__metadata__surface_works_by="screen") | (
+        Q(payload__metadata__desktop_environment__isnull=False)
+        & ~Q(payload__metadata__desktop_environment=False)
+        & ~Q(payload__metadata__desktop_environment={})
+        & ~Q(payload__metadata__desktop_environment__contains={"enabled": False})
+    )
+
+
+def _contract_computer_q() -> Q:
+    """Whether the contract says a row needs a desktop / computer-use environment."""
+    return _contract_contains_q(_NEEDS_DESKTOP) | _contract_contains_q(_NEEDS_COMPUTER)
 
 
 def _needs_computer_q() -> Q:
     """Whether the contract or surface payload says a row needs a desktop / computer-use environment."""
-    payload_desktop = Q(payload__metadata__surface_works_by="screen") | (
-        Q(payload__metadata__desktop_environment__isnull=False)
-        & ~Q(payload__metadata__desktop_environment=False)
-        & ~Q(payload__metadata__desktop_environment={})
-        & ~Q(payload__metadata__desktop_environment__enabled=False)
-    )
-    return (
-        _contract_contains_q(_NEEDS_DESKTOP)
-        | _contract_contains_q(_NEEDS_COMPUTER)
-        | payload_desktop
-    )
+    return _contract_computer_q() | _payload_desktop_q()
 
 
 def with_version_contract(
@@ -1215,6 +1201,7 @@ def environment_row(
     contract: dict[str, Any] | None = None,
     *,
     registered_scenarios: int | None = None,
+    scenarios_ever_registered: bool | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
     source_review: HarnessSourceReview | None | _Unset = _UNSET,
@@ -1272,7 +1259,9 @@ def environment_row(
             job, sources_reading=sources_reading, source_review=active_review
         ),
         "stage": row_stage_for(job, source_review=active_review),
-        "scenario_count": scenario_count(job, registered_scenarios),
+        "scenario_count": scenario_count(
+            job, registered_scenarios, ever_registered=scenarios_ever_registered
+        ),
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
         "runs_count": max(runs_count, 1)
@@ -1339,14 +1328,14 @@ def environment_rows(
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    # Removed rows are grouped too, so a job they list has registered a suite even
+    # when none of its scenarios is left.
     scenario_counts = (
         dict(
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job_id__in=ids, deleted=False
-            )
+            HostedHarnessScenario.all_objects.filter(job_id__in=ids)
             .order_by()
             .values("job_id")
-            .annotate(total=Count("pk"))
+            .annotate(total=Count("pk", filter=Q(deleted=False)))
             .values_list("job_id", "total")
         )
         if ids
@@ -1383,6 +1372,9 @@ def environment_rows(
                 job,
                 registered_scenarios=getattr(
                     job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                scenarios_ever_registered=getattr(
+                    job, "scenarios_ever_registered", job.id in scenario_counts
                 ),
                 runs_count=getattr(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
@@ -1446,7 +1438,7 @@ def environment_run_counts(
     return counts
 
 
-_RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)
+_RAW_SIMULATION_SLUG_RE = re.compile(r"^\s*simulation-[0-9a-f]{6,}\s*$", re.IGNORECASE)
 
 
 def _display_agent_name(
@@ -1474,23 +1466,112 @@ def _parse_uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
+_AGENT_VERSION_PATHS = (
+    "build_agent_version_id",
+    "agent_version_id",
+    "admitted_agent_version_id",
+    "design_review__agent_version_id",
+    "adaptation__agent_version_id",
+)
+
+
 def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
     metadata = (job.payload or {}).get("metadata") or {}
-    if not isinstance(metadata, dict):
-        return None
-    review = metadata.get("design_review")
-    adaptation = metadata.get("adaptation")
-    for raw in (
-        metadata.get("build_agent_version_id"),
-        metadata.get("agent_version_id"),
-        metadata.get("admitted_agent_version_id"),
-        review.get("agent_version_id") if isinstance(review, dict) else None,
-        adaptation.get("agent_version_id") if isinstance(adaptation, dict) else None,
-    ):
+    for path in _AGENT_VERSION_PATHS:
+        raw = metadata
+        for key in path.split("__"):
+            raw = raw.get(key) if isinstance(raw, dict) else None
         parsed = _parse_uuid(raw)
         if parsed is not None:
             return parsed
     return None
+
+
+def _metadata_uuid(path: str) -> Cast:
+    # PostgreSQL substring returns NULL on a miss. Never cast unchecked JSON
+    # or cast the indexed UUID on the other side of the lookup to text.
+    return Cast(
+        Func(
+            KT(f"payload__metadata__{path}"),
+            Value(
+                r"^(?:urn:uuid:)?[{]?([0-9a-fA-F]{8}(?:-?[0-9a-fA-F]{4}){3}-?[0-9a-fA-F]{12})[}]?$"
+            ),
+            function="SUBSTRING",
+            output_field=TextField(),
+        ),
+        UUIDField(),
+    )
+
+
+def _with_list_agent_name(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Mirror _row_agent before pagination, including legacy, tenant-scoped pins."""
+    from simulate.models import AgentDefinition
+
+    def workspace_id(field: Any) -> Coalesce:
+        # A workspace-less job may only resolve a workspace-less definition.
+        return Coalesce(Cast(field, TextField()), Value(""), output_field=TextField())
+
+    versions = AgentVersion._base_manager.alias(
+        scope=workspace_id("agent_definition__workspace_id"),
+    ).filter(
+        pk=OuterRef("list_version_id"),
+        agent_definition__deleted=False,
+        agent_definition__organization_id=OuterRef("organization_id"),
+        scope=workspace_id(OuterRef("workspace_id")),
+    )
+    definitions = AgentDefinition.no_workspace_objects.alias(
+        scope=workspace_id("workspace_id"),
+    ).filter(
+        pk=OuterRef("list_definition_id"),
+        deleted=False,
+        organization_id=OuterRef("organization_id"),
+        scope=workspace_id(OuterRef("workspace_id")),
+    )
+    # Only run-test agents substitute a human label for a generated slug.
+    slug = _RAW_SIMULATION_SLUG_RE.pattern
+    run_name = Case(
+        When(
+            (Q(raw_name="") | Q(raw_name__iregex=slug))
+            & Q(meta_name__isnull=False)
+            & ~Q(meta_name__regex=r"^\s*$")
+            & ~Q(meta_name__iregex=slug),
+            then=F("meta_name"),
+        ),
+        default=F("raw_name"),
+        output_field=TextField(),
+    )
+    return queryset.alias(
+        raw_name=F("run_test__agent_definition__agent_name"),
+        meta_name=KT("payload__metadata__agent_name"),
+        list_version_id=Coalesce(
+            "agent_version_id", *(_metadata_uuid(path) for path in _AGENT_VERSION_PATHS)
+        ),
+        list_definition_id=_metadata_uuid("agent_definition_id"),
+    ).alias(
+        list_agent_name=Case(
+            When(
+                run_test__isnull=True,
+                then=Coalesce(
+                    Subquery(versions.values("agent_definition__agent_name")),
+                    Subquery(definitions.values("agent_name")),
+                ),
+            ),
+            When(
+                Q(run_test__agent_definition__workspace_id=F("workspace_id"))
+                | Q(
+                    workspace_id__isnull=True,
+                    run_test__agent_definition__workspace_id__isnull=True,
+                ),
+                run_test__agent_definition__organization_id=F("organization_id"),
+                run_test__deleted=False,
+                run_test__agent_definition__deleted=False,
+                then=run_name,
+            ),
+            output_field=TextField(),
+        )
+    )
 
 
 def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
@@ -1503,9 +1584,8 @@ def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
 def _agents_by_run_test(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[Any, dict[str, Any]]:
-    jobs_by_run_test = {job.run_test_id: job for job in jobs if job.run_test_id}
     run_tests = RunTest.no_workspace_objects.filter(
-        id__in=list(jobs_by_run_test),
+        id__in={job.run_test_id for job in jobs if job.run_test_id},
         deleted=False,
         agent_definition__isnull=False,
         agent_definition__deleted=False,
@@ -1516,9 +1596,7 @@ def _agents_by_run_test(
         if agent is not None:
             agents[run_test.id] = {
                 "id": str(agent.id),
-                "name": _display_agent_name(
-                    agent.agent_name or None, jobs_by_run_test.get(run_test.id)
-                ),
+                "name": agent.agent_name or None,
             }
     return agents
 
@@ -1603,7 +1681,11 @@ def _row_agent(
     metadata_agents: Mapping[tuple[Any, Any, uuid.UUID], dict[str, Any]],
 ) -> dict[str, Any] | None:
     if job.run_test_id:
-        return agents.get(job.run_test_id)
+        agent = agents.get(job.run_test_id)
+        if agent is None:
+            return None
+        # A generated slug can have a different label on each environment.
+        return {**agent, "name": _display_agent_name(agent["name"], job)}
     if job.agent_version_id and job.agent_version_id in build_agents:
         return build_agents[job.agent_version_id]
     meta_version_id = _metadata_agent_version_id(job)
@@ -1947,14 +2029,23 @@ def agent_type(
     return AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
+def scenario_count(
+    job: HostedHarnessJob,
+    registered: int | None = None,
+    *,
+    ever_registered: bool | None = None,
+) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
     While authoring is still in progress, incremental indexing writes partial
     registrations (e.g. 1 or 12 of 30); report the target build count until
     authoring finishes so the list, environment header, and builder chat agree.
     Afterwards the registrations are the truth, and they can differ when a
-    suite is extended or capped by build yield.
+    suite is extended or capped by build yield. Once a suite has been
+    registered, an edit that removes every scenario leaves 0; only an
+    environment that never registered one reports the target count.
+    ``ever_registered`` says whether any registration exists, removed ones
+    included, when the caller already knows.
     """
     if (
         job.state
@@ -1967,7 +2058,15 @@ def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
         registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
-    return int(registered or 0) or int(job.scenario_count or 0)
+    if registered or not job.scenario_count:
+        return int(registered or 0)
+    if ever_registered is None:
+        ever_registered = getattr(job, "scenarios_ever_registered", None)
+    if ever_registered is None:
+        # Removed rows included: an edit that removed every scenario leaves them.
+        rows = HostedHarnessScenario.all_objects.filter(job_id=job.id)
+        ever_registered = rows.exists()
+    return 0 if ever_registered else int(job.scenario_count)
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
@@ -2096,8 +2195,91 @@ _SETTINGS_FIELDS = ("runtime", "security", "artifacts", "scenario_count", "seed"
 _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
+def _doc_is_hidden(
+    doc: Mapping[str, Any],
+    hidden: set[str],
+    hidden_normalized: set[str],
+) -> bool:
+    for field in ("scenario_key", "name"):
+        raw = doc.get(field)
+        if raw:
+            text = str(raw)
+            if text in hidden:
+                return True
+            normalized = registration_key(text)
+            if normalized and normalized in hidden_normalized:
+                return True
+    return False
+
+
+def _visible_actor_scope(
+    scenario_docs: object,
+    call_actors: object,
+    actor_cast: list[ActorRecord],
+    hidden_scenarios: Collection[str],
+) -> tuple[object, object, list[ActorRecord]]:
+    """Filter call_actors, actor_cast, and counted scenario docs for hidden cases."""
+    hidden = {str(key) for key in hidden_scenarios if key}
+    if not hidden:
+        return scenario_docs, call_actors, actor_cast
+    from simulate.services.harness_actor_rules import CALLER
+
+    hidden_normalized = {
+        normalized for key in hidden if (normalized := registration_key(key))
+    }
+    docs = (
+        [doc for doc in scenario_docs if isinstance(doc, dict)]
+        if isinstance(scenario_docs, list)
+        else []
+    )
+    visible_docs: list[dict[str, Any]] = []
+    hidden_docs: list[dict[str, Any]] = []
+    for doc in docs:
+        if _doc_is_hidden(doc, hidden, hidden_normalized):
+            hidden_docs.append(doc)
+        else:
+            visible_docs.append(doc)
+    shown_actor_ids = {
+        actor_id for doc in visible_docs for actor_id in actor_ids_named(doc)
+    }
+    if any(not doc.get("starts_with") for doc in visible_docs):
+        shown_actor_ids.add(CALLER)
+    hidden_only_actor_ids = {
+        actor_id for doc in hidden_docs for actor_id in actor_ids_named(doc)
+    } - shown_actor_ids
+    filtered_call_actors = call_actors
+    if isinstance(call_actors, dict) and isinstance(
+        call_actors.get("call_actors"), list
+    ):
+        filtered_call_actors = {
+            **call_actors,
+            "call_actors": [
+                entry
+                for entry in call_actors["call_actors"]
+                if not (
+                    isinstance(entry, dict)
+                    and str(entry.get("id") or "") in hidden_only_actor_ids
+                )
+            ],
+        }
+    filtered_cast = [
+        actor
+        for actor in actor_cast
+        if str(actor.get("id") or "") not in hidden_only_actor_ids
+    ]
+    return (
+        visible_docs if isinstance(scenario_docs, list) else scenario_docs,
+        filtered_call_actors,
+        filtered_cast,
+    )
+
+
 def environment_detail(
-    job: HostedHarnessJob, *, contract_version: int = 1, audience: str = "customer"
+    job: HostedHarnessJob,
+    *,
+    contract_version: int = 1,
+    audience: str = "customer",
+    hidden_scenarios: Collection[str] = (),
 ) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
@@ -2133,13 +2315,16 @@ def environment_detail(
         actor_cast, rules = environment_actor_side(job)
     else:
         actor_cast, rules = [], actor_rules({})
+    visible_scenario_docs, visible_call_actors, visible_actor_cast = (
+        _visible_actor_scope(scenario_docs, call_actors, actor_cast, hidden_scenarios)
+    )
     scenarios = _scenarios(
         registrations,
         scenario_docs,
         catalogue,
         receipts,
         rows,
-        targets=door_targets(contract, rules, actor_cast),
+        targets=door_targets(contract, rules, visible_actor_cast),
         actor_cast=actor_cast,
     )
     personas = _personas(scenarios)
@@ -2167,9 +2352,10 @@ def environment_detail(
         job,
         evidence,
         schema_tables,
-        call_actors=call_actors,
+        call_actors=visible_call_actors,
+        call_actor_scenarios=visible_scenario_docs,
         rules=rules,
-        cast=actor_cast,
+        cast=visible_actor_cast,
     )
     if contract_section is not None:
         # An open draft's contract: shown here, used by no run until it is saved.
@@ -2458,8 +2644,25 @@ def _receipts(job: HostedHarnessJob) -> dict[str, HostedHarnessReceipt]:
         str(receipt.scenario_id): receipt
         for receipt in HostedHarnessReceipt.no_workspace_objects.filter(
             job=job, deleted=False
-        ).select_related("scenario")
+        ).select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     }
+
+
+def _receipt_call_metadata(receipt: HostedHarnessReceipt, reg: Any = None) -> Any:
+    execution = getattr(receipt, "execution", None)
+    if execution is not None:
+        call_exec = getattr(execution, "call_execution", None)
+        return getattr(call_exec, "call_metadata", None)
+    scenario = getattr(receipt, "scenario", None) or reg
+    call_exec = (
+        getattr(scenario, "call_execution", None) if scenario is not None else None
+    )
+    return getattr(call_exec, "call_metadata", None)
 
 
 def _persona_rows(registrations: list) -> dict[str, dict[str, str]]:
@@ -2607,9 +2810,19 @@ def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
 
 
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
-    return receipt.status if receipt is not None else "running"
+    if receipt is None:
+        return "running"
+    if (
+        is_harness_verdict_withheld(_receipt_call_metadata(receipt, reg))
+        and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+    ):
+        return "inconclusive"
+    return receipt.status
 
 
 def _scenarios(
@@ -2743,7 +2956,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     job's artifact level keeps none, since it has nothing to grade there; the
     row is still listed, never dropped, so it can be seen and removed.
     """
-    from simulate.services.eval_config_edit import has_own_mapping
+    from simulate.services.eval_config_edit import is_harness_managed
     from simulate.services.harness_eval_suggestions import eval_requirement
     from simulate.services.harness_evals import (
         _required_keys,
@@ -2795,13 +3008,13 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
             key for key in _required_keys(template) if key in (config.mapping or {})
         ]
         # `editable` follows the one rule the run test's eval list applies:
-        # only a harness-filled row is locked, and none reaches this list.
+        # only a harness-managed row is locked, and none reaches this list.
         rows.append(
             {
                 **entry,
                 "id": str(config.id),
                 "runnable": keeps_recordings or not reads_recording(config.mapping),
-                "editable": has_own_mapping(config),
+                "editable": not is_harness_managed(config),
                 **eval_requirement(config),
             }
         )
@@ -2849,18 +3062,32 @@ def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
     from simulate.services.hosted_harness_ingestion import (
         _receipt_evaluation_coverage,
         _receipt_evaluations,
+        withheld_receipt,
     )
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 
-    results = [
-        {
-            "scenario_key": receipt.scenario.scenario_key,
-            "status": receipt.status,
-            "attempt_number": receipt.attempt_number,
-            "evaluations": _receipt_evaluations(receipt.body or {}),
-            "coverage": _receipt_evaluation_coverage(receipt.body or {}),
-        }
-        for receipt in receipts.values()
-    ]
+    results = []
+    for receipt in receipts.values():
+        body = receipt.body if isinstance(receipt.body, dict) else {}
+        withheld = is_harness_verdict_withheld(_receipt_call_metadata(receipt))
+        graded = (
+            withheld_receipt({**body, "status": receipt.status}) if withheld else body
+        )
+        status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
+        results.append(
+            {
+                "scenario_key": receipt.scenario.scenario_key,
+                "status": status,
+                "attempt_number": receipt.attempt_number,
+                "evaluations": _receipt_evaluations(graded),
+                "coverage": _receipt_evaluation_coverage(graded),
+            }
+        )
     return sorted(results, key=lambda item: item["scenario_key"])
 
 
@@ -2870,6 +3097,7 @@ def _contract_section(
     schema_tables: list[dict[str, Any]] | None,
     *,
     call_actors: object,
+    call_actor_scenarios: object = None,
     rules: ActorRules,
     cast: list[ActorRecord],
 ) -> dict[str, Any] | None:
@@ -2906,7 +3134,10 @@ def _contract_section(
                 }
                 for item in section[field]
             ]
-    section["call_actors"] = _call_actor_list(call_actors, evidence.scenarios)
+    section["call_actors"] = _call_actor_list(
+        call_actors,
+        evidence.scenarios if call_actor_scenarios is None else call_actor_scenarios,
+    )
     section["end_conditions"] = _end_conditions(job, contract, evidence.scenarios)
     section["provenance"] = _provenance(job, evidence.environment)
     from simulate.services.harness_tool_reach import (
@@ -2919,7 +3150,10 @@ def _contract_section(
     # Which tools the world's door stands in front of: actors act and faults apply only on those.
     section["door_reach"] = door_reach(contract)
     section["production_only"] = production_only(contract)
-    section["tool_status"] = tool_status(contract)
+    metadata = (job.payload or {}).get("metadata") or {}
+    section["tool_status"] = tool_status(
+        contract, released=bool(metadata.get("release_composition"))
+    )
     section["fault_targets"] = fault_targets(contract, rules, cast)
     section["untestable_rules"] = _contract_untestable_rules(job, contract)
     return section
@@ -3157,6 +3391,20 @@ def _amendments(value: Any) -> list[dict[str, str]]:
     return amendments
 
 
+def _source_facts(source: Mapping[str, Any]) -> dict[str, Any]:
+    """The source fields an answer gives, a remote agent's address as an agent page
+    shows one."""
+    from simulate.services.agent_definition import mask_websocket_url
+
+    return {
+        field: mask_websocket_url(source[field])
+        if field == "endpoint"
+        else source[field]
+        for field in _SOURCE_FIELDS
+        if source.get(field) is not None
+    }
+
+
 def _provenance(job: HostedHarnessJob, environment: Any) -> dict[str, Any]:
     """Where the contract was read from and what read it, from stored columns only."""
     source = (job.payload or {}).get("source") or {}
@@ -3164,11 +3412,7 @@ def _provenance(job: HostedHarnessJob, environment: Any) -> dict[str, Any]:
     started, completed = _authoring_window(attempt)
     managed = environment.get("managed") if isinstance(environment, dict) else None
     return {
-        "source": {
-            field: source.get(field)
-            for field in _SOURCE_FIELDS
-            if source.get(field) is not None
-        },
+        "source": _source_facts(source),
         "built_by": None if managed is None else ("alk" if managed else "repository"),
         "attempt": attempt.attempt_number if attempt else None,
         "snapshot": attempt.snapshot_name if attempt else None,
@@ -3371,11 +3615,7 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     if type(settings["seed"]) is int:
         settings["seed"] = str(settings["seed"])
     settings["schema_version"] = payload.get("schema_version")
-    settings["source"] = {
-        field: source.get(field)
-        for field in _SOURCE_FIELDS
-        if source.get(field) is not None
-    }
+    settings["source"] = _source_facts(source)
     refs = agent.get("secret_refs") or {}
     settings["agent"] = {
         "connector": agent.get("connector"),

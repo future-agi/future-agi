@@ -2,6 +2,8 @@
 // carries the map from n to the unit it means; these helpers turn the text
 // into segments so each citation renders as a clickable chip.
 
+import { highlightTitle } from "./insightsFindings";
+
 // A parenthesised run of citations "(#3, #11)" or "(#1 and #2)", or a lone "#7".
 const CITATION = /\(\s*#\d+(?:\s*(?:,|;|and|&)\s*#\d+)*\s*\)|#\d+/g;
 
@@ -93,6 +95,55 @@ export function buildPreviewIndex(summary) {
     ),
   );
   return byUnit;
+}
+
+/** A cited unit as one line of a list: its title, else its quote, else its id. */
+export function citedLine(previews, unitId) {
+  const known = previews?.get(unitId) || {};
+  return (
+    (known.title && highlightTitle({ title: known.title })) ||
+    (known.summary && highlightTitle({ summary: known.summary })) ||
+    known.quote ||
+    unitId
+  );
+}
+
+/** The lowest number the report cites a unit by, or null when it is not cited. */
+export function refForUnit(refIndex, unitId) {
+  if (!refIndex || !unitId) return null;
+  let found = null;
+  refIndex.forEach((entry, n) => {
+    if (entry?.unitId === unitId && (found === null || n < found)) found = n;
+  });
+  return found;
+}
+
+/**
+ * Other cited units in the same top category as `categoryIds` (a unit's
+ * category and sub), in citation order, each once:
+ *   [{n, unitId}, ...] up to `max`. `topOf` maps a category id to its top's.
+ */
+export function citedInCategory(
+  refIndex,
+  previews,
+  { unitId, categoryIds, topOf = (id) => id, max = 3 },
+) {
+  const tops = new Set((categoryIds || []).filter(Boolean).map(topOf));
+  if (!refIndex || !tops.size) return [];
+  const seen = new Set([unitId]);
+  const found = [];
+  [...refIndex.entries()]
+    .sort(([a], [b]) => a - b)
+    .forEach(([n, entry]) => {
+      if (found.length >= max || !entry?.unitId || seen.has(entry.unitId))
+        return;
+      const categoryId =
+        entry.categoryId || previews?.get(entry.unitId)?.categoryId;
+      if (!categoryId || !tops.has(topOf(categoryId))) return;
+      seen.add(entry.unitId);
+      found.push({ n, unitId: entry.unitId });
+    });
+  return found;
 }
 
 /**

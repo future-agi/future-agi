@@ -1,0 +1,613 @@
+/* eslint-disable react/prop-types */
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderWithRouter,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  axiosGet: vi.fn(),
+  axiosPost: vi.fn(),
+  axiosPatch: vi.fn(),
+  readQuery: vi.fn(),
+  agGridProps: null,
+  emptyArray: [],
+  urlState: {},
+  projectDetail: { id: "project-1", name: "Demo", source: "observe" },
+  savedViews: { custom_views: [] },
+  queues: { results: [] },
+  inventory: { attributes: [], isLoading: false },
+  agentGraph: { data: null, isLoading: false, isError: false },
+  workspace: {
+    currentWorkspaceId: "ws-1",
+    currentWorkspaceRole: "workspace_admin",
+  },
+  auth: { role: "Admin", user: { id: "u1" } },
+  params: { observeId: "project-1" },
+  mutation: { mutate: vi.fn(), isPending: false },
+  observeHeader: {
+    activeViewConfig: null,
+    registerGetViewConfig: vi.fn(),
+    setActiveViewConfig: vi.fn(),
+    setHeaderConfig: vi.fn(),
+  },
+}));
+
+vi.mock("src/auth/hooks", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAuthContext: () => mocks.auth,
+}));
+
+vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
+
+vi.mock("react-router", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => mocks.navigate,
+  useParams: () => mocks.params,
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => mocks.navigate,
+  useParams: () => mocks.params,
+}));
+
+vi.mock("src/routes/hooks/use-url-state", async () => {
+  const ReactModule = await import("react");
+  return {
+    useUrlState: (key, defaultValue) => {
+      const [val, setVal] = ReactModule.useState(
+        mocks.urlState[key] ?? (key === "selectedTab" ? "trace" : defaultValue),
+      );
+      const reset = ReactModule.useCallback(
+        () => setVal(defaultValue),
+        [defaultValue],
+      );
+      return [val, setVal, reset];
+    },
+  };
+});
+
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: (...args) => mocks.axiosGet(...args),
+      post: (...args) => mocks.axiosPost(...args),
+      patch: (...args) => mocks.axiosPatch(...args),
+    },
+    readQuery: (...args) => mocks.readQuery(...args),
+  };
+});
+
+vi.mock("src/sections/project/context/ObserveHeaderContext", () => ({
+  useObserveHeader: () => mocks.observeHeader,
+}));
+
+vi.mock("src/api/project/project-detail", () => ({
+  useGetProjectDetails: () => ({ data: mocks.projectDetail }),
+}));
+
+vi.mock("src/api/project/saved-views", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGetSavedViews: () => ({ data: mocks.savedViews }),
+  useUpdateSavedView: () => mocks.mutation,
+  useCreateSavedView: () => mocks.mutation,
+  useDeleteSavedView: () => mocks.mutation,
+  useReorderSavedViews: () => mocks.mutation,
+  useUpdateWorkspaceSavedView: () => mocks.mutation,
+}));
+
+vi.mock("src/api/project/replay-sessions", () => ({
+  useCreateReplaySessions: () => mocks.mutation,
+}));
+
+vi.mock("src/api/project/agent-graph", () => ({
+  useAgentGraph: () => mocks.agentGraph,
+}));
+
+vi.mock("src/api/annotation-queues/annotation-queues", () => ({
+  useAnnotationQueuesList: () => ({ data: mocks.queues, isLoading: false }),
+  useAddQueueItems: () => mocks.mutation,
+}));
+
+vi.mock("src/sections/annotations/queues/create-queue-drawer", () => ({
+  default: () => null,
+}));
+
+vi.mock("src/sections/projects/UsersView/useProjectFilterField", () => ({
+  default: () => null,
+}));
+
+vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
+
+vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useDashboardFilterValues: () => ({ data: mocks.emptyArray }),
+}));
+
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => mocks.workspace,
+}));
+
+vi.mock("src/sections/settings/integrations/access", async (original) => ({
+  ...(await original()),
+  useCanManageIntegrations: () => true,
+}));
+
+vi.mock("src/hooks/useCapabilities", async (original) => ({
+  ...(await original()),
+  useFeatureDenied: () => false,
+}));
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+vi.mock("../TraceFilterPanel", () => ({ default: () => null }));
+vi.mock("../BulkActionsBar", () => ({ default: () => null }));
+vi.mock("../DisplayPanel", () => ({ default: () => null }));
+vi.mock("src/components/custom-datepicker/DatePicker", () => ({
+  default: () => null,
+}));
+
+vi.mock("../useCursorAttributeInventory", () => ({
+  useCursorAttributeInventory: () => mocks.inventory,
+}));
+
+vi.mock("../useLLMTracingFilters", async () => {
+  const ReactModule = await import("react");
+  return {
+    useLLMTracingFilters: (defaultFilters, defaultDateFilter) => {
+      const [filters, setFilters] = ReactModule.useState(defaultFilters);
+      const [dateFilter, setDateFilter] =
+        ReactModule.useState(defaultDateFilter);
+      return {
+        filters,
+        setFilters,
+        validatedFilters: mocks.emptyArray,
+        dateFilter,
+        setDateFilter,
+      };
+    },
+  };
+});
+
+vi.mock("../SpanGrid", async () => {
+  const ReactModule = await import("react");
+  return { default: ReactModule.forwardRef(() => null) };
+});
+
+vi.mock("../LLMTracingTraceDetailDrawer", () => ({ default: () => null }));
+vi.mock("src/styles/clean-data-table.css", () => ({}));
+vi.mock("src/hooks/use-ag-theme", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAgThemeWith: () => ({}),
+}));
+vi.mock(
+  "src/components/ComplexFilter/QuickFilterComponents/NumberQuickFilterPopover/NumberQuickFilterPopover",
+  () => ({ default: () => null }),
+);
+
+vi.mock("ag-grid-react", async (importOriginal) => {
+  const ReactModule = await import("react");
+  const AgGridReact = ReactModule.forwardRef(
+    function MockAgGridReact(props, ref) {
+      mocks.agGridProps = props;
+      ReactModule.useImperativeHandle(ref, () => ({ api: null }), []);
+      return <div data-testid="mock-ag-grid" />;
+    },
+  );
+  return { ...(await importOriginal()), AgGridReact };
+});
+
+import TraceGrid from "../TraceGrid";
+import LLMTracingView from "../LLMTracingView";
+import { TRACE_BOOKMARK_COLUMN_ID } from "../Renderers/bookmarkColumn";
+import { useLLMTracingStore, useTraceGridStore } from "../states";
+import { APP_CONSTANTS } from "src/utils/constants";
+import ObserveTabBar from "src/components/observe-tabs/ObserveTabBar";
+import { dashboardRoutes } from "src/routes/sections/dashboard";
+
+const setDesktopViewport = () => {
+  vi.stubGlobal("innerWidth", 1440);
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query) => {
+      const max = /max-width:\s*([\d.]+)px/.exec(query);
+      const min = /min-width:\s*([\d.]+)px/.exec(query);
+      const matches =
+        (!max || 1440 <= Number(max[1])) && (!min || 1440 >= Number(min[1]));
+      return {
+        matches,
+        media: query,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+    }),
+  );
+};
+
+beforeEach(() => {
+  setDesktopViewport();
+  mocks.navigate.mockReset();
+  mocks.axiosGet.mockReset();
+  mocks.axiosPost.mockReset();
+  mocks.axiosPatch.mockReset();
+  mocks.readQuery.mockReset();
+  mocks.agGridProps = null;
+  mocks.axiosGet.mockResolvedValue({ data: { result: [] } });
+  mocks.readQuery.mockResolvedValue({
+    data: {
+      result: {
+        table: [],
+        config: [],
+        metadata: { total_rows: 0 },
+      },
+    },
+  });
+  act(() => useLLMTracingStore.setState({ traceDetailDrawerOpen: null }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("Trace Bookmarks mounted in TraceGrid", () => {
+  it("mounts TRACE_BOOKMARK_COLUMN and patches /tracer/trace/{id}/bookmark/ without opening drawer", async () => {
+    const user = userEvent.setup();
+    mocks.axiosPatch.mockResolvedValueOnce({
+      data: {
+        result: { id: "trace-1", project_id: "project-1", bookmarked: true },
+      },
+    });
+
+    render(
+      <TraceGrid
+        columns={[{ id: "trace_name", name: "Name", isVisible: true }]}
+        setColumns={vi.fn()}
+        filters={[]}
+        extraFilters={[]}
+        metricFilters={[]}
+        hasEvalFilter={false}
+        cellHeight="Short"
+        compareType="primary"
+        projectId="project-1"
+        setFilters={vi.fn()}
+        setExtraFilters={vi.fn()}
+        setFilterOpen={vi.fn()}
+        setLoading={vi.fn()}
+        enabled={false}
+        hideDetailDrawer
+      />,
+    );
+
+    const bookmarkCol = mocks.agGridProps.columnDefs.find(
+      (col) => col.colId === TRACE_BOOKMARK_COLUMN_ID,
+    );
+    expect(bookmarkCol).toBeDefined();
+    expect(mocks.agGridProps.context?.projectId).toBe("project-1");
+
+    const setData = vi.fn();
+    const row = {
+      trace_id: "trace-1",
+      project_id: "project-1",
+      bookmarked: false,
+    };
+    const BookmarkCell = bookmarkCol.cellRenderer;
+    render(
+      <BookmarkCell
+        data={row}
+        node={{ data: row, setData }}
+        context={mocks.agGridProps.context}
+      />,
+    );
+
+    const starBtn = screen.getByRole("button", { name: "Bookmark trace" });
+    await user.click(starBtn);
+
+    await waitFor(() => {
+      expect(mocks.axiosPatch).toHaveBeenCalledWith(
+        "/tracer/trace/trace-1/bookmark/",
+        { bookmarked: true },
+        { params: { project_id: "project-1" } },
+      );
+    });
+    expect(setData).toHaveBeenCalledWith({ ...row, bookmarked: true });
+
+    mocks.agGridProps.onCellClicked({
+      node: { id: "trace-1" },
+      column: { getColId: () => TRACE_BOOKMARK_COLUMN_ID },
+      data: row,
+    });
+    expect(useLLMTracingStore.getState().traceDetailDrawerOpen).toBeNull();
+  });
+
+  it("passes bookmarked=true to /tracer/trace/list_traces_of_session/ when bookmarkedOnly is enabled", async () => {
+    render(
+      <TraceGrid
+        columns={[]}
+        setColumns={vi.fn()}
+        filters={[]}
+        extraFilters={[]}
+        metricFilters={[]}
+        hasEvalFilter={false}
+        cellHeight="Short"
+        compareType="primary"
+        projectId="project-1"
+        bookmarkedOnly
+        setFilters={vi.fn()}
+        setExtraFilters={vi.fn()}
+        setFilterOpen={vi.fn()}
+        setLoading={vi.fn()}
+        enabled
+        hideDetailDrawer
+      />,
+    );
+
+    await act(async () => {
+      await mocks.agGridProps.serverSideDatasource.getRows({
+        request: { startRow: 0, endRow: 30 },
+        api: { isDestroyed: () => false },
+        success: vi.fn(),
+        fail: vi.fn(),
+      });
+    });
+
+    expect(mocks.readQuery).toHaveBeenCalledWith(
+      "/tracer/trace/list_traces_of_session/",
+      expect.objectContaining({
+        params: expect.objectContaining({
+          project_id: "project-1",
+          bookmarked: true,
+        }),
+      }),
+    );
+  });
+
+  it("selects only explicit loaded bookmarked row IDs on header select-all instead of inverted filter select-all", () => {
+    act(() =>
+      useTraceGridStore.setState({ selectAll: false, toggledNodes: [] }),
+    );
+    render(
+      <TraceGrid
+        columns={[]}
+        setColumns={vi.fn()}
+        filters={[]}
+        extraFilters={[]}
+        metricFilters={[]}
+        hasEvalFilter={false}
+        cellHeight="Short"
+        compareType="primary"
+        projectId="project-1"
+        bookmarkedOnly
+        setFilters={vi.fn()}
+        setExtraFilters={vi.fn()}
+        setFilterOpen={vi.fn()}
+        setLoading={vi.fn()}
+        enabled={false}
+        hideDetailDrawer
+      />,
+    );
+
+    let ssState = { selectAll: false, toggledNodes: [] };
+    const loadedRows = [
+      { id: "trace-bookmarked-1", data: { trace_id: "trace-bookmarked-1" } },
+    ];
+    const api = {
+      isDestroyed: () => false,
+      selectAll: vi.fn(),
+      deselectAll: vi.fn(() => {
+        ssState = { selectAll: false, toggledNodes: [] };
+      }),
+      forEachNode: (cb) => loadedRows.forEach(cb),
+      getServerSideSelectionState: () => ssState,
+      setServerSideSelectionState: vi.fn((next) => {
+        ssState = next;
+      }),
+      getSelectedNodes: () => [],
+    };
+
+    // Clicking the selection header selects only the 1 loaded bookmarked trace explicitly.
+    act(() => {
+      mocks.agGridProps.onColumnHeaderClicked({
+        column: { colId: APP_CONSTANTS.AG_GRID_SELECTION_COLUMN },
+        api,
+      });
+    });
+
+    expect(api.selectAll).not.toHaveBeenCalled();
+    expect(api.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+
+    // Even if AG Grid header checkbox fires onSelectionChanged with selectAll: true,
+    // TraceGrid converts it immediately to explicit loaded bookmarked IDs.
+    ssState = { selectAll: true, toggledNodes: [] };
+    act(() => {
+      mocks.agGridProps.onSelectionChanged({ api });
+    });
+
+    expect(api.setServerSideSelectionState).toHaveBeenLastCalledWith({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+    });
+
+    // Clicking the header a second time deselects all loaded bookmarked rows.
+    act(() => {
+      mocks.agGridProps.onColumnHeaderClicked({
+        column: { colId: APP_CONSTANTS.AG_GRID_SELECTION_COLUMN },
+        api,
+      });
+    });
+    expect(api.deselectAll).toHaveBeenCalled();
+    expect(useTraceGridStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  });
+});
+
+describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Export", () => {
+  const renderTracingView = () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return renderWithRouter(
+      <QueryClientProvider client={queryClient}>
+        <LLMTracingView />
+      </QueryClientProvider>,
+      { route: "/dashboard/observe/project-1/llm-tracing" },
+    );
+  };
+
+  it("renders the Bookmarked toggle in LLMTracingView and toggles it", async () => {
+    const user = userEvent.setup();
+    renderTracingView();
+
+    await screen.findByRole("button", { name: "Display" });
+    const bookmarkedBtn = screen.getByRole("button", { name: "Bookmarked" });
+    expect(bookmarkedBtn).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(bookmarkedBtn);
+    expect(bookmarkedBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("mounts the Bulk Export entry point in LLMTracingView wired to /tracer/bulk-exports/ and /tracer/export-schedules/", async () => {
+    const user = userEvent.setup();
+    mocks.axiosPost.mockResolvedValueOnce({
+      data: { id: "job-1", status: "queued" },
+    });
+    mocks.axiosGet.mockResolvedValue({ data: { results: [] } });
+
+    renderTracingView();
+
+    await screen.findByRole("button", { name: "Display" });
+    const exportBtn = screen.getByRole("button", { name: "Export" });
+    await user.click(exportBtn);
+
+    const exportAllBtn = await screen.findByRole("button", {
+      name: "Export all rows",
+    });
+    await user.click(exportAllBtn);
+
+    await waitFor(() => {
+      expect(mocks.axiosPost).toHaveBeenCalledWith("/tracer/bulk-exports/", {
+        project_id: "project-1",
+        row_type: "traces",
+        format: "csv",
+        filters: { filters: [], attribute_keys: [] },
+      });
+    });
+
+    const manageSchedulesBtn = screen.getByRole("button", {
+      name: "Manage schedules",
+    });
+    await user.click(manageSchedulesBtn);
+
+    await waitFor(() => {
+      expect(mocks.axiosGet).toHaveBeenCalledWith("/tracer/export-schedules/", {
+        params: { project_id: "project-1" },
+      });
+    });
+    expect(screen.getByText("Export schedules")).toBeInTheDocument();
+  });
+
+  it("hands the header the same span filters its own export sends", async () => {
+    const user = userEvent.setup();
+    mocks.urlState = { selectedTab: "spans", hasEvalFilter: true };
+    mocks.observeHeader.setHeaderConfig.mockClear();
+    mocks.axiosPost.mockResolvedValueOnce({
+      data: { id: "job-2", status: "queued" },
+    });
+    try {
+      renderTracingView();
+      await user.click(await screen.findByRole("button", { name: "Export" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Export all rows" }),
+      );
+      const hasEval = {
+        column_id: "has_eval",
+        filter_config: {
+          filter_type: "boolean",
+          filter_op: "equals",
+          filter_value: true,
+        },
+      };
+      await waitFor(() =>
+        expect(mocks.axiosPost).toHaveBeenCalledWith("/tracer/bulk-exports/", {
+          project_id: "project-1",
+          row_type: "spans",
+          format: "csv",
+          filters: { filters: [hasEval] },
+        }),
+      );
+      expect(
+        mocks.observeHeader.setHeaderConfig.mock.lastCall[0],
+      ).toMatchObject({ selectedTab: "spans", filterSpan: [hasEval] });
+    } finally {
+      mocks.urlState = {};
+    }
+  });
+
+  it("exposes Score Analytics from LLMTracingView Evaluate menu, ObserveTabBar, and dashboard routes", async () => {
+    const user = userEvent.setup();
+    renderTracingView();
+
+    const evalBtn = await screen.findByRole("button", { name: "Evaluate" });
+    await user.click(evalBtn);
+    const scoreAnalyticsItem = await screen.findByRole("menuitem", {
+      name: /Score analytics/i,
+    });
+    await user.click(scoreAnalyticsItem);
+
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/observe/project-1/score-analytics?tab=score-analytics",
+    );
+
+    cleanup();
+
+    const onTabChange = vi.fn();
+    renderWithRouter(
+      <ObserveTabBar
+        projectId="project-1"
+        activeTab="traces"
+        onTabChange={onTabChange}
+      />,
+      { route: "/dashboard/observe/project-1/llm-tracing" },
+    );
+    const tabBtn = screen.getByRole("button", { name: /^Score Analytics/i });
+    fireEvent.click(tabBtn);
+    expect(onTabChange).toHaveBeenCalledWith("score-analytics");
+
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const observeRoute = dashboardRoute.children.find(
+      (child) => child.path === "observe/:observeId",
+    );
+    const scoreRoute = observeRoute?.children?.find(
+      (child) => child.path === "score-analytics",
+    );
+    expect(scoreRoute).toBeDefined();
+  });
+});

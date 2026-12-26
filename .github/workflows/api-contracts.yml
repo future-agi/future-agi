@@ -10,6 +10,7 @@ on:
     branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
+      - "scripts/openapi-v3/**"
       - "frontend/src/api/contracts/**"
       - "frontend/src/generated/api-contracts/**"
       - "frontend/src/api/annotation-queues/**"
@@ -117,13 +118,18 @@ jobs:
       contracts: ${{ steps.filter.outputs.contracts }}
       queue_target: ${{ steps.queue.outputs.target }}
       strict_contract_check: ${{ steps.strict.outputs.strict || 'true' }}
+      strict_swagger_check: ${{ steps.strict.outputs.strict_swagger || 'true' }}
+      strict_mcp_check: ${{ steps.strict.outputs.strict_mcp || 'true' }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          fetch-depth: 1
-          sparse-checkout: .github/workflows
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/release-pointer
+            .github/scripts
+            .github/workflows
       - id: queue
         if: github.event_name == 'merge_group'
         env:
@@ -132,34 +138,80 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when API Contracts selects no contract checks.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_TARGET: ${{ steps.queue.outputs.target }}
+        run: |
+          set -euo pipefail
+          policy=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=$GITHUB_SHA
+          elif [[ $GITHUB_EVENT_NAME == merge_group && -n ${QUEUE_TARGET:-} ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$QUEUE_TARGET:refs/remotes/origin/$QUEUE_TARGET" >/dev/null 2>&1 || true
+            policy=$(git merge-base HEAD "refs/remotes/origin/$QUEUE_TARGET" 2>/dev/null) || policy=${BASE_SHA:-$GITHUB_SHA}
+          fi
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/contracts-release-pointer.py
+          if git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/contracts-release-pointer.out" python3 -I "$copy"
       - name: Resolve landed base
         id: landed
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/github-script@v7
         with:
           retries: 3
           result-encoding: string
           script: |
-            const { head_sha, base_ref } = context.payload.merge_group;
-            const branchPrefix = 'refs/heads/';
-            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
-              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            const commitSha = /^[0-9a-f]{40}$/;
+            const { merge_group: group, pull_request: pr } = context.payload;
+            let basehead;
+            if (group) {
+              const { head_sha, base_ref } = group;
+              const branchPrefix = 'refs/heads/';
+              if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+                throw new Error(`Invalid merge group target ref: ${base_ref}`);
+              }
+              // merge_group.base_sha is the entry ahead in the queue, which may itself carry
+              // unlanded contract changes; relevance is decided against what has landed.
+              const branch = base_ref.slice(branchPrefix.length);
+              basehead = `${branch}...${head_sha}`;
+            } else if (pr) {
+              const base = pr.base?.sha;
+              const head = pr.head?.sha;
+              if (!commitSha.test(base ?? '') || !commitSha.test(head ?? '')) {
+                throw new Error('Invalid pull request base or head SHA');
+              }
+              // Compare against the merge base so contract files that landed on the
+              // target branch after this PR branched do not count as this PR's changes.
+              basehead = `${base}...${head}`;
+            } else {
+              throw new Error('Expected a merge_group or pull_request event');
             }
-            // merge_group.base_sha is the entry ahead in the queue, which may itself carry
-            // unlanded contract changes; relevance is decided against what has landed.
-            const branch = base_ref.slice(branchPrefix.length);
             const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
-              ...context.repo, basehead: `${branch}...${head_sha}`,
+              ...context.repo, basehead, per_page: 1,
             });
             const landedBase = comparison.merge_base_commit?.sha;
-            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (!landedBase) throw new Error('Cannot resolve landed base');
+            if (!commitSha.test(landedBase)) throw new Error(`Invalid landed base: ${landedBase}`);
             // A head already on the target has no diff; do not report a passing path-filter skip.
-            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            if (group && landedBase === group.head_sha) throw new Error('Empty merge group: head already landed on target branch');
             return landedBase;
       - name: Select contract checks
         id: filter
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          BASE_SHA: ${{ steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
@@ -179,6 +231,7 @@ jobs:
           # Compare the event trees, including deletions, against the push paths.
           contract_paths=(
             'api_contracts/**'
+            'scripts/openapi-v3/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/src/api/annotation-queues/**'
@@ -266,7 +319,7 @@ jobs:
         id: strict
         if: steps.filter.outputs.contracts == 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          BASE_SHA: ${{ steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -279,25 +332,42 @@ jobs:
           # committed swagger.json and generated frontend contracts.
           if [[ "$GITHUB_EVENT_NAME" != "pull_request" || "$BASE_REF" != "dev" ]]; then
             echo 'strict=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_swagger=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_mcp=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          strict_paths=(
+          swagger_paths=(
             'api_contracts/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/scripts/generate-*.mjs'
             'frontend/scripts/check-*contract*.mjs'
+          )
+          mcp_paths=(
             'futureagi/mcp_server/catalog/**'
-            'futureagi/tracer/contracts/**'
             '.github/workflows/api-contracts.yml'
           )
-          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${strict_paths[@]}"; then
-            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${swagger_paths[@]}"; then
+            strict_swagger=false
           else
             status=$?
             [[ $status == 1 ]] || exit "$status"
-            echo 'strict=true' >> "$GITHUB_OUTPUT"
+            strict_swagger=true
           fi
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${mcp_paths[@]}"; then
+            strict_mcp=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            strict_mcp=true
+          fi
+          strict=false
+          if [[ "$strict_swagger" == "true" || "$strict_mcp" == "true" ]]; then
+            strict=true
+          fi
+          echo "strict=${strict}" >> "$GITHUB_OUTPUT"
+          echo "strict_swagger=${strict_swagger}" >> "$GITHUB_OUTPUT"
+          echo "strict_mcp=${strict_mcp}" >> "$GITHUB_OUTPUT"
 
       - name: Verify merge group provenance
         if: github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'
@@ -382,6 +452,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.6, max 7.8 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -411,6 +484,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -463,13 +537,16 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.1, max 8.1 min
+    # (15.2 min in the 4 Dec sample); the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 40
     outputs:
       # "true" when the committed Swagger schema is stale; frontend-contracts-regen
       # then regenerates the frontend contracts from the regenerated schema.
       swagger_stale: ${{ steps.swagger.outputs.stale }}
     services:
       postgres:
-        image: postgres:15
+        image: mirror.gcr.io/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -482,7 +559,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 16379:6379
         options: >-
@@ -517,6 +594,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # The PR merge commit has dev as its first parent. Queue groups can span several merges.
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
 
       - name: Require private EE checkout token
@@ -537,6 +616,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -561,7 +641,7 @@ jobs:
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
             -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
-            clickhouse/clickhouse-server:25.3-alpine
+            mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
 
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then
@@ -623,6 +703,19 @@ jobs:
           --ch-user default
           --ch-database test_tfc
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Test the OpenAPI 3.0 converter
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+
       # Generation and the check are separate steps so the stale output is set
       # by a step that succeeded, whatever the check then decides.
       - name: Generate Swagger schema
@@ -641,7 +734,7 @@ jobs:
       - name: Check generated Swagger schema
         working-directory: .
         env:
-          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_swagger_check }}
         run: |
           if ! git diff --exit-code api_contracts/openapi/swagger.json; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
@@ -653,7 +746,7 @@ jobs:
 
       - name: Check generated MCP tool manifest
         env:
-          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_mcp_check }}
         run: |
           if ! uv run python ../scripts/generate-mcp-tools.py --check; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
@@ -662,6 +755,36 @@ jobs:
               exit 1
             fi
           fi
+
+      # openapi.json is not committed: it derives from the regenerated
+      # swagger.json left in the working tree and is published as an artifact.
+      - name: Generate OpenAPI 3.0 and compile the client
+        working-directory: scripts/openapi-v3
+        run: |
+          node generate.mjs
+          bash check-go.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-v3
+          path: api_contracts/openapi/openapi.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Check public API changes against dev
+        if: github.base_ref == 'dev' || needs.changes.outputs.queue_target == 'dev'
+        working-directory: .
+        env:
+          DEV_SHA: ${{ github.event.pull_request.base.sha || 'origin/dev' }}
+        # The checkout is the PR merge commit with depth 2. When dev moves
+        # between the event and the merge ref, the event's base sha is not
+        # in that history; HEAD^1 is the dev commit this run merges into.
+        run: |
+          base="$DEV_SHA"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "::notice::$base is not in this checkout; comparing against HEAD^1 (the dev side of the merge commit)."
+            base="$(git rev-parse HEAD^1)"
+          fi
+          bash scripts/openapi-v3/check-changes.sh "$base"
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
@@ -805,6 +928,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -847,10 +971,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # No private checkout or credentials on forks. Compare the PR merge tree
+  # with its first parent before installing tools for relevant changes, then
+  # convert the committed Swagger and build a Go client from the result.
+  fork-openapi:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- api_contracts futureagi/mcp_server/catalog scripts/openapi-v3 .github/workflows/api-contracts.yml; then
+            echo 'check=true' >> "$GITHUB_OUTPUT"
+          fi
+      # Only fetch history for relevant dev PRs. Compare the contributor's
+      # own Swagger with its branch point even if dev advanced meanwhile.
+      - uses: actions/checkout@v4
+        if: steps.scope.outputs.check == 'true' && github.base_ref == 'dev'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            api_contracts/openapi
+            scripts/openapi-v3
+            futureagi/mcp_server/catalog
+            frontend/.nvmrc
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.check == 'true'
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        if: steps.scope.outputs.check == 'true'
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Convert the committed Swagger and build a Go client
+        if: steps.scope.outputs.check == 'true'
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+          node generate.mjs
+          bash check-go.sh
+
+      - name: Check public API changes on forks
+        if: steps.scope.outputs.check == 'true' && github.base_ref == 'dev'
+        env:
+          DEV_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/openapi-v3/check-changes.sh "$DEV_SHA"
+
   contracts-pass:
     name: API Contracts Pass
     if: ${{ always() }}
-    needs: [changes, frontend-contracts, backend-contracts]
+    needs: [changes, frontend-contracts, backend-contracts, fork-openapi]
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -860,7 +1041,9 @@ jobs:
           CONTRACTS: ${{ needs.changes.outputs.contracts }}
           FRONTEND: ${{ needs.frontend-contracts.result }}
           BACKEND: ${{ needs.backend-contracts.result }}
+          FORK: ${{ needs.fork-openapi.result }}
         run: |
+          [[ "$FORK" == success || "$FORK" == skipped ]] || exit 1
           echo "changes=$CHANGES contracts=$CONTRACTS frontend=$FRONTEND backend=$BACKEND"
           case "$CHANGES:$CONTRACTS:$FRONTEND:$BACKEND" in
             success:true:success:success|success:false:skipped:skipped) exit 0 ;;

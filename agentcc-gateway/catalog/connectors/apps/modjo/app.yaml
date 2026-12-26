@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "modjo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Modjo"
 description: "Conversation intelligence platform analyzing sales calls, objections, and deal velocity."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.modjo.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.modjo.ai/"

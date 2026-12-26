@@ -31,12 +31,13 @@ type EndUser struct {
 	ID     string `json:"id"`
 }
 type Request struct {
-	OrgID    string  `json:"org_id"`
-	ServerID string  `json:"server_id"`
-	Vendor   string  `json:"vendor"`
-	AppID    string  `json:"app_id,omitempty"`
-	EndUser  EndUser `json:"end_user,omitempty"`
-	Refresh  *bool   `json:"refresh,omitempty"`
+	OrgID     string  `json:"org_id"`
+	ServerID  string  `json:"server_id"`
+	Vendor    string  `json:"vendor"`
+	AppID     string  `json:"app_id,omitempty"`
+	ServerURL string  `json:"server_url,omitempty"`
+	EndUser   EndUser `json:"end_user,omitempty"`
+	Refresh   *bool   `json:"refresh,omitempty"`
 }
 
 // Grant contains secrets. It must never be logged or placed in evidence.
@@ -105,7 +106,7 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 		if appID == "" {
 			appID = request.ServerID
 		}
-		if appID == "" {
+		if request.OrgID == "" || request.ServerID == "" || appID == "" {
 			return Grant{}, ErrUnavailable
 		}
 		request.AppID = appID
@@ -132,7 +133,22 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	if err == nil && res.StatusCode == http.StatusConflict && len(raw) <= maxAnswerBytes {
 		return Grant{}, held(raw)
 	}
-	if err != nil || res.StatusCode != http.StatusOK || len(raw) > maxAnswerBytes {
+	if err != nil || len(raw) > maxAnswerBytes {
+		return Grant{}, ErrUnavailable
+	}
+	// The control plane answers a managed connector whose platform vendor key
+	// is missing with HTTP 503 {"error":"vendor_key_not_configured"}. That is a
+	// definite refusal the caller can show, not a transient outage.
+	if res.StatusCode == http.StatusServiceUnavailable {
+		var errAns struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &errAns) == nil && errAns.Error == "vendor_key_not_configured" {
+			return Grant{}, &Refusal{Reason: errAns.Error}
+		}
+		return Grant{}, ErrUnavailable
+	}
+	if res.StatusCode != http.StatusOK {
 		return Grant{}, ErrUnavailable
 	}
 	var answer struct {
@@ -152,6 +168,9 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	}
 	if answer.Vendor == VendorFutureAGIManaged {
 		if request.Vendor != VendorFutureAGIManaged || !safeValue(answer.APIKey) || answer.AccessToken != "" {
+			return Grant{}, ErrUnavailable
+		}
+		if request.ServerURL != "" && answer.Endpoint != "" && answer.Endpoint != request.ServerURL {
 			return Grant{}, ErrUnavailable
 		}
 		return answer.Grant, nil
@@ -183,25 +202,37 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 // vendor credential channel. Fails closed if the key is unconfigured or the
 // control plane is unreachable.
 func (c *Client) ManagedAuth(orgID, serverID, appID string) mcp.HeaderSource {
-	return managedHeaderSource{client: c, orgID: orgID, serverID: serverID, appID: appID}
+	return c.ManagedAuthForURL(orgID, serverID, appID, "")
+}
+
+// ManagedAuthForURL pins the fetched managed vendor key to serverURL: sends
+// server_url to Django and fails closed if the granted canonical endpoint
+// differs from serverURL.
+func (c *Client) ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource {
+	return managedHeaderSource{client: c, orgID: orgID, serverID: serverID, appID: appID, serverURL: serverURL}
 }
 
 type managedHeaderSource struct {
-	client   *Client
-	orgID    string
-	serverID string
-	appID    string
+	client    *Client
+	orgID     string
+	serverID  string
+	appID     string
+	serverURL string
 }
 
 func (s managedHeaderSource) Header(ctx context.Context) (http.Header, error) {
 	grant, err := s.client.Fetch(ctx, Request{
-		OrgID:    s.orgID,
-		ServerID: s.serverID,
-		Vendor:   VendorFutureAGIManaged,
-		AppID:    s.appID,
+		OrgID:     s.orgID,
+		ServerID:  s.serverID,
+		Vendor:    VendorFutureAGIManaged,
+		AppID:     s.appID,
+		ServerURL: s.serverURL,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.serverURL != "" && grant.Endpoint != "" && grant.Endpoint != s.serverURL {
+		return nil, ErrUnavailable
 	}
 	return http.Header{"Authorization": {"Bearer " + grant.APIKey}}, nil
 }

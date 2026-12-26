@@ -1,9 +1,10 @@
-import csv
-import io
 import json
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 from agentcc.services.cost_pricing import is_unpriced_log, log_cost_source
+from tfc.services.csv_export import DEFAULT_MAX_EXPORT_ROWS, ExportColumn, ExportService
 
 CSV_COLUMNS = [
     "started_at",
@@ -27,7 +28,7 @@ CSV_COLUMNS = [
     "routing_strategy",
 ]
 
-MAX_EXPORT_ROWS = 10_000
+MAX_EXPORT_ROWS = DEFAULT_MAX_EXPORT_ROWS
 
 
 def _csv_cell(log, col):
@@ -53,24 +54,26 @@ def _json_field(log, col):
     return str(val) if val is not None else None
 
 
+def _column_extractor(col: str) -> Callable[[Any], Any]:
+    def _extract(log: Any) -> Any:
+        return _csv_cell(log, col)
+
+    return _extract
+
+
+def _export_column_specs() -> list[ExportColumn]:
+    return [
+        ExportColumn(header=col, source=_column_extractor(col)) for col in CSV_COLUMNS
+    ]
+
+
 def export_csv(queryset):
     """Generator that yields CSV rows from a request log queryset."""
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-
-    # Header row
-    writer.writerow(CSV_COLUMNS)
-    buf.seek(0)
-    yield buf.read()
-    buf.seek(0)
-    buf.truncate()
-
-    for log in queryset.iterator(chunk_size=1000):
-        writer.writerow([_csv_cell(log, col) for col in CSV_COLUMNS])
-        buf.seek(0)
-        yield buf.read()
-        buf.seek(0)
-        buf.truncate()
+    service = ExportService(max_rows=MAX_EXPORT_ROWS, escape_cells=True)
+    yield from service.stream_csv(
+        queryset.iterator(chunk_size=1000),
+        _export_column_specs(),
+    )
 
 
 def export_json(queryset):

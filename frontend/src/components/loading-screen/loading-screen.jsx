@@ -8,10 +8,11 @@ import { alpha, useTheme } from "@mui/material/styles";
 // Only shown after "use template"; the template drawer preloads it.
 import { LazyLoadingTemplate as LoadingTemplate } from "src/sections/workbench/lazy-loading-template";
 import Loader from "./loader";
+import { withClassicDensity } from "src/theme/classic-density";
 
 // ----------------------------------------------------------------------
 
-export default function LoadingScreen({
+function LoadingScreen({
   sx,
   variant = "rocket",
   compact = false,
@@ -268,3 +269,6 @@ export function OrbitDots() {
     </Box>
   );
 }
+
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(LoadingScreen);

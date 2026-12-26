@@ -14,6 +14,10 @@ from tracer.services.clickhouse.v2.query_builders.dashboard import (
     _EXACT_REPLAY_CANDIDATE_CTE,
     DashboardQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -29,6 +33,9 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
+    # SQL compiles as with the trajectory store off, without a schema probe.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        yield
 
 
 def _filter(key, values):

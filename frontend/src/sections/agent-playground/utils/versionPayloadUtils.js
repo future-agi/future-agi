@@ -1,9 +1,32 @@
 import { NODE_TYPES, API_NODE_TYPES, VERSION_STATUS } from "./constants";
 import {
   normalizeResponseFormat,
-  extractResponseSchema,
+  resolveResponseSchema,
   resolveResponseFormatForApi,
 } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
+import {
+  normalizePromptOutputPorts,
+  toEngineOutputFormat,
+} from "./promptPortUtils";
+
+function isValidNodePosition(position) {
+  return (
+    position !== null &&
+    typeof position === "object" &&
+    !Array.isArray(position) &&
+    typeof position.x === "number" &&
+    Number.isFinite(position.x) &&
+    typeof position.y === "number" &&
+    Number.isFinite(position.y)
+  );
+}
+
+/**
+ * Coerce non-conforming legacy or transient node positions to a safe fallback.
+ */
+export function sanitizeNodePosition(position, fallback = {}) {
+  return isValidNodePosition(position) ? position : fallback;
+}
 
 /**
  * Transform backend prompt_template (API schema) → form config (Zustand).
@@ -14,7 +37,9 @@ function transformConfigFromApi(apiConfig) {
   if (!apiConfig || Object.keys(apiConfig).length === 0) return {};
 
   return {
-    outputFormat: apiConfig.outputFormat || "string",
+    outputFormat: apiConfig.outputFormat || apiConfig.output_format || "string",
+    templateFormat:
+      apiConfig.templateFormat || apiConfig.template_format || "mustache",
     modelConfig: {
       model: apiConfig.model || "",
       modelDetail: apiConfig.modelDetail || {
@@ -24,7 +49,10 @@ function transformConfigFromApi(apiConfig) {
         isAvailable: false,
       },
       responseFormat: normalizeResponseFormat(apiConfig.response_format),
-      responseSchema: extractResponseSchema(apiConfig.response_format),
+      responseSchema: resolveResponseSchema(
+        apiConfig.response_format,
+        apiConfig.response_schema,
+      ),
       toolChoice: apiConfig.tool_choice || "auto",
       tools: apiConfig.tools || [],
     },
@@ -69,7 +97,7 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       id: node.id,
       type: isSubgraph ? API_NODE_TYPES.SUBGRAPH : API_NODE_TYPES.ATOMIC,
       name: node.data?.label || node.id,
-      position: node.position,
+      position: sanitizeNodePosition(node.position, {}),
     };
 
     if (isSubgraph) {
@@ -94,6 +122,21 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
           ...(port.ref_port_id && { ref_port_id: port.ref_port_id }),
         }));
       }
+    } else if (node.type === NODE_TYPES.API_STEP) {
+      // Sent back as it was read, inputs included: the server derives the ports
+      // of some of these steps, others keep the ones their author named.
+      apiNode.node_template_id = node.data?.node_template_id || null;
+      apiNode.config = node.data?.config || {};
+      apiNode.ports = (node.data?.ports || []).map((port) => ({
+        id: port.id,
+        key: port.key,
+        display_name: port.display_name,
+        direction: port.direction,
+        data_schema: port.data_schema || {},
+        required: port.required ?? true,
+        default_value: port.default_value ?? null,
+        metadata: port.metadata || {},
+      }));
     } else {
       apiNode.node_template_id = node.data?.node_template_id || null;
       // Merge transient _initialConfig (imported prompt data) over saved config
@@ -101,11 +144,21 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       const effectiveConfig = node.data?._initialConfig
         ? { ...node.data?.config, ...node.data._initialConfig }
         : node.data?.config;
-      apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
 
-      const atomicOutputPorts = (node.data?.ports || []).filter(
+      const isHttpRequest = node.type === NODE_TYPES.HTTP_REQUEST;
+      if (isHttpRequest) {
+        // HTTP request nodes keep their settings in config, not in a prompt.
+        apiNode.config = node.data?.config || {};
+      } else {
+        apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
+      }
+
+      const rawOutputPorts = (node.data?.ports || []).filter(
         (p) => p.direction === "output",
       );
+      const atomicOutputPorts = isHttpRequest
+        ? rawOutputPorts
+        : normalizePromptOutputPorts(rawOutputPorts, effectiveConfig);
       if (atomicOutputPorts.length > 0) {
         apiNode.ports = atomicOutputPorts.map((port) => ({
           id: port.id || port.temp_id,
@@ -143,8 +196,7 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
 function buildPromptTemplateForApi(formConfig) {
   if (!formConfig || Object.keys(formConfig).length === 0) return null;
 
-  const model = formConfig.modelConfig?.model;
-  if (!model) return null;
+  const model = formConfig.modelConfig?.model || null;
 
   const messages = (formConfig.messages || []).map((m) => ({
     id: m.id,
@@ -155,6 +207,16 @@ function buildPromptTemplateForApi(formConfig) {
   }));
 
   const configuration = formConfig.payload?.promptConfig?.[0]?.configuration;
+  const responseSchema = resolveResponseSchema(
+    formConfig.modelConfig?.responseFormat ??
+      configuration?.responseFormat ??
+      configuration?.response_format,
+    formConfig.modelConfig?.responseSchema ??
+      configuration?.responseSchema ??
+      configuration?.response_schema,
+  );
+
+  if (!model && messages.length === 0) return null;
 
   return {
     prompt_template_id: formConfig.prompt_template_id || null,
@@ -167,21 +229,23 @@ function buildPromptTemplateForApi(formConfig) {
       : configuration?.responseFormat ||
         configuration?.response_format ||
         "text",
-    output_format: "string",
+    response_schema: responseSchema ?? null,
+    // Always a value the engine accepts; see toEngineOutputFormat.
+    output_format: toEngineOutputFormat(),
     temperature: configuration?.temperature ?? null,
-    max_tokens: configuration?.max_tokens ?? configuration?.max_tokens ?? null,
-    top_p: configuration?.top_p ?? configuration?.top_p ?? null,
+    max_tokens: configuration?.maxTokens ?? configuration?.max_tokens ?? null,
+    top_p: configuration?.topP ?? configuration?.top_p ?? null,
     frequency_penalty:
       configuration?.frequency_penalty ??
       configuration?.frequencyPenalty ??
       null,
     presence_penalty:
       configuration?.presence_penalty ?? configuration?.presencePenalty ?? null,
-    tools: configuration?.tools || formConfig.modelConfig?.tools || [],
+    tools: configuration?.tools ?? formConfig.modelConfig?.tools ?? [],
     tool_choice:
-      configuration?.toolChoice ||
-      configuration?.tool_choice ||
-      formConfig.modelConfig?.toolChoice ||
+      configuration?.toolChoice ??
+      configuration?.tool_choice ??
+      formConfig.modelConfig?.toolChoice ??
       "",
     template_format:
       configuration?.templateFormat ||
@@ -260,7 +324,7 @@ export function parseVersionResponse(apiData) {
     return {
       id: node.id,
       type: nodeType,
-      position: node.position || { x: 0, y: 0 },
+      position: sanitizeNodePosition(node.position, { x: 0, y: 0 }),
       data: {
         label: node.name || node.id,
         ...(!isSubgraph && {
@@ -271,6 +335,10 @@ export function parseVersionResponse(apiData) {
             direction: p.direction,
             data_schema: p.dataSchema || p.data_schema || {},
             required: p.required,
+            ...(nodeType === NODE_TYPES.API_STEP && {
+              default_value: p.defaultValue ?? p.default_value ?? null,
+              metadata: p.metadata || {},
+            }),
           })),
         }),
         ...(isSubgraph
@@ -297,19 +365,18 @@ export function parseVersionResponse(apiData) {
               },
               ref_graph_version_id: refGraphVersionId,
             }
-          : {
-              node_template_id:
-                node.nodeTemplateId ?? node.node_template_id ?? null,
-              prompt_template_id:
-                promptTemplate?.promptTemplateId ??
-                promptTemplate?.prompt_template_id ??
-                null,
-              prompt_version_id:
-                promptTemplate?.promptVersionId ??
-                promptTemplate?.prompt_version_id ??
-                null,
-              config: {
-                ...formConfig,
+          : nodeType === NODE_TYPES.HTTP_REQUEST ||
+              nodeType === NODE_TYPES.API_STEP
+            ? {
+                node_template_id:
+                  node.nodeTemplateId ?? node.node_template_id ?? null,
+                node_template_name:
+                  node.nodeTemplateName ?? node.node_template_name ?? null,
+                config: node.config || {},
+              }
+            : {
+                node_template_id:
+                  node.nodeTemplateId ?? node.node_template_id ?? null,
                 prompt_template_id:
                   promptTemplate?.promptTemplateId ??
                   promptTemplate?.prompt_template_id ??
@@ -318,19 +385,29 @@ export function parseVersionResponse(apiData) {
                   promptTemplate?.promptVersionId ??
                   promptTemplate?.prompt_version_id ??
                   null,
-                payload: {
-                  ...formConfig?.payload,
-                  promptConfig: [
-                    {
-                      configuration: {
-                        ...(promptTemplate || {}),
-                        responseFormat: promptTemplate?.response_format,
+                config: {
+                  ...formConfig,
+                  prompt_template_id:
+                    promptTemplate?.promptTemplateId ??
+                    promptTemplate?.prompt_template_id ??
+                    null,
+                  prompt_version_id:
+                    promptTemplate?.promptVersionId ??
+                    promptTemplate?.prompt_version_id ??
+                    null,
+                  payload: {
+                    ...formConfig?.payload,
+                    promptConfig: [
+                      {
+                        configuration: {
+                          ...(promptTemplate || {}),
+                          responseFormat: promptTemplate?.response_format,
+                        },
                       },
-                    },
-                  ],
+                    ],
+                  },
                 },
-              },
-            }),
+              }),
       },
     };
   });
@@ -358,11 +435,20 @@ export function parseVersionResponse(apiData) {
  * Map API node type to XYFlow node type.
  */
 function mapApiTypeToNodeType(apiNode) {
-  if (apiNode.type === API_NODE_TYPES.ATOMIC) {
-    return NODE_TYPES.LLM_PROMPT;
-  }
   if (apiNode.type === API_NODE_TYPES.SUBGRAPH) {
     return NODE_TYPES.AGENT;
+  }
+  const templateName =
+    apiNode.nodeTemplateName ?? apiNode.node_template_name ?? null;
+  if (templateName === NODE_TYPES.HTTP_REQUEST) {
+    return NODE_TYPES.HTTP_REQUEST;
+  }
+  if (apiNode.type === API_NODE_TYPES.ATOMIC) {
+    // Reading any other step as a prompt would store it back without its
+    // settings.
+    return !templateName || templateName === NODE_TYPES.LLM_PROMPT
+      ? NODE_TYPES.LLM_PROMPT
+      : NODE_TYPES.API_STEP;
   }
   return apiNode.type || NODE_TYPES.LLM_PROMPT;
 }

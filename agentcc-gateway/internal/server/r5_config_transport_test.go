@@ -57,7 +57,7 @@ const r5ProjectedOrgJSON = `{
       }
     }]
   },
-  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000},
+  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000, "semantic": {"enabled": false}},
   "privacy": {"gateway_log_storage_mode": "off"}
 }`
 

@@ -26,6 +26,7 @@ from accounts.models import Organization, Workspace
 from integrations.services import github_app
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixIssueJob,
     AgentFixRun,
     EvidenceImport,
@@ -70,7 +71,7 @@ from simulate.services.hosted_harness_conversation import ensure_conversation
 from simulate.services.phone_telephony import PLATFORM_TELEPHONY_PAUSED
 from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_agent_fix_api import BASE as RUNS
-from simulate.tests.test_agent_fix_api import _out_of_credits
+from simulate.tests.test_agent_fix_api import _connect_github, _out_of_credits
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -91,6 +92,7 @@ from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
 )
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
+from simulate.tests.test_harness_agent_versions import _environment
 from simulate.tests.test_harness_amend_archive import NAMES
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
@@ -504,6 +506,84 @@ class TestSample:
         ]
         reader.return_value.trace_units.assert_not_called()
 
+    def test_sources_in_review_scopes_to_issue_candidates(self, issue, environment):
+        kept, reviewed = _members(issue, 2)
+        unrelated = str(uuid.uuid4())
+        _import(environment, None, [reviewed, unrelated], project=issue.project)
+
+        candidates = [("trace", kept), ("trace", reviewed)]
+        assert reads.sources_in_review(environment, candidates=candidates) == {
+            ("trace", reviewed)
+        }
+        assert reads.sources_in_review(environment, candidates=[]) == set()
+
+        with (
+            _roots(_sdk([kept, reviewed])),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            sample = reads.issue_sample(issue, environment)
+
+        assert [one.member_id for one in sample.picks] == [kept]
+        review_queries = [
+            q["sql"] for q in queries if "evidence_import_case" in q["sql"]
+        ]
+        assert review_queries
+        assert all(reviewed in sql and unrelated not in sql for sql in review_queries)
+
+    @pytest.mark.parametrize(
+        "error_cls", ["clickhouse", "clickhouse_connect", "timeout"]
+    )
+    def test_member_units_raises_retryable_503_on_clickhouse_failure(
+        self, issue, environment, error_cls
+    ):
+        from clickhouse_connect.driver.exceptions import ClickHouseError
+
+        from tracer.services.clickhouse.client import CHError
+
+        traces = _members(issue, 2)
+        if error_cls == "clickhouse":
+            exc: Exception = CHError("clickhouse down")
+        elif error_cls == "clickhouse_connect":
+            exc = ClickHouseError("http transport down")
+        else:
+            exc = TimeoutError()
+        with _roots(_sdk(traces)) as reader:
+            reader.return_value.trace_units.side_effect = exc
+            with pytest.raises(HostedHarnessError) as refused:
+                reads.issue_sample(issue, environment)
+
+        assert (
+            refused.value.code,
+            refused.value.status_code,
+            refused.value.retryable,
+        ) == ("fix_traces_unreadable", 503, True)
+
+    def test_member_units_does_not_mask_unrelated_errors_when_ch_driver_unavailable(
+        self, issue, environment
+    ):
+        traces = _members(issue, 2)
+        with (
+            patch("tracer.services.clickhouse.client.CLICKHOUSE_AVAILABLE", False),
+            patch("tracer.services.clickhouse.client.CHError", Exception),
+            _roots(_sdk(traces)) as reader,
+        ):
+            reader.return_value.trace_units.side_effect = RuntimeError("bug")
+            with pytest.raises(RuntimeError, match="bug"):
+                reads.issue_sample(issue, environment)
+
+    @pytest.mark.parametrize("stored_title", ["", None])
+    def test_issue_view_normalises_blank_title_to_none(self, project, stored_title):
+        blank_issue = _issue(project, f"S-BLANK-{uuid.uuid4().hex[:6]}")
+        TraceErrorGroup.objects.filter(id=blank_issue.id).update(title=stored_title)
+        blank_issue.refresh_from_db()
+
+        view = reads.issue_view(blank_issue)
+
+        assert view is not None
+        assert view["title"] is None
+        blank_issue.refresh_from_db()
+        assert blank_issue.title == stored_title
+
 
 class TestPhase:
     def test_the_phase_comes_from_what_the_job_holds(
@@ -549,6 +629,53 @@ class TestPhase:
 
 
 class TestLinks:
+    def test_stored_source_and_reused_display_id_resolve_separately(
+        self, project, issue
+    ):
+        target = _issue(project, "target")
+        issue.deleted, issue.redirect_to = True, target
+        issue.save(update_fields=["deleted", "redirect_to"])
+        replacement = _issue(project, issue.cluster_id)
+        assert reads.live_issue(issue) == target
+        assert reads.requested_issue(issue.cluster_id, project) == replacement
+
+    def test_cross_project_redirect_is_not_followed_in_either_direction(
+        self, environment, project, issue
+    ):
+        other = Project.objects.create(
+            name="Other",
+            organization_id=project.organization_id,
+            workspace_id=project.workspace_id,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        source = _issue(other, "retired", deleted=True, redirect_to=issue)
+        _job(environment, _import(environment, source, []))
+        assert reads.live_issue(source) is None
+        assert reads.jobs_of_issues([issue]) == {}
+        source.redirect_to = source
+        source.save(update_fields=["redirect_to"])
+        assert reads.live_issue(source) is None
+        source.redirect_to = None
+        source.save(update_fields=["redirect_to"])
+        assert reads.live_issue(source) is None
+
+    def test_reverse_and_forward_reads_share_the_depth_limit(
+        self, environment, project
+    ):
+        from tracer.queries.grouping_redirect import MAX_ISSUE_REDIRECT_EDGES
+
+        target = _issue(project, "live")
+        source = target
+        for depth in range(MAX_ISSUE_REDIRECT_EDGES):
+            source = _issue(project, f"old-{depth}", deleted=True, redirect_to=source)
+        allowed = _job(environment, _import(environment, source, []))
+        beyond = _issue(project, "beyond", deleted=True, redirect_to=source)
+        _job(environment, _import(environment, beyond, []))
+        assert reads.live_issue(source) == target
+        assert reads.live_issue(beyond) is None
+        assert reads.jobs_of_issues([target]) == {target.id: [allowed]}
+
     def test_a_retried_epoch_keeps_its_issue(self, environment, issue, source_run):
         first = _fix_run(source_run, state=AgentFixRun.State.FAILED)
         retry = _fix_run(source_run, retried_from=first)
@@ -789,6 +916,35 @@ class TestMergeLimit:
 
 
 class TestCreate:
+    def test_four_merges_preserve_an_older_open_job(self, environment, issue, user):
+        open_job, _ = _in_review(environment, issue, user)
+        for depth in range(4):
+            target = _issue(issue.project, f"merged-{depth}")
+            issue.deleted, issue.redirect_to = True, target
+            issue.save(update_fields=["deleted", "redirect_to"])
+            issue = target
+        assert reads.jobs_of_issues([issue]) == {issue.id: [open_job]}
+        status = reads.issue_status_page([issue], _mine(environment))[issue.pk]
+        assert status["id"] == open_job.id
+        assert status["issue"]["cluster_id"] == issue.cluster_id
+        newer = _job(environment, _import(environment, issue, []))
+        assert (
+            reads.issue_status_page([issue], _mine(environment))[issue.pk]["id"]
+            == newer.pk
+        )
+        traces = _members(issue, 2)
+        with _roots(_sdk(traces)), pytest.raises(HostedHarnessError) as refused:
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=traces,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+        assert refused.value.code == "issue_epoch_open"
+        assert refused.value.details == {"job_id": str(open_job.id)}
+
     def test_evidence_read_precedes_environment_row_lock(
         self, environment, issue, user, boundaries
     ):
@@ -1430,6 +1586,96 @@ class TestRunEpoch:
         assert refused.value.code == "issue_epoch_not_in_review"
         check.assert_not_called()
 
+    def test_identical_repeat_run_returns_existing_job_without_duplicate_side_effects(
+        self,
+        environment,
+        issue,
+        user,
+        boundaries,
+        django_capture_on_commit_callbacks,
+    ):
+        job, case = _in_review(environment, issue, user)
+        stale_snapshot = AgentFixIssueJob.no_workspace_objects.select_related(
+            "evidence_import"
+        ).get(id=job.id)
+
+        with (
+            patch.object(jobs, "add_to_suite", wraps=jobs.add_to_suite) as add_spy,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            first = jobs.run_issue_job(
+                job, case_ids=[str(case.id)], launch=LAUNCH, user=user
+            )
+            # Sequential retry after commit (job already MEASURING).
+            second = jobs.run_issue_job(
+                first, case_ids=[str(case.id)], launch=LAUNCH, user=user
+            )
+            # Concurrent-style retry that passed pre-lock checks before commit and
+            # enters _run after the first request commits.
+            third = jobs._run(
+                stale_snapshot,
+                case_ids=[str(case.id)],
+                launch=LAUNCH,
+                user=user,
+                tree_check=MagicMock(),
+                promotion_reads=MagicMock(),
+            )
+
+        assert second.id == first.id
+        assert second.baseline_run_id == first.baseline_run_id
+        assert third.id == first.id
+        assert third.baseline_run_id == first.baseline_run_id
+        assert add_spy.call_count == 1
+        assert boundaries.dispatch.call_count == 1
+        assert boundaries.workflow.call_count == 1
+
+    def test_repeat_run_with_different_picks_or_launch_still_refuses_409(
+        self,
+        environment,
+        issue,
+        user,
+        django_capture_on_commit_callbacks,
+    ):
+        job, case = _in_review(environment, issue, user, drafts=2)
+        all_cases = _kept(job)
+        with django_capture_on_commit_callbacks(execute=True):
+            started = jobs.run_issue_job(
+                job, case_ids=[str(case.id)], launch=LAUNCH, user=user
+            )
+
+        with pytest.raises(HostedHarnessError) as diff_picks:
+            jobs.run_issue_job(started, case_ids=all_cases, launch=LAUNCH, user=user)
+        assert (diff_picks.value.code, diff_picks.value.status_code) == (
+            "issue_epoch_not_in_review",
+            409,
+        )
+
+        other_launch = LAUNCH.model_copy(
+            update={"budget_credits": LAUNCH.budget_credits + 100}
+        )
+        with pytest.raises(HostedHarnessError) as diff_launch:
+            jobs.run_issue_job(
+                started, case_ids=[str(case.id)], launch=other_launch, user=user
+            )
+        assert (diff_launch.value.code, diff_launch.value.status_code) == (
+            "issue_epoch_not_in_review",
+            409,
+        )
+
+        # An ended job must refuse even when the request fingerprint matches.
+        AgentFixIssueJob.no_workspace_objects.filter(id=started.id).update(
+            ending={"code": "stopped", "message": "Stopped."}
+        )
+        started.refresh_from_db()
+        with pytest.raises(HostedHarnessError) as ended_refusal:
+            jobs.run_issue_job(
+                started, case_ids=[str(case.id)], launch=LAUNCH, user=user
+            )
+        assert (ended_refusal.value.code, ended_refusal.value.status_code) == (
+            "issue_epoch_not_in_review",
+            409,
+        )
+
     @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
     def test_a_stale_case_is_refused_without_a_tree_check(
         self, environment, issue, user, from_issue
@@ -1755,6 +2001,8 @@ class TestRunEpoch:
         assert [one["import_id"] for one in epoch.request["evidence"]] == [
             str(job.evidence_import_id)
         ]
+        # Epoch credits are $1 each: the launch's credits are its dollar budget.
+        assert epoch.request["budget_usd"] == float(LAUNCH.budget_credits)
         temporal.start.assert_called_once_with(str(epoch.id))
 
     def test_the_drafts_not_kept_are_discarded(
@@ -2420,6 +2668,77 @@ class TestStop:
 
 
 class TestApi:
+    @pytest.mark.parametrize("size", [1, 100])
+    def test_launched_page_reads_only_the_latest_visible_jobs(
+        self,
+        size,
+        environment,
+        project,
+        source_run,
+        auth_client,
+        django_assert_max_num_queries,
+        record_property,
+    ):
+        expected = {}
+        for index in range(size):
+            issue = _issue(project, f"page-{index}")
+            source = _issue(
+                project, f"retired-{index}", deleted=True, redirect_to=issue
+            )
+            _job(environment, _import(environment, issue, []))
+            first = _fix_run(source_run, state=AgentFixRun.State.FAILED)
+            retry = _fix_run(
+                source_run, state=AgentFixRun.State.FAILED, retried_from=first
+            )
+            job = _job(environment, _import(environment, source, []), fix_run=first)
+            url = f"https://example.test/pulls/{index}"
+            AgentFixCandidate.objects.create(
+                fix_run=retry,
+                attempt=1,
+                agent_version_id=retry.base_agent_version_id,
+                outcome=AgentFixCandidate.Outcome.WINNER,
+                pull_request_url=url,
+            )
+            expected[issue.cluster_id] = (
+                str(job.id),
+                str(retry.id),
+                (index + 1) * 2,
+                url,
+            )
+
+        with patch.object(
+            AgentFixIssueJob, "from_db", wraps=AgentFixIssueJob.from_db
+        ) as load:
+            with django_assert_max_num_queries(9) as queries:
+                response = auth_client.get(
+                    f"{ISSUES}/", {"cluster_ids": ",".join(expected)}
+                )
+        assert response.status_code == 200, response.content
+        assert {
+            r["cluster_id"]: (
+                r["job"]["id"],
+                r["job"]["epoch"]["id"],
+                r["job"]["epoch"]["number"],
+                r["job"]["epoch"]["pull_request_url"],
+            )
+            for r in response.json()["results"]
+        } == expected
+        record_property("status_page_queries", len(queries))
+        assert load.call_count == size
+
+    def test_newer_job_outside_the_visible_environments_does_not_hide_a_visible_job(
+        self, environment, issue, user, workspace, storage
+    ):
+        visible = _job(environment, _import(environment, issue, []))
+        other = _environment(user, workspace, "other-environment", storage)
+        _job(other, _import(other, issue, []))
+        page = reads.issue_status_page([issue], _mine(environment))
+        assert page[issue.id]["id"] == visible.id
+        HostedHarnessJob.no_workspace_objects.filter(pk=environment.pk).update(
+            deleted=True
+        )
+        assert reads.issue_status_page([issue], _mine(environment)) == {}
+
     def test_the_first_plan_names_no_environment(self, auth_client, environment, issue):
         traces = _members(issue, 3)
 
@@ -2519,6 +2838,9 @@ class TestApi:
             source={"repository": "acme/agent", "ref": "refs/heads/main"},
             agent_payload={"source_access": {"installation_id": "42"}},
         )
+        connection = _connect_github(
+            environment.organization_id, environment.workspace_id, "42"
+        )
 
         with _roots(_sdk(traces)):
             body = auth_client.get(
@@ -2532,6 +2854,21 @@ class TestApi:
 
         # No run has checked a commit out yet, so none is asked for.
         assert body["ship"] == {"path": "pull_request", "blocked": None}
+
+        connection.delete()
+        with _roots(_sdk(traces)):
+            after = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        assert after["ship"]["path"] == "pull_request"
+        assert after["ship"]["blocked"]["code"] == "github_installation_not_connected"
+        assert "download the patch instead" not in after["ship"]["blocked"]["message"]
 
     def _plan(self, auth_client, issue, environment=None):
         traces = _members(issue, 3)
@@ -2861,6 +3198,109 @@ class TestApi:
             "message": reads.OPEN_ELSEWHERE,
         }
         assert read.status_code == 404, read.content
+
+    def test_plan_returns_retryable_503_when_clickhouse_is_unavailable(
+        self, auth_client, environment, issue
+    ):
+        from tracer.services.clickhouse.client import CHError
+
+        traces = _members(issue, 2)
+        with _roots(_sdk(traces)) as reader:
+            reader.return_value.trace_units.side_effect = CHError("unavailable")
+            response = auth_client.get(
+                f"{ISSUES}/plan/",
+                {"cluster_id": issue.cluster_id, "project_id": str(issue.project_id)},
+            )
+
+        assert response.status_code == 503, response.content
+        body = response.json()
+        assert body["error"] == "fix_traces_unreadable"
+        assert body["retryable"] is True
+
+    def test_plan_serializes_blank_issue_title_as_null(
+        self, auth_client, environment, project
+    ):
+        blank_issue = _issue(project, f"S-API-BLANK-{uuid.uuid4().hex[:6]}")
+        TraceErrorGroup.objects.filter(id=blank_issue.id).update(title="")
+        traces = _members(blank_issue, 2)
+
+        with _roots(_sdk(traces)):
+            response = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": blank_issue.cluster_id,
+                    "project_id": str(blank_issue.project_id),
+                },
+            )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["issue"]["title"] is None
+        blank_issue.refresh_from_db()
+        assert blank_issue.title == ""
+
+    def test_identical_repeat_run_api_returns_202(
+        self,
+        auth_client,
+        environment,
+        issue,
+        user,
+        boundaries,
+        django_capture_on_commit_callbacks,
+    ):
+        job, case = _in_review(environment, issue, user)
+        payload = {
+            "case_ids": [str(case.id)],
+            "surfaces": ["prompt"],
+            "budget_credits": 500,
+        }
+        with _roots({}), django_capture_on_commit_callbacks(execute=True):
+            first = auth_client.post(f"{ISSUES}/{job.id}/run/", payload, format="json")
+            second = auth_client.post(f"{ISSUES}/{job.id}/run/", payload, format="json")
+
+        assert first.status_code == 202, first.content
+        assert second.status_code == 202, second.content
+        assert second.json()["id"] == first.json()["id"]
+        assert boundaries.dispatch.call_count == 1
+        assert boundaries.workflow.call_count == 1
+
+    def test_run_api_refuses_a_budget_from_a_page_that_counts_old_credits(
+        self,
+        auth_client,
+        environment,
+        issue,
+        user,
+        boundaries,
+        django_capture_on_commit_callbacks,
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        job, case = _in_review(environment, issue, user)
+
+        def run(budget_credits, **headers):
+            with _roots({}), django_capture_on_commit_callbacks(execute=True):
+                return auth_client.post(
+                    f"{ISSUES}/{job.id}/run/",
+                    {
+                        "case_ids": [str(case.id)],
+                        "surfaces": ["prompt"],
+                        "budget_credits": budget_credits,
+                    },
+                    format="json",
+                    HTTP_ORIGIN="https://app.example.com",
+                    **headers,
+                )
+
+        refused = run(500)
+        assert refused.status_code == 422, refused.content
+        assert refused.json()["error"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.json()["message"]
+        job.refresh_from_db()
+        assert job.baseline_run_id is None
+        boundaries.dispatch.assert_not_called()
+
+        started = run(15, HTTP_X_FI_CREDIT_UNIT="usd_1")
+        assert started.status_code == 202, started.content
+        job.refresh_from_db()
+        assert job.launch["budget_credits"] == 15
 
 
 def test_the_pull_request_links_the_issue(environment, issue, source_run, settings):

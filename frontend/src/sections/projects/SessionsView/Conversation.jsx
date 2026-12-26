@@ -7,18 +7,37 @@ import SvgColor from "src/components/svg-color";
 import { useTraceDrawerStore } from "../TracesDrawer/useTraceDrawerStore";
 import { getVisiblePercentage } from "./common";
 import { throttle } from "lodash";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+import { parsePath } from "src/sections/common/Values/faPath";
+import { SESSION_TURN_COLUMNS } from "./sessionTurnFields";
 
 // ConversationCard draws its copy button in the bubble's top-right corner
 // (24px small icon button). The role label row leaves room for it, so a short
 // reply such as "Yes." still shows its whole label beside the button.
 const ROLE_LABEL_ROW_SX = { pr: "32px" };
 
-const Conversation = ({ human, ai, activeSessionId, fields }) => {
+// The side (`input` / `output`) a selected turn field reads from.
+const fieldSide = (path) =>
+  parsePath(path, { columns: SESSION_TURN_COLUMNS }).column;
+
+const Conversation = ({
+  human,
+  ai,
+  activeSessionId,
+  fields,
+  contentUnavailable,
+}) => {
   const { viewType } = useTraceDrawerStore();
   const containerRef = useRef(null);
   const humanRef = useRef(null);
   const aiRef = useRef(null);
   const [showButton, setShowButton] = useState(null); // 'human' or 'ai' or null
+
+  // The Human card shows the input side, the AI card the output side. A
+  // listed side's text is only the stored preview; unknown names are ignored.
+  const sides = { content_unavailable: contentUnavailable };
+  const humanUnavailable = isSideUnavailable(sides, "input");
+  const aiUnavailable = isSideUnavailable(sides, "output");
 
   const Inputvalue = {
     cellValue: human,
@@ -125,6 +144,10 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
                   headerName: field.label,
                   dataType: typeof field.value,
                 }}
+                contentUnavailable={isSideUnavailable(
+                  sides,
+                  fieldSide(field.path),
+                )}
               />
             ) : (
               <Typography variant="body2" color="text.secondary">
@@ -190,8 +213,8 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
             <SvgColor
               src="/icons/runTest/ic_user.svg"
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "text.secondary",
               }}
             />
@@ -219,7 +242,11 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
                 Human
               </Typography>
             </Stack>
-            <ConversationCard value={Inputvalue} column={Inputcolumn} />
+            <ConversationCard
+              value={Inputvalue}
+              column={Inputcolumn}
+              contentUnavailable={humanUnavailable}
+            />
           </Box>
         </Box>
 
@@ -250,8 +277,8 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
             <SvgColor
               src="/assets/icons/ic_bot.svg"
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "action.hover",
               }}
             />
@@ -280,7 +307,11 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
                 AI
               </Typography>
             </Stack>
-            <ConversationCard value={Outputvalue} column={Outputcolumn} />
+            <ConversationCard
+              value={Outputvalue}
+              column={Outputcolumn}
+              contentUnavailable={aiUnavailable}
+            />
           </Box>
         </Box>
 
@@ -314,8 +345,8 @@ const Conversation = ({ human, ai, activeSessionId, fields }) => {
               <SvgColor
                 src="/assets/icons/custom/lucide--chevron-down.svg"
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                   rotate: showButton === "human" ? "180deg" : "0deg",
                   bgcolor: "primary.main",
                 }}
@@ -343,6 +374,7 @@ Conversation.propTypes = {
   human: PropTypes.any,
   ai: PropTypes.any,
   activeSessionId: PropTypes.string,
+  contentUnavailable: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default Conversation;

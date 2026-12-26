@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gooten"
-version: "1.0.0"
+version: "1.0.1"
 name: "Gooten"
 description: "On-demand retail production and print-on-demand fulfillment API for home goods and apparel."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.gooten.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.gooten.com/api/"

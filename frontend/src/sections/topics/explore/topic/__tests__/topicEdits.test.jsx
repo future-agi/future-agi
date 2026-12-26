@@ -1,0 +1,194 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  post: vi.fn(),
+  undo: vi.fn(),
+  invalidate: vi.fn(),
+  snack: vi.fn(),
+  close: vi.fn(),
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => h.snack(...args),
+  closeSnackbar: (...args) => h.close(...args),
+}));
+vi.mock("../../api/editsApi", () => ({
+  postTopicEdit: (...args) => h.post(...args),
+  undoTopicEdit: (...args) => h.undo(...args),
+  editErrorText: (error) => error?.message || "Could not save the change.",
+}));
+vi.mock("../../api/topicsKeys", async (importOriginal) => ({
+  ...(await importOriginal()),
+  invalidateTopics: (...args) => h.invalidate(...args),
+}));
+
+import { runTopicEdit, undoTopicChange } from "../topicEdits";
+
+const RESULT = {
+  edit_id: "e1",
+  taxonomy_version: 2,
+  resort: "none",
+  topic_ids: ["t1"],
+  undo: { op: "undo", edit_id: "e1" },
+};
+
+// The Undo button the last message carried, rendered as notistack would.
+// Called outside act(): a render inside an open act() isn't committed until
+// that act() returns, so the button wouldn't be there to click yet.
+function clickUndo() {
+  const [, options] = h.snack.mock.calls.at(-1);
+  render(<>{options.action("snack-1")}</>);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.post.mockResolvedValue(RESULT);
+  h.undo.mockResolvedValue({ edit_id: "e2", undo: null });
+});
+
+describe("runTopicEdit", () => {
+  it("posts the change with its project and lens, then refreshes the project's Topics", async () => {
+    const client = { invalidateQueries: vi.fn() };
+    const onDone = vi.fn();
+    const result = await runTopicEdit({
+      client,
+      projectId: "p1",
+      lens: "want",
+      body: { op: "rename", topic_ids: ["t1"], name: "Refund status" },
+      message: "Renamed",
+      onDone,
+    });
+    expect(h.post).toHaveBeenCalledWith({
+      project_id: "p1",
+      lens: "want",
+      op: "rename",
+      topic_ids: ["t1"],
+      name: "Refund status",
+    });
+    expect(h.invalidate).toHaveBeenCalledWith(client, "p1");
+    expect(onDone).toHaveBeenCalledWith(RESULT);
+    expect(result).toEqual(RESULT);
+    expect(h.snack).toHaveBeenCalledWith(
+      "Renamed",
+      expect.objectContaining({ variant: "success" }),
+    );
+  });
+
+  it("refreshes nothing without a query client", async () => {
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+    });
+    expect(h.post).toHaveBeenCalled();
+    expect(h.invalidate).not.toHaveBeenCalled();
+  });
+
+  it("leaves the kinds in skip unrefreshed", async () => {
+    const client = { invalidateQueries: vi.fn() };
+    await runTopicEdit({
+      client,
+      projectId: "p1",
+      lens: "want",
+      body: { op: "move_session", unit_ids: ["u1"] },
+      message: "Moved out",
+      skip: ["sessions"],
+    });
+    expect(h.invalidate).not.toHaveBeenCalled();
+    const [{ predicate }] = client.invalidateQueries.mock.calls[0];
+    const key = (queryKey) => predicate({ queryKey });
+    expect(key(["topics", "p1", "sessions", "t1", {}])).toBe(false);
+    expect(key(["topics", "p1", "topic", "t1"])).toBe(true);
+    expect(key(["topics", "p1", "overview", "want", {}])).toBe(true);
+    expect(key(["topics", "p2", "topic", "t1"])).toBe(false);
+  });
+
+  it("writes the message from the result when given a function", async () => {
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: (result) => `Done ${result.edit_id}`,
+    });
+    expect(h.snack.mock.calls[0][0]).toBe("Done e1");
+  });
+
+  it("undoes with the change's undo ref and calls onUndone", async () => {
+    const client = { invalidateQueries: vi.fn() };
+    const onUndone = vi.fn();
+    await runTopicEdit({
+      client,
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+      onUndone,
+    });
+    h.invalidate.mockClear();
+    clickUndo();
+    await waitFor(() => expect(onUndone).toHaveBeenCalled());
+    expect(h.close).toHaveBeenCalledWith("snack-1");
+    expect(h.undo).toHaveBeenCalledWith({
+      project_id: "p1",
+      lens: "want",
+      edit_id: "e1",
+    });
+    expect(h.invalidate).toHaveBeenCalledWith(client, "p1");
+    expect(onUndone).toHaveBeenCalled();
+  });
+
+  it("offers no Undo when the change can't be undone", async () => {
+    h.post.mockResolvedValue({ ...RESULT, undo: null });
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "undo", edit_id: "e0" },
+      message: "Undone",
+    });
+    expect(h.snack.mock.calls[0][1]).not.toHaveProperty("action");
+  });
+
+  it("shows the server's reason when the change fails, and nothing else", async () => {
+    h.post.mockRejectedValue({ statusCode: 409, message: "Still sorting." });
+    const onDone = vi.fn();
+    const client = { invalidateQueries: vi.fn() };
+    const result = await runTopicEdit({
+      client,
+      projectId: "p1",
+      lens: "want",
+      body: { op: "split", topic_ids: ["t1"], parts: [] },
+      message: "Split",
+      onDone,
+    });
+    expect(result).toBeNull();
+    expect(h.snack).toHaveBeenCalledTimes(1);
+    expect(h.snack).toHaveBeenCalledWith("Still sorting.", {
+      variant: "error",
+    });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(h.invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("undoTopicChange", () => {
+  it("says why an undo was refused, and keeps the change", async () => {
+    h.undo.mockRejectedValue({ statusCode: 409, message: "Too late." });
+    const onUndone = vi.fn();
+    const client = { invalidateQueries: vi.fn() };
+    const undone = await undoTopicChange({
+      client,
+      projectId: "p1",
+      lens: "want",
+      editId: "e1",
+      onUndone,
+    });
+    expect(undone).toBe(false);
+    expect(h.snack).toHaveBeenCalledWith("Too late.", { variant: "error" });
+    expect(onUndone).not.toHaveBeenCalled();
+    expect(h.invalidate).not.toHaveBeenCalled();
+  });
+});

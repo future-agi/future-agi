@@ -58,6 +58,11 @@ from tracer.models.trace_investigation import (
 from tracer.queries import deep_analysis_state
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    CSV_UNAVAILABLE_PREFIX,
+    unavailable_sides,
+)
 from tracer.services.feed_recording_gate import (
     TraceEvidenceUnavailable,
     strict_text,
@@ -400,12 +405,17 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
             session_to_clusters.setdefault(str(session_pk), set()).add(cid)
             sessions_by_project.setdefault(pid, set()).add(str(session_pk))
 
-    for pid, sids in sessions_by_project.items():
-        for sid, tids in _session_traces_map(list(sids), pid).items():
-            for tid in tids:
-                trace_to_clusters.setdefault(tid, set()).update(
-                    session_to_clusters[sid]
-                )
+    # Membership only: a count needs no turn order, so the root start times that
+    # _session_traces_map reads to sort by are not read here.
+    if sessions_by_project:
+        with get_reader() as reader:
+            for pid, sids in sessions_by_project.items():
+                session_traces = reader.session_trace_ids_map(pid, list(sids))
+                for sid, tids in session_traces.items():
+                    for tid in tids:
+                        trace_to_clusters.setdefault(tid, set()).update(
+                            session_to_clusters[sid]
+                        )
 
     if not trace_to_clusters:
         return {}
@@ -583,6 +593,36 @@ def _row_from_cluster(
 # ---------------------------------------------------------------------------
 
 
+_LIST_CLUSTER_FIELDS = (
+    "id",
+    "cluster_id",
+    "source",
+    "title",
+    "issue_category",
+    "issue_group",
+    "status",
+    "status_origin",
+    "status_revision",
+    "status_changed_at",
+    "escalation_state",
+    "priority",
+    "severity_assessment_status",
+    "severity_source",
+    "severity_reason",
+    "error_count",
+    "unique_traces",
+    "fix_layer",
+    "first_seen",
+    "last_seen",
+    "project_id",
+    "project__name",
+    "assignee_id",
+    "assignee__email",
+    "external_issue_url",
+    "external_issue_id",
+)
+
+
 def list_clusters(
     project_ids: list[str],
     *,
@@ -634,13 +674,13 @@ def list_clusters(
             )
         )
         order = "-severity_order" if sort_dir == "desc" else "severity_order"
-        qs = qs.order_by(order, "-last_seen")
+        qs = qs.order_by(order, "-last_seen", "id")
     else:
         order = f"-{sort_by}" if sort_dir == "desc" else sort_by
-        qs = qs.order_by(order)
+        qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(qs[offset : offset + limit])
+    clusters = list(qs.only(*_LIST_CLUSTER_FIELDS)[offset : offset + limit])
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -659,7 +699,9 @@ def list_clusters(
     latest_trace_map = _fetch_latest_trace_id_batch(cluster_pks)
     if stages is not None:
         stages.move("build_rows")
-    voice_pids = voice_project_ids([str(c.project_id) for c in clusters])
+    voice_pids = voice_project_ids(
+        list(dict.fromkeys(str(c.project_id) for c in clusters))
+    )
 
     rows = [
         _row_from_cluster(
@@ -688,11 +730,14 @@ def get_stats(
     counts = qs.values("status").annotate(n=Count("id"))
     status_counts = {row["status"]: row["n"] for row in counts}
 
-    total_errors = qs.aggregate(total=Count("id"))["total"] or 0
+    total_errors = sum(status_counts.values())
 
     cluster_pks = [str(pk) for pk in qs.values_list("pk", flat=True)]
-    users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
-    affected_users = sum(users_map.values())
+    if cluster_pks:
+        users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
+        affected_users = sum(users_map.values())
+    else:
+        affected_users = 0
 
     return FeedStats(
         total_errors=total_errors,
@@ -725,12 +770,13 @@ def get_cluster_detail(
     qs = (
         TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
         .select_related("project", "assignee", "issue_state")
+        .defer("rca_trace")
         .exclude(issue_state__dirty=True)
         .exclude(issue_state__retired=True)
     )
     if project_ids is not None:
         qs = qs.filter(project_id__in=project_ids)
-    cluster = qs.filter(cluster_id=cluster_id).first()
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
     if not cluster:
         return None
     # Only grouping writes issue state; eval and older scan issues have none.
@@ -838,7 +884,6 @@ def get_cluster_detail(
         evidence_trace_ids=cluster.rca_evidence_trace_ids or [],
         analyzed_at=cluster.rca_at,
         failures_at_run=cluster.rca_failures_at_run,
-        trace=strict_mode_value(cluster.rca_trace or []),
     )
 
     return FeedDetailCore(
@@ -850,6 +895,32 @@ def get_cluster_detail(
         representative_trace=representative_trace,
         rca=rca,
     )
+
+
+def get_cluster_rca_trace(
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+) -> list[dict] | None:
+    """Lazy read of a cluster's persisted RCA investigation trail.
+
+    Returns ``None`` when the cluster is missing, retired, dirty, or outside
+    ``project_ids``. Trail frames are always served in strict mode (no URLs).
+    """
+    qs = (
+        TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
+        .exclude(issue_state__dirty=True)
+        .exclude(issue_state__retired=True)
+        .only("id", "rca_trace")
+    )
+    if project_ids is not None:
+        qs = qs.filter(project_id__in=project_ids)
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
+    if not cluster:
+        return None
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    sanitized = strict_mode_value(cluster.rca_trace or [])
+    return sanitized if isinstance(sanitized, list) else []
 
 
 class InvalidFeedAssignee(ValueError):
@@ -1343,12 +1414,43 @@ def _trace_output_str(trace) -> str | None:
     return _safe_str(trace.output)
 
 
+def _root_unavailable_sides(root) -> list[str]:
+    """The sides of a hydrated CH root span whose full content could not be
+    read (its column then holds only the stored preview). Anything that is
+    not a hydrated span (no root, a stand-in without ``content_state``) has
+    none."""
+    if root is None or not isinstance(getattr(root, "content_state", None), tuple):
+        return []
+    return unavailable_sides(root)
+
+
+def _root_column_display(root, side: str):
+    """A root span's ``input`` / ``output`` column for display. A side whose
+    full content could not be read is shown behind the fixed marker, never
+    as if the preview were the content."""
+    value = getattr(root, side, None)
+    if value is None or side not in _root_unavailable_sides(root):
+        return value
+    return CSV_UNAVAILABLE_PREFIX + (_safe_str(value) or "")
+
+
+def _root_side_text(root, side: str) -> str | None:
+    """A root span's display text for ``side``: the typed ``<side>.value``
+    attribute when present, else the column (marked when only a preview)."""
+    text = (root.attrs_string or {}).get(f"{side}.value")
+    if text is None and getattr(root, side, None) is not None:
+        text = _safe_str(_root_column_display(root, side))
+    return text
+
+
 def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
     """``TracePreview`` for a trace hydrated from its CH root span — the sole
     source post-cutover (no PG ``Trace`` row). Input/output prefer the typed
     ``input.value``/``output.value`` attrs, falling back to the span's raw
     input/output payload, matching the pass-reel precedence so the same trace
     renders identically across surfaces. ``None`` if the trace has no CH root.
+    A column side whose full content could not be read is shown behind the
+    fixed marker (``CSV_UNAVAILABLE_PREFIX``).
 
     ``project_id`` is the cluster's project: a trace id can exist in several
     projects and organizations, and the preview must show this project's copy.
@@ -1358,32 +1460,27 @@ def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
     root = _get_root_span(str(trace_id), project_id)
     if root is None:
         return None
-    attrs = root.attrs_string or {}
-    input_text = attrs.get("input.value")
-    if input_text is None and root.input is not None:
-        input_text = _safe_str(root.input)
-    output_text = attrs.get("output.value")
-    if output_text is None and root.output is not None:
-        output_text = _safe_str(root.output)
     return TracePreview(
         trace_id=str(trace_id),
-        input=input_text,
-        output=output_text,
+        input=_root_side_text(root, "input"),
+        output=_root_side_text(root, "output"),
     )
 
 
 class _CHTraceShim:
     """Trace-like view backed by the CH root span, for post-cutover traces
     that have no PG ``Trace`` row. Exposes the attributes the row / rep
-    builders read (``id``, ``created_at``, ``input``, ``output``)."""
+    builders read (``id``, ``created_at``, ``input``, ``output``). They only
+    display ``input`` / ``output``: a side whose full content could not be
+    read carries the fixed marker."""
 
     __slots__ = ("id", "created_at", "input", "output")
 
     def __init__(self, trace_id: str, root):
         self.id = trace_id
         self.created_at = getattr(root, "start_time", None)
-        self.input = getattr(root, "input", None)
-        self.output = getattr(root, "output", None)
+        self.input = _root_column_display(root, "input")
+        self.output = _root_column_display(root, "output")
 
 
 def _resolve_member_traces(
@@ -1848,13 +1945,30 @@ def _root_input_texts(trace_ids: list[str], project_id: str) -> dict[str, str]:
     failing-vs-passing input corpora for the distinctive-topic builder.
 
     ``project_id`` (single tenant — both corpora belong to the cluster's
-    project) pins the root read so its FINAL scan prunes by primary-key prefix."""
+    project) pins the root read so its FINAL scan prunes by primary-key prefix.
+
+    A root whose input column is only the stored preview (its full content
+    could not be read) and that has no ``input.value`` attribute is left out
+    of the corpora and logged: a preview is never grouped as the input."""
     roots = _get_root_spans_batch(trace_ids, project_id)
     out: dict[str, str] = {}
+    skipped_unavailable: list[str] = []
     for tid, root in roots.items():
-        text = (root.attrs_string or {}).get("input.value") or root.input or ""
+        attr_text = (root.attrs_string or {}).get("input.value")
+        if not attr_text and "input" in _root_unavailable_sides(root):
+            skipped_unavailable.append(str(tid))
+            continue
+        text = attr_text or root.input or ""
         if text:
             out[str(tid)] = str(text)
+    if skipped_unavailable:
+        logger.warning(
+            "feed_topic_input_skipped_content_unavailable",
+            project_id=str(project_id),
+            trace_ids=skipped_unavailable[:20],
+            trace_count=len(skipped_unavailable),
+            reason="root input full content unavailable",
+        )
     return out
 
 
@@ -1888,12 +2002,22 @@ def _passing_baseline_trace_ids(
     if cached is not None:
         return cached
 
-    # Lazy import: scan_clustering pulls the ClickHouse + embedding stack,
-    # which shouldn't load on every feed-query import.
-    from tracer.queries.scan_clustering import (
-        find_success_trace_baseline,
-        get_cluster_trace_embeddings,
-    )
+    # Lazy import: scan_clustering pulls the ClickHouse vector client,
+    # which shouldn't load on every feed-query import; fail open on overview reads
+    # if optional vector dependencies are unavailable.
+    try:
+        from tracer.queries.scan_clustering import (
+            find_success_trace_baseline,
+            get_cluster_trace_embeddings,
+        )
+    except ImportError:
+        logger.warning(
+            "feed_passing_baseline_import_failed",
+            cluster_id=cluster_id,
+            project_id=project_id,
+            exc_info=True,
+        )
+        return []
 
     rep = get_cluster_trace_embeddings(cluster_id, project_id)
     if not rep:
@@ -2313,9 +2437,10 @@ def _get_trace_totals(
 def _get_trace_totals_batch(
     trace_ids: list[str], project_id: str | None = None
 ) -> dict:
-    """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
+    """Return {trace_id_str: (latency, prompt, completion)}: the root span's
+    latency and the spans' summed tokens.
 
-    Summed CH-side — three ints per trace come back, not the span payloads.
+    Worked out CH-side — three ints per trace come back, not the span payloads.
     ``project_id`` (optional) prunes the scan by primary-key prefix.
     """
     if not trace_ids:
@@ -2662,10 +2787,24 @@ def _omega_findings_to_reel(
             attrs = context.get("attrs_string") or {}
             input_value = attrs.get("input.value")
             output_value = attrs.get("output.value")
-            if input_value is None and context.get("input") not in (None, "", "null"):
-                input_value = context["input"]
-            if output_value is None and context.get("output") not in (None, "", "null"):
-                output_value = context["output"]
+            # A side whose full content could not be read holds only its
+            # stored preview: it is never shown as the recorded value. The
+            # typed attribute still is; without one the side is marked.
+            flagged = unavailable_sides(context)
+            unavailable: list[str] = []
+            if input_value is None:
+                if "input" in flagged:
+                    unavailable.append("input")
+                elif context.get("input") not in (None, "", "null"):
+                    input_value = context["input"]
+            if output_value is None:
+                if "output" in flagged:
+                    unavailable.append("output")
+                elif context.get("output") not in (None, "", "null"):
+                    output_value = context["output"]
+            step_unavailable = (
+                {CONTENT_UNAVAILABLE_KEY: unavailable} if unavailable else {}
+            )
             steps.append(
                 {
                     "label": role.upper(),
@@ -2687,6 +2826,7 @@ def _omega_findings_to_reel(
                     else None,
                     "io_source": "recorded_span" if context else None,
                     "meta": None,
+                    **step_unavailable,
                 }
             )
     return steps[:8]
@@ -3068,14 +3208,10 @@ def _fetch_success_trace_pass_reel(
     output_text = None
     if root:
         # CHSpan typed-Map string-valued attrs live in attrs_string; fall back
-        # to the raw span payload when the typed attr is absent.
-        attrs = root.attrs_string or {}
-        input_text = attrs.get("input.value")
-        output_text = attrs.get("output.value")
-        if input_text is None and root.input is not None:
-            input_text = _safe_str(root.input)
-        if output_text is None and root.output is not None:
-            output_text = _safe_str(root.output)
+        # to the raw span payload when the typed attr is absent (marked when
+        # its full content could not be read).
+        input_text = _root_side_text(root, "input")
+        output_text = _root_side_text(root, "output")
 
     if input_text:
         steps.append({"label": "USER INPUT", "text": input_text, "meta": None})
@@ -3410,7 +3546,7 @@ def _fetch_traces_aggregates(
     if avg_score is None and member_session_ids:
         avg_score = _avg_session_eval_score(member_session_ids, project_id=project_id)
 
-    # Latency percentiles: sum(latency_ms) per trace via CH batch helper.
+    # Latency percentiles: each trace's root latency via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
     per_trace_latency: list[int] = [
         t[0] for t in totals_by_trace.values() if t[0] is not None
@@ -3667,8 +3803,19 @@ def _avg_eval_score(
     )
 
 
+# How long after it starts a trace may still arrive and count as arriving in the
+# trends window: the lag the scan sweep allows
+# (CHSpanReader._CANDIDATE_START_FLOOR).
+_TRENDS_ARRIVAL_LAG = timedelta(days=7)
+
+
 def _project_scope_total(
-    project_id: str, source: str, start, end=None, *, omega: bool = False
+    project_id: str,
+    source: str,
+    start: datetime,
+    end: datetime | None = None,
+    *,
+    omega: bool = False,
 ) -> int:
     """Total project-wide events in a window, matched to the cluster's source.
 
@@ -3684,16 +3831,24 @@ def _project_scope_total(
         # switching only this denominator to event time makes late/backfilled
         # traces produce an invalid rate. Normal trace/list/graph product windows
         # use indexed ``start_time`` instead.
+        #
+        # Arrival time prunes nothing: spans is partitioned and sorted by start
+        # time. The start-time floor keeps the read to the window's partitions;
+        # it leaves out only traces that arrived more than the lag after they
+        # started. No upper bound: a producer's clock may run ahead.
+        start_floor = start - _TRENDS_ARRIVAL_LAG
         with get_reader() as reader:
             if end is not None:
                 return reader.count_with_filters(
                     project_id=str(project_id),
                     created_at_half_open_range=(start, end),
+                    start_time_gte=start_floor,
                     roots_only=True,
                 )
             return reader.count_with_filters(
                 project_id=str(project_id),
                 created_at_gte=start,
+                start_time_gte=start_floor,
                 roots_only=True,
             )
     qs = TraceInvestigationReport.objects.filter(
@@ -3743,8 +3898,8 @@ def _fetch_trend_metrics(
         project_id, cluster_source, prev_start, cur_start, omega=omega
     )
 
-    cur_numerator = len(set(cur_traces)) if omega else len(cur_traces)
-    prev_numerator = len(set(prev_traces)) if omega else len(prev_traces)
+    cur_numerator = len(set(cur_traces))
+    prev_numerator = len(set(prev_traces))
     cur_err_rate = (100.0 * cur_numerator / cur_total) if cur_total else 0.0
     prev_err_rate = (100.0 * prev_numerator / prev_total) if prev_total else 0.0
 

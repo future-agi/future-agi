@@ -3,7 +3,7 @@ import { create } from "src/utils/zustand";
 import { captureFalconRequest } from "src/sections/falcon-ai/store/falconRequestGuard";
 
 // The list's time range when the user has not picked one, in days.
-export const DEFAULT_TIME_RANGE = "7";
+export const DEFAULT_TIME_RANGE = "30";
 
 /**
  * UI-only state for the Error Feed.

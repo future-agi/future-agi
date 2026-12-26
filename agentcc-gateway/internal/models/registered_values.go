@@ -26,16 +26,72 @@ func ContainsRegisteredValue(body []byte) bool {
 			return true
 		}
 	}
-	if bytes.IndexByte(body, '\\') < 0 {
-		return false
+	if bytes.IndexByte(body, '\\') >= 0 {
+		decoded := unescapeJSONStringBytes(body)
+		for _, secret := range secrets {
+			if bytes.Contains(decoded, []byte(secret.raw)) {
+				return true
+			}
+		}
 	}
-	decoded := unescapeJSONStringBytes(body)
-	for _, secret := range secrets {
-		if bytes.Contains(decoded, []byte(secret.raw)) {
-			return true
+	if bytes.IndexByte(body, '%') >= 0 && containsSecretInPercentSpans(body, secrets) {
+		return true
+	}
+	return false
+}
+
+// containsSecretInPercentSpans scans body in coarse ASCII whitespace-delimited
+// runs, decoding valid %XX escapes without splitting on quotes, backticks,
+// angle brackets, or backslashes, and checks whether any secret is quoted in
+// the decoded run.
+func containsSecretInPercentSpans(body []byte, secrets []namedSecret) bool {
+	n := len(body)
+	for i := 0; i < n; {
+		for i < n && isASCIIWhitespace(body[i]) {
+			i++
+		}
+		start := i
+		hasPercent := false
+		for i < n && !isASCIIWhitespace(body[i]) {
+			if body[i] == '%' {
+				hasPercent = true
+			}
+			i++
+		}
+		if !hasPercent {
+			continue
+		}
+		decoded, changed := decodePercentSpanBytes(body[start:i])
+		if !changed {
+			continue
+		}
+		for _, secret := range secrets {
+			if secret.quotedIn(decoded) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func decodePercentSpanBytes(span []byte) ([]byte, bool) {
+	out := make([]byte, 0, len(span))
+	changed := false
+	for i := 0; i < len(span); {
+		if span[i] == '%' && i+2 < len(span) {
+			hi := hexValue(span[i+1])
+			lo := hexValue(span[i+2])
+			if hi >= 0 && lo >= 0 {
+				out = append(out, byte(hi<<4|lo))
+				changed = true
+				i += 3
+				continue
+			}
+		}
+		out = append(out, span[i])
+		i++
+	}
+	return out, changed
 }
 
 // quotedInRawOrEscaped reports whether body holds the secret as supplied or,
@@ -133,7 +189,9 @@ func (rc *RequestContext) ContainsSecret(body []byte) bool {
 		return false
 	}
 	var decoded []byte
+	var named []namedSecret
 	hasBackslash := bytes.IndexByte(body, '\\') >= 0
+	hasPercent := bytes.IndexByte(body, '%') >= 0
 	for _, secret := range secrets {
 		if secret = strings.TrimSpace(secret); len(secret) < minSecretLen {
 			continue
@@ -150,13 +208,19 @@ func (rc *RequestContext) ContainsSecret(body []byte) bool {
 				return true
 			}
 		}
+		if hasPercent {
+			named = append(named, ns)
+		}
+	}
+	if len(named) > 0 && containsSecretInPercentSpans(body, named) {
+		return true
 	}
 	return false
 }
 
 // ContainsSecretValue reports whether body holds secret (once trimmed, if at
-// least minSecretLen bytes) in raw, encoding/json-escaped, or general
-// JSON-escaped form (including "\/" and "\uXXXX").
+// least minSecretLen bytes) in raw, encoding/json-escaped, general
+// JSON-escaped (including "\/" and "\uXXXX"), or partly percent-encoded form.
 func ContainsSecretValue(body []byte, secret string) bool {
 	if len(body) == 0 {
 		return false
@@ -165,5 +229,9 @@ func ContainsSecretValue(body []byte, secret string) bool {
 	if len(secret) < minSecretLen {
 		return false
 	}
-	return newNamedSecret(secret).quotedIn(body)
+	ns := newNamedSecret(secret)
+	if ns.quotedIn(body) {
+		return true
+	}
+	return bytes.IndexByte(body, '%') >= 0 && containsSecretInPercentSpans(body, []namedSecret{ns})
 }

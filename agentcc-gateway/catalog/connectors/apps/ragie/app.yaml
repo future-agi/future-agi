@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ragie"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ragie"
 description: "Managed RAG-as-a-service for multimodal ingestion, partitioning, and retrieval."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.ragie.ai"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.ragie.ai"

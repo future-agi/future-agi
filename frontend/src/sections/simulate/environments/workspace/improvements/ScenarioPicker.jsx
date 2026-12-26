@@ -116,7 +116,7 @@ function ScenarioList({
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
             <InputBase

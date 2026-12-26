@@ -81,9 +81,9 @@ export function MenuRow({ item, onRun, dense = true }) {
         }}
       >
         {item.checked ? (
-          <Iconify icon="solar:check-linear" width={16} />
+          <Iconify icon="solar:check-linear" width={14} />
         ) : item.icon ? (
-          <Iconify icon={item.icon} width={16} />
+          <Iconify icon={item.icon} width={14} />
         ) : null}
       </ListItemIcon>
       <ListItemText

@@ -1,0 +1,162 @@
+import React, { useCallback, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
+import Typography from "@mui/material/Typography";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
+
+import { ClosableDialog } from "src/components/custom-dialog";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { OMEGA_PART } from "src/sections/omega/shell/rollout";
+import { switchoverSentence } from "src/sections/omega/shell/switches";
+import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
+
+import {
+  deploymentKeys,
+  newIdempotencyKey,
+  retryIdempotent,
+  useDeploymentMutation,
+} from "../../api/queries";
+import { computeRevisionDiff } from "../../lib/revisionDiff";
+import ActionError from "./ActionError";
+import ReasonField from "./ReasonField";
+import RevisionDiffPanel from "./RevisionDiffPanel";
+
+export default function RollbackDialog({
+  deployment,
+  target,
+  liveRevisionRecord,
+  onClose,
+}) {
+  const { enqueueSnackbar } = useSnackbar();
+  const queryClient = useQueryClient();
+  const { currentWorkspaceId } = useWorkspace();
+  const scope = currentWorkspaceId ?? "none";
+  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
+  const [reason, setReason] = useState("");
+  const resolvedLive =
+    liveRevisionRecord ??
+    (deployment.revisions || []).find(
+      (r) => r.revision === deployment.liveRevision,
+    ) ??
+    null;
+  const diff = computeRevisionDiff(resolvedLive, target);
+  // One key per decision: a retried send replays EE's first answer, and an
+  // edited reason is a new decision with a new key.
+  const key = useRef(newIdempotencyKey("rollback"));
+  const expected = useRef(deployment.liveRevision);
+  const sent = useRef({});
+  const refresh = useCallback(
+    () =>
+      queryClient.refetchQueries({
+        queryKey: deploymentKeys.one(scope, deployment.id),
+      }),
+    [queryClient, scope, deployment.id],
+  );
+  const rollback = useDeploymentMutation(
+    (api) =>
+      api.rollback(deployment.id, target.revision, sent.current, {
+        idempotencyKey: key.current,
+      }),
+    {
+      retry: retryIdempotent,
+      onSuccess: () => {
+        enqueueSnackbar(`Rolling back to revision ${target.revision}`, {
+          variant: "info",
+        });
+        onClose();
+      },
+    },
+  );
+  const submit = () => {
+    const text = reason.trim();
+    key.current = newIdempotencyKey("rollback");
+    sent.current = {
+      expectedRevision: expected.current,
+      ...(text ? { reason: text } : {}),
+    };
+    rollback.mutate();
+  };
+  return (
+    <ClosableDialog
+      open
+      onClose={rollback.isPending ? undefined : onClose}
+      maxWidth="xs"
+      fullWidth
+    >
+      <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
+        Roll back to revision {target.revision}?
+      </DialogTitle>
+      <DialogContent
+        sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
+      >
+        <Typography typography="s1" color="text.secondary">
+          Revision {expected.current} is live now. Revision {target.revision}{" "}
+          starts again with the bundle and settings it was deployed with.{" "}
+          <span data-testid="switchover-note">
+            {switchoverSentence(noDowntime, target.revision)}
+          </span>{" "}
+          If anything changed since you opened this, nothing happens.
+        </Typography>
+        <RevisionDiffPanel diff={diff} />
+        <Box sx={{ pt: 0.5 }}>
+          <ReasonField
+            value={reason}
+            onChange={(next) => {
+              // An edited reason is a new decision: the failed send's error
+              // (and its Try again with the old key) goes away.
+              if (rollback.error) rollback.reset();
+              setReason(next);
+            }}
+            disabled={rollback.isPending}
+          />
+        </Box>
+        {rollback.error && (
+          <ActionError
+            error={rollback.error}
+            kind="rollback"
+            onRetry={() => rollback.mutate()}
+            onRefresh={async () => {
+              await refresh();
+              onClose();
+            }}
+          />
+        )}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onClose}
+          disabled={rollback.isPending}
+        >
+          Cancel
+        </Button>
+        <Button
+          size="small"
+          variant="contained"
+          color="error"
+          onClick={submit}
+          disabled={rollback.isPending}
+          data-testid="confirm-rollback"
+        >
+          {rollback.isPending
+            ? "Rolling back…"
+            : `Roll back to revision ${target.revision}`}
+        </Button>
+      </DialogActions>
+    </ClosableDialog>
+  );
+}
+
+RollbackDialog.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  target: PropTypes.object.isRequired,
+  liveRevisionRecord: PropTypes.object,
+  onClose: PropTypes.func.isRequired,
+};

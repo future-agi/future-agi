@@ -5,6 +5,7 @@
 // The model below is pure; `fetchDatasetRows` is the only network call.
 import axios, { endpoints } from "src/utils/axios";
 import { tableRequestFor } from "src/sections/develop-detail/DataTab/Versions/versionedSource";
+import { pickedRowsFilters } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import { splitsFilter } from "src/api/develop/experiment-create";
 import {
   EXPORT_FORMATS,
@@ -84,7 +85,7 @@ const reasonOf = (row, column, reasonColumn) =>
   null;
 
 // Values typed by the column's data_type, for Parquet and JSON (CSV keeps
-// the cell text byte for byte). A column is typed only when every value in
+// the cell text). A column is typed only when every value in
 // the export parses; otherwise it stays text. Boolean cells read
 // true/false, or Passed/Failed as the grid shows pass/fail evals.
 const NUMBER_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
@@ -145,11 +146,12 @@ export function rowMetadataKeys(rows) {
  * The file's records and flat columns for one choice.
  * JSON / JSONL records follow the column roles: `{row_id, row, splits,
  * input{}, expected{}, metadata{}, fields{} (no role), generated{},
- * row_metadata{}}`; CSV / Parquet get the same values flat, one column each
- * (eval reasons in `<eval> reason`). `flatRows` hold the cell text (CSV);
- * `typedRows` and the records hold float / integer / boolean columns as
- * numbers and booleans (typedColumnsOf), and those flat columns carry
- * their Parquet `type`.
+ * row_metadata{}}`; Parquet gets the same values flat (`flat`), one column
+ * each (eval reasons in `<eval>-reason`). `csvColumns` are the CSV's: the
+ * dataset's own columns, names and stored order. `flatRows` hold the cell
+ * text (CSV); `typedRows` and the records hold float / integer / boolean
+ * columns as numbers and booleans (typedColumnsOf), and those flat columns
+ * carry their Parquet `type`.
  * @param {{columns: object[], rows: object[], splitNames?: Object<string,string>,
  *   generated?: boolean, rowMetadata?: boolean}} p
  */
@@ -179,7 +181,10 @@ export function datasetRecords({
       isEvalColumn(c)
         ? [
             { key: `g:${c.id}`, label: c.name, ...typeOf(c) },
-            { key: `r:${c.id}`, label: `${c.name} reason` },
+            {
+              key: `r:${c.id}`,
+              label: reasons[c.id]?.name ?? `${c.name}-reason`,
+            },
           ]
         : [{ key: `g:${c.id}`, label: c.name, ...typeOf(c) }],
     ),
@@ -199,6 +204,22 @@ export function datasetRecords({
     return { key, label };
   });
   flat.unshift(...metadataColumns);
+  // The CSV has the shape scripts already read: every column of the dataset
+  // under its stored name, in the stored order, a reason column with its own
+  // cell. Row metadata and splits, when there are any, come after them.
+  const reasonColumns = generated
+    ? (columns ?? []).filter((c) => c?.id && isReasonColumn(c))
+    : [];
+  const csvKeyOf = (c) => {
+    if (isUserColumn(c)) return `u:${c.id}`;
+    return isReasonColumn(c) ? `c:${c.id}` : `g:${c.id}`;
+  };
+  const csvColumns = [
+    ...(columns ?? [])
+      .filter((c) => c?.id && (generated || isUserColumn(c)))
+      .map((c) => ({ key: csvKeyOf(c), label: c.name })),
+    ...flat.filter((c) => c.key.startsWith("m:")),
+  ];
   const flatRows = [];
   const typedRows = [];
   const records = (rows ?? []).map((r) => {
@@ -238,6 +259,9 @@ export function datasetRecords({
         } else rec.generated[c.name] = jsonValue(c, v);
       });
     }
+    reasonColumns.forEach((c) => {
+      flatRow[`c:${c.id}`] = valueOf(r, c);
+    });
     if (metaKeys.length) {
       const meta = r?.row_meta?.metadata ?? {};
       rec.row_metadata = {};
@@ -251,7 +275,9 @@ export function datasetRecords({
     typedRows.push(typedRow);
     return rec;
   });
-  return { records, flat, flatRows, typedRows };
+  if (flatRows.some((r) => r.splits))
+    csvColumns.push(flat.find((c) => c.key === "splits"));
+  return { records, flat, csvColumns, flatRows, typedRows };
 }
 
 /**
@@ -296,13 +322,14 @@ export function formatBlocker(format, roles) {
 
 /**
  * The file for one format: `{data, mime, name}`. `data` is text, or bytes
- * for Parquet. CSV writes the cell text (`flatRows`); Parquet the typed
- * values (`typedRows`).
+ * for Parquet. CSV writes the cell text (`flatRows`) of `csvColumns`; Parquet
+ * the typed values (`typedRows`) of `flat`.
  */
 export function datasetFile({
   format,
   records,
   flat,
+  csvColumns,
   flatRows,
   typedRows,
   rows,
@@ -346,7 +373,7 @@ export function datasetFile({
       data = toOpenAiEvals(messageRows(), messageRoles);
       break;
     default:
-      data = toCsv(flatRows, flat);
+      data = toCsv(flatRows, csvColumns);
   }
   return {
     data,
@@ -356,8 +383,25 @@ export function datasetFile({
 }
 
 /**
+ * A selection's `system:row_ids` filter as the request can carry it: a big
+ * selection is too long for the URL, so the caller also keeps only these rows
+ * from the pages itself. `ids` is null with no selection.
+ */
+function splitRowIds(filters) {
+  const isRowIds = (f) => f?.column_id === "system:row_ids";
+  const picked = (filters ?? []).filter(isRowIds);
+  const rest = (filters ?? []).filter((f) => !isRowIds(f));
+  if (!picked.length) return { sent: rest, ids: null };
+  const ids = new Set(
+    picked.flatMap((f) => f.filter_config?.filter_value ?? []),
+  );
+  return { sent: [...rest, ...pickedRowsFilters([...ids])], ids };
+}
+
+/**
  * Every row of one version (and filter), paged. Latest reads get-dataset-
- * table; an older version reads N3. Returns `{columns, rows, total,
+ * table; an older version reads N3. A row selection reads until each picked
+ * row is found and returns only those. Returns `{columns, rows, total,
  * datasetName, datasetConfig, version}`.
  * @param {{datasetId: string, version?: {id: string, number: number}|null,
  *   isLatest?: boolean, splitIds?: string[], filters?: object[], search?: string,
@@ -372,8 +416,10 @@ export async function fetchDatasetRows({
   search = "",
   onProgress,
 }) {
-  const allFilters = [...(filters ?? []), ...splitsFilter(splitIds)];
+  const { sent, ids } = splitRowIds(filters);
+  const allFilters = [...sent, ...splitsFilter(splitIds)];
   const rows = [];
+  let read = 0;
   let columns = [];
   let total = null;
   let datasetName = null;
@@ -410,12 +456,13 @@ export async function fetchDatasetRows({
       meta = result.metadata ?? null;
     }
     const table = result.table ?? [];
-    rows.push(...table);
-    onProgress?.(rows.length, total);
+    read += table.length;
+    rows.push(...(ids ? table.filter((r) => ids.has(r.row_id)) : table));
+    onProgress?.(read, total);
     const more =
       result.metadata?.has_more ??
-      (total != null ? rows.length < total : table.length === EXPORT_PAGE_SIZE);
-    if (!more || !table.length) break;
+      (total != null ? read < total : table.length === EXPORT_PAGE_SIZE);
+    if (!more || !table.length || (ids && rows.length >= ids.size)) break;
   }
   // N3 lists an older version's user columns without their `role`; the
   // roles are the dataset's (latest column_config), so read them once.
@@ -435,7 +482,7 @@ export async function fetchDatasetRows({
   return {
     columns,
     rows,
-    total: total ?? rows.length,
+    total: ids ? rows.length : total ?? rows.length,
     datasetName,
     datasetConfig,
     version: meta?.version ?? null,
@@ -451,13 +498,15 @@ export async function countDatasetRows({
   filters = null,
   search = "",
 }) {
+  const { sent, ids } = splitRowIds(filters);
+  if (ids) return ids.size;
   const { url, params } = tableRequestFor({
     datasetId,
     versionNumber: isLatest ? null : version?.number ?? null,
     versionId: isLatest ? null : version?.id ?? null,
     compare: "none",
     params: {
-      filters: JSON.stringify([...(filters ?? []), ...splitsFilter(splitIds)]),
+      filters: JSON.stringify([...sent, ...splitsFilter(splitIds)]),
       current_page_index: 0,
       page_size: 1,
       ...(search

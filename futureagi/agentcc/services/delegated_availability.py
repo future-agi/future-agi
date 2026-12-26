@@ -30,6 +30,12 @@ _NO_REPORT: dict[str, object] = {}
 _REPORT_FIELDS = ("playground", "batch", "cluster")
 
 BATCH_SINGLE_REPLICA_MESSAGE = "Batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version."
+# No setting makes the console submit a batch (console_batch_submission_available),
+# so the refusal names the way that works on every deployment.
+BATCH_SUBMIT_MESSAGE = (
+    "Batch jobs can't be submitted from the console yet. Send them to the gateway "
+    "with a gateway API key instead: POST /v1/batches."
+)
 
 
 def delegated_enabled(*, batch=False):
@@ -42,6 +48,19 @@ def delegated_enabled(*, batch=False):
     # takes precedence over the environment; only True or "true" is on.
     value = getattr(settings, name, os.environ.get(name, "true"))
     return value is True or value == "true"
+
+
+def console_batch_submission_available() -> bool:
+    """Whether the console can submit a batch job through the gateway.
+
+    The gateway accepts a batch submission only with a delegated envelope and
+    batch grant, and this console sends neither, so submission is never
+    offered here, whatever the switch or the gateway's report says. The
+    gateway read reports it as ``delegated_batch_available`` and submit-batch
+    refuses with unavailable_response(batch=True). Reading and cancelling a
+    batch by its ID stay available.
+    """
+    return False
 
 
 CONSOLE_RUN_SWITCH = "AGENTCC_DELEGATED_CONSOLE_RUN_ENABLED"
@@ -149,15 +168,12 @@ def batch_needs_single_replica(report):
 def unavailable_response(*, batch=False, report=None):
     if batch and batch_needs_single_replica(report):
         message = BATCH_SINGLE_REPLICA_MESSAGE
+    elif batch:
+        message = BATCH_SUBMIT_MESSAGE
     else:
-        surface, verb = (
-            ("Batch submission", "is")
-            if batch
-            else ("Try it and Guardrail test", "are")
-        )
         message = (
-            f"Unavailable in this release: {surface} {verb} turned off on this "
-            "deployment."
+            "Unavailable in this release: Try it and Guardrail test are turned off "
+            "on this deployment."
         )
     return Response(
         build_error_envelope(

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-books"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho Books"
 description: "Cloud accounting software automating invoicing, vendor bills, bank feeds, and GST/VAT filing."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://www.zoho.com/books/api/v3/introduction/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.zoho.com/books/api/v3/introduction/"

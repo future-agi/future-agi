@@ -10,12 +10,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import transaction
 from rest_framework.test import APIClient
 
 from simulate.models import (
     HarnessNudge,
+    HostedHarnessAttempt,
     HostedHarnessBuilderTurnUsage,
     HostedHarnessConversation,
+    HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
     HostedHarnessJob,
 )
@@ -25,6 +28,8 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     create_hosted_job,
     create_selected_harness_run,
+    execution_manifest_for_job,
+    hash_secret,
     register_attempt,
 )
 from simulate.services.hosted_harness_conversation import (
@@ -37,9 +42,42 @@ from simulate.services.hosted_harness_conversation import (
     serialize_conversation,
 )
 from simulate.tests.e2b_commands import E2BBackedSandbox
+from simulate.utils.websocket_notifications import notify_environment_update
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
+
+
+def _split_commit_callbacks(callbacks):
+    """Split commit callbacks into (Environment status publishes, the rest).
+
+    A conversation state change also publishes an Environment status update on
+    commit, so sandbox-stop assertions look only at the other callbacks.
+    """
+    publishes = [
+        cb for cb in callbacks if getattr(cb, "func", None) is notify_environment_update
+    ]
+    others = [cb for cb in callbacks if cb not in publishes]
+    return publishes, others
+
+
+class _Stops(list):
+    error: Exception | None = None
+
+
+@pytest.fixture(autouse=True)
+def stops(monkeypatch):
+    from simulate.tasks import harness_nudges
+
+    recorded = _Stops()
+
+    def record(conversation_id, provider_ref):
+        if recorded.error is not None:
+            raise recorded.error
+        recorded.append((conversation_id, provider_ref))
+
+    monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", record)
+    return recorded
 
 
 def _payload():
@@ -743,6 +781,190 @@ def test_a_post_build_turn_that_cannot_be_priced_keeps_its_usage_and_bills_nothi
 @pytest.mark.django_db
 @pytest.mark.requires_ee
 @requires_cloud_billing
+def test_builder_turn_billing_enqueues_durable_retry_on_transient_error(
+    organization, monkeypatch, django_capture_on_commit_callbacks
+):
+    """A transient DB error in on_commit enqueues the Temporal retry, which bills the turn."""
+    from django.db import OperationalError
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from ee.usage.services import emitter
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    billed = []
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    queued = []
+    monkeypatch.setattr(
+        usage_tasks.bill_hosted_harness_builder_turn,
+        "apply_async",
+        lambda args, **options: queued.append((list(args), options)),
+    )
+
+    _job, conversation, command, capability = _post_build_turn(
+        organization, "transient-billing-error"
+    )
+    ending = {
+        "command_message_id": str(command.id),
+        "outcome": "success",
+        "usage": _TURN_USAGE,
+    }
+
+    def fail_get_or_create(*args, **kwargs):
+        raise OperationalError("temporary connection reset")
+
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        fail_get_or_create,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        _deliver(conversation, capability, 1, "turn_started", {})
+        _deliver(conversation, capability, 2, "turn_completed", ending)
+
+    assert _turn_rows(command) == []
+    assert billed == []
+    assert len(queued) == 1
+    args, options = queued[0]
+    lease = capability.lease
+    # The retry carries the lease that ran the turn, so it can tell a metered turn.
+    scope = f"lease:{lease.id}:{lease.fence_hash}"
+    assert args == [str(conversation.id), ending, scope]
+    assert options["task_id"] == f"hosted-harness-builder-turn-bill-{command.id}"
+    assert options["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
+
+    # When the transient error clears, running the retry activity bills the turn.
+    monkeypatch.undo()
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    with django_capture_on_commit_callbacks(execute=True):
+        result = usage_tasks.bill_hosted_harness_builder_turn._original_func(*args)
+
+    assert result == {"conversation_id": str(conversation.id), "billed": True}
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
+
+
+@pytest.mark.django_db
+def test_builder_turn_billing_activity_reraises_on_error(organization, monkeypatch):
+    """The durable retry activity re-raises DB errors so Temporal retries them."""
+    from django.db import OperationalError
+
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    _job, conversation, command, _capability = _post_build_turn(
+        organization, "activity-reraise"
+    )
+
+    def fail_get_or_create(*args, **kwargs):
+        raise OperationalError("still unavailable")
+
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        fail_get_or_create,
+    )
+    with pytest.raises(OperationalError, match="still unavailable"):
+        usage_tasks.bill_hosted_harness_builder_turn._original_func(
+            str(conversation.id),
+            {"command_message_id": str(command.id), "usage": _TURN_USAGE},
+        )
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_replayed_turn_completed_bills_unbilled_builder_turn(
+    organization, monkeypatch, django_capture_on_commit_callbacks
+):
+    """Replaying a chat-only turn_completed event bills it if the prior on_commit failed."""
+    from django.db import OperationalError
+
+    from ee.usage.services import emitter
+    from simulate.tasks import hosted_harness_usage as usage_tasks
+
+    billed = []
+    monkeypatch.setattr(emitter, "emit", billed.append)
+    monkeypatch.setattr(
+        usage_tasks.bill_hosted_harness_builder_turn,
+        "apply_async",
+        lambda args, **options: None,
+    )
+    _job, conversation, command, capability = _post_build_turn(
+        organization, "replay-unbilled-turn"
+    )
+    ending = {
+        "command_message_id": str(command.id),
+        "outcome": "success",
+        "usage": _TURN_USAGE,
+    }
+    event = {
+        "schema_version": "futureagi.harness-conversation-event.v1",
+        "event_id": f"ce-replay-{uuid.uuid4()}",
+        "conversation_id": str(conversation.id),
+        "sequence": 2,
+        "kind": "turn_completed",
+        "message_id": None,
+        "stage": "builder",
+        "invocation_id": "turn-1",
+        "function_call_id": None,
+        "emitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "payload": ending,
+    }
+    event["digest"] = canonical_digest(event)
+
+    def post_turn_completed():
+        response = APIClient().post(
+            f"{BASE}/{conversation.id}/events/",
+            {
+                "schema_version": "futureagi.harness-conversation-event.v1",
+                "acknowledged_through": 1,
+                "events": [event],
+            },
+            format="json",
+            **_headers(capability),
+        )
+        assert response.status_code == 200, response.content
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _deliver(conversation, capability, 1, "turn_started", {})
+
+    # First delivery persists the event, but billing fails transiently.
+    original_get_or_create = (
+        HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create
+    )
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        lambda *a, **kw: (_ for _ in ()).throw(OperationalError("db blip")),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert _turn_rows(command) == []
+    assert billed == []
+
+    # Replaying the exact same event_id after the DB recovers bills the turn.
+    monkeypatch.setattr(
+        HostedHarnessBuilderTurnUsage.no_workspace_objects,
+        "get_or_create",
+        original_get_or_create,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
+
+    # A subsequent replay sees the recorded usage row and does not re-emit.
+    with django_capture_on_commit_callbacks(execute=True):
+        post_turn_completed()
+
+    assert len(_turn_rows(command)) == 1
+    assert len(billed) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
 @pytest.mark.parametrize(
     "bad",
     [
@@ -1438,7 +1660,7 @@ def test_completed_chat_turn_publishes_its_checkpoint_to_the_environment(
     assert created
     assert [
         (entry["scenario_key"], entry["trial_index"])
-        for entry in run.payload["metadata"]["execution_manifest"]
+        for entry in execution_manifest_for_job(run)
     ] == [(_key(NAMES[2]), 1), (_key(NAMES[2]), 2)]
 
     # A redelivered promotion neither registers the new scenario twice nor rebinds it.
@@ -1501,6 +1723,62 @@ def test_chat_run_tool_publishes_the_checkpoint_before_the_run_starts(
         "scenario_count": 3,
         "runnable": sorted(_key(name) for name in NAMES),
     }
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_chat_rerun_at_the_plan_limit_is_refused_before_anything_runs(
+    user, workspace, monkeypatch
+):
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+    from simulate.services.harness_provider import HostedHarnessProvider
+    from simulate.tests.test_harness_amend_archive import _run_environment
+    from simulate.views import hosted_harness_conversation as conversation_views
+
+    environment = _run_environment(user, workspace, "chat-rerun-limit")
+    conversation, _command, _ = enqueue_message(
+        environment, content="Run it", client_request_id="rerun-limit"
+    )
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-rerun-limit",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        metering,
+        "check_usage",
+        lambda *args, **kwargs: CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="voice_sim_minutes",
+            reason="Free plan limit reached",
+        ),
+    )
+    reruns, promotions = [], []
+    monkeypatch.setattr(
+        HostedHarnessProvider,
+        "rerun_saved",
+        lambda *args, **kwargs: reruns.append(args) or {},
+    )
+    monkeypatch.setattr(
+        conversation_views, "promote_latest_checkpoint", promotions.append
+    )
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/rerun/",
+        {},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+    assert reruns == []
+    assert promotions == []
 
 
 @pytest.mark.django_db
@@ -1947,6 +2225,1154 @@ def test_give_up_reply_says_whether_the_turn_started(organization, started):
         assert "not delivered" not in reply.content
     else:
         assert reply.content.startswith("The environment chat could not start")
+
+
+def _lease_of(conversation):
+    return HostedHarnessConversationLease.no_workspace_objects.get(
+        conversation=conversation
+    )
+
+
+def _stale_turn(organization, key, **lease_fields):
+    conversation, command = _started_turn(
+        organization,
+        key,
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(**lease_fields)
+    return conversation, command
+
+
+@pytest.mark.django_db
+def test_stop_chat_sandboxes_after_commit_breaks_on_first_failure_and_retains_remaining(
+    storage, monkeypatch, caplog, django_capture_on_commit_callbacks
+):
+    from simulate.services import chat_sandbox_cleanup
+    from simulate.services.hosted_harness_conversation import (
+        stop_chat_sandboxes_after_commit,
+    )
+    from simulate.tasks import harness_nudges
+
+    dispatched: list[tuple[str, str]] = []
+    retained: list[tuple[str, str]] = []
+
+    def _fail_dispatch(conversation_id, provider_ref):
+        dispatched.append((conversation_id, provider_ref))
+        raise TimeoutError("temporal unavailable")
+
+    real_retain = chat_sandbox_cleanup.retain_pending_sandbox_stop
+
+    def _record_retain(conversation_id, provider_ref):
+        retained.append((str(conversation_id), provider_ref))
+        return real_retain(conversation_id, provider_ref)
+
+    monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", _fail_dispatch)
+    monkeypatch.setattr(
+        chat_sandbox_cleanup, "retain_pending_sandbox_stop", _record_retain
+    )
+
+    batch = [
+        ("conv-1", "sbx-1"),
+        ("conv-2", "sbx-2"),
+        ("conv-3", "sbx-3"),
+    ]
+    with django_capture_on_commit_callbacks(execute=True):
+        stop_chat_sandboxes_after_commit(batch)
+
+    assert dispatched == [("conv-1", "sbx-1")]
+    assert retained == batch
+    failures = [r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message]
+    assert len(failures) == 1
+    assert "skipped=2" in failures[0].message
+    assert (
+        len([k for k in storage.objects if k.startswith(chat_sandbox_cleanup._PREFIX)])
+        == 3
+    )
+
+    # Even if storage also fails while retaining markers, the hook never re-raises or re-dispatches.
+    dispatched.clear()
+    monkeypatch.setattr(
+        chat_sandbox_cleanup, "retain_pending_sandbox_stop", real_retain
+    )
+    monkeypatch.setattr(
+        storage,
+        "put_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("storage down")),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        stop_chat_sandboxes_after_commit([("conv-4", "sbx-4"), ("conv-5", "sbx-5")])
+
+    assert dispatched == [("conv-4", "sbx-4")]
+
+
+@pytest.mark.django_db
+def test_abandon_stops_the_sandbox_after_commit(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, command = _stale_turn(organization, "abandon-stop")
+    lease = _lease_of(conversation)
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 1
+
+    command.refresh_from_db()
+    lease.refresh_from_db()
+    assert command.state == HostedHarnessConversationMessage.State.FAILED
+    assert lease.state == "expired"
+    assert stops == []
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
+    assert stops == [(str(conversation.id), "sandbox")]
+
+
+@pytest.mark.django_db
+def test_abandon_leaves_an_attempts_sandbox_alone(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _stale_turn(organization, "abandon-attempt")
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=conversation.job,
+        attempt_number=1,
+        token_hash=hash_secret("a"),
+        fence_hash=hash_secret("b"),
+        expires_at=timezone.now(),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(attempt=attempt, control_only=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "state, provider_ref",
+    [
+        ("starting", ""),
+        ("starting", "pending:abc"),
+        ("active", ""),
+        ("active", "pending:abc"),
+    ],
+)
+def test_abandon_does_not_stop_a_sandbox_that_never_started(
+    organization, stops, django_capture_on_commit_callbacks, state, provider_ref
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    ref_label = "pending" if provider_ref else "blank"
+    conversation, _command = _started_turn(
+        organization,
+        f"abandon-{state}-{ref_label}",
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    fields = {"state": state, "provider_ref": provider_ref}
+    if state == "starting":
+        fields["heartbeat_at"] = timezone.now() - timedelta(minutes=11)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(**fields)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_stops_a_stale_starting_sandbox_with_a_real_ref(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _started_turn(
+        organization,
+        "abandon-stale-starting",
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(
+        state="starting",
+        provider_ref="sandbox-real",
+        heartbeat_at=timezone.now() - timedelta(minutes=11),
+    )
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 1
+    assert len(stop_callbacks) == 1
+    stop_callbacks[0]()
+    assert stops == [(str(conversation.id), "sandbox-real")]
+
+
+@pytest.mark.django_db
+def test_abandon_schedules_no_stop_when_the_transaction_rolls_back(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _stale_turn(organization, "abandon-rollback")
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with pytest.raises(RuntimeError), transaction.atomic():
+            assert _abandon_outstanding(conversation.id) == 1
+            raise RuntimeError
+
+    assert callbacks == []
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_stops_nothing_before_the_give_up(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _started_turn(
+        organization,
+        "abandon-early",
+        queued_ago=timedelta(minutes=16),
+        polled_ago=timedelta(minutes=2),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 0
+
+    assert callbacks == []
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_retains_marker_and_survives_a_failed_stop(
+    organization, storage, stops, caplog, django_capture_on_commit_callbacks
+):
+    from simulate.services.chat_sandbox_cleanup import _PREFIX
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, command = _stale_turn(organization, "abandon-raise")
+    stops.error = RuntimeError("temporal down")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    command.refresh_from_db()
+    assert command.state == HostedHarnessConversationMessage.State.FAILED
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert len([k for k in storage.objects if k.startswith(_PREFIX)]) == 1
+
+
+def _chat_with_lease(
+    organization,
+    key: str,
+    *,
+    conversation_state: str = HostedHarnessConversation.State.WARM_IDLE,
+    lease_state: str = HostedHarnessConversationLease.State.ACTIVE,
+    provider_ref: str = "sandbox-dead",
+    polled_ago: timedelta | None = timedelta(minutes=11),
+    active_invocation_id: str | None = None,
+    attempt=None,
+):
+    from django.utils import timezone
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["state", "updated_at"])
+    conversation = job.conversation
+    conversation.state = conversation_state
+    conversation.active_invocation_id = active_invocation_id
+    conversation.save(update_fields=["state", "active_invocation_id", "updated_at"])
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref=provider_ref or "placeholder",
+        attempt=attempt,
+        ttl_seconds=1800,
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=lease_state,
+        provider_ref=provider_ref,
+        heartbeat_at=(timezone.now() - polled_ago) if polled_ago is not None else None,
+    )
+    return job, conversation, _lease_of(conversation)
+
+
+@pytest.mark.django_db
+def test_recovery_reaps_dead_chat_lease_across_two_passes(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_DEAD_SECONDS,
+        RUNTIME_STALE_SECONDS,
+        recover_stalled_conversations,
+    )
+
+    assert RUNTIME_DEAD_SECONDS == max(10 * 60, 6 * RUNTIME_STALE_SECONDS)
+    _job, conversation, lease = _chat_with_lease(
+        organization,
+        "dead-lease-two-pass",
+        conversation_state=HostedHarnessConversation.State.RESPONDING,
+        provider_ref="sbx-two-pass",
+        polled_ago=timedelta(minutes=2),
+    )
+    scheduled = []
+
+    with django_capture_on_commit_callbacks(execute=True):
+        first = recover_stalled_conversations(scheduled.append)
+
+    conversation.refresh_from_db()
+    lease.refresh_from_db()
+    assert first["settled"] == 1
+    assert first["reaped"] == 0
+    assert scheduled == []
+    assert conversation.state == HostedHarnessConversation.State.COLD
+    assert lease.state == HostedHarnessConversationLease.State.ACTIVE
+    assert stops == []
+
+    HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+        heartbeat_at=timezone.now() - timedelta(minutes=11)
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        second = recover_stalled_conversations(scheduled.append)
+
+    conversation.refresh_from_db()
+    lease.refresh_from_db()
+    assert second["candidates"] == 0
+    assert second["settled"] == 0
+    assert second["reaped"] == 1
+    assert conversation.state == HostedHarnessConversation.State.COLD
+    assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+    assert stops == [(str(conversation.id), "sbx-two-pass")]
+
+    stops.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        third = recover_stalled_conversations(scheduled.append)
+    assert third["reaped"] == 0
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_dead_lease_reaper_skips_attempt_starting_pending_and_fresh_leases(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _reap_dead_chat_leases
+
+    job_attempt, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="reaper-attempt-job"
+    )
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_attempt,
+        attempt_number=1,
+        token_hash=hash_secret("a"),
+        fence_hash=hash_secret("b"),
+        expires_at=timezone.now(),
+    )
+    _, _, lease_attempt = _chat_with_lease(
+        organization,
+        "reaper-skip-attempt",
+        provider_ref="sbx-attempt",
+        attempt=attempt,
+    )
+    _, _, lease_starting = _chat_with_lease(
+        organization,
+        "reaper-skip-starting",
+        lease_state=HostedHarnessConversationLease.State.STARTING,
+        provider_ref="sbx-starting",
+    )
+    _, _, lease_empty = _chat_with_lease(
+        organization,
+        "reaper-skip-empty",
+        provider_ref="",
+    )
+    _, _, lease_pending = _chat_with_lease(
+        organization,
+        "reaper-skip-pending",
+        provider_ref="pending:claim-1",
+    )
+    _, _, lease_no_hb = _chat_with_lease(
+        organization,
+        "reaper-skip-no-hb",
+        provider_ref="sbx-no-hb",
+        polled_ago=None,
+    )
+    _, _, lease_fresh = _chat_with_lease(
+        organization,
+        "reaper-skip-fresh",
+        provider_ref="sbx-fresh",
+        polled_ago=timedelta(minutes=9),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        reaped = _reap_dead_chat_leases(timezone.now())
+
+    assert reaped == 0
+    assert callbacks == []
+    assert stops == []
+    for lease, expected in (
+        (lease_attempt, HostedHarnessConversationLease.State.ACTIVE),
+        (lease_starting, HostedHarnessConversationLease.State.STARTING),
+        (lease_empty, HostedHarnessConversationLease.State.ACTIVE),
+        (lease_pending, HostedHarnessConversationLease.State.ACTIVE),
+        (lease_no_hb, HostedHarnessConversationLease.State.ACTIVE),
+        (lease_fresh, HostedHarnessConversationLease.State.ACTIVE),
+    ):
+        lease.refresh_from_db()
+        assert lease.state == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("race", ["resumed", "restarted"])
+def test_dead_lease_reaper_skips_lease_changed_before_guarded_update(
+    organization, stops, monkeypatch, django_capture_on_commit_callbacks, race
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import (
+        recover_stalled_conversations,
+    )
+
+    _job, conversation, lease = _chat_with_lease(
+        organization,
+        f"reaper-race-{race}",
+        conversation_state=HostedHarnessConversation.State.WARM_IDLE,
+        provider_ref="sbx-race",
+        polled_ago=timedelta(minutes=11),
+    )
+    manager = HostedHarnessConversationLease.no_workspace_objects
+    original = manager.filter
+
+    def mutate_before_update(*args, **kwargs):
+        if "id" in kwargs:
+            if race == "resumed":
+                original(id=kwargs["id"]).update(heartbeat_at=timezone.now())
+            else:
+                original(id=kwargs["id"]).update(provider_ref="sbx-replacement")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "filter", mutate_before_update)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = recover_stalled_conversations(lambda _id: None)
+
+    lease.refresh_from_db()
+    conversation.refresh_from_db()
+    assert counts["reaped"] == 0
+    assert stops == []
+    assert lease.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conversation.state == HostedHarnessConversation.State.WARM_IDLE
+    if race == "restarted":
+        assert lease.provider_ref == "sbx-replacement"
+
+
+@pytest.mark.django_db
+def test_dead_lease_reaper_cools_idle_warm_conversation_and_preserves_active_states(
+    organization, stops, monkeypatch, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _reap_dead_chat_leases
+
+    _, conv_idle, lease_idle = _chat_with_lease(
+        organization,
+        "reaper-warm-idle",
+        conversation_state=HostedHarnessConversation.State.WARM_IDLE,
+        provider_ref="sbx-warm-idle",
+    )
+    _, conv_inv, lease_inv = _chat_with_lease(
+        organization,
+        "reaper-warm-invocation",
+        conversation_state=HostedHarnessConversation.State.WARM_IDLE,
+        provider_ref="sbx-warm-inv",
+        active_invocation_id="turn-1",
+    )
+    job_unacked, conv_unacked, lease_unacked = _chat_with_lease(
+        organization,
+        "reaper-warm-unacked",
+        conversation_state=HostedHarnessConversation.State.WARM_IDLE,
+        provider_ref="sbx-warm-unacked",
+    )
+    enqueue_message(job_unacked, content="Waiting", client_request_id="unacked-1")
+    _, conv_starting, lease_starting = _chat_with_lease(
+        organization,
+        "reaper-starting",
+        conversation_state=HostedHarnessConversation.State.STARTING,
+        provider_ref="sbx-starting-conv",
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        reaped = _reap_dead_chat_leases(timezone.now())
+
+    assert reaped == 4
+    assert set(stops) == {
+        (str(conv_idle.id), "sbx-warm-idle"),
+        (str(conv_inv.id), "sbx-warm-inv"),
+        (str(conv_unacked.id), "sbx-warm-unacked"),
+        (str(conv_starting.id), "sbx-starting-conv"),
+    }
+    for lease in (lease_idle, lease_inv, lease_unacked, lease_starting):
+        lease.refresh_from_db()
+        assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+    for conv, expected_state in (
+        (conv_idle, HostedHarnessConversation.State.COLD),
+        (conv_inv, HostedHarnessConversation.State.WARM_IDLE),
+        (conv_unacked, HostedHarnessConversation.State.WARM_IDLE),
+        (conv_starting, HostedHarnessConversation.State.STARTING),
+    ):
+        conv.refresh_from_db()
+        assert conv.state == expected_state
+
+    # A concurrent transition to STARTING or enqueue right before the per-row lock is preserved.
+    stops.clear()
+    job_race, conv_race, lease_race = _chat_with_lease(
+        organization,
+        "reaper-concurrent-starting",
+        conversation_state=HostedHarnessConversation.State.WARM_IDLE,
+        provider_ref="sbx-race-starting",
+    )
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+    raced = False
+
+    def enqueue_before_lock(*args, **kwargs):
+        nonlocal raced
+        if not raced:
+            raced = True
+            conv_manager.filter(id=conv_race.id).update(
+                state=HostedHarnessConversation.State.STARTING
+            )
+            enqueue_message(job_race, content="Concurrent", client_request_id="race-1")
+        return original_lock(*args, **kwargs)
+
+    monkeypatch.setattr(conv_manager, "select_for_update", enqueue_before_lock)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _reap_dead_chat_leases(timezone.now()) == 1
+
+    lease_race.refresh_from_db()
+    conv_race.refresh_from_db()
+    assert lease_race.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_race.state == HostedHarnessConversation.State.STARTING
+    assert stops == [(str(conv_race.id), "sbx-race-starting")]
+
+
+@pytest.mark.django_db
+def test_dead_lease_reaper_respects_limit_warns_and_batches_stops_once(
+    organization,
+    storage,
+    stops,
+    monkeypatch,
+    caplog,
+    django_capture_on_commit_callbacks,
+):
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-limit-1",
+        provider_ref="sbx-limit-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-limit-2",
+        provider_ref="sbx-limit-2",
+        polled_ago=timedelta(minutes=14),
+    )
+    _, conv_3, lease_3 = _chat_with_lease(
+        organization,
+        "reaper-limit-3",
+        provider_ref="sbx-limit-3",
+        polled_ago=timedelta(minutes=13),
+    )
+
+    batch_calls: list[list[tuple[str, str]]] = []
+    real_batch_stop = conversations.stop_chat_sandboxes_after_commit
+
+    def record_batch_stop(batch):
+        items = [(str(cid), str(ref)) for cid, ref in batch]
+        batch_calls.append(items)
+        real_batch_stop(items)
+
+    monkeypatch.setattr(
+        conversations, "stop_chat_sandboxes_after_commit", record_batch_stop
+    )
+
+    with (
+        caplog.at_level(
+            "WARNING", logger="simulate.services.hosted_harness_conversation"
+        ),
+        django_capture_on_commit_callbacks(execute=False) as callbacks,
+    ):
+        first = conversations.recover_stalled_conversations(lambda _id: None, limit=2)
+
+    assert first["reaped"] == 2
+    assert batch_calls == [
+        [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
+    ]
+    publishes, stop_callbacks = _split_commit_callbacks(callbacks)
+    assert len(publishes) == 2
+    assert len(stop_callbacks) == 1
+    assert stops == []
+    stop_callbacks[0]()
+    assert stops == [(str(conv_1.id), "sbx-limit-1"), (str(conv_2.id), "sbx-limit-2")]
+    warnings = [
+        r for r in caplog.records if "dead_chat_lease_reaper_limit_reached" in r.message
+    ]
+    assert len(warnings) == 1
+    assert "reaped=2" in warnings[0].message
+    assert "limit=2" in warnings[0].message
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    lease_3.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert lease_2.state == HostedHarnessConversationLease.State.EXPIRED
+    assert lease_3.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert conv_2.state == HostedHarnessConversation.State.COLD
+    assert conv_3.state == HostedHarnessConversation.State.WARM_IDLE
+
+    caplog.clear()
+    batch_calls.clear()
+    stops.clear()
+    with (
+        caplog.at_level(
+            "WARNING", logger="simulate.services.hosted_harness_conversation"
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        second = conversations.recover_stalled_conversations(lambda _id: None, limit=2)
+
+    assert second["reaped"] == 1
+    assert batch_calls == [[(str(conv_3.id), "sbx-limit-3")]]
+    assert stops == [(str(conv_3.id), "sbx-limit-3")]
+    assert not any(
+        "dead_chat_lease_reaper_limit_reached" in r.message for r in caplog.records
+    )
+    lease_3.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_3.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_3.state == HostedHarnessConversation.State.COLD
+
+    # One dispatch failure stops the batch and retains durable markers for all remaining leases.
+    caplog.clear()
+    _chat_with_lease(organization, "reaper-fail-1", provider_ref="sbx-fail-1")
+    _chat_with_lease(organization, "reaper-fail-2", provider_ref="sbx-fail-2")
+    stops.error = RuntimeError("temporal unavailable")
+    with (
+        caplog.at_level(
+            "ERROR", logger="simulate.services.hosted_harness_conversation"
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        third = conversations.recover_stalled_conversations(lambda _id: None, limit=10)
+
+    assert third["reaped"] == 2
+    failures = [r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message]
+    assert len(failures) == 1
+    assert "skipped=1" in failures[0].message
+    assert len([k for k in storage.objects if k.startswith(_PREFIX)]) == 2
+
+
+@pytest.mark.django_db
+def test_dead_lease_reaper_warns_on_full_batch_even_when_candidate_resumes(
+    organization,
+    stops,
+    monkeypatch,
+    caplog,
+    django_capture_on_commit_callbacks,
+):
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-full-resume-1",
+        provider_ref="sbx-full-resume-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-full-resume-2",
+        provider_ref="sbx-full-resume-2",
+        polled_ago=timedelta(minutes=14),
+    )
+
+    manager = HostedHarnessConversationLease.no_workspace_objects
+    original_filter = manager.filter
+
+    def resume_second_before_update(*args, **kwargs):
+        if kwargs.get("id") == lease_2.id:
+            original_filter(id=lease_2.id).update(heartbeat_at=timezone.now())
+        return original_filter(*args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(manager, "filter", resume_second_before_update)
+        with (
+            caplog.at_level(
+                "WARNING", logger="simulate.services.hosted_harness_conversation"
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            reaped = conversations._reap_dead_chat_leases(timezone.now(), limit=2)
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert reaped == 1
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-full-resume-1")]
+    warnings = [
+        r for r in caplog.records if "dead_chat_lease_reaper_limit_reached" in r.message
+    ]
+    assert len(warnings) == 1
+    assert "reaped=1" in warnings[0].message
+    assert "limit=2" in warnings[0].message
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_flushes_committed_stops_when_later_row_raises(
+    organization, storage, stops, monkeypatch, caplog
+):
+    from django.db import OperationalError
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX, _stop_key
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-1",
+        provider_ref="sbx-mid-err-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-2",
+        provider_ref="sbx-mid-err-2",
+        polled_ago=timedelta(minutes=14),
+    )
+    _, conv_3, lease_3 = _chat_with_lease(
+        organization,
+        "reaper-mid-err-3",
+        provider_ref="sbx-mid-err-3",
+        polled_ago=timedelta(minutes=13),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+
+    def fail_on_second_lock():
+        calls = 0
+
+        def _lock(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OperationalError("db connection lost")
+            return original_lock(*args, **kwargs)
+
+        return _lock
+
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock())
+        with pytest.raises(OperationalError, match="db connection lost"):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-mid-err-1")]
+
+    # If stop dispatch also fails, the already-committed row still retains its durable marker
+    # and the database error propagates unchanged.
+    stops.clear()
+    stops.error = RuntimeError("temporal unavailable")
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock())
+        with (
+            caplog.at_level(
+                "ERROR", logger="simulate.services.hosted_harness_conversation"
+            ),
+            pytest.raises(OperationalError, match="db connection lost"),
+        ):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_2.refresh_from_db()
+    lease_3.refresh_from_db()
+    conv_2.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_2.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_2.state == HostedHarnessConversation.State.COLD
+    assert lease_3.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_3.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == [
+        _stop_key(conv_2.id, "sbx-mid-err-2")
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_flushes_committed_stops_when_db_becomes_unreachable(
+    organization, storage, stops, monkeypatch, caplog
+):
+    from django.db import DEFAULT_DB_ALIAS, OperationalError, connections
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX, _stop_key
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-1",
+        provider_ref="sbx-db-drop-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-2",
+        provider_ref="sbx-db-drop-2",
+        polled_ago=timedelta(minutes=14),
+    )
+    _, conv_3, lease_3 = _chat_with_lease(
+        organization,
+        "reaper-db-drop-3",
+        provider_ref="sbx-db-drop-3",
+        polled_ago=timedelta(minutes=13),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+    db_conn = connections[DEFAULT_DB_ALIAS]
+    original_ensure_connection = db_conn.ensure_connection
+
+    def run_with_dropped_db() -> int:
+        unreachable = False
+        ensure_failures = 0
+        calls = 0
+
+        def ensure_connection_or_fail():
+            nonlocal ensure_failures
+            if unreachable:
+                ensure_failures += 1
+                raise OperationalError("db unreachable")
+            return original_ensure_connection()
+
+        def drop_on_second_lock(*args, **kwargs):
+            nonlocal calls, unreachable
+            calls += 1
+            if calls == 2:
+                unreachable = True
+                db_conn.close()
+                raise OperationalError("db connection lost")
+            return original_lock(*args, **kwargs)
+
+        try:
+            with monkeypatch.context() as mp:
+                mp.setattr(db_conn, "ensure_connection", ensure_connection_or_fail)
+                mp.setattr(conv_manager, "select_for_update", drop_on_second_lock)
+                with pytest.raises(OperationalError, match="db connection lost"):
+                    conversations._reap_dead_chat_leases(timezone.now())
+        finally:
+            unreachable = False
+            db_conn.close()
+            db_conn.ensure_connection()
+        return ensure_failures
+
+    assert run_with_dropped_db() >= 1
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert lease_1.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_1.state == HostedHarnessConversation.State.COLD
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == [(str(conv_1.id), "sbx-db-drop-1")]
+
+    # If Temporal also fails while the DB is unreachable, the already-committed row
+    # still retains its durable marker and the original DB error propagates.
+    stops.clear()
+    stops.error = RuntimeError("temporal unavailable")
+    with caplog.at_level(
+        "ERROR", logger="simulate.services.hosted_harness_conversation"
+    ):
+        assert run_with_dropped_db() >= 1
+    lease_2.refresh_from_db()
+    lease_3.refresh_from_db()
+    conv_2.refresh_from_db()
+    conv_3.refresh_from_db()
+    assert lease_2.state == HostedHarnessConversationLease.State.EXPIRED
+    assert conv_2.state == HostedHarnessConversation.State.COLD
+    assert lease_3.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_3.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == [
+        _stop_key(conv_2.id, "sbx-db-drop-2")
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dead_lease_reaper_drops_stops_when_outer_transaction_rolls_back(
+    organization, storage, stops, monkeypatch
+):
+    from django.db import OperationalError, connection
+    from django.utils import timezone
+
+    from simulate.services import hosted_harness_conversation as conversations
+    from simulate.services.chat_sandbox_cleanup import _PREFIX
+
+    _, conv_1, lease_1 = _chat_with_lease(
+        organization,
+        "reaper-rollback-1",
+        provider_ref="sbx-rollback-1",
+        polled_ago=timedelta(minutes=15),
+    )
+    _, conv_2, lease_2 = _chat_with_lease(
+        organization,
+        "reaper-rollback-2",
+        provider_ref="sbx-rollback-2",
+        polled_ago=timedelta(minutes=14),
+    )
+
+    conv_manager = HostedHarnessConversation.no_workspace_objects
+    original_lock = conv_manager.select_for_update
+    calls = 0
+
+    def fail_on_second_lock(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OperationalError("db connection lost")
+        return original_lock(*args, **kwargs)
+
+    batch_calls: list[list[tuple[str, str]]] = []
+    real_batch_stop = conversations.stop_chat_sandboxes_after_commit
+
+    def record_batch_stop(batch):
+        items = [(str(cid), str(ref)) for cid, ref in batch]
+        batch_calls.append(items)
+        real_batch_stop(items)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(conv_manager, "select_for_update", fail_on_second_lock)
+        mp.setattr(conversations, "stop_chat_sandboxes_after_commit", record_batch_stop)
+        with (
+            pytest.raises(OperationalError, match="db connection lost"),
+            transaction.atomic(),
+        ):
+            conversations._reap_dead_chat_leases(timezone.now())
+
+    lease_1.refresh_from_db()
+    lease_2.refresh_from_db()
+    conv_1.refresh_from_db()
+    conv_2.refresh_from_db()
+    assert batch_calls == [[(str(conv_1.id), "sbx-rollback-1")]]
+    assert lease_1.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_1.state == HostedHarnessConversation.State.WARM_IDLE
+    assert lease_2.state == HostedHarnessConversationLease.State.ACTIVE
+    assert conv_2.state == HostedHarnessConversation.State.WARM_IDLE
+    assert stops == []
+    assert connection.run_on_commit == []
+    assert [k for k in storage.objects if k.startswith(_PREFIX)] == []
+
+
+@pytest.mark.django_db
+def test_recovery_reaps_dead_lease_after_give_up_check_so_recent_poll_restarts(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import (
+        recover_stalled_conversations,
+    )
+
+    # Queued 16m ago, last polled 11m ago (> dead 10m, < give-up 15m): give-up must observe
+    # the ACTIVE lease so the turn restarts instead of abandoning, then the dead lease is reaped.
+    job, conversation, lease = _chat_with_lease(
+        organization,
+        "reaper-order-restart",
+        conversation_state=HostedHarnessConversation.State.STARTING,
+        provider_ref="sbx-order-restart",
+        polled_ago=timedelta(minutes=11),
+    )
+    _, command, _ = enqueue_message(
+        job, content="Still working", client_request_id="order-restart"
+    )
+    now = timezone.now()
+    HostedHarnessConversationMessage.no_workspace_objects.filter(id=command.id).update(
+        created_at=now - timedelta(minutes=16)
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        updated_at=now - timedelta(minutes=5)
+    )
+    scheduled = []
+
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = recover_stalled_conversations(scheduled.append)
+
+    command.refresh_from_db()
+    lease.refresh_from_db()
+    assert counts["abandoned"] == 0
+    assert counts["restarted"] == 1
+    assert counts["reaped"] == 1
+    assert scheduled == [str(conversation.id)]
+    assert command.state == HostedHarnessConversationMessage.State.QUEUED
+    assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+    assert stops == [(str(conversation.id), "sbx-order-restart")]
+
+
+@pytest.mark.django_db
+def test_recovery_reaps_dead_lease_after_abandon_so_reply_and_stop_are_accurate(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import (
+        recover_stalled_conversations,
+    )
+
+    # Queued 20m ago (still QUEUED), last polled 16m ago (> give-up 15m and > dead 10m):
+    # abandon must observe ACTIVE to report "stopped responding" and avoid double-reaping.
+    job, conversation, lease = _chat_with_lease(
+        organization,
+        "reaper-order-abandon",
+        conversation_state=HostedHarnessConversation.State.STARTING,
+        provider_ref="sbx-order-abandon",
+        polled_ago=timedelta(minutes=16),
+    )
+    _, command, _ = enqueue_message(
+        job, content="Timed out", client_request_id="order-abandon"
+    )
+    now = timezone.now()
+    HostedHarnessConversationMessage.no_workspace_objects.filter(id=command.id).update(
+        created_at=now - timedelta(minutes=20)
+    )
+    scheduled = []
+
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = recover_stalled_conversations(scheduled.append)
+
+    command.refresh_from_db()
+    lease.refresh_from_db()
+    reply = conversation.messages.filter(role="assistant").latest("sequence")
+    assert counts["abandoned"] == 1
+    assert counts["reaped"] == 0
+    assert scheduled == []
+    assert command.state == HostedHarnessConversationMessage.State.FAILED
+    assert lease.state == HostedHarnessConversationLease.State.EXPIRED
+    assert stops == [(str(conversation.id), "sbx-order-abandon")]
+    assert "stopped responding" in reply.content
+    assert "could not start" not in reply.content
+
+
+def test_recover_hosted_harness_conversations_logs_when_reaped_is_nonzero():
+    from unittest.mock import patch
+
+    from structlog.testing import capture_logs
+
+    from simulate.tasks import hosted_harness_conversation as tasks
+
+    recover = tasks.recover_hosted_harness_conversations._original_func
+    reaped_counts = {
+        "candidates": 0,
+        "restarted": 0,
+        "settled": 0,
+        "abandoned": 0,
+        "lost": 0,
+        "errors": 0,
+        "reaped": 3,
+    }
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingress._public_base_url",
+            return_value="https://platform.example",
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.recover_stalled_conversations",
+            return_value=reaped_counts,
+        ),
+        patch(
+            "simulate.services.harness_designs.recover_reviewed_designs",
+            return_value=0,
+        ),
+        patch.object(tasks, "close_old_connections"),
+        capture_logs() as logs,
+    ):
+        assert recover() == reaped_counts
+
+    [entry] = [one for one in logs if one["event"] == "hosted_conversation_recovery"]
+    assert entry["log_level"] == "info"
+    assert entry["reaped"] == 3
+
+    zero_counts = {**reaped_counts, "reaped": 0}
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingress._public_base_url",
+            return_value="https://platform.example",
+        ),
+        patch(
+            "simulate.services.hosted_harness_conversation.recover_stalled_conversations",
+            return_value=zero_counts,
+        ),
+        patch(
+            "simulate.services.harness_designs.recover_reviewed_designs",
+            return_value=0,
+        ),
+        patch.object(tasks, "close_old_connections"),
+        capture_logs() as quiet_logs,
+    ):
+        assert recover() == zero_counts
+
+    assert [
+        one for one in quiet_logs if one["event"] == "hosted_conversation_recovery"
+    ] == []
 
 
 @pytest.mark.django_db
@@ -2828,8 +4254,14 @@ def _detail_matching_the_list(conversation, job):
     tally = receipt_outcome_counts([job.pk]).get(
         job.pk, {"by_status": {}, "no_score_by_status": {}}
     )
+    # receipt_counts has no cancelled key; the tally's by_status does.
     listed = {
-        outcome: count for outcome, count in receipt_counts(tally).items() if count
+        outcome: count
+        for outcome, count in {
+            **receipt_counts(tally),
+            "cancelled": tally["by_status"].get("cancelled", 0),
+        }.items()
+        if count
     }
     assert dict(Counter(call["outcome"] for call in calls)) == listed
     return calls
@@ -2911,7 +4343,7 @@ def test_chat_run_detail_shows_only_the_replacement_after_a_partial_rerun(
     run, hosted, conversation = _chat_run(organization, workspace)
     job, _ = hosted
     _seal(run, hosted, "keep", "agent", allocated=True)
-    _, replace = _seal(run, hosted, "replace", "agent", allocated=True)
+    replace_call, replace = _seal(run, hosted, "replace", "agent", allocated=True)
     job.payload["metadata"] = {
         "rerun_execution_keys": ["replace"],
         "attempt_cycle_start": 2,
@@ -2938,6 +4370,7 @@ def test_chat_run_detail_shows_only_the_replacement_after_a_partial_rerun(
     replace.save(update_fields=["attempt", "attempt_number", "status", "body"])
     job.current_attempt_number = 2
     job.save(update_fields=["current_attempt_number"])
+    _graded_as(replace_call, "errored")
 
     calls = _detail_matching_the_list(conversation, job)
     assert _shown(calls) == [(1, "errored", "failed"), (2, "passed", "errored")]
@@ -3803,3 +5236,517 @@ def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
 
     assert scheduled == ([] if provided_bundle else [str(conversation.id)])
     assert counts["restarted"] == (0 if provided_bundle else 1)
+
+
+@pytest.mark.django_db
+def test_recovery_fails_crash_looping_build_after_activity_cap(organization, settings):
+    """A build whose chat runtime repeatedly restarts, polls /commands once (bumping
+    lease.heartbeat_at), and crashes before acknowledging a user command must still
+    fail once the oldest unacked command exceeds RUNTIME_GIVE_UP_CAP_SECONDS, even if
+    conversation.last_activity_at is fresh."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="crash-loop-build-cap"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-loop"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-loop",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Queue an unacked user command over an hour ago while the runtime keeps polling
+    # once per crash-loop restart (bumping lease.heartbeat_at to 2 min ago, past stale
+    # but under the 15-min quiet bound) without ever acknowledging the command.
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design a customer support environment.",
+        client_request_id="crash-loop-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(minutes=2),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 1
+    assert counts["abandoned"] == 0
+    assert scheduled == []
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure is not None
+    assert attempt.terminal_failure["code"] == "platform_unreachable"
+
+
+@pytest.mark.django_db
+def test_recovery_restarts_long_idle_build_without_stuck_command(
+    organization, settings
+):
+    """A long-running build with no unacked user command must still restart on a
+    transient chat disconnect even if last_activity_at is over an hour old."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="long-idle-build-restart"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-idle"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-idle",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60),
+        updated_at=now - timedelta(minutes=2),
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    assert counts["lost"] == 0
+    assert counts["restarted"] == 1
+    assert scheduled == [str(conversation.id)]
+    assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+def test_fail_out_of_touch_build_spares_build_that_recovered_before_lock(
+    organization, settings
+):
+    """If event ingestion acknowledges the stuck command and refreshes the lease
+    after the pre-lock snapshot is read, _fail_out_of_touch_build must re-check
+    under the conversation lock and spare the recovered build."""
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_GIVE_UP_CAP_SECONDS,
+        _fail_out_of_touch_build,
+        ensure_conversation,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="recovered-before-lock"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-rec"
+    ).attempt
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-rec",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    stuck_at = now - timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS + 60)
+    stuck_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+        conversation=conversation,
+        sequence=1,
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        content="Design an environment.",
+        client_request_id="recovered-before-lock-msg-1",
+    )
+    HostedHarnessConversationMessage.no_workspace_objects.filter(
+        id=stuck_msg.id
+    ).update(created_at=stuck_at)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        heartbeat_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=50),
+    )
+    # Capture stale pre-lock snapshots before concurrent recovery updates DB.
+    stale_conversation = HostedHarnessConversation.no_workspace_objects.select_related(
+        "job"
+    ).get(id=conversation.id)
+    stale_lease = HostedHarnessConversationLease.no_workspace_objects.get(
+        id=capability.lease.id
+    )
+    stale_oldest = HostedHarnessConversationMessage.no_workspace_objects.get(
+        id=stuck_msg.id
+    )
+
+    # Simulate event ingestion acknowledging the command and heartbeating the lease.
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        command_acked_through=1,
+        last_activity_at=now,
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(heartbeat_at=now)
+
+    failed = _fail_out_of_touch_build(
+        stale_conversation, stale_lease, now, oldest=stale_oldest
+    )
+
+    attempt.refresh_from_db()
+    assert failed is False
+    assert attempt.terminal_stage is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "job_metadata",
+    [
+        {"design": {"kind": "scratch", "name": "Retail Banking Desk"}},
+        {
+            "customization": {"from_release_id": str(uuid.uuid4())},
+            "design": {"kind": "customize"},
+        },
+    ],
+)
+def test_project_question_accepts_design_proposal_with_longer_prompt_and_payload(
+    organization, job_metadata
+):
+    """Structured propose_design question_requested events on design/customization
+    jobs (with >1000-char prompt and >16 KiB payload) must be accepted and set
+    conversation.blocking_input."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-proposal-large-ok-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    long_prompt = "Design outline: " + ("tool_spec " * 300)  # >3000 chars
+    proposal = {
+        "name": "Retail Banking Desk",
+        "tools": [
+            {"name": f"tool_{i}", "description": "d" * 600} for i in range(30)
+        ],  # >19 KiB total payload
+    }
+    payload = {
+        "prompt": long_prompt,
+        "header": "Design proposal",
+        "options": [
+            "Build this: proceed with the proposed environment",
+            "Change something: revise the tools or policies",
+        ],
+        "design_proposal": proposal,
+    }
+    assert len(long_prompt) > 3000
+    assert len(json.dumps(payload).encode("utf-8")) > 20000
+
+    projected = _project_question(
+        conversation,
+        event={"sequence": 1, "stage": "designing"},
+        message_id=question_id,
+        kind="question_requested",
+        payload=payload,
+    )
+
+    assert projected is True
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert conversation.blocking_input is not None
+    assert conversation.blocking_input["message_id"] == str(question_id)
+    assert conversation.blocking_input["kind"] == "question_requested"
+    assert conversation.blocking_input["source"] == "chat"
+    assert (
+        conversation.blocking_input["design_proposal"]["name"] == "Retail Banking Desk"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("job_metadata", "kind", "bad_payload"),
+    [
+        ({}, "question_requested", {"prompt": "x" * 1001}),
+        ({}, "question_requested", {"prompt": "ok", "blob": "z" * 16500}),
+        # Non-design job cannot claim elevated caps by attaching design_proposal.
+        (
+            {},
+            "question_requested",
+            {"prompt": "x" * 2000, "design_proposal": {"x": 1}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "question_requested",
+            {"prompt": "x" * 1001, "design_proposal": {}},
+        ),
+        (
+            {"design": {"kind": "scratch"}},
+            "confirmation_requested",
+            {"prompt": "x" * 1001, "design_proposal": {"name": "not-a-question"}},
+        ),
+    ],
+)
+def test_project_question_still_rejects_oversized_non_design_questions(
+    organization, job_metadata, kind, bad_payload, caplog
+):
+    """Normal questions, non-design jobs stuffing design_proposal, empty
+    design_proposal dicts, and confirmations keep the strict 16 KiB / 1000-char caps."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = job_metadata
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"non-design-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind=kind,
+            payload=bad_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "oversized_proposal_payload",
+    [
+        {"prompt": "p" * 32769, "design_proposal": {"name": "too-long-prompt"}},
+        {
+            "prompt": "Valid prompt",
+            "design_proposal": {"name": "too-big-payload", "spec": "s" * 132000},
+        },
+    ],
+)
+def test_project_question_rejects_design_proposal_over_elevated_caps(
+    organization, oversized_proposal_payload, caplog
+):
+    """Design proposals exceeding 128 KiB payload or 32,768-char text are still rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {"design": {"kind": "scratch"}}
+    job, _ = create_hosted_job(
+        organization,
+        payload_in,
+        idempotency_key=f"design-cap-reject-{uuid.uuid4().hex}",
+    )
+    conversation = ensure_conversation(job)
+    with caplog.at_level("WARNING"):
+        projected = _project_question(
+            conversation,
+            event={"sequence": 1, "stage": "designing"},
+            message_id=uuid.uuid4(),
+            kind="question_requested",
+            payload=oversized_proposal_payload,
+        )
+
+    assert projected is False
+    assert conversation.blocking_input is None
+    assert "conversation_question_payload_rejected" in caplog.text
+
+
+@pytest.mark.django_db
+def test_reemitted_question_clears_stale_closed_reason_and_accepts_reply(organization):
+    """When a resumed runtime (e.g., after continuing a parked customization) re-emits
+    question_requested with the same message_id that was closed on turn_completed,
+    _project_question must clear stale closed_reason so replying succeeds while a
+    genuinely closed question remains rejected."""
+    from simulate.services.hosted_harness_conversation import (
+        QUESTION_CLOSED,
+        _project_event,
+        _project_question,
+        ensure_conversation,
+    )
+
+    payload_in = _payload()
+    payload_in["metadata"] = {
+        "customization": {"from_release_id": str(uuid.uuid4())},
+        "design": {"kind": "customize"},
+    }
+    job, _ = create_hosted_job(
+        organization, payload_in, idempotency_key="reopen-question-after-continue"
+    )
+    conversation = ensure_conversation(job)
+    question_id = uuid.uuid4()
+    proposal_payload = {
+        "prompt": "Approve the customized banking environment?",
+        "options": ["Build this", "Change something"],
+        "design_proposal": {"name": "Retail Banking Desk"},
+    }
+
+    # Phase A: question asked, then turn ends without an answer -> closed_reason set.
+    _project_event(
+        conversation,
+        {
+            "sequence": 1,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": proposal_payload,
+        },
+    )
+    conversation.save()
+    _project_event(
+        conversation,
+        {"sequence": 2, "kind": "turn_completed", "payload": {}},
+    )
+    conversation.save()
+
+    closed_msg = conversation.messages.get(id=question_id)
+    assert closed_msg.payload.get("closed_reason") == QUESTION_CLOSED
+    assert conversation.blocking_input is None
+
+    # Replying while genuinely closed still raises 409 conversation_question_closed.
+    with pytest.raises(HostedHarnessError) as closed_err:
+        enqueue_message(
+            job,
+            content="Build this",
+            client_request_id="reply-while-closed",
+            kind="user_response",
+            reply_to=question_id,
+        )
+    assert (closed_err.value.code, closed_err.value.status_code) == (
+        "conversation_question_closed",
+        409,
+    )
+
+    # Mismatched kind (confirmation_requested targeting a QUESTION row) and build-origin
+    # question rows must be rejected rather than overwritten.
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=question_id,
+            kind="confirmation_requested",
+            payload={"prompt": "Attempt to overwrite question as confirmation"},
+        )
+        is False
+    )
+    build_question_id = uuid.uuid4()
+    HostedHarnessConversationMessage.no_workspace_objects.create(
+        id=build_question_id,
+        conversation=conversation,
+        sequence=conversation.next_message_sequence,
+        role=HostedHarnessConversationMessage.Role.ASSISTANT,
+        kind=HostedHarnessConversationMessage.Kind.QUESTION,
+        state=HostedHarnessConversationMessage.State.COMPLETED,
+        stage="validating_environment",
+        content="Pick entrypoint",
+        payload={
+            "question_id": "q-build-1",
+            "source": "build",
+            "kind": "build_question",
+            "title": "Pick entrypoint",
+        },
+    )
+    conversation.next_message_sequence += 1
+    conversation.save(update_fields=["next_message_sequence"])
+    assert (
+        _project_question(
+            conversation,
+            event={"sequence": 3, "stage": "designing"},
+            message_id=build_question_id,
+            kind="question_requested",
+            payload={"prompt": "Attempt to overwrite build question"},
+        )
+        is False
+    )
+    assert conversation.messages.get(id=build_question_id).payload["source"] == "build"
+
+    # Phase B: resumed runtime re-emits question_requested with the same message_id.
+    updated_payload = {
+        **proposal_payload,
+        "prompt": "Approve the resumed banking environment?",
+    }
+    _project_event(
+        conversation,
+        {
+            "sequence": 3,
+            "kind": "question_requested",
+            "message_id": str(question_id),
+            "stage": "designing",
+            "payload": updated_payload,
+        },
+    )
+    conversation.save()
+
+    reopened_msg = conversation.messages.get(id=question_id)
+    assert "closed_reason" not in (reopened_msg.payload or {})
+    assert reopened_msg.content == "Approve the resumed banking environment?"
+    assert conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert (conversation.blocking_input or {}).get("message_id") == str(question_id)
+
+    # Reply now succeeds without raising conversation_question_closed.
+    _conv, reply_msg, created = enqueue_message(
+        job,
+        content="Build this",
+        client_request_id="reply-after-reopen",
+        kind="user_response",
+        reply_to=question_id,
+    )
+    assert created is True
+    assert reply_msg.reply_to == question_id
+    assert reply_msg.content == "Build this"

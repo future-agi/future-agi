@@ -73,7 +73,8 @@ def is_held(job: HostedHarnessJob) -> bool:
 def ended_at_hold(job: HostedHarnessJob) -> bool:
     """A build ended while it was held, by its check or by a stop: its version
     never passed its check."""
-    if (job.failure or {}).get("stage") == HOLD_STAGE:
+    failure = job.failure if isinstance(job.failure, dict) else {}
+    if failure.get("stage") == HOLD_STAGE:
         return True
     return (
         job.state == HostedHarnessJob.State.CANCELED
@@ -176,6 +177,11 @@ def _fail(job: HostedHarnessJob, *, code: str, message: str) -> None:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("held_build_failed", environment_id=str(job.id), code=code)
 

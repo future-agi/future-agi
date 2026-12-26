@@ -42,3 +42,58 @@ export function evalNameFormatError(name) {
   if (!trimmed || EVAL_NAME_CHARS.test(trimmed)) return null;
   return "This name has characters an eval name can't use. Use only lowercase letters, numbers, hyphens (-) and underscores (_), with no spaces.";
 }
+
+// The create page publishes through EvalTemplateUpdateV2RequestSerializer.
+// The picker's shorter limit is for its dataset binding.
+const TOO_LONG = "Use at most 255 characters.";
+const EDGE_SEPARATOR = "Start and end the name with a letter or number.";
+const MIXED_SEPARATORS = "Separate _ and - with a letter or number.";
+
+export function publishNameError(name) {
+  if (!name) return "Name is required.";
+  if (name.length > 255) return TOO_LONG;
+  if (/^[-_]|[-_]$/.test(name)) return EDGE_SEPARATOR;
+  if (/_-|-_/.test(name)) return MIXED_SEPARATORS;
+  return evalNameFormatError(name);
+}
+
+// _user_eval_name_error returns plain 400 messages without a field key.
+// Match only its known refusals, never arbitrary "already exists" errors.
+const PUBLISH_ERRORS = new Map([
+  [
+    "An evaluation with this name already exists.",
+    "An evaluation with this name already exists.",
+  ],
+  ["Name is required.", "Name is required."],
+  [
+    "Name cannot start or end with hyphens (-) or underscores (_).",
+    EDGE_SEPARATOR,
+  ],
+  ["Name cannot contain consecutive separators (_- or -_).", MIXED_SEPARATORS],
+  [
+    "Name can only contain lowercase letters, numbers, hyphens (-), or underscores (_).",
+    EVAL_NAME_HINT,
+  ],
+]);
+
+export function publishNameErrorOf(error) {
+  const status = error?.response?.status ?? error?.statusCode;
+  if (![400, 409, 422].includes(status)) return null;
+  const data = error.response?.data ?? error;
+  // A top-level string "name" can be an exception class, not a field.
+  const field =
+    data.details?.name ??
+    data.result?.name ??
+    (Array.isArray(data.name) ? data.name : null);
+  if (field || data.attr === "name") {
+    const message = (Array.isArray(field) ? field[0] : field) ?? data.result;
+    if (message === "Ensure this field has no more than 255 characters.")
+      return TOO_LONG;
+    return PUBLISH_ERRORS.get(message) ?? "Choose a different evaluation name.";
+  }
+  if (data.attr || data.details) return null;
+  return (
+    PUBLISH_ERRORS.get(data.result ?? data.message ?? data.detail ?? data.name) ??
+    null
+  );
+}

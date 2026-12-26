@@ -1,0 +1,245 @@
+{
+  "schema": "scale-finished-sets/1",
+  "_note": "What counts as finished for each state column the drain gate reads. A row passes only when its state is in `finished`; every other value is stuck work. A Django test (futureagi/simulate/tests/test_scale_drain_sets.py) fails when an enum gains a value that is in neither list, and runs every query below against the test database, so a renamed table or column fails CI, not a scale run.",
+  "checks": {
+    "SandboxSlot.state": {
+      "kind": "state",
+      "enum": "simulate.models.sandbox_slot:SandboxSlot.State",
+      "model": "simulate.SandboxSlot",
+      "table": "simulate_sandbox_slot",
+      "from": "simulate_sandbox_slot t",
+      "org": "t.organization_id",
+      "column": "t.state",
+      "finished": ["released"],
+      "non_terminal": ["waiting", "acquiring", "active"],
+      "journeys": ["j1", "j2", "j7", "smoke"]
+    },
+    "HostedHarnessJob.state": {
+      "kind": "state",
+      "enum": "simulate.models.hosted_harness:HostedHarnessJob.State",
+      "model": "simulate.HostedHarnessJob",
+      "table": "simulate_hosted_harness_job",
+      "from": "simulate_hosted_harness_job t",
+      "org": "t.organization_id",
+      "column": "t.state",
+      "finished": ["completed", "failed", "canceled"],
+      "non_terminal": ["received", "queued", "waiting_for_capacity", "parked", "admitted", "provisioning", "running", "finalizing", "cleaning_up", "retry_wait"],
+      "journeys": ["j1"]
+    },
+    "HostedHarnessAttempt.state": {
+      "kind": "state",
+      "enum": "simulate.models.hosted_harness:HostedHarnessAttempt.State",
+      "model": "simulate.HostedHarnessAttempt",
+      "table": "simulate_hosted_harness_attempt",
+      "from": "simulate_hosted_harness_attempt t JOIN simulate_hosted_harness_job j ON j.id = t.job_id",
+      "org": "j.organization_id",
+      "column": "t.state",
+      "finished": ["completed", "failed", "canceled", "superseded"],
+      "non_terminal": ["registered", "provisioning", "running", "finalizing", "cleaning_up"],
+      "journeys": ["j1"]
+    },
+    "HostedHarnessAttempt.cleanup": {
+      "kind": "violation",
+      "model": "simulate.HostedHarnessAttempt",
+      "table": "simulate_hosted_harness_attempt",
+      "from": "simulate_hosted_harness_attempt t JOIN simulate_hosted_harness_job j ON j.id = t.job_id LEFT JOIN simulate_hosted_harness_cleanup_receipt r ON r.attempt_id = t.id",
+      "org": "j.organization_id",
+      "violation": "t.provider_ref IS NOT NULL AND t.provider_ref <> '' AND (t.cleanup_verified_at IS NULL OR r.verified_absent IS NOT TRUE)",
+      "journeys": ["j1"]
+    },
+    "HostedHarnessConversationLease.state": {
+      "kind": "state",
+      "enum": "simulate.models.hosted_harness:HostedHarnessConversationLease.State",
+      "model": "simulate.HostedHarnessConversationLease",
+      "table": "simulate_hosted_harness_conversation_lease",
+      "from": "simulate_hosted_harness_conversation_lease t JOIN simulate_hosted_harness_conversation c ON c.id = t.conversation_id",
+      "org": "c.organization_id",
+      "column": "t.state",
+      "where": "t.control_only IS TRUE",
+      "finished": ["expired", "released"],
+      "non_terminal": ["starting", "active", "draining"],
+      "journeys": ["j1"]
+    },
+    "TestExecution.status": {
+      "kind": "state",
+      "enum": "simulate.models.test_execution:TestExecution.ExecutionStatus",
+      "model": "simulate.TestExecution",
+      "table": "simulate_test_execution",
+      "from": "simulate_test_execution t JOIN simulate_run_test rt ON rt.id = t.run_test_id",
+      "org": "rt.organization_id",
+      "column": "t.status",
+      "finished": ["completed", "failed", "cancelled"],
+      "non_terminal": ["pending", "running", "evaluating", "cancelling"],
+      "journeys": ["j2"]
+    },
+    "TestExecution.eval_explanation_summary_status": {
+      "kind": "state",
+      "enum": "simulate.models.test_execution:EvalExplanationSummaryStatus",
+      "model": "simulate.TestExecution",
+      "table": "simulate_test_execution",
+      "from": "simulate_test_execution t JOIN simulate_run_test rt ON rt.id = t.run_test_id",
+      "org": "rt.organization_id",
+      "column": "t.eval_explanation_summary_status",
+      "finished": ["pending", "completed", "failed"],
+      "non_terminal": ["running"],
+      "journeys": ["j2"]
+    },
+    "CallExecution.status": {
+      "kind": "state",
+      "enum": "simulate.models.test_execution:CallExecution.CallStatus",
+      "model": "simulate.CallExecution",
+      "table": "simulate_call_execution",
+      "from": "simulate_call_execution t JOIN simulate_test_execution te ON te.id = t.test_execution_id JOIN simulate_run_test rt ON rt.id = te.run_test_id",
+      "org": "rt.organization_id",
+      "column": "t.status",
+      "finished": ["completed", "failed", "cancelled"],
+      "non_terminal": ["pending", "queued", "ongoing", "analyzing"],
+      "journeys": ["j2"]
+    },
+    "Scenarios.status": {
+      "kind": "state",
+      "enum": "model_hub.models.choices:StatusType",
+      "model": "simulate.Scenarios",
+      "table": "simulate_scenarios",
+      "from": "simulate_scenarios t",
+      "org": "t.organization_id",
+      "column": "t.status",
+      "finished": ["Completed", "Failed", "Error", "Cancelled"],
+      "non_terminal": ["NotStarted", "Queued", "Running", "Editing", "Inactive", "PartialRun", "ExperimentEvaluation", "Uploading", "PartialExtracted", "Processing", "Deleting", "PartialCompleted", "OptimizationEvaluation"],
+      "journeys": ["j3"]
+    },
+    "Column.status": {
+      "kind": "state",
+      "enum": "model_hub.models.choices:StatusType",
+      "model": "model_hub.Column",
+      "table": "model_hub_column",
+      "from": "model_hub_column t JOIN model_hub_dataset d ON d.id = t.dataset_id",
+      "org": "d.organization_id",
+      "column": "t.status",
+      "finished": ["Completed", "Failed", "Error", "Cancelled", "PartialCompleted"],
+      "non_terminal": ["NotStarted", "Queued", "Running", "Editing", "Inactive", "PartialRun", "ExperimentEvaluation", "Uploading", "PartialExtracted", "Processing", "Deleting", "OptimizationEvaluation"],
+      "journeys": ["j3"]
+    },
+    "Cell.status": {
+      "kind": "state",
+      "enum": "model_hub.models.choices:CellStatus",
+      "model": "model_hub.Cell",
+      "table": "model_hub_cell",
+      "from": "model_hub_cell t JOIN model_hub_column c ON c.id = t.column_id JOIN model_hub_dataset d ON d.id = c.dataset_id",
+      "org": "d.organization_id",
+      "column": "t.status",
+      "finished": ["pass", "error"],
+      "non_terminal": ["running"],
+      "journeys": ["j3"]
+    },
+    "TraceInvestigationJob.state": {
+      "kind": "state",
+      "enum": "tracer.models.trace_investigation:TraceInvestigationJobState",
+      "model": "tracer.TraceInvestigationJob",
+      "table": "tracer_trace_investigation_job",
+      "from": "tracer_trace_investigation_job t",
+      "org": "t.organization_id",
+      "column": "t.state",
+      "finished": ["completed", "cancelled"],
+      "non_terminal": ["waiting", "running"],
+      "journeys": ["j4"]
+    },
+    "TraceInvestigationAttempt.status": {
+      "kind": "state",
+      "enum": "tracer.models.trace_investigation:TraceInvestigationAttemptStatus",
+      "model": "tracer.TraceInvestigationAttempt",
+      "table": "tracer_trace_investigation_attempt",
+      "from": "tracer_trace_investigation_attempt t JOIN tracer_trace_investigation_job j ON j.id = t.job_id",
+      "org": "j.organization_id",
+      "column": "t.status",
+      "finished": ["completed", "cancelled", "expired"],
+      "non_terminal": ["claimed"],
+      "journeys": ["j4"]
+    },
+    "TraceInvestigationReport.grouping_status": {
+      "kind": "state",
+      "enum": "tracer.models.trace_investigation:TraceInvestigationGroupingStatus",
+      "model": "tracer.TraceInvestigationReport",
+      "table": "tracer_trace_investigation_report",
+      "from": "tracer_trace_investigation_report t",
+      "org": "t.organization_id",
+      "column": "t.grouping_status",
+      "where": "t.is_current IS TRUE",
+      "finished": ["completed", "failed", "not_required", "stale"],
+      "non_terminal": ["pending"],
+      "journeys": ["j4"]
+    },
+    "RlSession.state": {
+      "kind": "state",
+      "enum": "simulate.models.rl_session:RlSession.State",
+      "model": "simulate.RlSession",
+      "table": "simulate_harness_rl_session",
+      "from": "simulate_harness_rl_session t",
+      "org": "t.organization_id",
+      "column": "t.state",
+      "finished": ["closed", "expired", "failed"],
+      "non_terminal": ["starting", "open", "ready"],
+      "journeys": ["j7"]
+    },
+    "RlSession.sandbox_deleted": {
+      "kind": "violation",
+      "model": "simulate.RlSession",
+      "table": "simulate_harness_rl_session",
+      "from": "simulate_harness_rl_session t",
+      "org": "t.organization_id",
+      "violation": "t.provider_ref <> '' AND t.sandbox_deleted_at IS NULL",
+      "journeys": ["j7"]
+    }
+  },
+  "infra": {
+    "mock_daytona_active_sandboxes": ["j1", "j2", "j7", "smoke"],
+    "temporal_open_hosted_harness_workflows": ["j1"],
+    "temporal_open_test_exec_workflows": ["j2"],
+    "temporal_open_call_exec_workflows": ["j2"],
+    "temporal_open_sim_runner_workflows": ["j2"],
+    "temporal_dispatcher_active_slots": ["j2"],
+    "alk_runner_processes": ["j2"],
+    "temporal_open_add_scenario_rows_workflows": ["j3"],
+    "temporal_open_add_scenario_columns_workflows": ["j3"],
+    "kafka_lag_error_feed_trace_available": ["j4"],
+    "kafka_lag_observed_attributes": ["j4"],
+    "kafka_lag_fi_collector": ["j6"],
+    "gateway_webhook_batches_unflushed": ["j6"]
+  },
+  "work": {
+    "j1": {
+      "terminal": [{ "check": "HostedHarnessJob.state", "values": "finished" }],
+      "failed": [{ "check": "HostedHarnessJob.state", "values": ["failed"] }],
+      "reaped": [
+        { "name": "HostedHarnessAttempt.superseded", "check": "HostedHarnessAttempt.state", "values": ["superseded"] },
+        { "name": "HostedHarnessJob.requeued", "check": "HostedHarnessJob.state", "values": "any", "and": "t.current_attempt_number > 1" }
+      ]
+    },
+    "j2": {
+      "terminal": [{ "check": "TestExecution.status", "values": "finished" }, { "check": "CallExecution.status", "values": "finished" }],
+      "failed": [{ "check": "TestExecution.status", "values": ["failed"] }, { "check": "CallExecution.status", "values": ["failed"] }],
+      "reaped": []
+    },
+    "j3": {
+      "terminal": [{ "check": "Scenarios.status", "values": "finished" }],
+      "failed": [
+        {
+          "check": "Scenarios.status",
+          "values": "finished",
+          "and": "t.status IN ('Failed', 'Error') OR EXISTS (SELECT 1 FROM model_hub_column c WHERE c.dataset_id = t.dataset_id AND c.deleted IS NOT TRUE AND c.status = 'Failed')"
+        }
+      ],
+      "reaped": []
+    },
+    "j4": {
+      "terminal": [{ "check": "TraceInvestigationJob.state", "values": "finished" }],
+      "failed": [{ "check": "TraceInvestigationJob.state", "values": "finished", "and": "t.state = 'cancelled' OR EXISTS (SELECT 1 FROM tracer_trace_investigation_report r WHERE r.job_id = t.id AND r.is_current IS TRUE AND (r.execution_status = 'failed' OR r.grouping_status = 'failed'))" }],
+      "reaped": [{ "name": "TraceInvestigationAttempt.expired", "check": "TraceInvestigationAttempt.status", "values": ["expired"] }]
+    },
+    "j7": {
+      "terminal": [{ "check": "RlSession.state", "values": "finished" }],
+      "failed": [{ "check": "RlSession.state", "values": ["failed"] }],
+      "reaped": [{ "name": "RlSession.expired", "check": "RlSession.state", "values": ["expired"] }]
+    }
+  }
+}

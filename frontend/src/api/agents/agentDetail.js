@@ -97,6 +97,7 @@ export const toVersion = (v) => ({
   noCodeChangesFrom: Number.isInteger(v.no_code_changes_from)
     ? v.no_code_changes_from
     : null,
+  canSettleConnector: !!v.can_settle_connector,
   readingEnvironment: v.reading_environment
     ? { id: v.reading_environment.id, name: v.reading_environment.name }
     : null,
@@ -240,10 +241,10 @@ export function useAgentDetail(agentId, { enabled = true } = {}) {
   });
 }
 
-// The connection's last recorded setup problem (`configuration_health` on the
-// observability provider), or null when imports are healthy or the field is not
-// served. Shape: { status, reason_code, first_failed_at, last_failed_at,
-// failure_count, next_retry_at }.
+// The connection's last recorded import problem (`sync_health` on the
+// observability provider when `status === "error"`), or null when imports are
+// healthy or the field is not served. Shape: { status, last_error_code,
+// last_error_at, consecutive_failures, next_retry_at }.
 export function useProviderConfigurationHealth(providerId) {
   return useQuery({
     queryKey: ["agents", "provider-health", providerId],
@@ -255,7 +256,15 @@ export function useProviderConfigurationHealth(providerId) {
           )
         ).data,
       ),
-    select: (d) => d?.configuration_health ?? null,
+    select: (d) => {
+      if (d?.sync_health?.status === "error") {
+        return {
+          ...d.sync_health,
+          reason_code: d.sync_health.last_error_code ?? null,
+        };
+      }
+      return d?.configuration_health ?? null;
+    },
     enabled: !!providerId,
     // A link to a deleted provider answers 400; the warning is optional, so
     // that is not worth an error toast on the agent page.
@@ -263,7 +272,7 @@ export function useProviderConfigurationHealth(providerId) {
   });
 }
 
-export function useAgentRuns(agentId, { limit = 5 } = {}) {
+export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "runs", agentId, limit],
     queryFn: async () =>
@@ -275,7 +284,7 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
         ).data,
       ),
     select: (d) => (d?.results ?? []).map(toRun),
-    enabled: !!agentId,
+    enabled: Boolean(agentId && enabled && endpoints.agentDefinitions?.runs),
   });
 }
 
@@ -888,6 +897,42 @@ export function useCodeCompare(agentId, versionId, against) {
       ),
     enabled: !!agentId && !!versionId && !!against,
     staleTime: Infinity,
+  });
+}
+
+export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
+  return useQuery({
+    queryKey: [
+      "agents",
+      "version-diff",
+      agentId,
+      baseVersionId,
+      targetVersionId,
+    ],
+    queryFn: async () => {
+      const versionDiffUrl = endpoints.agentDefinitions?.versionDiff;
+      if (typeof versionDiffUrl !== "function") {
+        throw new Error("Version diff endpoint is unavailable.");
+      }
+      return unwrap(
+        (
+          await axios.get(versionDiffUrl(agentId), {
+            params: {
+              base_version_id: baseVersionId,
+              target_version_id: targetVersionId,
+            },
+          })
+        ).data,
+      );
+    },
+    enabled: Boolean(
+      agentId &&
+        baseVersionId &&
+        targetVersionId &&
+        baseVersionId !== targetVersionId,
+    ),
+    staleTime: 60_000,
+    meta: { errorHandled: true },
   });
 }
 

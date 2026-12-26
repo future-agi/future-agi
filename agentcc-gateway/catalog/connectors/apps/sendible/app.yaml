@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sendible"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sendible"
 description: "Agency social media management platform with client dashboards, Smart Queues, and approvals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.sendible.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.sendible.com/"

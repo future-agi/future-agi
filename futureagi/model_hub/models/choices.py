@@ -296,6 +296,19 @@ class SourceChoices(Enum):
         return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
 
 
+# Excluded column sources when listing or copying dataset columns for scenarios.
+EXCLUDED_SCENARIO_SOURCES: tuple[str, ...] = (
+    SourceChoices.EXPERIMENT.value,
+    SourceChoices.EXPERIMENT_EVALUATION.value,
+    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION.value,
+    SourceChoices.EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION_REASON.value,
+    SourceChoices.OPTIMISATION_EVALUATION.value,
+    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
+)
+
+
 class DatasetSourceChoices(Enum):
     DEMO = "demo"
     BUILD = "build"
@@ -1554,6 +1567,26 @@ class EvalTemplateType(Enum):
     LLM = "Llm"
     FUTUREAGI = "Futureagi"
     FUNCTION = "Function"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportJobStatus(Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportFormat(Enum):
+    JSON = "json"
+    CSV = "csv"
 
     @classmethod
     def get_choices(cls):

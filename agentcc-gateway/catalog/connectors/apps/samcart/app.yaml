@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "samcart"
-version: "1.0.0"
+version: "1.0.1"
 name: "SamCart"
 description: "Direct-to-consumer checkout platform optimizing conversion with order bumps and 1-click upsells."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.samcart.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.samcart.com/"

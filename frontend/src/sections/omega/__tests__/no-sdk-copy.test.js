@@ -30,7 +30,7 @@ const GATES = ["OMEGA_PART.SDK_PYTHON", "OMEGA_PART.SDK_TYPESCRIPT"];
 const GATED = {
   "code/sdkSnippets.js": { self: true, lines: 24 },
   "sandboxes/SandboxesListPage.jsx": { self: true, lines: 1 },
-  "sandboxes/components/SandboxSdkModal.jsx": { importers: true, lines: 4 },
+  "sandboxes/components/SandboxSdkModal.jsx": { importers: true, lines: 6 },
   "sandboxes/images/ImageRegistryView.jsx": { importers: true, lines: 3 },
 };
 

@@ -47,7 +47,7 @@ func vendorNamed(s string) string {
 	return ""
 }
 
-// isOSeries reports an OpenAI o-series id: "o" and a digit ("o3", "o4-mini").
+// isOSeries reports an OpenAI o-series id: "o" and a digit ("o3", "o4-mini"). // calendar:allow legacy reasoning model check
 func isOSeries(s string) bool {
 	return len(s) >= 2 && (s[0] == 'o' || s[0] == 'O') && s[1] >= '0' && s[1] <= '9'
 }

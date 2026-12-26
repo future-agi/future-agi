@@ -41,7 +41,7 @@ describe("SetBudgetDialog", () => {
       config: {
         limit: 250,
         alert_threshold: 80,
-        on_exceed: "warn",
+        on_exceed: "block",
         saved_at: expect.any(String),
       },
     });
@@ -108,6 +108,8 @@ describe("SetBudgetDialog budget setup preview", () => {
     );
     await user.click(screen.getByLabelText(/Budget level(?!s)/));
     await user.click(screen.getByRole("option", { name: "Hard limit" }));
+    await user.click(screen.getByLabelText(/When limit is exceeded/));
+    await user.click(screen.getByRole("option", { name: /^Warn/ }));
     await user.type(screen.getByLabelText(/Limit \(\$\)/), "25");
     expect(
       screen.queryByText(/Absolute cap|requests are blocked when exceeded/i),

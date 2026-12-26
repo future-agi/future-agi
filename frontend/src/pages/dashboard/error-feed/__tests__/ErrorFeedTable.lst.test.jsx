@@ -1,0 +1,188 @@
+/* global process */
+import React from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { render as renderWithTheme } from "src/utils/test-utils";
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+}));
+
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => mocks.navigate,
+}));
+
+vi.mock("src/api/errorFeed/epochFromIssue", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useIssueEpochs: () => ({ jobs: {} }),
+}));
+
+vi.mock("src/utils/telemetry", () => ({
+  startActionTimer: vi.fn(),
+  ERROR_FEED_DETAIL_TIMER: "detail",
+  ERROR_FEED_TAB_TIMER: "tab",
+}));
+
+import ErrorFeedTable from "../components/ErrorFeedTable";
+import ErrorTrendSparkline from "../components/ErrorTrendSparkline";
+import {
+  DEFAULT_TIME_RANGE,
+  useErrorFeedApiParams,
+  useErrorFeedStore,
+} from "../store";
+
+function renderTable(props = {}) {
+  return render(
+    <MemoryRouter>
+      <ErrorFeedTable
+        rows={[]}
+        total={0}
+        isLoading={false}
+        selected={[]}
+        onSelect={vi.fn()}
+        onSelectAll={vi.fn()}
+        onRowAction={vi.fn()}
+        {...props}
+      />
+    </MemoryRouter>,
+  );
+}
+
+describe("Error Feed table and store semantics", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    act(() => {
+      useErrorFeedStore.setState({
+        searchQuery: "",
+        selectedProject: "",
+        selectedEnvironment: "",
+        selectedStatus: "",
+        selectedSeverity: "",
+        selectedErrorType: "",
+        selectedFixLayer: "",
+        selectedSource: "",
+        timeRange: DEFAULT_TIME_RANGE,
+        page: 0,
+      });
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("defaults to 30 days and omits time_range_days for All time", () => {
+    expect(DEFAULT_TIME_RANGE).toBe("30");
+    const { result } = renderHook(() => useErrorFeedApiParams());
+    expect(result.current.time_range_days).toBe(30);
+
+    act(() => {
+      useErrorFeedStore.getState().setTimeRange("");
+    });
+    expect(result.current.time_range_days).toBeUndefined();
+  });
+
+  it("names the active time window in the empty state instead of saying everything looks good", () => {
+    renderTable({ rows: [], total: 0 });
+    expect(
+      screen.getByText("No errors found in the last 30 days"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).toBeNull();
+  });
+
+  it("shows Calls header and dash for unreported voice users, and passes project_id on row click", () => {
+    const voiceRow = {
+      cluster_id: "S-VOICE01",
+      project_id: "proj-voice-1",
+      project: "Voice Project",
+      modality: "voice",
+      error: { name: "Call dropped", type: "ToolError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 12,
+      users_affected: 0,
+      trends: [],
+      last_seen: new Date().toISOString(),
+    };
+
+    renderTable({ rows: [voiceRow], total: 1 });
+
+    expect(screen.getByText("Calls")).toBeTruthy();
+    expect(screen.getByLabelText("Not reported by this provider")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Call dropped"));
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/error-feed/S-VOICE01?project_id=proj-voice-1",
+    );
+  });
+
+  it("names its count of traces Traces, and the week's events the week's", () => {
+    const midnight = new Date();
+    // The server sends each day as its midnight in UTC.
+    midnight.setUTCHours(0, 0, 0, 0);
+    // One trace can hold several events (FeedListRowSerializer).
+    const row = {
+      cluster_id: "E-3BE077",
+      project_id: "proj-1",
+      project: "Text Project",
+      modality: "text",
+      error: { name: "clk_words failed", type: "eval" },
+      source: "eval",
+      severity: "medium",
+      status: "for_review",
+      occurrences: 111,
+      trace_count: 61,
+      users_affected: 13,
+      trends: [{ timestamp: midnight.toISOString(), value: 7, users: 0 }],
+      last_seen: new Date().toISOString(),
+    };
+
+    // The week's line is drawn in the theme's colours.
+    renderWithTheme(
+      <ErrorFeedTable
+        rows={[row]}
+        total={1}
+        isLoading={false}
+        selected={[]}
+        onSelect={vi.fn()}
+        onSelectAll={vi.fn()}
+        onRowAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Traces")).toBeTruthy();
+    expect(screen.queryByText("Events")).toBeNull();
+    expect(screen.getByText("61")).toBeTruthy();
+    expect(screen.getByLabelText("7 events in last 7d")).toBeTruthy();
+  });
+
+  it("keeps the oldest of the seven days for a viewer west of UTC", () => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // Without the zone the test passes whatever the code does.
+      expect(new Date("2026-12-19T00:00:00Z").getDate()).toBe(18);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-25T15:00:00Z"));
+      const { container } = renderWithTheme(
+        <ErrorTrendSparkline
+          data={[{ timestamp: "2026-12-19T00:00:00Z", value: 7, users: 0 }]}
+        />,
+      );
+      const week = screen.getByLabelText("7 events in last 7d");
+      // The first of the seven days is named by the server's date.
+      fireEvent.mouseEnter(container.querySelector("rect"));
+      expect(week.getAttribute("aria-label")).toBe("Dec 19: 7 events");
+    } finally {
+      vi.useRealTimers();
+      // Assigning undefined would set the zone to the string "undefined".
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
+  });
+});

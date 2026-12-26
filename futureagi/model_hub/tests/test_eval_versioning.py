@@ -374,6 +374,57 @@ class TestApplyVersionSnapshotToTemplate:
         v.refresh_from_db()
         assert v.eval_tags == ["a", "b"]
 
+    def test_non_nullable_snapshot_fields_skip_none_and_write_falsy_when_switch_on(
+        self, user_template, user, organization, workspace
+    ):
+        from django.test import override_settings
+
+        from model_hub.views.separate_evals import (
+            _apply_version_snapshot_to_template,
+        )
+
+        user_template.error_localizer_enabled = True
+        user_template.eval_tags = ["keep-me"]
+        user_template.save()
+
+        v_null = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="X",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            error_localizer_enabled=None,
+            eval_tags=None,
+        )
+        v_falsy = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="X",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            error_localizer_enabled=False,
+            eval_tags=[],
+        )
+
+        with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+            fields_null = _apply_version_snapshot_to_template(user_template, v_null)
+            assert "error_localizer_enabled" not in fields_null
+            assert "eval_tags" not in fields_null
+            user_template.save(update_fields=fields_null)
+            user_template.refresh_from_db()
+            assert user_template.error_localizer_enabled is True
+            assert user_template.eval_tags == ["keep-me"]
+
+            fields_falsy = _apply_version_snapshot_to_template(user_template, v_falsy)
+            assert "error_localizer_enabled" in fields_falsy
+            assert "eval_tags" in fields_falsy
+            user_template.save(update_fields=fields_falsy)
+            user_template.refresh_from_db()
+            assert user_template.error_localizer_enabled is False
+            assert user_template.eval_tags == []
+
 
 @pytest.mark.unit
 @pytest.mark.django_db
@@ -754,6 +805,17 @@ class TestVersionsCreateCapturesLiveState:
         v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
         assert v1.config_snapshot.get("few_shot_examples") == examples
 
+    def test_agent_v1_persists_provided_few_shot_examples(self, auth_client):
+        examples = [{"input": "x", "output": "y", "score": "Passed"}]
+        response = auth_client.post(
+            _CREATE_V2_URL,
+            _published_payload("agent", few_shot_examples=examples),
+            format="json",
+        )
+        template_id = response.data["result"]["id"]
+        v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
+        assert v1.config_snapshot.get("few_shot_examples") == examples
+
     def test_update_model_change_mirrors_to_config(self, auth_client):
         """When /update/ changes the model, both the template column AND
         config["model"] must be updated. Otherwise V1.config_snapshot.model
@@ -1049,6 +1111,127 @@ class TestVersionListAcrossLifecycle:
             v["version_number"] for v in response.data["result"]["versions"]
         ]
         assert version_numbers == [2, 1]
+
+    def test_version_list_reads_choices_column_and_falls_back_to_config_snapshot(
+        self, auth_client, user_template, user, organization, workspace
+    ):
+        # V1: column values populated, empty config_snapshot -> column wins.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V1",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=["Alpha", "Beta"],
+            multi_choice=False,
+            pass_threshold=0.4,
+        )
+        # V2: NULL/empty columns + populated config_snapshot (including raw "small" model).
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "output": "choices",
+                "choices": ["Yes", "No"],
+                "multi_choice": False,
+                "pass_threshold": 0.7,
+                "choice_scores": {"Yes": 1.0, "No": 0.0},
+                "error_localizer_enabled": True,
+                "model": "small",
+            },
+            criteria="V2",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V3: NULL columns + empty config_snapshot -> nullable fields return None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V3",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V4: legacy dict choices column + empty config_snapshot.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V4",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices={"Yes": "confirmed", "No": "denied"},
+            multi_choice=False,
+        )
+        # V5: pre-snapshot Pass/Fail (NULL columns, config_snapshot output="Pass/Fail").
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="V5",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            choice_scores=None,
+        )
+        # V6: DeterministicEvaluator with Pass/Fail and no explicit multi_choice key -> None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "eval_type_id": "DeterministicEvaluator",
+                "output": "Pass/Fail",
+            },
+            criteria="V6",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+        )
+
+        response = auth_client.get(_versions_url(user_template.id))
+        assert response.status_code == 200, response.data
+        by_num = {v["version_number"]: v for v in response.data["result"]["versions"]}
+
+        assert by_num[1]["choices"] == ["Alpha", "Beta"]
+        assert by_num[1]["multi_choice"] is False
+        assert by_num[1]["pass_threshold"] == 0.4
+
+        assert by_num[2]["choices"] == ["Yes", "No"]
+        assert by_num[2]["multi_choice"] is False
+        assert by_num[2]["pass_threshold"] == 0.7
+        assert by_num[2]["choice_scores"] == {"Yes": 1.0, "No": 0.0}
+        assert by_num[2]["error_localizer_enabled"] is True
+        assert by_num[2]["model"] == "turing_small"
+
+        assert by_num[3]["choices"] is None
+        assert by_num[3]["multi_choice"] is None
+        assert by_num[3]["error_localizer_enabled"] is None
+
+        assert by_num[4]["choices"] == {"Yes": "confirmed", "No": "denied"}
+
+        assert by_num[5]["multi_choice"] is False
+        assert by_num[5]["choice_scores"] is None
+
+        assert by_num[6]["multi_choice"] is None
 
 
 @pytest.mark.integration

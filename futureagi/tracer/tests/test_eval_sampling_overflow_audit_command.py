@@ -18,6 +18,13 @@ from django.utils import timezone
 from tracer.management.commands import eval_sampling_overflow_audit as audit
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    SENTINEL_PROMOTED_INPUT_KEY,
+    TrajectoryHydrationUnavailable,
+    TrajectoryReadState,
+    pinned_read_state,
+)
+from tracer.services.clickhouse.v2.trajectory_sql import pinned_compacted_scope
 from tracer.services.eval_tasks.sampling.errors import (
     SamplingReadCeilingExceeded,
     SamplingStatementTooLarge,
@@ -218,6 +225,7 @@ def test_reads_count_failed_attempts_pace_and_reject_partial_results(monkeypatch
         (SamplingStatementTooLarge, "SQL_TOO_LARGE"),
         (audit.SamplingPreviewTooLarge, "WOULD_EXCEED_STRATA"),
         (SamplingReadCeilingExceeded, "NEEDS_NARROWER_RUN"),
+        (TrajectoryHydrationUnavailable, "CONTENT_UNREADABLE"),
     ],
 )
 def test_failed_comparison_reports_typed_verdict_not_an_empty_or_successful_forecast(
@@ -350,6 +358,142 @@ def test_hourly_residency_and_cutover_report_collisions_nested_only_and_zero_row
         assert params["end"] - params["start"] <= audit.HOUR
         assert not params["start"] < cut < params["end"]
         assert params["keys"] == ["empty", "flat.key"]
+
+
+@pytest.mark.parametrize("promoted", ["output.value", SENTINEL_PROMOTED_INPUT_KEY])
+@pytest.mark.parametrize(
+    "state,compacted,refused",
+    [
+        (TrajectoryReadState.READY, True, True),
+        (TrajectoryReadState.KILLED, True, True),
+        (TrajectoryReadState.READY, False, False),
+        (TrajectoryReadState.NOT_READY, True, False),
+    ],
+)
+def test_residency_does_not_count_promoted_or_sentinel_keys_while_readable(
+    promoted, state, compacted, refused
+):
+    """On items_v1 rows a promoted content key is moved out of
+    attributes_extra and sentinel keys take its place. While the store is
+    readable in a scope that can hold such rows, neither key is counted from
+    the stored JSON; other keys in the same interval still are."""
+    lo = timezone.now() - 2 * audit.HOUR
+    policy = {
+        "mode": "closed",
+        "window": {"start": lo.isoformat(), "end": (lo + audit.HOUR).isoformat()},
+        "sampling_unit": "span",
+        "strata": [],
+        "group_by": [
+            {"source": "span", "key": promoted},
+            {"source": "span", "key": "tier"},
+        ],
+    }
+    project = uuid.uuid4()
+    subjects = [
+        SimpleNamespace(policy=p, task=SimpleNamespace(project_id=project))
+        for p in (policy, {**policy, "group_by": policy["group_by"][1:]})
+    ]
+    reads = Mock()
+    reads.rows.return_value = []
+    events = []
+    with pinned_read_state(state), pinned_compacted_scope(compacted):
+        flags = audit.scan_residency(
+            reads,
+            subjects,
+            {"hourly_residency": False},
+            None,
+            lambda kind, **data: events.append((kind, data)),
+            audit.digest,
+        )
+    [call] = reads.rows.call_args_list
+    unavailable = [
+        data["key"] for kind, data in events if kind == "residency_unavailable"
+    ]
+    counted = {data["key"] for kind, data in events if kind == "residency"}
+    if refused:
+        assert call.args[1]["keys"] == ["tier"]
+        assert unavailable == [audit.digest(promoted)]
+        assert counted == {audit.digest("tier")}
+        assert flags[0] == {"CONTENT_UNREADABLE"}
+    else:
+        assert call.args[1]["keys"] == sorted([promoted, "tier"])
+        assert unavailable == []
+        assert counted == {audit.digest(promoted), audit.digest("tier")}
+        assert flags[0] == set()
+    assert flags[1] == set()
+
+
+def test_promoted_key_reports_content_unreadable_not_a_count_or_a_generic_abort(
+    monkeypatch,
+):
+    clock = timezone.now()
+    project = uuid.uuid4()
+    subject = audit.Subject(
+        SimpleNamespace(
+            pk=uuid.uuid4(),
+            project_id=project,
+            row_type="spans",
+            status="pending",
+            run_type="historical",
+        ),
+        {
+            "mode": "closed",
+            "window": {
+                "start": (clock - 2 * audit.HOUR).isoformat(),
+                "end": (clock - audit.HOUR).isoformat(),
+            },
+            "sampling_unit": "span",
+            "strata": [],
+            "group_by": [{"source": "span", "key": "input.value"}],
+        },
+        "seed",
+        clock,
+        None,
+        1,
+        0,
+    )
+    stream = Mock(return_value=iter([]))
+    compare = Mock(return_value=0.0)
+    monkeypatch.setattr(audit, "stream_query", stream)
+    monkeypatch.setattr(
+        audit, "preflight", lambda _: (clock, {"hourly_residency": False})
+    )
+    monkeypatch.setattr(audit, "inventory", lambda *args: ([subject], []))
+    # SamplingQuery refuses the same key while compiling the statements.
+    monkeypatch.setattr(
+        audit,
+        "check_statement_sizes",
+        Mock(
+            side_effect=TrajectoryHydrationUnavailable(
+                "logical_attribute_unsupported:eval_task_sampling"
+            )
+        ),
+    )
+    monkeypatch.setattr(audit, "compare", compare)
+    out = io.StringIO()
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        pinned_compacted_scope(True),
+        pytest.raises(CommandError, match="review the typed verdicts"),
+    ):
+        call_command(
+            "eval_sampling_overflow_audit",
+            "--project-id",
+            str(project),
+            "--sleep-ms",
+            "0",
+            stdout=out,
+        )
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    stream.assert_not_called()
+    compare.assert_not_called()
+    unavailable = [line for line in lines if line["kind"] == "residency_unavailable"]
+    assert [line["key"] for line in unavailable] == ["input.value"]
+    assert not [line for line in lines if line["kind"] == "residency"]
+    assert lines[-2]["verdicts"] == ["CONTENT_UNREADABLE"]
+    assert lines[-2]["expected_evaluations_delta"] is None
+    assert lines[-1]["verdict_counts"] == {"CONTENT_UNREADABLE": 1}
+    assert lines[-1]["complete"] is False
 
 
 def test_live_pair_uses_stored_seed_and_one_24_hour_snapshot_without_resolving_marker(

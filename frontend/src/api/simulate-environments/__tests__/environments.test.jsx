@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/api/harness/harness", () => ({
   createHarnessJob: vi.fn(),
@@ -280,6 +281,40 @@ describe("useMyEnvironments", () => {
       });
       expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
+    });
+
+    it("polls with the live socket connected too, since a design's chat moves its row without a job update", async () => {
+      const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+        connected: true,
+        workspaceConnected: true,
+      });
+      try {
+        const page = (row) => ({
+          ...HARNESS_ENVS,
+          count: 1,
+          results: [{ ...HARNESS_ENVS.results[1], ...row }],
+        });
+        const design = { source_kind: "design", stage: "authoring" };
+        listHarnessEnvironments.mockResolvedValue(
+          page({ ...design, status: "designing" }),
+        );
+        const { queryClient, query, unmount } = await renderList();
+        expect(query.options.refetchInterval(query)).toBe(10000);
+        queryClient.setQueryData(
+          query.queryKey,
+          page({ ...design, status: "awaiting_approval" }),
+        );
+        expect(query.options.refetchInterval(query)).toBe(10000);
+
+        queryClient.setQueryData(
+          query.queryKey,
+          page({ status: "completed", stage: "completed" }),
+        );
+        expect(query.options.refetchInterval(query)).toBe(false);
+        unmount();
+      } finally {
+        socket.mockRestore();
+      }
     });
 
     it("polls while one row is running among finished ones", async () => {

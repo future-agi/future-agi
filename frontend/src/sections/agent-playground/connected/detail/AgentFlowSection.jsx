@@ -161,7 +161,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
               ? "solar:layers-linear"
               : "solar:branching-paths-up-linear"
           }
-          width={13}
+          width={12}
         />
       </Box>
       <Typography
@@ -211,7 +211,7 @@ export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={15}
+              width={14}
               aria-hidden="true"
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />

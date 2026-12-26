@@ -38,6 +38,8 @@ from tfc.temporal.common.heartbeat import Heartbeater
 
 logger = structlog.get_logger(__name__)
 
+_OFFLINE_RECOVERY_HEARTBEAT_INTERVAL_SECONDS: float = 15.0
+
 
 @activity.defn(name="acquire_hosted_harness_slot")
 async def acquire_hosted_harness_slot(
@@ -245,7 +247,7 @@ async def launch_hosted_harness_job(
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
     from simulate.services.harness_versioning.assembly import CertifyWaitRequired
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, check_launch_cycle
     from simulate.services.hosted_harness_gateway import (
         HostedHarnessGateway,
         _LaunchCancelled,
@@ -283,6 +285,7 @@ async def launch_hosted_harness_job(
                     type="HostedHarnessNonRetryableError",
                     non_retryable=True,
                 )
+            check_launch_cycle(job, input.cycle_start)
             gateway = HostedHarnessGateway()
             params = inspect.signature(gateway.launch).parameters
             accepts_var_kw = any(
@@ -346,19 +349,19 @@ async def launch_hosted_harness_job(
             raise asyncio.CancelledError from None
         raise
     except HostedHarnessError as exc:
-        # A refusal no retry can change (a missing repository or ref, an unreadable
-        # source) ends the launch now, and its cause reaches the job instead of a
-        # generic launch failure.
+        # End a refused launch without an automatic retry. Keep the source kind
+        # so the build can separately decide whether to offer a manual retry.
+        cause: dict[str, Any] = {
+            "code": exc.code,
+            "message": exc.message,
+            "domain": "infrastructure" if exc.retryable else _refusal_domain(exc.code),
+            "retryable": exc.retryable,
+        }
+        if exc.code == "source_archive_too_large" and exc.details:
+            cause["source_ref_kind"] = exc.details.get("source_ref_kind", "")
         raise ApplicationError(
             exc.message,
-            {
-                "code": exc.code,
-                "message": exc.message,
-                "domain": "infrastructure"
-                if exc.retryable
-                else _refusal_domain(exc.code),
-                "retryable": exc.retryable,
-            },
+            cause,
             type=exc.code,
             non_retryable=not exc.retryable,
         ) from exc
@@ -386,7 +389,10 @@ async def record_hosted_harness_launch_failure(
     from simulate.services.harness_versioning.assembly import (
         release_certify_claim_best_effort,
     )
-    from simulate.services.hosted_harness import project_terminal_job_onto_run
+    from simulate.services.hosted_harness import (
+        launch_cycle,
+        project_terminal_job_onto_run,
+    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
@@ -406,6 +412,8 @@ async def record_hosted_harness_launch_failure(
         if input.code and not input.retryable:
             # A refusal reads in its own words, not as a stop to run again.
             job.failure["retryable"] = False
+            if input.source_ref_kind:
+                job.failure["source_ref_kind"] = input.source_ref_kind
             from simulate.services.harness_build_checkpoint import (
                 clear_build_checkpoint_on_commit,
             )
@@ -422,6 +430,11 @@ async def record_hosted_harness_launch_failure(
                 *checkpoint_fields,
             ]
         )
+        from simulate.services.hosted_harness_key_retirement import (
+            schedule_job_sandbox_key_retirement,
+        )
+
+        schedule_job_sandbox_key_retirement(job.id)
         # Keep the launch diagnostic on a person's open calls, independently
         # of the retry guidance that the projection writes to ended_reason.
         metadata = (job.payload or {}).get("metadata") or {}
@@ -465,6 +478,19 @@ async def record_hosted_harness_launch_failure(
                 outcome = HostedHarnessLaunchRecoveryOutput(
                     state=HostedHarnessJob.State.CANCELED
                 )
+            elif (
+                input.cycle_start is not None and launch_cycle(job) != input.cycle_start
+            ):
+                from django.core.exceptions import ValidationError
+
+                with contextlib.suppress(ValueError, ValidationError):
+                    release_slot(
+                        input.slot_id,
+                        reason="superseded",
+                        fence_expired=True,
+                        allow_active=False,
+                    )
+                return HostedHarnessLaunchRecoveryOutput(state="superseded")
             elif job.state in {
                 HostedHarnessJob.State.COMPLETED,
                 HostedHarnessJob.State.FAILED,
@@ -633,15 +659,21 @@ async def recover_hosted_harness_offline_delivery(
     latest_progress: list[dict[str, Any]] = [{"phase": "starting"}]
 
     def _on_progress(details: dict[str, Any]) -> None:
+        if stop_event.is_set():
+            return
         latest_progress[0] = dict(details)
-        loop.call_soon_threadsafe(wakeup.set)
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(wakeup.set)
 
     async def _heartbeat_loop() -> None:
-        while True:
+        while not stop_event.is_set():
             activity.heartbeat(latest_progress[0])
             wakeup.clear()
             try:
-                await asyncio.wait_for(wakeup.wait(), timeout=15.0)
+                async with asyncio.timeout(
+                    _OFFLINE_RECOVERY_HEARTBEAT_INTERVAL_SECONDS
+                ):
+                    await wakeup.wait()
             except TimeoutError:
                 continue
 
@@ -677,11 +709,10 @@ async def recover_hosted_harness_offline_delivery(
         raise
     finally:
         stop_event.set()
+        wakeup.set()
         heartbeater.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await heartbeater
-        except asyncio.CancelledError:
-            pass
     return HostedHarnessOfflineRecoveryOutput(completed=completed, has_more=has_more)
 
 

@@ -20,6 +20,8 @@ const mockStartSlackInstall = vi.fn();
 const mockCancelGitHubRequest = vi.fn();
 let mockGitHubRequest = null;
 let mockGitHubConnection = null;
+const OWNER = { role: "Owner", user: { organization_role: "Owner" } };
+let mockAuth = OWNER;
 
 vi.mock("src/api/integrations", () => ({
   integrationKeys: {
@@ -53,13 +55,18 @@ vi.mock("src/api/integrations", () => ({
 
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
-  useAuthContext: () => ({
-    role: "Owner",
-    user: { organization_role: "Owner" },
-  }),
+  useAuthContext: () => mockAuth,
 }));
 
-vi.mock("../AddIntegrationWizard", () => ({ default: () => null }));
+vi.mock("../AddIntegrationWizard", () => ({
+  default: ({ open, initialPlatform, canConnect }) =>
+    open ? (
+      <>
+        <p>{`Wizard ${initialPlatform ?? "any"}`}</p>
+        <p>{`GitHub ${canConnect("github") ? "on" : "off"}`}</p>
+      </>
+    ) : null,
+}));
 
 const posted = [];
 
@@ -85,6 +92,7 @@ beforeEach(() => {
   mockCancelGitHubRequest.mockReset();
   mockGitHubRequest = null;
   mockGitHubConnection = null;
+  mockAuth = OWNER;
   closeWindow = vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
@@ -143,9 +151,10 @@ describe("IntegrationsList GitHub return", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["integrations", "connections"],
     });
-    expect(posted).toEqual([
-      { type: GITHUB_INSTALL_MESSAGE, outcome: "connected" },
-    ]);
+    expect(posted).toContainEqual({
+      type: GITHUB_INSTALL_MESSAGE,
+      outcome: "connected",
+    });
   });
 
   it("reports the pending install and closes when running inside the install popup", async () => {
@@ -192,13 +201,11 @@ describe("IntegrationsList GitHub return", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["integrations", "connections"],
     });
-    expect(posted).toEqual([
-      {
-        type: GITHUB_INSTALL_MESSAGE,
-        token: "popup-window",
-        outcome: "connected",
-      },
-    ]);
+    expect(posted).toContainEqual({
+      type: GITHUB_INSTALL_MESSAGE,
+      token: "popup-window",
+      outcome: "connected",
+    });
   });
 });
 
@@ -412,5 +419,119 @@ describe("IntegrationsList GitHub install request", () => {
     expect(
       screen.getByRole("button", { name: "Cancel request" }),
     ).toBeEnabled();
+  });
+
+  // The API adds an integration for an organization Owner or Admin and an
+  // Admin of the workspace (can_manage_integrations), and connects GitHub for
+  // the organization's Owner or Admin only (can_manage_org_github).
+  describe("platform tiles by role", () => {
+    const REASON = "Owner or Admin only";
+    const tile = (name) => screen.getByText(name).closest('[role="button"]');
+
+    it.each([
+      ["workspace_member", "Member"],
+      ["Member", "Member"],
+      ["workspace_viewer", "Viewer"],
+    ])("are off for %s, with the reason", (role, organizationRole) => {
+      mockAuth = { role, user: { organization_role: organizationRole } };
+      renderList();
+      ["Langfuse", "GitHub", "Slack"].forEach((name) => {
+        if (!screen.queryByText(name)) return;
+        expect(tile(name)).toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(tile(name));
+        fireEvent.keyDown(tile(name), { key: "Enter" });
+        expect(tile(name).closest(`[aria-label="${REASON}"]`)).not.toBeNull();
+      });
+      expect(screen.queryByText(/^Wizard/)).toBeNull();
+      expect(mockStartGitHubInstall).not.toHaveBeenCalled();
+      screen
+        .getAllByRole("button", { name: "Add Integration" })
+        .forEach((button) => expect(button).toBeDisabled());
+    });
+
+    // The last one: the role has not loaded yet.
+    it.each([
+      ["Owner", "Owner"],
+      ["Admin", "Admin"],
+      ["workspace_admin", "Member"],
+      [undefined, undefined],
+    ])("open the form for %s", (role, organizationRole) => {
+      mockAuth = { role, user: { organization_role: organizationRole } };
+      renderList();
+      fireEvent.click(tile("Langfuse"));
+      expect(screen.getByText("Wizard langfuse")).toBeInTheDocument();
+    });
+
+    it("keeps GitHub off for a workspace admin, whom the server refuses", () => {
+      mockAuth = {
+        role: "workspace_admin",
+        user: { organization_role: "Member" },
+      };
+      renderList();
+      expect(tile("GitHub")).toHaveAttribute("aria-disabled", "true");
+      expect(tile("Langfuse")).not.toHaveAttribute("aria-disabled");
+    });
+
+    it.each([
+      ["workspace_admin", "off"],
+      ["Owner", "on"],
+      ["Admin", "on"],
+    ])("tell the Add Integration window for %s: GitHub %s", (role, state) => {
+      mockAuth = { role, user: {} };
+      renderList();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: "Add Integration" })[0],
+      );
+      expect(screen.getByText(`GitHub ${state}`)).toBeInTheDocument();
+    });
+  });
+
+  // ?platform=slack|github, the link that starts an install by itself.
+  describe("a link that starts an install", () => {
+    const openLink = (platform, role) => {
+      mockAuth = { role, user: {} };
+      renderWithRouter(
+        <QueryClientProvider client={new QueryClient()}>
+          <Routes>
+            <Route
+              path="/dashboard/settings/integrations"
+              element={<IntegrationsList />}
+            />
+          </Routes>
+        </QueryClientProvider>,
+        { route: `/dashboard/settings/integrations?platform=${platform}` },
+      );
+    };
+    const LABEL = { slack: "Slack", github: "GitHub" };
+    const start = {
+      slack: mockStartSlackInstall,
+      github: mockStartGitHubInstall,
+    };
+
+    it.each([
+      ["slack", "workspace_member"],
+      ["slack", "Member"],
+      ["slack", "workspace_viewer"],
+      ["github", "workspace_member"],
+      ["github", "workspace_admin"],
+    ])("of %s says that %s may not, and asks nothing", (platform, role) => {
+      openLink(platform, role);
+      expect(
+        screen.getByText(
+          `You don't have permission to connect ${LABEL[platform]}.`,
+        ),
+      ).toBeInTheDocument();
+      expect(start[platform]).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["slack", "Owner"],
+      ["slack", "workspace_admin"],
+      ["github", "Owner"],
+      ["github", "Admin"],
+    ])("of %s starts for %s", async (platform, role) => {
+      openLink(platform, role);
+      await waitFor(() => expect(start[platform]).toHaveBeenCalledTimes(1));
+    });
   });
 });

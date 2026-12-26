@@ -5,7 +5,6 @@ import PageHeader from "src/components/page-header";
 import PropTypes from "prop-types";
 import {
   Avatar,
-  AvatarGroup,
   Box,
   Button,
   Checkbox,
@@ -38,7 +37,7 @@ import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import { formatDistanceToNowStrict, format } from "date-fns";
+import { format } from "date-fns";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 
 const DASHBOARD_DOCS_URL =
@@ -51,36 +50,18 @@ function getInitials(name) {
   return name.slice(0, 2).toUpperCase();
 }
 
-function timeAgo(date) {
+function formatDashboardDate(date) {
   if (!date) return "";
   try {
-    return formatDistanceToNowStrict(new Date(date), { addSuffix: true });
+    return format(new Date(date), "dd-MM-yyyy");
   } catch {
     return "";
   }
 }
 
-// The last editor (with the edit time) and the creator (with the creation
-// time). Nothing records who viewed a dashboard, so never label these viewers.
-function getDashboardViewers(db) {
-  const users = [];
-  const seen = new Set();
-  const addUser = (u, time) => {
-    if (!u || !u.email || seen.has(u.email)) return;
-    seen.add(u.email);
-    users.push({ ...u, displayName: u.name || u.email, time });
-  };
-  addUser(db.updated_by, db.updated_at);
-  addUser(db.created_by, db.created_at);
-  return users;
-}
-
-function ViewerAvatars({ db }) {
-  const viewers = getDashboardViewers(db);
-  if (!viewers.length) return null;
-
-  const shown = viewers.slice(0, 3);
-  const extra = viewers.length - 3;
+function CreatorAvatar({ db }) {
+  const creatorName = db.created_by?.name || db.created_by?.email || "";
+  if (!creatorName) return null;
 
   return (
     <Tooltip
@@ -101,110 +82,44 @@ function ViewerAvatars({ db }) {
       }}
       title={
         <Box>
-          {/* Created by */}
-          {db.created_by && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              gap={1.5}
-              sx={{ mb: 1.5 }}
+          <Stack direction="row" alignItems="center" gap={1.5}>
+            <Avatar
+              sx={{
+                width: 24,
+                height: 24,
+                fontSize: "11px",
+                fontWeight: 600,
+              }}
             >
-              <Avatar
+              {getInitials(creatorName)}
+            </Avatar>
+            <Box>
+              <Typography
+                variant="body2"
                 sx={{
-                  width: 24,
-                  height: 24,
-                  fontSize: "12px",
-                  fontWeight: 600,
+                  fontWeight: 500,
+                  color: "text.primary",
+                  lineHeight: 1.3,
                 }}
               >
-                {getInitials(db.created_by.name || db.created_by.email)}
-              </Avatar>
-              <Box>
-                <Typography
-                  variant="body2"
-                  sx={{
-                    fontWeight: 500,
-                    color: "text.primary",
-                    lineHeight: 1.3,
-                  }}
-                >
-                  Created by {db.created_by.name || db.created_by.email}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: "text.secondary",
-                  }}
-                >
-                  {db.created_at
-                    ? format(
-                        new Date(db.created_at),
-                        "MMM d, yyyy \u00b7 h:mm a",
-                      )
-                    : ""}
-                </Typography>
-              </Box>
-            </Stack>
-          )}
-
-          {/* Divider */}
-          <Box
-            sx={{
-              borderTop: "1px solid",
-              borderColor: "divider",
-              mb: 1.5,
-            }}
-          />
-
-          {/* Created and last edited by */}
-          <Typography
-            variant="caption"
-            sx={{
-              color: "text.disabled",
-              fontWeight: 600,
-              mb: 1.5,
-              display: "block",
-            }}
-          >
-            Created and last edited by:
-          </Typography>
-          <Stack gap={1.5}>
-            {viewers.map((v, i) => (
-              <Stack key={i} direction="row" alignItems="center" gap={1.5}>
-                <Avatar
-                  sx={{
-                    width: 24,
-                    height: 24,
-                    fontSize: "12px",
-                    fontWeight: 600,
-                  }}
-                >
-                  {getInitials(v.displayName)}
-                </Avatar>
-                <Typography
-                  variant="body2"
-                  sx={{
-                    flex: 1,
-                    fontWeight: 500,
-                    color: "text.primary",
-                  }}
-                >
-                  {v.displayName}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: "text.secondary",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {timeAgo(v.time)}
-                </Typography>
-              </Stack>
-            ))}
+                Created by {creatorName}
+              </Typography>
+              <Typography
+                variant="caption"
+                sx={{
+                  color: "text.secondary",
+                }}
+              >
+                {db.created_at
+                  ? format(
+                      new Date(db.created_at),
+                      "MMM d, yyyy \u00b7 h:mm a",
+                    )
+                  : ""}
+              </Typography>
+            </Box>
           </Stack>
 
-          {/* Last edited footer */}
           {db.updated_by && (
             <Box
               sx={{
@@ -238,40 +153,26 @@ function ViewerAvatars({ db }) {
         </Box>
       }
     >
-      <Stack
-        direction="row"
-        alignItems="center"
-        gap={0.5}
+      <Box
         onClick={(e) => e.stopPropagation()}
-        sx={{ cursor: "default" }}
+        sx={{ display: "inline-flex", flexShrink: 0, cursor: "default" }}
       >
-        <AvatarGroup
-          max={3}
+        <Avatar
           sx={{
-            "& .MuiAvatar-root": {
-              width: 26,
-              height: 26,
-              fontSize: "12px",
-              fontWeight: 600,
-              borderWidth: 2,
-            },
+            width: 26,
+            height: 26,
+            fontSize: "11px",
+            fontWeight: 600,
           }}
         >
-          {shown.map((v, i) => (
-            <Avatar key={i}>{getInitials(v.displayName)}</Avatar>
-          ))}
-        </AvatarGroup>
-        {extra > 0 && (
-          <Typography variant="caption" color="text.secondary">
-            + {extra}
-          </Typography>
-        )}
-      </Stack>
+          {getInitials(creatorName)}
+        </Avatar>
+      </Box>
     </Tooltip>
   );
 }
 
-ViewerAvatars.propTypes = {
+CreatorAvatar.propTypes = {
   db: PropTypes.shape({
     created_by: PropTypes.shape({
       name: PropTypes.string,
@@ -411,9 +312,9 @@ export default function DashboardsListView() {
               size="small"
               variant={creatorFilter.length > 0 ? "contained" : "outlined"}
               onClick={(e) => setCreatorMenuAnchor(e.currentTarget)}
-              startIcon={<Iconify icon="solar:user-linear" width={20} />}
+              startIcon={<Iconify icon="solar:user-linear" width={18} />}
               endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               }
               sx={{
                 borderColor: "divider",
@@ -445,7 +346,7 @@ export default function DashboardsListView() {
                   sx={{ mr: 0.5 }}
                 />
                 <Stack direction="row" alignItems="center" gap={1}>
-                  <Iconify icon="solar:users-group-rounded-linear" width={16} />
+                  <Iconify icon="solar:users-group-rounded-linear" width={14} />
                   <Typography variant="body2">Anyone</Typography>
                 </Stack>
               </MenuItem>
@@ -470,7 +371,7 @@ export default function DashboardsListView() {
                         sx={{
                           width: 22,
                           height: 22,
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: 600,
                         }}
                       >
@@ -496,7 +397,7 @@ export default function DashboardsListView() {
             >
               <SvgColor
                 src="/assets/icons/agent/docs.svg"
-                sx={{ height: 16, width: 16, mr: 1 }}
+                sx={{ height: 14, width: 14, mr: 1 }}
               />
               <Typography typography="s2" fontWeight="fontWeightMedium">
                 View Docs
@@ -596,98 +497,186 @@ export default function DashboardsListView() {
           )
         ) : (
           <Stack spacing={1}>
-            {filteredDashboards.map((db) => (
-              <Stack
-                key={db.id}
-                direction="row"
-                alignItems="center"
-                role="button"
-                tabIndex={0}
-                aria-label={`Open dashboard ${db.name || "Untitled"}`}
-                onClick={() =>
-                  navigate(paths.dashboard.dashboards.detail(db.id))
-                }
-                onKeyDown={(e) => {
-                  // Keys pressed on the row's own Delete button stay with it.
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    navigate(paths.dashboard.dashboards.detail(db.id));
-                  }
-                }}
+            {/* Column headers */}
+            <Stack
+              direction="row"
+              alignItems="center"
+              sx={{ px: 2, py: 0.75 }}
+            >
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                fontWeight={600}
+                sx={{ flex: 1, mr: 2, minWidth: 0 }}
+              >
+                Name
+              </Typography>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                fontWeight={600}
                 sx={{
-                  px: 2,
-                  py: 1.25,
-                  cursor: "pointer",
-                  borderRadius: "8px",
-                  border: 1,
-                  borderColor: "divider",
-                  transition: "all 0.15s",
-                  "&:hover": {
-                    bgcolor: "action.hover",
-                    borderColor: "border.hover",
-                    "& .row-actions": { opacity: 1 },
-                  },
-                  "&:focus-within .row-actions": { opacity: 1 },
-                  "&:focus-visible": {
-                    outline: `2px solid ${theme.palette.border.focus}`,
-                    outlineOffset: 2,
-                  },
+                  width: 112,
+                  mr: 2,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  // A phone has no room for every fixed column and the name.
+                  [theme.breakpoints.down("sm")]: { width: 88 },
                 }}
               >
-                <Iconify
-                  icon="solar:widget-4-linear"
-                  width={20}
-                  sx={{ color: "primary.main", mr: 1.5, flexShrink: 0 }}
-                />
+                Last Modified
+              </Typography>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                fontWeight={600}
+                sx={{
+                  width: 180,
+                  mr: 1,
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  [theme.breakpoints.down("sm")]: { display: "none" },
+                }}
+              >
+                Created By
+              </Typography>
+              {canDelete && <Box sx={{ width: 30, flexShrink: 0 }} />}
+            </Stack>
 
-                <Typography
-                  variant="body2"
-                  fontWeight={600}
-                  noWrap
-                  sx={{ flex: 1, mr: 2, minWidth: 0 }}
+            {filteredDashboards.map((db) => {
+              const creatorName =
+                db.created_by?.name || db.created_by?.email || "";
+              return (
+                <Stack
+                  key={db.id}
+                  direction="row"
+                  alignItems="center"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open dashboard ${db.name || "Untitled"}`}
+                  onClick={() =>
+                    navigate(paths.dashboard.dashboards.detail(db.id))
+                  }
+                  onKeyDown={(e) => {
+                    // Keys pressed on the row's own Delete button stay with it.
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      navigate(paths.dashboard.dashboards.detail(db.id));
+                    }
+                  }}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    cursor: "pointer",
+                    borderRadius: "8px",
+                    border: 1,
+                    borderColor: "divider",
+                    transition: "all 0.15s",
+                    "&:hover": {
+                      bgcolor: "action.hover",
+                      borderColor: "border.hover",
+                      "& .row-actions": { opacity: 1 },
+                    },
+                    "&:focus-within .row-actions": { opacity: 1 },
+                    "&:focus-visible": {
+                      outline: `2px solid ${theme.palette.border.focus}`,
+                      outlineOffset: 2,
+                    },
+                  }}
                 >
-                  {db.name}
-                </Typography>
+                  <Iconify
+                    icon="solar:widget-4-linear"
+                    width={18}
+                    sx={{ color: "primary.main", mr: 1.5, flexShrink: 0 }}
+                  />
 
-                <Typography
-                  variant="caption"
-                  color="text.disabled"
-                  sx={{ mr: 1.5, whiteSpace: "nowrap", flexShrink: 0 }}
-                >
-                  {db.widget_count || 0} widget
-                  {db.widget_count !== 1 ? "s" : ""}
-                </Typography>
+                  <Typography
+                    variant="body2"
+                    fontWeight={600}
+                    noWrap
+                    sx={{ flex: 1, mr: 2, minWidth: 0 }}
+                  >
+                    {db.name}
+                  </Typography>
 
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ mr: 2, whiteSpace: "nowrap", flexShrink: 0 }}
-                >
-                  {timeAgo(db.updated_at || db.created_at)}
-                </Typography>
+                  <Typography
+                    variant="caption"
+                    color="text.disabled"
+                    sx={{ mr: 1.5, whiteSpace: "nowrap", flexShrink: 0 }}
+                  >
+                    {db.widget_count || 0} widget
+                    {db.widget_count !== 1 ? "s" : ""}
+                  </Typography>
 
-                <Box sx={{ mr: 1, flexShrink: 0 }}>
-                  <ViewerAvatars db={db} />
-                </Box>
-
-                {canDelete && (
-                  <IconButton
-                    className="row-actions"
-                    size="small"
-                    aria-label="Delete dashboard"
-                    onClick={(e) => handleDelete(e, db)}
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
                     sx={{
-                      opacity: 0,
-                      transition: "opacity 0.15s",
+                      width: 112,
+                      mr: 2,
+                      whiteSpace: "nowrap",
                       flexShrink: 0,
+                      [theme.breakpoints.down("sm")]: { width: 88 },
                     }}
                   >
-                    <Iconify icon="solar:trash-bin-trash-linear" width={20} />
-                  </IconButton>
-                )}
-              </Stack>
-            ))}
+                    {formatDashboardDate(db.updated_at || db.created_at)}
+                  </Typography>
+
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={1}
+                    sx={{
+                      width: 180,
+                      mr: 1,
+                      flexShrink: 0,
+                      minWidth: 0,
+                      [theme.breakpoints.down("sm")]: { display: "none" },
+                    }}
+                  >
+                    {creatorName ? (
+                      <>
+                        <CreatorAvatar db={db} />
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          noWrap
+                          sx={{ minWidth: 0 }}
+                        >
+                          {creatorName}
+                        </Typography>
+                      </>
+                    ) : (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        noWrap
+                        sx={{ minWidth: 0 }}
+                      >
+                        Unknown
+                      </Typography>
+                    )}
+                  </Stack>
+
+                  {canDelete && (
+                    <IconButton
+                      className="row-actions"
+                      size="small"
+                      aria-label="Delete dashboard"
+                      onClick={(e) => handleDelete(e, db)}
+                      sx={{
+                        opacity: 0,
+                        transition: "opacity 0.15s",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Iconify icon="solar:trash-bin-trash-linear" width={18} />
+                    </IconButton>
+                  )}
+                </Stack>
+              );
+            })}
           </Stack>
         )}
       </Box>
@@ -705,18 +694,9 @@ export default function DashboardsListView() {
         fullWidth
       >
         <DialogTitle sx={{ pb: 0 }}>
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-          >
-            <Typography variant="h6" fontWeight="fontWeightSemiBold">
-              Create Custom Dashboard
-            </Typography>
-            <IconButton onClick={() => setCreateOpen(false)} size="small">
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
-          </Stack>
+          <Typography variant="h6" fontWeight="fontWeightSemiBold">
+            Create Custom Dashboard
+          </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {
               "Enter the details for your new dashboard. You'll be able to add widgets after creation."

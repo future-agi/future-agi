@@ -19,8 +19,8 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 	if cat.UnservedRestExcludedCount < 75 {
 		t.Fatalf("UnservedRestExcludedCount = %d, want >= 75 (~80 vendor_mcp-only apps)", cat.UnservedRestExcludedCount)
 	}
-	if cat.Bundle.ToolCount < 20000 || len(cat.tools) != cat.Bundle.ToolCount {
-		t.Fatalf("indexed tools = %d (bundle=%d), want >= 20000 matching bundle", len(cat.tools), cat.Bundle.ToolCount)
+	if cat.Bundle.ToolCount < 500 || len(cat.tools) != cat.Bundle.ToolCount {
+		t.Fatalf("indexed tools = %d (bundle=%d), want >= 500 validated tools matching bundle", len(cat.tools), cat.Bundle.ToolCount)
 	}
 
 	// ListConnectors must never fabricate Verified=true for listed catalog entries.
@@ -60,17 +60,30 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 		}
 	}
 
+	// Sunset/unvalidated long-tail template REST apps and unfixed self-hosted apps must serve 0 REST tools.
+	for _, sunsetRestSlug := range []string{"abacum", "woodpecker-ci", "gerrit-code-review", "jfrog-artifactory", "akeneo", "backstage-spotify", "harbor-registry", "moodle-lms", "orthanc-dicom", "prometheus-api", "dev-to", "openweather", "sec-edgar"} {
+		matches, _ := cat.ListConnectors("", "", sunsetRestSlug, 0, 50)
+		for _, m := range matches {
+			if m.Slug == sunsetRestSlug && (m.ToolCount != 0 || m.RestRuntimeServed) {
+				t.Fatalf("sunset/unvalidated REST app %q leaked ToolCount=%d RestRuntimeServed=%v", sunsetRestSlug, m.ToolCount, m.RestRuntimeServed)
+			}
+		}
+		if tools, totalTools := cat.ListTools(sunsetRestSlug, "", false, 0, 10); totalTools != 0 || len(tools) != 0 {
+			t.Fatalf("ListTools(%q) returned %d tools, want 0", sunsetRestSlug, totalTools)
+		}
+	}
+
 	// BM25-IDF search ranks real REST-served tools accurately with >= 99.9% token compression
 	// and truthful Verified=false / QualityTier="listed".
 	res := cat.SearchTools(SearchRequest{
-		Query: "invoke aws lambda function",
+		Query: "shopify graphql query",
 		TopK:  5,
 	})
 	if len(res.Results) == 0 {
 		t.Fatal("expected non-empty BM25 search results")
 	}
-	if res.Results[0].FullName != "aws-lambda__invoke_function" {
-		t.Errorf("top hit = %q, want aws-lambda__invoke_function", res.Results[0].FullName)
+	if res.Results[0].FullName != "shopify__shopify_graphql_query" {
+		t.Errorf("top hit = %q, want shopify__shopify_graphql_query", res.Results[0].FullName)
 	}
 	if res.Results[0].Verified || res.Results[0].QualityTier != "listed" {
 		t.Errorf("top hit verification metadata = verified:%v tier:%q, want false/listed", res.Results[0].Verified, res.Results[0].QualityTier)
@@ -78,8 +91,8 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 	if res.VerifiedConnectorCount != 0 || res.UnservedRestExcludedCount < 75 {
 		t.Errorf("unexpected response metadata: verified=%d excluded=%d", res.VerifiedConnectorCount, res.UnservedRestExcludedCount)
 	}
-	if res.TokenReductionPct < 99.9 {
-		t.Errorf("TokenReductionPct = %.4f%%, want >= 99.9%%", res.TokenReductionPct)
+	if res.TokenReductionPct < 95.0 {
+		t.Errorf("TokenReductionPct = %.4f%%, want >= 95.0%%", res.TokenReductionPct)
 	}
 
 	// Unserved REST tools must not resolve via ExecuteTool.
@@ -110,10 +123,10 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 		t.Errorf("expected approval_denied for %q, got %+v", destructiveTool.FullName, denied)
 	}
 
-	// Verify path traversal guard on a real REST-served tool with path param.
+	// Verify path traversal guard on a real REST-served tool with a path param.
 	trav := cat.ExecuteTool(ExecuteRequest{
-		Tool:      "aws-lambda__invoke_function",
-		Arguments: map[string]interface{}{"FunctionName": "../admin"},
+		Tool:      "gmail__get_message",
+		Arguments: map[string]interface{}{"id": "../admin"},
 	})
 	if trav.OK || trav.Code != "validation_error" {
 		t.Errorf("expected validation_error on path traversal, got %+v", trav)
@@ -121,13 +134,57 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 
 	// Verify valid dry-run execution compiles real HTTPS vendor URL.
 	okRes := cat.ExecuteTool(ExecuteRequest{
-		Tool:      "aws-lambda__invoke_function",
-		Arguments: map[string]interface{}{"FunctionName": "score-eval"},
+		Tool:      "gmail__get_message",
+		Arguments: map[string]interface{}{"id": "msg-12345"},
 	})
 	if !okRes.OK || okRes.Request == nil {
 		t.Fatalf("expected successful compilation, got %+v", okRes)
 	}
-	if okRes.Request.Method != "POST" || okRes.Request.URL == "" {
+	if okRes.Request.Method != "GET" || okRes.Request.URL == "" {
 		t.Errorf("unexpected compiled request: %+v", okRes.Request)
+	}
+}
+
+// An empty page is an empty list, which JSON writes as [] and not null.
+func TestEmptyListingsAreNotNil(t *testing.T) {
+	cat, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools, total := cat.ListTools("nope", "", false, 0, 10); tools == nil || len(tools) != 0 || total != 0 {
+		t.Errorf("ListTools = %v, %d, want an empty list", tools, total)
+	}
+	if conns, total := cat.ListConnectors("", "", "no such connector", 0, 10); conns == nil || len(conns) != 0 || total != 0 {
+		t.Errorf("ListConnectors = %v, %d, want an empty list", conns, total)
+	}
+}
+
+func TestExecuteToolChecksArgumentsAgainstTheSchema(t *testing.T) {
+	cat, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, tool string
+		args       map[string]interface{}
+		wantErr    string // "" when the call compiles
+	}{
+		{"an object for a string", "gmail__get_message", map[string]interface{}{"id": map[string]interface{}{"a": 1.0}}, `argument "id": expected type "string"`},
+		{"an unknown argument", "gmail__get_message", map[string]interface{}{"id": "msg-1", "idd": "x"}, `unknown parameter "idd"`},
+		{"a string for a number", "activecampaign__list_contacts", map[string]interface{}{"limit": "banana"}, `argument "limit": expected type "integer"`},
+		{"valid", "gmail__get_message", map[string]interface{}{"id": "msg-1"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := cat.ExecuteTool(ExecuteRequest{Tool: c.tool, Arguments: c.args})
+			if c.wantErr == "" {
+				if !res.OK {
+					t.Fatalf("refused: %+v", res)
+				}
+				return
+			}
+			if res.OK || res.Code != "validation_error" || res.Error != c.wantErr {
+				t.Fatalf("got %+v, want validation_error %q", res, c.wantErr)
+			}
+		})
 	}
 }

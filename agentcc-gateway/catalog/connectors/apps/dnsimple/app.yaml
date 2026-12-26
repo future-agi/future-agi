@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dnsimple"
-version: "1.0.0"
+version: "1.0.1"
 name: "DNSimple"
 description: "Automate DNSimple domain registrations, DNS zone records, Let's Encrypt certificates, and vanity NS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dnsimple.com/v2/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dnsimple.com/v2/"

@@ -67,7 +67,7 @@ func TestStreamSchemaGolden(t *testing.T) {
 				chunks = append(chunks, models.StreamChunk{Choices: []models.StreamChoice{{Delta: delta}}})
 			}
 			chunks = append(chunks, models.StreamChunk{Choices: []models.StreamChoice{{FinishReason: &tc.reason}}}, models.StreamChunk{Usage: models.MeasuredUsage(9, 4)})
-			events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+			events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 			var got []any
 			for frame := range events {
 				parsed := parseSSEFrame(t, frame)

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   fitStillReading,
   useHarnessReleaseFit,
@@ -8,10 +9,16 @@ import {
   readByEnvironmentText,
   stillCheckingText,
 } from "src/sections/agent-playground/connected/detail/preflightFixes";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // "Use with my agent"'s version pick and fit check, shared with an environment's Connect agent.
 
-const VERSION_CHECK_POLL_MS = 5000;
+const VERSION_CHECK_POLL_MS = MIN_FALLBACK_POLL_MS;
 
 const anyVersionPending = (data) =>
   (data?.pages || []).some((page) =>
@@ -43,6 +50,18 @@ export const versionNotReadyText = (version) => {
 /* The version adapted: the agent's active (production) version, else its latest. Versions come a
    page at a time, newest first, so pages are read until the active one is found. */
 export function useAdaptedVersion(agentId) {
+  const queryClient = useContext(QueryClientContext);
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(agentId),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+      event.agent_definition_id === String(agentId),
+    onInvalidate: () => {
+      queryClient?.invalidateQueries({
+        queryKey: ["agent-definition-versions", agentId],
+      });
+    },
+  });
   const {
     data,
     isLoading,
@@ -53,8 +72,19 @@ export function useAdaptedVersion(agentId) {
     fetchNextPage,
   } = useAgentDefinitionVersions({
     selectedAgentId: agentId,
-    refetchInterval: ({ state }) =>
-      anyVersionPending(state.data) ? VERSION_CHECK_POLL_MS : false,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const active = anyVersionPending(queryState.state.data);
+      // With the socket up too: when another environment ends its reading of the
+      // version, the update names that environment, not this agent.
+      if (connected && active) return VERSION_CHECK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: VERSION_CHECK_POLL_MS,
+      });
+    },
   });
   const rows = useMemo(
     () => (data?.pages || []).flatMap((p) => p?.results || []),

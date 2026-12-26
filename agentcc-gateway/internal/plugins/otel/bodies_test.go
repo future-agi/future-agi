@@ -588,7 +588,8 @@ func TestDecisionSpanCarriesShapeNotContent(t *testing.T) {
 		rc.AddError(models.DecisionUpstreamError("TypeSafe", http.StatusUnprocessableEntity, nil, vendorMessage))
 		runOnce(p, rc)
 		span := exp.Spans()[0]
-		if span.Status != "ERROR" || span.Attributes["error.message"] != "upstream_rejected: Unprocessable Entity" {
+		// The gateway answered 422: a 4xx leaves the SERVER span UNSET.
+		if span.Status != "UNSET" || span.Attributes["error.message"] != "upstream_rejected: Unprocessable Entity" || span.Attributes["http.response.status_code"] != 422 {
 			t.Errorf("include_bodies=%v: status %q error %v", includeBodies, span.Status, span.Attributes["error.message"])
 		}
 		for k, v := range span.Attributes {

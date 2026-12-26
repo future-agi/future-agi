@@ -51,6 +51,7 @@ import {
   cleanCost,
   formatCost,
   formatCostUpperBound,
+  roundAverageCost,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -123,8 +124,11 @@ const levelCount = (n) => `${n} ${n === 1 ? "level" : "levels"}`;
 const AMOUNTS_LINE = 16;
 // The "$X over" line under the bar (s3 at 1.3 line height plus the gap).
 const OVER_LIMIT_LINE = 20;
+// The "Save it again" advice of a level that was never enforced wraps once more.
+const SAVE_AGAIN_LINES = 32;
 const rowHeightOf = (row) =>
   (row?.overriddenBy ? 76 : 56) +
+  (row?.saveAgain ? SAVE_AGAIN_LINES : 0) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
   (pastLimitText(row) ? 48 : 0) +
   (row?.amountsWrapped ? AMOUNTS_LINE : 0);
@@ -156,6 +160,9 @@ function throttleText(row) {
 // saved last (budgetLevels.orgEntryInForce); the other says so.
 function notInForceText(row) {
   if (!row.overriddenBy) return null;
+  if (row.saveAgain) {
+    return `Not in force: the ${row.overriddenBy} budget is enforced instead. Save it again to enforce this one.`;
+  }
   return row.laterSave
     ? `Not in force: the later ${row.overriddenBy} save is enforced instead.`
     : `Not in force: the ${row.overriddenBy} budget is enforced instead.`;
@@ -420,7 +427,7 @@ function RowActions({ data, context }) {
         onClick={() => onClick(data)}
         disabled={!canEdit}
       >
-        <SvgColor src={icon} sx={{ width: 16, height: 16 }} />
+        <SvgColor src={icon} sx={{ width: 14, height: 14 }} />
       </IconButton>
     );
     return canEdit ? (
@@ -618,21 +625,31 @@ export default function BudgetRBACSection() {
   const gridRows = useMemo(
     () =>
       rows.map((row) => {
+        // Below Admin the server answers with the reader's own spend only
+        // (agentcc/views/spend_summary.py), never the organization's.
         const spent =
-          row.group === "org"
+          row.group === "org" && canEdit
             ? spend.data?.[row.period]?.total_spend
             : undefined;
         return {
           ...row,
           spend: typeof spent === "number" ? spent : null,
           spendLoading: row.group === "org" && spend.isLoading && !spent,
-          spendFailed: row.group === "org" && spend.isError,
+          spendFailed: row.group === "org" && (spend.isError || !canEdit),
           amountsWrapped: wrappedRows.has(row.id),
           savedAtMs: savedAtMs(row.entry),
           budgetsOn,
         };
       }),
-    [rows, spend.data, spend.isLoading, spend.isError, budgetsOn, wrappedRows],
+    [
+      rows,
+      spend.data,
+      spend.isLoading,
+      spend.isError,
+      budgetsOn,
+      wrappedRows,
+      canEdit,
+    ],
   );
   const hasOrgLevel = rows.some((row) => row.group === "org");
   const hasOtherLevel = rows.some((row) => row.group !== "org");
@@ -900,6 +917,8 @@ export default function BudgetRBACSection() {
                 request logs. The gateway checks each limit against its own
                 count of this spend, which can be lower than the bar after a
                 gateway restart or a change of the budget&apos;s period.
+                {!canEdit &&
+                  " Only an organization Owner or Admin sees this spend."}
               </Typography>
             )}
             {hasOtherLevel && (
@@ -951,6 +970,25 @@ export default function BudgetRBACSection() {
                 ? Number(val(month.total_requests) ?? 0).toLocaleString()
                 : "—"
             }
+          />
+          <Figure
+            label="Avg cost/request"
+            value={(() => {
+              if (!month) return "—";
+              // Over the requests that had a price, as in Analytics > Models.
+              const cost = overviewCost(month);
+              const priced =
+                Number(cost.requests ?? 0) - (Number(cost.unpriced) || 0);
+              const average =
+                priced > 0 ? Number(cost.value ?? NaN) / priced : null;
+              return (
+                <CostTotal
+                  {...cost}
+                  value={roundAverageCost(average)}
+                  of="average"
+                />
+              );
+            })()}
           />
         </Box>
       </SettingsPanel>

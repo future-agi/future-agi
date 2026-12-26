@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "route-protection"
-version: "1.0.0"
+version: "1.0.1"
 name: "Route"
 description: "Post-purchase package protection, visual order tracking, and one-click claim resolution for DTC."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.route.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.route.com/"

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -23,16 +23,27 @@ import { alpha } from "@mui/material/styles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 
+import Link from "@mui/material/Link";
+
 import { ClosableDialog } from "src/components/custom-dialog";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
-import { deploymentKeys, useScope } from "../api/queries";
+import {
+  formatTraceLatency,
+  formatTraceTimestamp,
+  isObserveTracesSupported,
+  observeTracesKey,
+  useDeploymentObserveTraces,
+} from "../api/observeTracesApi";
+import { deploymentKeys, newIdempotencyKey, useScope } from "../api/queries";
+import { useSecrets } from "../secrets/useSecrets";
 import ObserveTracingSection, {
   TracingProjectAndSamplingFields,
 } from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { relativeTime } from "../lib/format";
+import { isBusy, relativeTime } from "../lib/format";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -46,8 +57,12 @@ import {
   maxConcurrentCalls,
   normalizeScaling,
   normalizeTracing,
+  readScaleContract,
   warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { useDeploymentPlan } from "../lib/useDeploymentPlan";
+import { RollbackDialog } from "./actions";
+import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
@@ -87,7 +102,7 @@ export function TestEndpointPanel({
       setResult({
         status: data?.status ?? 200,
         latencyMs: data?.latency_ms ?? data?.latencyMs ?? elapsed,
-        model: data?.model || deployment.runtime || "openai/gpt-4o-mini",
+        model: data?.model || deployment.runtime || null,
         revision: data?.revision || deployment.liveRevision || deployment.revision,
         output:
           data?.output ||
@@ -98,6 +113,9 @@ export function TestEndpointPanel({
       });
       queryClient.invalidateQueries({
         queryKey: ["deployment-logs-live", scope, deployment.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["omega-deployment-observe-traces", scope, deployment.id],
       });
       queryClient.invalidateQueries({
         queryKey: deploymentKeys.one(scope, deployment.id),
@@ -212,7 +230,7 @@ export function TestEndpointPanel({
           </LoadingButton>
           {result && (
             <Typography typography="s3" color="success.main" fontWeight={600}>
-              HTTP {result.status} OK · {result.latencyMs} ms · {result.model}
+              HTTP {result.status} OK · {result.latencyMs} ms{result.model ? ` · ${result.model}` : ""}
             </Typography>
           )}
         </Box>
@@ -248,7 +266,7 @@ export function TestEndpointPanel({
               200 OK · Live Response ({result.revision})
             </Typography>
             <Typography typography="s3" color="text.secondary" sx={{ fontFamily: MONO }}>
-              {result.latencyMs}ms · {result.model}
+              {result.latencyMs}ms{result.model ? ` · ${result.model}` : ""}
             </Typography>
           </Box>
           <Box sx={{ p: 1.5, bgcolor: "background.default" }}>
@@ -266,7 +284,7 @@ export function TestEndpointPanel({
                 bgcolor: "background.neutral",
                 color: "text.primary",
                 fontFamily: MONO,
-                fontSize: 11.5,
+                fontSize: 10,
                 overflowX: "auto",
                 maxHeight: 200,
               }}
@@ -334,7 +352,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
   const metrics = deployment.metrics || {};
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
-  const scaling = normalizeScaling(deployment.scaling);
+  const scaling = normalizeScaling(deployment.scale ?? deployment.scaling);
   const tracing = normalizeTracing(deployment.tracing, deployment.observe);
 
   const hasLatency =
@@ -356,7 +374,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
       value: hasLatency
         ? `${metrics.p50Ms} ms / ${metrics.p95Ms ?? "—"} ms`
         : "—",
-      sub: deployment.healthProbe || "/healthz",
+      sub: deployment.healthProbe || (hasLatency ? "Observed response latency" : "No latency telemetry yet"),
     },
     {
       label: "Error Rate",
@@ -372,7 +390,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
     {
       label: "Active Revision",
       value: String(deployment.liveRevision || deployment.revision || "—"),
-      sub: `${replicaSummary} · ${deployment.strategy || "zero-downtime"}`,
+      sub: deployment.strategy ? `${replicaSummary} · ${deployment.strategy}` : replicaSummary,
     },
   ];
 
@@ -506,7 +524,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
         <Typography
           typography="s3"
           color="text.primary"
-          sx={{ fontFamily: MONO, fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+          sx={{ fontFamily: MONO, fontSize: 11, fontVariantNumeric: "tabular-nums" }}
         >
           {capacityRateSummary(scaling)}
         </Typography>
@@ -623,14 +641,14 @@ export function DeploymentLiveLogs({ deployment }) {
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: MONO,
-          fontSize: 12.5,
+          fontSize: 11,
           display: "flex",
           flexDirection: "column",
           gap: 0.75,
         }}
       >
         {logs.length === 0 ? (
-          <Typography sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.secondary" }}>
+          <Typography sx={{ fontFamily: MONO, fontSize: 11, color: "text.secondary" }}>
             No matching log entries. Use Test Endpoint to generate live invocations.
           </Typography>
         ) : (
@@ -641,7 +659,7 @@ export function DeploymentLiveLogs({ deployment }) {
             >
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 11.5, color: "text.tertiary", flexShrink: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 10, color: "text.tertiary", flexShrink: 0 }}
               >
                 {entry.ts ? new Date(entry.ts).toLocaleTimeString() : "--:--:--"}
               </Typography>
@@ -649,7 +667,7 @@ export function DeploymentLiveLogs({ deployment }) {
                 component="span"
                 sx={{
                   fontFamily: MONO,
-                  fontSize: 11,
+                  fontSize: 10,
                   width: 44,
                   flexShrink: 0,
                   color:
@@ -665,14 +683,14 @@ export function DeploymentLiveLogs({ deployment }) {
               {entry.revision && (
                 <Typography
                   component="span"
-                  sx={{ fontFamily: MONO, fontSize: 11.5, color: "status.info.fg", flexShrink: 0 }}
+                  sx={{ fontFamily: MONO, fontSize: 10, color: "status.info.fg", flexShrink: 0 }}
                 >
                   [{entry.revision}]
                 </Typography>
               )}
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.primary", wordBreak: "break-word" }}
+                sx={{ fontFamily: MONO, fontSize: 11, color: "text.primary", wordBreak: "break-word" }}
               >
                 {entry.message}
               </Typography>
@@ -690,38 +708,24 @@ DeploymentLiveLogs.propTypes = {
 
 export function DeploymentRevisionsPane({ deployment }) {
   const api = useDeploymentsApi();
-  const queryClient = useQueryClient();
   const scope = useScope();
-  const [rollingBack, setRollingBack] = useState("");
-  const [notice, setNotice] = useState("");
+  const [rollbackTarget, setRollbackTarget] = useState(null);
 
   const revQuery = useQuery({
     queryKey: ["deployment-revisions-live", scope, deployment.id],
     queryFn: () => api.revisionsList(deployment.id),
+    enabled:
+      typeof api?.revisionsList === "function" &&
+      !Array.isArray(deployment.revisions),
   });
 
   const revisions = revQuery.data ?? deployment.revisions ?? [];
   const liveRev = String(deployment.liveRevision || deployment.revision || "");
-
-  const doRollback = async (rev) => {
-    setRollingBack(rev);
-    setNotice("");
-    try {
-      await api.rollbackLive(deployment.id, rev, "Rolled back from Revisions inspector");
-      setNotice(`Rolled back live traffic to ${rev}.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
-        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
-      ]);
-    } finally {
-      setRollingBack("");
-    }
-  };
+  const liveRevisionRecord =
+    revisions.find((r) => r.revision === deployment.liveRevision) || null;
 
   return (
     <Box data-testid="deployment-revisions-pane" sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {notice && <Alert severity="success">{notice}</Alert>}
       <Box
         sx={{
           border: "1px solid",
@@ -759,7 +763,7 @@ export function DeploymentRevisionsPane({ deployment }) {
                       label={isLive ? `Live · ${rev.trafficPct ?? 100}%` : rev.status || "archived"}
                     />
                   </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12, color: "text.secondary" }}>
+                  <TableCell sx={{ fontFamily: MONO, fontSize: 11, color: "text.secondary" }}>
                     {rev.commit || "—"}
                   </TableCell>
                   <TableCell>
@@ -777,16 +781,23 @@ export function DeploymentRevisionsPane({ deployment }) {
                         Serving
                       </Typography>
                     ) : (
-                      <LoadingButton
+                      <Button
                         size="small"
                         variant="outlined"
-                        loading={rollingBack === revId}
-                        disabled={Boolean(rollingBack)}
-                        onClick={() => doRollback(revId)}
+                        color="inherit"
+                        disabled={
+                          !Number.isSafeInteger(rev.revision) ||
+                          rev.revision < 1 ||
+                          rev.liveAt === null ||
+                          deployment.liveRevision === null ||
+                          deployment.liveRevision === undefined ||
+                          isBusy(deployment.status)
+                        }
+                        onClick={() => setRollbackTarget(rev)}
                         data-testid={`rollback-to-${revId}`}
                       >
                         Rollback
-                      </LoadingButton>
+                      </Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -795,6 +806,14 @@ export function DeploymentRevisionsPane({ deployment }) {
           </TableBody>
         </Table>
       </Box>
+      {rollbackTarget && (
+        <RollbackDialog
+          deployment={deployment}
+          target={rollbackTarget}
+          liveRevisionRecord={liveRevisionRecord}
+          onClose={() => setRollbackTarget(null)}
+        />
+      )}
     </Box>
   );
 }
@@ -829,18 +848,15 @@ export function DeploymentTracesPane({ deployment }) {
     });
   }, [deployment.id, tracing]);
 
-  const logsQuery = useQuery({
-    queryKey: ["deployment-logs-live", scope, deployment.id],
-    queryFn: () => api.logsList(deployment.id),
+  const observeSupported = isObserveTracesSupported();
+  const tracesQuery = useDeploymentObserveTraces({
+    projectId: tracing.projectId,
+    deploymentId: deployment.id,
     enabled: isTracingActive,
   });
-
-  const invocations = (logsQuery.data ?? deployment.logs ?? []).filter(
-    (l) =>
-      l.status ||
-      String(l.message || "").includes("POST") ||
-      String(l.message || "").includes("invoke"),
-  );
+  const tracesUnavailable =
+    !observeSupported || tracesQuery.data?.supported === false;
+  const traces = tracesQuery.data?.traces ?? [];
 
   const persistTracing = async (payload, successMsg) => {
     setSaving(true);
@@ -857,7 +873,7 @@ export function DeploymentTracesPane({ deployment }) {
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
         queryClient.invalidateQueries({
-          queryKey: ["deployment-logs-live", scope, deployment.id],
+          queryKey: observeTracesKey(scope, deployment.id, tracing.projectId),
         }),
       ]);
       setNotice(successMsg);
@@ -1105,6 +1121,12 @@ export function DeploymentTracesPane({ deployment }) {
       {error && <Alert severity="error">{error}</Alert>}
       {notice && <Alert severity="success">{notice}</Alert>}
 
+      {tracesQuery.isError && !tracesUnavailable && (
+        <Alert severity="error" data-testid="traces-error-alert">
+          {tracesQuery.error?.message || "Could not load Observe traces for this deployment."}
+        </Alert>
+      )}
+
       {/* Traces table */}
       <Box
         sx={{
@@ -1122,47 +1144,89 @@ export function DeploymentTracesPane({ deployment }) {
               <TableCell>Status</TableCell>
               <TableCell>Revision</TableCell>
               <TableCell>Latency</TableCell>
-              <TableCell>Invocation</TableCell>
+              <TableCell>Trace</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {invocations.length === 0 ? (
-              <TableRow>
+            {tracesUnavailable ? (
+              <TableRow data-testid="traces-unsupported-state">
                 <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
-                  No invocations recorded yet — click Test Endpoint to run a live trace.
+                  Live trace rows could not be loaded here — use Open in Observe to inspect runs.
+                </TableCell>
+              </TableRow>
+            ) : tracesQuery.isLoading ? (
+              <TableRow data-testid="traces-loading-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  Loading Observe traces…
+                </TableCell>
+              </TableRow>
+            ) : traces.length === 0 ? (
+              <TableRow data-testid="traces-empty-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  No invocations recorded yet — run a request in Test Endpoint or inspect Observe.
                 </TableCell>
               </TableRow>
             ) : (
-              invocations.map((item, idx) => (
-                <TableRow key={idx} hover>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12, whiteSpace: "nowrap" }}>
-                    {item.ts ? new Date(item.ts).toLocaleTimeString() : "—"}
-                  </TableCell>
-                  <TableCell>
-                    <Chip
-                      size="small"
-                      color={(item.status ?? 200) < 400 ? "success" : "error"}
-                      label={`HTTP ${item.status ?? 200}`}
-                    />
-                  </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
-                    {item.revision || deployment.liveRevision || "rev_04"}
-                  </TableCell>
-                  <TableCell
-                    sx={{
-                      fontFamily: MONO,
-                      fontSize: 12,
-                      fontVariantNumeric: "tabular-nums",
-                      whiteSpace: "nowrap",
-                    }}
+              traces.map((trace, idx) => {
+                const traceHref = buildObserveLink({
+                  projectId: tracing.projectId,
+                  deploymentId: deployment.id,
+                  deploymentName: deployment.name,
+                  ...(trace.traceId ? { traceId: trace.traceId } : {}),
+                  ...(trace.revision ? { revision: trace.revision } : {}),
+                  returnTo: deploymentPath(deployment.id, "runs"),
+                });
+                return (
+                  <TableRow
+                    key={trace.traceId || `trace-${idx}`}
+                    data-testid={`trace-row-${idx}`}
+                    hover
                   >
-                    {item.latency_ms ? `${item.latency_ms} ms` : "—"}
-                  </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
-                    {item.message}
-                  </TableCell>
-                </TableRow>
-              ))
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 11, whiteSpace: "nowrap" }}>
+                      {formatTraceTimestamp(trace.timestamp)}
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={trace.statusColor}
+                        label={trace.statusLabel}
+                        data-testid={`trace-status-${idx}`}
+                      />
+                    </TableCell>
+                    <TableCell
+                      sx={{ fontFamily: MONO, fontSize: 11 }}
+                      data-testid={`trace-revision-${idx}`}
+                    >
+                      {trace.revision ?? "—"}
+                    </TableCell>
+                    <TableCell
+                      sx={{
+                        fontFamily: MONO,
+                        fontSize: 11,
+                        fontVariantNumeric: "tabular-nums",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {formatTraceLatency(trace.latencyMs)}
+                    </TableCell>
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 11 }}>
+                      {traceHref ? (
+                        <Link
+                          component={RouterLink}
+                          to={traceHref}
+                          underline="hover"
+                          data-testid={`trace-row-link-${idx}`}
+                        >
+                          {trace.label}
+                        </Link>
+                      ) : (
+                        trace.label
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>
@@ -1175,24 +1239,42 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
-export function DeploymentEnvSecretsPane({ deployment }) {
+export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
   const scope = useScope();
+  const workspacePlan = useDeploymentPlan(
+    plan || deployment?.plan || deployment?.planTier,
+  );
 
+  const [refreshedDeployment, setRefreshedDeployment] = useState(null);
+  useEffect(() => {
+    setRefreshedDeployment(null);
+  }, [deployment]);
+  const effectiveDeployment = refreshedDeployment ?? deployment;
+
+  const scaleContract = useMemo(
+    () => readScaleContract(effectiveDeployment),
+    [effectiveDeployment],
+  );
   const savedScaling = useMemo(
-    () => normalizeScaling(deployment.scaling),
-    [deployment.scaling],
+    () => normalizeScaling(scaleContract ?? {}),
+    [scaleContract],
   );
   const savedTracing = useMemo(
-    () => normalizeTracing(deployment.tracing, deployment.observe),
-    [deployment.observe, deployment.tracing],
+    () =>
+      normalizeTracing(
+        effectiveDeployment.tracing,
+        effectiveDeployment.observe,
+      ),
+    [effectiveDeployment.observe, effectiveDeployment.tracing],
   );
 
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
-  const [scalingError, setScalingError] = useState("");
+  const [scalingError, setScalingError] = useState(null);
+  const scalingIntentRef = useRef({ fingerprint: null, key: null });
 
   const [tracingDraft, setTracingDraft] = useState(savedTracing);
   const [tracingSaving, setTracingSaving] = useState(false);
@@ -1208,33 +1290,75 @@ export function DeploymentEnvSecretsPane({ deployment }) {
   }, [savedTracing]);
 
   const scalingDirty =
-    JSON.stringify(normalizeScaling(scalingDraft)) !==
-    JSON.stringify(savedScaling);
+    Boolean(scaleContract) &&
+    (scalingDraft.minReplicas !== savedScaling.minReplicas ||
+      scalingDraft.maxReplicas !== savedScaling.maxReplicas);
   const tracingDirty =
     JSON.stringify(normalizeTracing(tracingDraft)) !==
     JSON.stringify(savedTracing);
 
   const handleSaveScaling = async (nextScaling) => {
+    if (!scaleContract) return;
+    const payload = {
+      min: nextScaling.minReplicas,
+      max: nextScaling.maxReplicas,
+      expectedGeneration: scaleContract.generation,
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (scalingIntentRef.current.fingerprint !== fingerprint) {
+      scalingIntentRef.current = {
+        fingerprint,
+        key: newIdempotencyKey("scaling"),
+      };
+    }
     setScalingSaving(true);
-    setScalingError("");
+    setScalingError(null);
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(deployment.id, nextScaling);
+      const updated = await api.updateScaling(
+        effectiveDeployment.id,
+        payload,
+        { idempotencyKey: scalingIntentRef.current.key },
+      );
+      scalingIntentRef.current = { fingerprint: null, key: null };
       if (updated?.id) {
-        queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          updated,
+        );
+        setRefreshedDeployment(updated);
       }
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: deploymentKeys.one(scope, deployment.id),
+          queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
-      setScalingNotice("Scaling & concurrency settings saved.");
+      setScalingNotice("Scaling settings saved.");
     } catch (err) {
-      setScalingError(err?.message || "Failed to save scaling settings.");
+      setScalingError(err);
     } finally {
       setScalingSaving(false);
     }
+  };
+
+  const handleRefreshScaling = async () => {
+    scalingIntentRef.current = { fingerprint: null, key: null };
+    setScalingError(null);
+    setScalingNotice("");
+    if (typeof api?.get === "function") {
+      const fresh = await api.get(effectiveDeployment.id);
+      if (fresh?.id) {
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          fresh,
+        );
+        setRefreshedDeployment(fresh);
+      }
+    }
+    await queryClient.refetchQueries({
+      queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
+    });
   };
 
   const handleSaveTracing = async (nextTracing) => {
@@ -1242,13 +1366,17 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setTracingError("");
     setTracingNotice("");
     try {
-      const updated = await api.updateTracing(deployment.id, nextTracing);
+      const updated = await api.updateTracing(effectiveDeployment.id, nextTracing);
       if (updated?.id) {
-        queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          updated,
+        );
+        setRefreshedDeployment(updated);
       }
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: deploymentKeys.one(scope, deployment.id),
+          queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
@@ -1264,19 +1392,29 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     }
   };
 
-  const envPairs = Object.entries(
-    deployment.env || {
-      OMEGA_RUNTIME: deployment.runtime || "omega-agent-py",
-      DEPLOY_REGION: deployment.region || "us-central1",
-      ROLLOUT_STRATEGY: deployment.strategy || "zero-downtime",
-      CANARY_TRAFFIC_PCT: String(deployment.canaryPct ?? 100),
-      HEALTH_PROBE_PATH: "/healthz",
-    },
-  );
+  const envSource =
+    effectiveDeployment.env && typeof effectiveDeployment.env === "object"
+      ? effectiveDeployment.env
+      : {};
+  const envPairs = Object.entries(envSource);
   const injectedOtlp = autoInjectedOtlpVars(savedTracing);
-  const secrets = deployment.secretRefs?.length
-    ? deployment.secretRefs
-    : ["FUTUREAGI_GATEWAY_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+  const activeRevisionRecord =
+    (effectiveDeployment.revisions || []).find(
+      (rev) =>
+        rev.revision ===
+        (effectiveDeployment.liveRevision ?? effectiveDeployment.revision),
+    ) ?? null;
+  const rawSecretRefs = Array.isArray(effectiveDeployment.secretRefs)
+    ? effectiveDeployment.secretRefs
+    : Array.isArray(activeRevisionRecord?.secretRefs)
+      ? activeRevisionRecord.secretRefs
+      : [];
+  const secrets = rawSecretRefs.filter(Boolean);
+  const vaultQuery = useSecrets(
+    secrets.length > 0 && typeof api?.credentials === "function",
+  );
+  const hasVaultSnapshot =
+    vaultQuery.isSuccess && Array.isArray(vaultQuery.data);
 
   return (
     <Box
@@ -1294,18 +1432,33 @@ export function DeploymentEnvSecretsPane({ deployment }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
+          plan={workspacePlan}
+          grandfatheredMaxReplicas={
+            scaleContract ? savedScaling.maxReplicas : undefined
+          }
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}
+          saveDisabled={!scaleContract}
+          scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
-          saveError={scalingError}
+          saveConflict={isConflict(scalingError, "scaling")}
+          saveError={
+            scalingError
+              ? isConflict(scalingError, "scaling")
+                ? SCALE_CONFLICT_COPY
+                : scalingError?.message || "Failed to save scaling settings."
+              : ""
+          }
+          onRefresh={handleRefreshScaling}
+          editableReplicaPolicy={false}
           testId="settings-scaling-card"
         />
         <ObserveTracingSection
           value={tracingDraft}
           onChange={setTracingDraft}
-          deploymentName={deployment.name}
+          deploymentName={effectiveDeployment.name}
           onSave={handleSaveTracing}
           saving={tracingSaving}
           dirty={tracingDirty}
@@ -1335,60 +1488,67 @@ export function DeploymentEnvSecretsPane({ deployment }) {
           <Typography typography="s1" fontWeight={600} sx={{ mb: 1.5 }}>
             Environment Variables
           </Typography>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {envPairs.map(([k, v]) => (
-              <Box
-                key={k}
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 2,
-                  py: 0.75,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                  {k}
-                </Typography>
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+          {envPairs.length === 0 && injectedOtlp.length === 0 ? (
+            <Typography typography="s2" color="text.secondary" data-testid="env-empty-state">
+              No environment variables configured.
+            </Typography>
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {envPairs.map(([k, v]) => (
+                <Box
+                  key={k}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 2,
+                    py: 0.75,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
-                  {String(v)}
-                </Typography>
-              </Box>
-            ))}
-            {injectedOtlp.map((v) => (
-              <Box
-                key={v.key}
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 2,
-                  py: 0.75,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                   <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                    {v.key}
+                    {k}
                   </Typography>
-                  <Chip size="small" label="Auto-injected" variant="outlined" />
+                  <Typography
+                    {...replayBlockProps()}
+                    typography="s2"
+                    color="text.secondary"
+                    sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+                  >
+                    {String(v)}
+                  </Typography>
                 </Box>
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+              ))}
+              {injectedOtlp.map((v) => (
+                <Box
+                  key={v.key}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 2,
+                    py: 0.75,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
-                  {v.value}
-                </Typography>
-              </Box>
-            ))}
-          </Box>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                    <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+                      {v.key}
+                    </Typography>
+                    <Chip size="small" label="Auto-injected" variant="outlined" />
+                  </Box>
+                  <Typography
+                    typography="s2"
+                    color="text.secondary"
+                    sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+                  >
+                    {v.value}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
         </Box>
 
         <Box
@@ -1407,28 +1567,62 @@ export function DeploymentEnvSecretsPane({ deployment }) {
             Injected at container boot from the encrypted Workspace Vault (values never leave the
             deployment service).
           </Typography>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {secrets.map((name) => (
-              <Box
-                key={name}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  px: 1.25,
-                  py: 0.875,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1,
-                }}
-              >
-                <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                  {name}
-                </Typography>
-                <Chip size="small" label="•••••••• (Mounted)" variant="outlined" />
-              </Box>
-            ))}
-          </Box>
+          {vaultQuery.isError && secrets.length > 0 && (
+            <Box sx={{ mb: 1.5 }}>
+              <Alert severity="warning" data-testid="secrets-vault-error">
+                Could not verify secret references against the workspace vault.
+              </Alert>
+            </Box>
+          )}
+          {secrets.length === 0 ? (
+            <Typography typography="s2" color="text.secondary" data-testid="secrets-empty-state">
+              No vault secrets bound to this deployment.
+            </Typography>
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {secrets.map((name) => {
+                const isMissing = hasVaultSnapshot && !vaultQuery.activeNames.has(name);
+                const isPresent = hasVaultSnapshot && vaultQuery.activeNames.has(name);
+                return (
+                  <Box
+                    key={name}
+                    data-testid={`bound-secret-${name}`}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                      px: 1.25,
+                      py: 0.875,
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRadius: 1,
+                    }}
+                  >
+                    <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+                      {name}
+                    </Typography>
+                    {isMissing ? (
+                      <Chip
+                        size="small"
+                        color="warning"
+                        variant="outlined"
+                        label="Missing from vault"
+                        data-testid={`secret-missing-${name}`}
+                      />
+                    ) : isPresent ? (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label="In vault"
+                        data-testid={`secret-in-vault-${name}`}
+                      />
+                    ) : null}
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
         </Box>
       </Box>
     </Box>
@@ -1437,4 +1631,5 @@ export function DeploymentEnvSecretsPane({ deployment }) {
 
 DeploymentEnvSecretsPane.propTypes = {
   deployment: PropTypes.object.isRequired,
+  plan: PropTypes.string,
 };

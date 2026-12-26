@@ -5,12 +5,14 @@ export function approvalForm(policy) {
     require: policy?.require || "none",
     tools: (policy?.tools || []).join("\n"),
     validity: policy?.validity || "once",
-    ttl: String(policy?.ttl_seconds ?? 300),
+    // The gateway's own expiry for a policy saved without one
+    // (agentcc-gateway internal/tenant/config_mcp.go).
+    ttl: String(policy?.ttl_seconds ?? 900),
   };
 }
 
 export function approvalPatch(form) {
-  if (!["none", "listed", "destructive"].includes(form.require)) {
+  if (!["none", "listed", "write", "destructive"].includes(form.require)) {
     throw new Error("Choose when approval is required.");
   }
   if (form.require === "none") return { require: "none" };

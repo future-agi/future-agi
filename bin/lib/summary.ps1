@@ -19,6 +19,10 @@ function Show-Summary {
   $apiUrl = "$apiUrl".Trim().TrimEnd('/')
   $gatewayPort = Get-EnvValue 'AGENTCC_GATEWAY_PORT'
   if (-not $gatewayPort) { $gatewayPort = 8090 }
+  $uiBindRaw = Get-EnvRawValue 'FI_UI_BIND'
+  $uiBind = if ($null -ne $uiBindRaw) { ConvertFrom-EnvRawValue $uiBindRaw } else { '127.0.0.1' }
+  $gatewayBindRaw = Get-EnvRawValue 'FI_GATEWAY_BIND'
+  $gatewayBind = if ($null -ne $gatewayBindRaw) { ConvertFrom-EnvRawValue $gatewayBindRaw } else { '127.0.0.1' }
   $uiUrl = "http://localhost:$FrontendPort"
   $upgradeCmd = 'git pull; .\bin\install.ps1'
   if ($FromSource -or (Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local') { $upgradeCmd += ' -FromSource' }
@@ -65,14 +69,22 @@ function Show-Summary {
   Say "     Then open Tracing in the sidebar: my-first-project holds your first span."
   Say ""
   Say "  Endpoints"
-  Say "     UI           $uiUrl"
+  if ($uiBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     UI           $uiUrl  (this machine only; FI_UI_BIND=$uiBind; set FI_UI_BIND=0.0.0.0 for LAN access)"
+  } else {
+    Say "     UI           $uiUrl"
+  }
   Say "     API          http://localhost:$BackendPort"
   if ($collectorUrl -eq $localCollectorUrl) {
     Say "     Traces       $collectorUrl  (OTLP/HTTP; this machine only)"
   } else {
     Say "     Traces       $collectorUrl  (OTLP/HTTP)"
   }
-  Say "     LLM gateway  http://localhost:$gatewayPort"
+  if ($gatewayBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     LLM gateway  http://localhost:$gatewayPort  (this machine only; FI_GATEWAY_BIND=$gatewayBind)"
+  } else {
+    Say "     LLM gateway  http://localhost:$gatewayPort"
+  }
   if ($IsDistributed) {
     $profiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
     if ($profiles -contains 'all' -or $profiles -contains 'full' -or $profiles -contains 'peerdb') {

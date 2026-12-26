@@ -86,8 +86,8 @@ export const FieldToColumnPicker = ({
                   >
                     <Iconify
                       icon="fluent:edit-16-regular"
-                      width={14}
-                      height={14}
+                      width={13}
+                      height={13}
                     />
                   </IconButton>
                 )}
@@ -402,6 +402,8 @@ const AddExistingDataset = ({
               {isProcessing
                 ? "Rows are being added to the dataset in the background, this can take a while for large selections."
                 : "Data added successfully"}
+              {res.data?.result?.schema_enforced &&
+                " Rows that don't match the dataset's schema are left out."}
             </span>
             <span
               onClick={() =>
@@ -602,8 +604,8 @@ const AddExistingDataset = ({
                                 >
                                   <Iconify
                                     icon="solar:arrow-left-down-linear"
-                                    width="12"
-                                    height="12"
+                                    width="11"
+                                    height="11"
                                   />
                                 </IconButton>
                               ),

@@ -30,7 +30,7 @@ export default function ReasonText({
           }}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon="basil:copy-outline" width={14} />
+          <Iconify icon="basil:copy-outline" width={13} />
         </IconButton>
       )}
     </Stack>

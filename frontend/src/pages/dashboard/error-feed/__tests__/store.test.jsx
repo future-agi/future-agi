@@ -12,7 +12,7 @@ const DEFAULT_LIST_STATE = {
   selectedErrorType: "",
   selectedFixLayer: "",
   selectedSource: "",
-  timeRange: "7",
+  timeRange: "30",
   sortBy: "lastSeen",
   sortDir: "desc",
   page: 0,

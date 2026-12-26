@@ -51,6 +51,7 @@ deploy/docker-compose.host-status.distributed.yml text eol=lf
 .env.example text eol=lf
 deploy/.env.production.example text eol=lf
 agentcc-gateway/config.example.yaml text eol=lf
+deploy/seccomp/fa-code-executor.json text eol=lf
 deploy/clickhouse/users.d/** text eol=lf
 deploy/standalone/clickhouse/** text eol=lf
 futureagi/.ci/clickhouse-storage-policy.xml text eol=lf

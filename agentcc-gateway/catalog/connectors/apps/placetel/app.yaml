@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "placetel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Placetel"
 description: "Cloud PBX and business telephony API for German and European organizations."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.placetel.de/v2/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.placetel.de/v2/docs"

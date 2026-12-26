@@ -9,6 +9,9 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import { OMEGA_PART } from "src/sections/omega/shell/rollout";
+import { switchoverSentence } from "src/sections/omega/shell/switches";
+import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
 import ActionError from "./ActionError";
 import ReasonField from "./ReasonField";
@@ -64,6 +67,7 @@ function describe(kind, deployment) {
 export default function ActionDialog({ kind, deployment, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
   const [reason, setReason] = useState("");
+  const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
   const copy = describe(kind, deployment);
   const expectedRevision = deployment.liveRevision;
 
@@ -100,6 +104,14 @@ export default function ActionDialog({ kind, deployment, onClose }) {
       >
         <Typography typography="s1" color="text.secondary">
           {copy.body}
+          {kind === "redeploy" && (
+            <>
+              {" "}
+              <span data-testid="switchover-note">
+                {switchoverSentence(noDowntime, deployment.liveRevision)}
+              </span>
+            </>
+          )}
         </Typography>
         {copy.reason && (
           <Box sx={{ pt: 0.5 }}>

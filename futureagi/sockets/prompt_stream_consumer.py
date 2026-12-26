@@ -60,6 +60,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
+        self._active_runs: dict[tuple[str, ...], set[asyncio.Task]] = {}
 
     async def connect(self):
         self.user = self.scope.get("user")
@@ -184,6 +185,25 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         task.add_done_callback(self._tasks.discard)
         return task
 
+    def _track_run(self, run_key: tuple[str, ...], coroutine):
+        task = self._create_task(coroutine)
+        if hasattr(task, "add_done_callback"):
+            tasks = self._active_runs.setdefault(run_key, set())
+            tasks.add(task)
+
+            def _cleanup(done_task):
+                bucket = self._active_runs.get(run_key)
+                if bucket is not None:
+                    bucket.discard(done_task)
+                    if not bucket:
+                        self._active_runs.pop(run_key, None)
+
+            task.add_done_callback(_cleanup)
+        return task
+
+    def _has_active_run(self, run_key: tuple[str, ...]) -> bool:
+        return bool(self._active_runs.get(run_key))
+
     async def _resolve_workspace_and_org(self, *, correlation=None):
         """Resolve the workspace + derive its org for execute paths.
 
@@ -253,6 +273,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         action_name,
         apply_stop,
         correlation,
+        run_key,
         authorize_target=None,
     ):
         """Shared body for the three stop_* handlers.
@@ -283,6 +304,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             allowed = await authorize_target(workspace, org_id)
             if not allowed:
                 return
+        if not self._has_active_run(run_key):
+            await self._send_ws_error(
+                f"Cannot {action_name}: no active run on this connection.",
+                correlation=correlation,
+            )
+            return
         ws_manager = self._make_ws_manager(org_id, with_send=False)
         await apply_stop(ws_manager)
         await self.send_json(
@@ -294,7 +321,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         )
 
     async def _execute_with_org(
-        self, *, correlation, log_context, failure_message, run
+        self, *, correlation, log_context, failure_message, run, resolved=None
     ):
         """Shared scaffold for the three execute_*_async methods.
 
@@ -309,9 +336,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         so those cases don't get masked by ``failure_message``.
         """
         try:
-            workspace, org_id = await self._resolve_workspace_and_org(
-                correlation=correlation
-            )
+            if resolved is not None:
+                workspace, org_id = resolved
+            else:
+                workspace, org_id = await self._resolve_workspace_and_org(
+                    correlation=correlation
+                )
             if workspace is None:
                 return
             await run(workspace, org_id)
@@ -369,6 +399,11 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             await self._send_ws_error("version is required")
             return
 
+        workspace, org_id = await self._resolve_workspace_and_org(
+            correlation={"template_id": template_id}
+        )
+        if workspace is None:
+            return
         await self.send_json(
             {
                 "type": "execution_started",
@@ -376,9 +411,14 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 "session_uuid": self.session_uuid,
             }
         )
-        self._create_task(self.execute_template_async(content, template_id))
+        self._track_run(
+            ("stream", str(template_id), str(version)),
+            self.execute_template_async(
+                content, template_id, resolved=(workspace, org_id)
+            ),
+        )
 
-    async def execute_template_async(self, content, template_id):
+    async def execute_template_async(self, content, template_id, *, resolved=None):
         correlation = {"template_id": template_id}
 
         async def run(workspace, org_id):
@@ -415,6 +455,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             log_context="execute_template_async failed",
             failure_message="Execution failed. Please retry.",
             run=run,
+            resolved=resolved,
         )
 
     async def _authorize_template_for_stop(
@@ -464,6 +505,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             action_name="stop stream",
             apply_stop=lambda mgr: mgr.set_stop_streaming(template_id, version),
             correlation=correlation,
+            run_key=("stream", str(template_id), str(version)),
             authorize_target=lambda ws, org_id: self._authorize_template_for_stop(
                 template_id, ws, org_id, correlation
             ),
@@ -475,7 +517,6 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
 
     async def handle_improve_prompt(self, content):
         existing_prompt = content.get("existing_prompt")
-        existing_prompt = await replace_ids_with_column_name_async(existing_prompt)
         improvement_requirements = content.get("improvement_requirements", "")
 
         if not existing_prompt:
@@ -485,10 +526,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             await self._send_ws_error("Improvement Requirements are required")
             return
 
+        improve_id = f"improve_{uuid.uuid4()}"
+        workspace, org_id = await self._resolve_workspace_and_org(
+            correlation={"improve_id": improve_id}
+        )
+        if workspace is None:
+            return
         payload = {
             "original_prompt": existing_prompt,
             "improvement_suggestions": improvement_requirements,
-            "improve_id": f"improve_{uuid.uuid4()}",
+            "improve_id": improve_id,
             "user_id": str(self.user.id),
             "mixpanel_uid": None,
         }
@@ -496,15 +543,18 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json(
             {
                 "type": "execution_started",
-                "improve_id": payload["improve_id"],
+                "improve_id": improve_id,
                 "session_uuid": self.session_uuid,
             }
         )
-        self._create_task(
-            self.execute_improve_prompt_async(payload, payload["improve_id"])
+        self._track_run(
+            ("improve", str(improve_id)),
+            self.execute_improve_prompt_async(
+                payload, improve_id, resolved=(workspace, org_id)
+            ),
         )
 
-    async def execute_improve_prompt_async(self, content, improve_id):
+    async def execute_improve_prompt_async(self, content, improve_id, *, resolved=None):
         correlation = {"improve_id": improve_id}
 
         async def run(workspace, org_id):
@@ -518,8 +568,12 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
                 return
 
+            # Column IDs resolve within the resolved workspace and organization.
+            original_prompt = await replace_ids_with_column_name_async(
+                content.get("original_prompt", ""), workspace, org_id
+            )
             await improve_prompt_async(
-                original_prompt=content.get("original_prompt", ""),
+                original_prompt=original_prompt,
                 improvement_suggestions=content.get("improvement_suggestions", ""),
                 examples=content.get("examples", ""),
                 improve_id=improve_id,
@@ -535,6 +589,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             log_context="execute_improve_prompt_async failed",
             failure_message="Improve failed. Please retry.",
             run=run,
+            resolved=resolved,
         )
 
     async def handle_stop_improve_prompt(self, content):
@@ -546,6 +601,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             action_name="stop improve",
             apply_stop=lambda mgr: mgr.set_stop_improve_prompt(improve_id),
             correlation={"improve_id": improve_id},
+            run_key=("improve", str(improve_id)),
         )
 
     # ------------------------------------------------------------------
@@ -559,6 +615,11 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             return
 
         generation_id = f"generate_{uuid.uuid4()}"
+        workspace, org_id = await self._resolve_workspace_and_org(
+            correlation={"generation_id": generation_id}
+        )
+        if workspace is None:
+            return
         payload = {
             "description": statement,
             "generation_id": generation_id,
@@ -573,9 +634,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 "session_uuid": self.session_uuid,
             }
         )
-        self._create_task(self.execute_generate_prompt_async(payload, generation_id))
+        self._track_run(
+            ("generate", str(generation_id)),
+            self.execute_generate_prompt_async(
+                payload, generation_id, resolved=(workspace, org_id)
+            ),
+        )
 
-    async def execute_generate_prompt_async(self, content, generation_id):
+    async def execute_generate_prompt_async(
+        self, content, generation_id, *, resolved=None
+    ):
         correlation = {"generation_id": generation_id}
 
         async def run(workspace, org_id):
@@ -594,6 +662,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             log_context="execute_generate_prompt_async failed",
             failure_message="Generate failed. Please retry.",
             run=run,
+            resolved=resolved,
         )
 
     async def handle_stop_generate_prompt(self, content):
@@ -605,4 +674,5 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             action_name="stop generate",
             apply_stop=lambda mgr: mgr.set_stop_generate_prompt(generation_id),
             correlation={"generation_id": generation_id},
+            run_key=("generate", str(generation_id)),
         )

@@ -35,6 +35,7 @@ from scripts.update_rehearsal_eval_task_reference import (
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
 )
+from scripts.update_rehearsal_inventory import check_shapes, shape_check
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
@@ -45,6 +46,17 @@ from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
     CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
 )
+from scripts.update_rehearsal_model_hub_reference import (
+    MODEL_HUB_CELL_REFERENCE_CHUNK, MODEL_HUB_CELL_REFERENCE_MODELS,
+    MODEL_HUB_CELL_REFERENCE_PREPARE, MODEL_HUB_CELL_REFERENCE_VERIFY,
+    MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK, MODEL_HUB_QUEUEITEM_REFERENCE_MODELS,
+    MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE, MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+    MODEL_HUB_REFERENCE_CHUNK_ROWS, MODEL_HUB_ROW_REFERENCE_CHUNK, MODEL_HUB_ROW_REFERENCE_MODELS,
+    MODEL_HUB_ROW_REFERENCE_PREPARE, MODEL_HUB_ROW_REFERENCE_VERIFY, MODEL_HUB_SCORE_REFERENCE_CHUNK,
+    MODEL_HUB_SCORE_REFERENCE_MODELS, MODEL_HUB_SCORE_REFERENCE_PREPARE, MODEL_HUB_SCORE_REFERENCE_VERIFY,
+    model_hub_cell_reference_plan, model_hub_queueitem_reference_plan,
+    model_hub_row_reference_plan, model_hub_score_reference_plan,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -54,7 +66,7 @@ SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
 
 
-# Opt-out still sends a minimal registration. Never send it off the test stack.
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
 REHEARSAL_TELEMETRY = {
     'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
     'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
@@ -66,6 +78,21 @@ def require_rehearsal_telemetry(model):
     environment = model['services']['app'].get('environment') or {}
     if any(environment.get(key) != value for key, value in REHEARSAL_TELEMETRY.items()):
         raise ValueError('retained app must disable telemetry and use the loopback URL')
+
+
+# Each product witness signs up its own account, before and after the update.
+# Once the first owner exists, self-hosted OSS closes sign-up (403
+# SIGNUP_CLOSED) unless the operator sets SIGNUP_MODE=open.
+REHEARSAL_SIGNUP = {
+    'SIGNUP_MODE': 'open',
+}
+
+
+def require_rehearsal_signup_open(model):
+    # As for telemetry, a retained Compose definition may drop or override it.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_SIGNUP.items()):
+        raise ValueError('retained app must keep sign-up open for the product witnesses')
 
 
 def producer():
@@ -140,15 +167,148 @@ OFFLINE_DJANGO_PREFIX = DJANGO_PREFIX.replace('import django\ndjango.setup()',
 if OFFLINE_DJANGO_PREFIX.count('settings.LOGGING_CONFIG=None') != 1:
     # Not an assert: -O must not silently reintroduce the read-only log open.
     raise RuntimeError('offline loader logging seam no longer matches DJANGO_PREFIX')
-TARGET_LOADER_PLAN = OFFLINE_DJANGO_PREFIX + """
+# What the failed offline loader says about itself. The target loader and the
+# table-scope probe run in a networkless container and their output is
+# untrusted text, so the program ends a failure with one line of closed words:
+# the step it was in, the exception's class name and, for one of our own
+# asserts, its reason code. The class name is cut to what the host accepts and
+# the missing count is capped, so one odd field never costs the step. The host
+# keeps only values that match these lists (loader_failure_from). A hook, not
+# a try block: the programs stay top-level statements, which tests read. A
+# sys.exit with a failure code (settings do this inside django.setup()) skips
+# excepthook, so the hook wraps sys.exit too (a non-int code such as 0.0 or a
+# message exits 1, so it counts; the hook prints the message itself first and
+# exits 1, so the marker is the last line and a message shaped like it cannot
+# replace it). A bare raise SystemExit and os._exit print no marker.
+
+LOADER_STEPS = ('setup', 'build_graph', 'applied_subset', 'plan',
+                'scope_input', 'scope_operations', 'scope_output')
+# Every closed reason PENDING_TABLE_SCOPE asserts with; a test ties this list
+# to the program text.
+LOADER_REASONS = ('custom_operation_table_scope_unavailable',
+                  'opaque_operation_table_scope_unavailable',
+                  'unclassified_operation_table_scope_unavailable',
+                  'unresolved_model_table_scope_unavailable',
+                  'unresolved_table_identity')
+LOADER_FAILURE_HOOK = """
+import sys as _lf_sys
+_loader_step = 'setup'
+_loader_missing = None
+def _lf_emit(_lf_kind, _lf_value):
+    try:
+        _lf_name = ''.join(_lf_c for _lf_c in str(getattr(_lf_kind, '__name__', '')) if _lf_c.isascii() and (_lf_c.isalnum() or _lf_c == '_'))[:60]
+        if not _lf_name or _lf_name[0].isdigit():
+            _lf_name = 'Error'
+        _lf_line = 'LOADER_FAILED ' + _loader_step + ' ' + _lf_name
+        if _lf_kind is AssertionError and str(_lf_value) in %r:
+            _lf_line += ' ' + str(_lf_value)
+        if _loader_step == 'applied_subset' and type(_loader_missing) is int:
+            _lf_line += ' missing=' + str(max(0, min(_loader_missing, 100000)))
+        _lf_sys.stderr.write('\\n' + _lf_line + '\\n')
+        _lf_sys.stderr.flush()
+    except BaseException:
+        pass
+_lf_prev = _lf_sys.excepthook
+def _lf_hook(_lf_kind, _lf_value, _lf_tb):
+    try:
+        _lf_prev(_lf_kind, _lf_value, _lf_tb)
+    finally:
+        _lf_emit(_lf_kind, _lf_value)
+_lf_sys.excepthook = _lf_hook
+_lf_prev_exit = _lf_sys.exit
+def _lf_exit(_lf_code=None):
+    # Settings call sys.exit(1) during django.setup(), which skips excepthook.
+    if not (_lf_code is None or (isinstance(_lf_code, int) and _lf_code == 0)):
+        if not isinstance(_lf_code, int):
+            # Python prints a non-int exit code to stderr and exits 1, after this
+            # returns. Print it first and exit 1 here, so that a message shaped
+            # like the marker cannot come after the real one.
+            try:
+                _lf_sys.stderr.write(str(_lf_code) + '\\n')
+                _lf_sys.stderr.flush()
+            except BaseException:
+                pass
+            _lf_code = 1
+        _lf_emit(SystemExit, None)
+    _lf_prev_exit(_lf_code)
+_lf_sys.exit = _lf_exit
+""" % (LOADER_REASONS,)
+
+_LOADER_LINE = re.compile(
+    r'LOADER_FAILED (?P<step>[a-z_]{1,32}) (?P<exception>[A-Za-z_][A-Za-z0-9_]{0,59})'
+    r'(?: (?P<reason>[a-z_]{1,80}))?(?: missing=(?P<missing>[0-9]{1,7}))?', re.ASCII)
+
+
+def project_loader_failure(item):
+    """Closed values only; anything of another type or outside its list is dropped."""
+    from deploy.update.processes import STDERR_CLASSES
+    result = {}
+    if type(item) is not dict:
+        return result
+    code = item.get('exit_code')
+    if type(code) is int and -255 <= code <= 255:
+        result['exit_code'] = code
+    if type(item.get('oom_killed')) is bool:
+        result['oom_killed'] = item['oom_killed']
+    if type(item.get('stderr_class')) is str and item['stderr_class'] in STDERR_CLASSES:
+        result['stderr_class'] = item['stderr_class']
+    if type(item.get('step')) is str and item['step'] in LOADER_STEPS:
+        result['step'] = item['step']
+    name = item.get('exception')
+    if type(name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,59}', name, re.ASCII):
+        result['exception'] = name
+    if type(item.get('reason_code')) is str and item['reason_code'] in LOADER_REASONS:
+        result['reason_code'] = item['reason_code']
+    missing = item.get('missing')
+    if type(missing) is int and 0 <= missing <= 100000:
+        result['missing'] = missing
+    return result
+
+
+def loader_failure_from(stderr, *, exit_code, oom_killed, stderr_class=None):
+    """The closed fields of a failed loader run; never any of its text.
+
+    The last line that fully matches the marker wins: the program writes it
+    after the traceback, so a multi-line exception message cannot beat it, and
+    anything the interpreter prints while finishing does not lose it.
+    """
+    fields = dict(exit_code=exit_code, oom_killed=oom_killed)
+    if stderr_class is not None:
+        fields['stderr_class'] = stderr_class
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode('utf-8', errors='replace')
+    for line in reversed(str(stderr or '').split('\n')[-200:]):
+        match = _LOADER_LINE.fullmatch(line)
+        if match is None:
+            continue
+        found = dict(step=match['step'], exception=match['exception'])
+        if match['reason'] is not None:
+            found['reason_code'] = match['reason']
+        if match['missing'] is not None:
+            found['missing'] = int(match['missing'])
+        kept = project_loader_failure(found)
+        if 'step' not in kept or 'exception' not in kept or len(kept) != len(found):
+            continue
+        if 'missing' in kept and kept['step'] != 'applied_subset':
+            del kept['missing']
+        fields.update(kept)
+        break
+    return project_loader_failure(fields)
+
+
+TARGET_LOADER_PLAN = LOADER_FAILURE_HOOK + OFFLINE_DJANGO_PREFIX + """
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.executor import MigrationExecutor
 from pathlib import Path
 import inspect, hashlib
+_loader_step = 'build_graph'
 loader=MigrationLoader(None,ignore_no_migrations=True)
 assert all(not migration.replaces for migration in loader.disk_migrations.values())
+_loader_step = 'applied_subset'
 loader.applied_migrations={tuple(node):None for node in a['applied']}
+_loader_missing=len(set(loader.applied_migrations)-set(loader.graph.nodes))
 assert set(loader.applied_migrations) <= set(loader.graph.nodes)
+_loader_step = 'plan'
 executor=object.__new__(MigrationExecutor)
 executor.loader=loader
 plan=executor.migration_plan(loader.graph.leaf_nodes())
@@ -327,7 +487,54 @@ def error_feed_reference_plan(scale):
             'unclustered_passing_logs': 500 * scale})
 
 
-_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + """
+# Reviewed field shapes per model, labelled by the first release with each
+# shape; the last is dev's (scripts/update_rehearsal_inventory.py). The seed
+# writes only the fields every shape shares.
+ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
+    'TraceErrorGroup': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'redirect_to', 'project',
+            'source', 'eval_target_type', 'target_type', 'test_execution', 'issue_group',
+            'issue_category', 'fix_layer', 'title', 'status', 'eval_config', 'success_trace',
+            'cluster_id', 'error_type', 'total_events', 'unique_traces', 'unique_users',
+            'first_seen', 'last_seen', 'error_ids', 'combined_impact', 'combined_description',
+            'error_count', 'assignee', 'priority', 'severity_assessment_status', 'severity_source',
+            'severity_reason', 'external_issue_url', 'external_issue_id', 'rca_synthesis',
+            'rca_fix', 'rca_confidence', 'rca_evidence_trace_ids', 'rca_at', 'rca_failures_at_run',
+            'rca_trace', 'trace_impact', 'status_origin', 'status_changed_at', 'status_changed_by',
+            'status_revision', 'escalation_state', 'escalation_next_evaluation_at',
+        ),
+    },
+    'ErrorClusterTraces': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'span',
+            'trace_session', 'cluster', 'scan_issue', 'finding', 'eval_logger', 'occurred_at',
+            'occurrence_time_source',
+        ),
+    },
+    'EvalLogger': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+        ),
+        # v1.68.0 adds next_attempt_at and upstream_wait (both nullable).
+        'v1.68.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+            'next_attempt_at', 'upstream_wait',
+        ),
+    },
+})
+
+
+_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + shape_check('error_feed') + (
+    '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
 from django.apps import apps
@@ -369,35 +576,17 @@ def seeded_counts(context):
 ERROR_FEED_REFERENCE_PREPARE = _ERROR_FEED_REFERENCE_COMMON + """
 # Fail closed on source-model drift before inserting any supporting context.
 assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL required'
-expected_fields={
-    Group: 'id created_at updated_at deleted deleted_at redirect_to project source eval_target_type '
-        'target_type test_execution issue_group issue_category fix_layer title status eval_config '
-        'success_trace cluster_id error_type total_events unique_traces unique_users first_seen last_seen '
-        'error_ids combined_impact combined_description error_count assignee priority '
-        'severity_assessment_status severity_source severity_reason external_issue_url external_issue_id '
-        'rca_synthesis rca_fix rca_confidence rca_evidence_trace_ids rca_at rca_failures_at_run rca_trace trace_impact',
-    Member: 'id created_at updated_at deleted deleted_at trace span trace_session cluster scan_issue finding eval_logger',
-    Log: 'id created_at updated_at deleted deleted_at trace observation_span trace_session target_type '
-        'eval_type_id output_metadata results_tags results_explanation eval_tags eval_explanation output_bool '
-        'output_float output_str output_str_list eval_id eval_task_id custom_eval_config error error_message '
-        'skipped_reason status config_hash attempts',
-}
-optional_fields={
-    Group: 'status_origin status_changed_at status_changed_by status_revision '
-        'escalation_state escalation_next_evaluation_at',
-    Member: 'occurred_at occurrence_time_source',
-    Log: '',
-}
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
-for model,names in expected_fields.items():
+for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    required=set(names.split())
-    allowed=required|set(optional_fields[model].split())
-    assert required<={f.name for f in model._meta.concrete_fields}<=allowed, 'error_feed_reference: field inventory drift '+model.__name__
+    inventory_shape(model,INVENTORY[model.__name__])
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
         assert model._meta.get_field(name).get_internal_type()==kind, 'error_feed_reference: history field drift'
+    # CHUNK never writes the later optional fields; inventory_shape refuses any of them without a default.
+if 'status_origin' in {f.name for f in Group._meta.concrete_fields}:
+    assert 'manual' in {value for value,label in Group._meta.get_field('status_origin').flatchoices}, 'error_feed_reference: status origin drift'
 for model,names in [(Log,('trace','observation_span','trace_session')),(Member,('trace','span','trace_session'))]:
     for name in names:
         field=model._meta.get_field(name)
@@ -555,6 +744,10 @@ def make_log(ordinal,index,target,deleted=False,passing=False,hot=False):
         deleted=deleted,deleted_at=when if deleted else None)
 
 group_ids=[identity('group',ordinal) for ordinal in range(start,stop)]
+# On post-0117 sources the running escalation sweep rewrites open system-owned
+# issues, which would change the measured history after seeding. Manual
+# ownership keeps the fixture out of automation, as the investigation fixture does.
+group_origin=(dict(status_origin='manual') if 'status_origin' in {f.name for f in Group._meta.concrete_fields} else {})
 with transaction.atomic():
     existing=Group.all_objects.filter(id__in=group_ids).count()
     assert existing in (0,len(group_ids)), 'error_feed_reference: partial atomic chunk'
@@ -576,6 +769,7 @@ with transaction.atomic():
             score=((ordinal*17)%100)/100.0 if target=='trace' else None
             impact='MEDIUM' if score is None else ('HIGH' if score<0.3 else ('MEDIUM' if score<0.6 else 'LOW'))
             groups.append(Group(id=group_id,project_id=context['project_id'],cluster_id=code(ordinal),
+                **group_origin,
                 source='scanner' if scanner else 'eval',target_type='error_feed',test_execution_id=None,
                 eval_target_type=None if scanner else target,eval_config_id=None if scanner else context['configs'][target],
                 issue_group=eval_name,error_type=eval_name,
@@ -644,6 +838,8 @@ print(json.dumps(dict(counts=physical_counts(),seeded_counts=seeded_counts(conte
 """
 
 
+
+
 def decode_product_output(raw):
     """Read a fixed operation's final JSON value, after product startup logging.
 
@@ -680,6 +876,64 @@ def _complete_output_before_shutdown_crash(result):
     except (RehearsalError, CompatibilityError, UnicodeEncodeError):
         return False
     return True
+
+
+# A seed program's own assert messages are its '<family>_reference: ...' literals.
+_REFERENCE_LITERAL = re.compile(r"""(['"])([a-z][a-z_]*_reference: [^'"\\\n]*)\1""")
+_PROGRAM_WORD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# Every suffixed reference assert appends one to three dot-separated names
+# (a model, model.field or app.model.field).
+_MAX_SUFFIX_PARTS = 3
+_MAX_SUFFIX_CHARS = 160
+
+
+def program_assertion(source, message):
+    """Rebuild `message` from words of the program `source`, or return None.
+
+    Public diagnostics carry closed values, never process output
+    (update_rehearsal_milestone.py). A literal of the program without a
+    trailing space must be the whole message. A literal ending in a space
+    starts a message that continues after that space, or is the message
+    without it. The longest such literal is kept, copied from the program.
+    What follows it is kept only when it is one to three dot-separated whole
+    words of the program (a model, field or kind name), at most 160
+    characters, each copied from the program, so the result only holds text
+    the repository already publishes. Applying it to its own result returns it.
+    """
+    if not isinstance(source, str) or not isinstance(message, str):
+        return None
+    literals = []
+    for match in _REFERENCE_LITERAL.finditer(source):
+        literal = match.group(2)
+        core = literal.rstrip()
+        if message == core or (literal != core and message.startswith(literal)):
+            literals.append(literal)
+    if not literals:
+        return None
+    literal = max(literals, key=lambda value: (len(value.rstrip()), len(value)))
+    core = literal.rstrip()
+    if literal == core or not message.startswith(literal):
+        return core
+    tail = message[len(literal):]
+    parts = tail.split('.')
+    words = {word: word for word in _PROGRAM_WORD.findall(source)}
+    if (len(tail) <= _MAX_SUFFIX_CHARS and len(parts) <= _MAX_SUFFIX_PARTS
+            and all(part in words for part in parts)):
+        return literal + '.'.join(words[part] for part in parts)
+    return core
+
+
+def failed_reference_assertion(source, stderr):
+    """The failed reference assert of `source`, if stderr's last line is one."""
+    if isinstance(stderr, str):
+        stderr = stderr.encode('utf-8', errors='replace')
+    if not stderr:
+        return None
+    lines = [line for line in bytes(stderr[-65536:]).decode('utf-8', errors='replace').splitlines() if line.strip()]
+    prefix = 'AssertionError: '
+    if not lines or not lines[-1].startswith(prefix):
+        return None
+    return program_assertion(source, lines[-1][len(prefix):])
 
 
 RELATIONAL_ABSENCE = DJANGO_PREFIX + '''
@@ -1215,6 +1469,15 @@ class ShippingRehearsal:
     def diagnostics(self):
         result = copy.deepcopy(self._diagnostic_data)
         result['cleanup_verified'] = self.cleanup_verified
+        # Check membership again where it is published: the program that ran
+        # must produce this exact assertion, or the key is dropped.
+        sources = getattr(self, '_operation_sources', {})
+        for entry in result.get('product_operations', []):
+            if 'assertion' in entry:
+                source = sources.get(entry.get('script_sha256'))
+                value = entry['assertion']
+                if not isinstance(value, str) or program_assertion(source, value) != value:
+                    del entry['assertion']
         return result
 
     def _docker(self,*args,check=True):
@@ -1259,9 +1522,7 @@ class ShippingRehearsal:
         finally:
             for sock in sockets: sock.close()
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY)
-        # Releases after v1.67.0 close sign-up once an owner exists; the target witness is a second sign-up.
-        values['OSS_ALLOW_PUBLIC_SIGNUP']='true'
+            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
@@ -1287,6 +1548,7 @@ class ShippingRehearsal:
         model=self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
         require_rehearsal_telemetry(model)
+        require_rehearsal_signup_open(model)
         for service in model['services'].values():
             p.need(not service.get('build') and service.get('restart','no') in ('no','unless-stopped') and not service.get('privileged'),'unsupported rehearsal model')
             for mount in service.get('volumes',[]):
@@ -1369,7 +1631,7 @@ class ShippingRehearsal:
         finally:
             self._collect_diagnostics()
 
-    def _record_product_failure(self, operation, result, *, script_sha256=None):
+    def _record_product_failure(self, operation, result, *, script_sha256=None, source=None):
         from deploy.update.processes import stderr_class
 
         entry = dict(
@@ -1379,8 +1641,17 @@ class ShippingRehearsal:
         )
         if script_sha256 is not None:
             entry['script_sha256'] = script_sha256
+            # Words of the program that ran, never output (program_assertion).
+            assertion = failed_reference_assertion(source, result.stderr)
+            if assertion is not None:
+                entry['assertion'] = assertion
+                sources = getattr(self, '_operation_sources', {})
+                self._operation_sources = {**sources, script_sha256: source}
         operations = self._diagnostic_data['product_operations']
         self._diagnostic_data['product_operations'] = [*operations[-7:], entry]
+        kept = {row.get('script_sha256') for row in self._diagnostic_data['product_operations']}
+        self._operation_sources = {sha: text for sha, text in getattr(self, '_operation_sources', {}).items()
+                                   if sha in kept}
 
     def app_python(self,source,argument):
         p=producer()
@@ -1397,7 +1668,7 @@ class ShippingRehearsal:
                 TEMPORAL_ABSENCE: 'temporal_absence',
             }.get(source, 'app_python')
             self._record_product_failure(
-                operation, result, script_sha256=p.sha(source.encode())
+                operation, result, script_sha256=p.sha(source.encode()), source=source
             )
             self._collect_diagnostics()
             if _complete_output_before_shutdown_crash(result):
@@ -1504,6 +1775,29 @@ class ShippingRehearsal:
                 self.seed_test_execution_reference(rows)
                 return self.seed_call_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_ROW_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_ROW_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_ROW_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_ROW_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_row_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_QUEUEITEM_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_queueitem_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_SCORE_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_SCORE_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_SCORE_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_SCORE_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_score_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1608,6 +1902,162 @@ class ShippingRehearsal:
                 counts=dict(counts), cohorts=dict(cohorts)))
         self._error_feed_reference = dict(state, counts=dict(counts), cohorts=dict(cohorts))
         del self._error_feed_reference_pending
+
+    def _verify_model_hub_reference(self, arguments, *, verify_program, expected_cohorts, require):
+        totals = {}
+        program = DJANGO_PREFIX + verify_program
+        for start in range(0, arguments['rows'], MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            stop = min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, arguments['rows'])
+            result = self.app_python(program, dict(arguments, start=start, stop=stop))
+            require(isinstance(result, dict) and isinstance(result.get('cohorts'), dict))
+            for name, count in result['cohorts'].items():
+                require(name in expected_cohorts and type(count) is int and 0 < count <= stop - start)
+                totals[name] = totals.get(name, 0) + count
+        require(totals == expected_cohorts)
+        return totals
+
+    def _seed_model_hub_reference(
+        self, rows, *, state_attr, table_name, operation, prepare_program,
+        chunk_program, verify_program, plan_fn, require_row_parent=False,
+    ):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        require(type(rows) is int and 100000 <= rows <= 100000000)
+        namespaces = getattr(getattr(self, 'witnesses', None), 'namespaces', None)
+        require(isinstance(namespaces, dict))
+        source = namespaces.get('source')
+        require(isinstance(source, dict) and isinstance(source.get('headers'), dict))
+        arguments = dict(
+            namespace=source.get('namespace'),
+            organization_id=source['headers'].get('X-Organization-Id'),
+            workspace_id=source['headers'].get('X-Workspace-Id'),
+        )
+        require(all(isinstance(value, str) and bool(value) for value in arguments.values()))
+        arguments['rows'] = rows
+        if require_row_parent:
+            require(getattr(self, '_model_hub_row_reference', None) == arguments)
+        expected_cohorts = plan_fn(rows)
+        complete = getattr(self, state_attr, None)
+        if complete is not None:
+            require(complete == arguments)
+            return self._verify_model_hub_reference(
+                arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+            )
+        require(self.app_python(DJANGO_PREFIX + prepare_program, arguments) == {'ready': True})
+        chunk_seconds = []
+        full_chunk = DJANGO_PREFIX + chunk_program
+        for start in range(0, rows, MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            began = time.monotonic()
+            result = self.app_python(
+                full_chunk,
+                dict(arguments, start=start, stop=min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, rows)),
+            )
+            chunk_seconds.append(time.monotonic() - began)
+            require(isinstance(result, dict) and type(result.get('skipped')) is bool)
+        cohorts = self._verify_model_hub_reference(
+            arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+        )
+        if getattr(self, 'corpus', None) is not None:
+            self.corpus.setdefault('reference_seed_operations', []).append(dict(
+                table=table_name, operation=operation, version=1, requested_rows=rows,
+                chunks=len(chunk_seconds), chunk_seconds=chunk_seconds,
+                counts={table_name: rows}, cohorts=cohorts,
+            ))
+        setattr(self, state_attr, arguments)
+        return cohorts
+
+    def verify_model_hub_row_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_row_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_row_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_row_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_row_reference', table_name='model_hub_row',
+            operation='model_hub_row_reference_fixture',
+            prepare_program=MODEL_HUB_ROW_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_ROW_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            plan_fn=model_hub_row_reference_plan,
+        )
+
+    def verify_model_hub_queueitem_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_queueitem_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_queueitem_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_queueitem_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_queueitem_reference', table_name='model_hub_queueitem',
+            operation='model_hub_queueitem_reference_fixture',
+            prepare_program=MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            plan_fn=model_hub_queueitem_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_score_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_score_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_score_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_score_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_score_reference', table_name='model_hub_score',
+            operation='model_hub_score_reference_fixture',
+            prepare_program=MODEL_HUB_SCORE_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_SCORE_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            plan_fn=model_hub_score_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_cell_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_cell_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_cell_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_cell_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_cell_reference', table_name='model_hub_cell',
+            operation='model_hub_cell_reference_fixture',
+            prepare_program=MODEL_HUB_CELL_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_CELL_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            plan_fn=model_hub_cell_reference_plan,
+            require_row_parent=True,
+        )
 
     def measure_reference_table(self,entry):
         p=producer()

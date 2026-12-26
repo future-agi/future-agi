@@ -55,7 +55,7 @@ const getDefaultOptions = (isDark, axis) => ({
       columnWidth: "16px",
     },
   },
-  colors: generateAllColors(palette, ["green", "red"]),
+  colors: generateAllColors(palette, ["green", "red", "orange", "grey"]),
 });
 
 const StackBarChart = ({
@@ -73,7 +73,13 @@ const StackBarChart = ({
   );
   const chartRef = useRef(null);
   const containerRef = useRef(null);
-  const [visibleSeries, setVisibleSeries] = useState([]);
+  const [visibleSeries, setVisibleSeries] = useState(() =>
+    (data || []).map((item) => ({
+      ...item,
+      active: true,
+      value: { data: item.value, name: item.name },
+    })),
+  );
   const [containerHeight, setContainerHeight] = useState(0);
 
   useEffect(() => {
@@ -94,19 +100,27 @@ const StackBarChart = ({
   const series = useMemo(() => {
     const pass = [];
     const fail = [];
+    const error = [];
+    const unknown = [];
     visibleSeries.forEach((item) => {
       if (item.active) {
-        pass.push(item.value.data[0]);
-        fail.push(item.value.data[1]);
+        pass.push(item.value.data[0] ?? 0);
+        fail.push(item.value.data[1] ?? 0);
+        error.push(item.value.data[2] ?? 0);
+        unknown.push(item.value.data[3] ?? 0);
       } else {
         pass.push(0);
         fail.push(0);
+        error.push(0);
+        unknown.push(0);
       }
     });
 
     return [
       { name: "Pass", data: pass },
       { name: "Fail", data: fail },
+      { name: "Error", data: error },
+      { name: "Unknown", data: unknown },
     ];
   }, [visibleSeries]);
 
@@ -145,10 +159,16 @@ const StackBarChart = ({
       >
         {visibleSeries.length > 1 && (
           <Button
-            variant={!notAllSelected ? "contained" : "outlined"}
-            color={!notAllSelected ? "primary" : "secondary"}
+            variant="outlined"
+            color="inherit"
             size="small"
+            aria-pressed={!notAllSelected}
             onClick={() => clickAllLegend(!notAllSelected)}
+            sx={{
+              borderColor: !notAllSelected ? "text.primary" : "divider",
+              bgcolor: !notAllSelected ? "action.selected" : "transparent",
+              color: !notAllSelected ? "text.primary" : "text.secondary",
+            }}
           >
             All
           </Button>
@@ -187,6 +207,18 @@ const StackBarChart = ({
     );
   };
 
+  const errorRate = headerData?.errorRate ?? 0;
+  const unknownRate = headerData?.unknownRate ?? 0;
+  const errorCount = headerData?.errorCount ?? 0;
+  const unknownCount = headerData?.unknownCount ?? 0;
+  const isEmptyUnknown =
+    headerData?.isEmpty === true ||
+    !(data?.length > 0) ||
+    (headerData?.average == null &&
+      (headerData?.status === "unknown" || headerData?.totalCells === 0));
+  const hasErrorBreakdown = errorCount > 0 || errorRate > 0;
+  const hasUnknownBreakdown = unknownCount > 0 || unknownRate > 0;
+
   return (
     <Box
       sx={{
@@ -198,46 +230,97 @@ const StackBarChart = ({
       }}
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        <Box display={"flex"} gap={0.5}>
+        <Box display="flex" flexWrap="wrap" alignItems="center" gap={0.75}>
           <Typography
-            typography={"s1"}
-            fontWeight={"fontWeightMedium"}
+            typography="s1"
+            fontWeight="fontWeightMedium"
             color="text.primary"
           >
             {headerData?.name} :
           </Typography>
-          <Typography
-            typography={"s1"}
-            fontWeight={"fontWeightMedium"}
-            color="status.success.fg"
-          >
-            {headerData?.average} {headerData?.average && "%"}
-          </Typography>
+          {isEmptyUnknown || headerData?.average == null ? (
+            <Typography
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              color="text.secondary"
+              data-testid="eval-header-average"
+            >
+              Unknown
+            </Typography>
+          ) : (
+            <Typography
+              typography="s1"
+              fontWeight="fontWeightMedium"
+              color="status.success.fg"
+              data-testid="eval-header-average"
+            >
+              {headerData.average}%
+            </Typography>
+          )}
           {visibleSeries?.length === 1 && (
             <TotalRowCount value={visibleSeries?.[0]?.total_cells} />
+          )}
+          {hasErrorBreakdown && (
+            <Typography
+              typography="s3"
+              fontWeight="fontWeightMedium"
+              color="status.danger.fg"
+              data-testid="eval-header-error"
+            >
+              {`Error: ${errorRate}%${errorCount > 0 ? ` (${errorCount})` : ""}`}
+            </Typography>
+          )}
+          {hasUnknownBreakdown && (
+            <Typography
+              typography="s3"
+              fontWeight="fontWeightMedium"
+              color="text.secondary"
+              data-testid="eval-header-unknown"
+            >
+              {`Unknown: ${unknownRate}%${unknownCount > 0 ? ` (${unknownCount})` : ""}`}
+            </Typography>
           )}
         </Box>
         <CustomLegend />
       </Box>
-      <ReactApexChart
-        ref={chartRef}
-        // @ts-ignore
-        options={{
-          ...defaultOptions,
-          xaxis: {
-            categories: graphLabels,
-            labels: {
-              trim: true,
-              rotate: 0,
-              rotateAlways: false,
-              hideOverlappingLabels: false,
+      {isEmptyUnknown ? (
+        <Box
+          data-testid="pass-fail-unknown-state"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            minHeight: Math.max(120, height - containerHeight),
+            borderRadius: 1,
+            bgcolor: "background.neutral",
+            px: 2,
+          }}
+        >
+          <Typography typography="s2" color="text.secondary">
+            Unknown — no scored cells available
+          </Typography>
+        </Box>
+      ) : (
+        <ReactApexChart
+          ref={chartRef}
+          // @ts-ignore
+          options={{
+            ...defaultOptions,
+            xaxis: {
+              categories: graphLabels,
+              labels: {
+                trim: true,
+                rotate: 0,
+                rotateAlways: false,
+                hideOverlappingLabels: false,
+              },
             },
-          },
-        }}
-        series={series}
-        type="bar"
-        height={height - containerHeight}
-      />
+          }}
+          series={series}
+          type="bar"
+          height={height - containerHeight}
+        />
+      )}
     </Box>
   );
 };

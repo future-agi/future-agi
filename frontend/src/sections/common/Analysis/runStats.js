@@ -608,8 +608,11 @@ export function estimateRun(opts = {}) {
   );
   let rough = false;
   const perTarget = targets.map((t) => {
-    // options-truth L3 G3 (S5): a run with its own tries plays those.
-    const attempts = rows * Math.max(1, Math.round(Number(t?.tries) || trials));
+    // options-truth L3 G3 (S5): a run with its own tries plays those; one with
+    // its own rows (the others keep an earlier result) plays only those.
+    const attempts =
+      (Number.isFinite(t?.rows) ? t.rows : rows) *
+      Math.max(1, Math.round(Number(t?.tries) || trials));
     const key = t?.key ?? t?.id ?? null;
     const past = history
       .filter(

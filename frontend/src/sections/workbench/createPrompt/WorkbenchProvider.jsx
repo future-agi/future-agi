@@ -134,6 +134,8 @@ const WorkbenchProvider = ({ children }) => {
     promptIdRef.current = id;
   }
   const createDraftPromiseRef = useRef(null);
+  // The folder the new prompt was started from.
+  const promptFolderRef = useRef(null);
   const mountedRef = useRef(false);
   // Own waits by column identity, not position: Compare can move the columns
   // or replace them while a draft is being created.
@@ -365,7 +367,12 @@ const WorkbenchProvider = ({ children }) => {
 
   const resultCache = useRef({});
 
-  const { data, isPending, isLoading } = useQuery({
+  const {
+    data,
+    error: promptLoadError,
+    isPending,
+    isLoading,
+  } = useQuery({
     queryKey: ["prompt-latest-version", id],
     queryFn: async () => {
       const res = await axios.get(endpoints.develop.runPrompt.getPrompt(id));
@@ -373,8 +380,28 @@ const WorkbenchProvider = ({ children }) => {
     },
     gcTime: 0,
     staleTime: Infinity,
+    retry: (failureCount, err) => {
+      const status = err?.statusCode ?? err?.response?.status ?? err?.status;
+      if (status === 403 || status === 404) return false;
+      return failureCount < 2;
+    },
     enabled: !isNewPromptDraft && selectedVersions.length <= 1,
   });
+
+  const promptAccessState = useMemo(() => {
+    if (!promptLoadError) return null;
+    const status =
+      promptLoadError?.statusCode ??
+      promptLoadError?.response?.status ??
+      promptLoadError?.status;
+    if (status !== 403) return null;
+    const code =
+      promptLoadError?.code ??
+      promptLoadError?.error_code ??
+      promptLoadError?.response?.data?.code ??
+      promptLoadError?.response?.data?.error_code;
+    return code === "no_saved_version" ? "no_saved_version" : "forbidden";
+  }, [promptLoadError]);
 
   const {
     data: compareVersionData,
@@ -746,6 +773,9 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
+    // Read now: writing the selected versions into the URL below drops
+    // location.state, long before the first edit creates the draft.
+    promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
       {
@@ -795,7 +825,7 @@ const WorkbenchProvider = ({ children }) => {
       if (createDraftPromiseRef.current) {
         return createDraftPromiseRef.current;
       }
-      const promptFolder = location?.state?.promptFolder;
+      const promptFolder = promptFolderRef.current;
       const body = {
         ...createDraftPayload,
         ...(promptFolder &&
@@ -1348,6 +1378,11 @@ const WorkbenchProvider = ({ children }) => {
     async ({ index, startRun }) => {
       if (startRun) {
         const payload = getSaveTemplatePayload(index, "prompt");
+        // saveAndRun has saved every edit, so run the stored version, as the
+        // socket does. For a committed version whose stored configuration has
+        // fewer fields, sending this one would run a new draft instead, and
+        // the poll below would show this version's old answer.
+        delete payload.prompt_config;
         await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current),
           payload,
@@ -2338,6 +2373,7 @@ const WorkbenchProvider = ({ children }) => {
         setModelConfig,
         ensurePromptDraft,
         isNewPromptDraft,
+        promptAccessState,
         templateFormat,
         setTemplateFormat: (v) => {
           templateFormatUserChanged.current = true;

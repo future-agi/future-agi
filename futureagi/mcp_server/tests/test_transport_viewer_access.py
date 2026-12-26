@@ -65,6 +65,9 @@ def _concrete_tool_path(tool) -> str:
             value = "caller"
         elif field in {"key", "scenario_key"}:
             value = "refund-flow"
+        elif field == "number":
+            # Version numbers route as <int:number> (skills versions/{number}/...).
+            value = "1"
         else:
             value = FIXED_ID
         path = path.replace("{" + field + "}", value)

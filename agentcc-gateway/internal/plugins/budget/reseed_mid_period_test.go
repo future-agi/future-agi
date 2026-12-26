@@ -73,6 +73,59 @@ func TestReseedOrg_MidPeriodBudgetEnableEnforcesRecordedSpend(t *testing.T) {
 	}
 }
 
+func TestStartupRestore_DailyBudgetOverMonthlySnapshotAndRestartReseed(t *testing.T) {
+	t.Parallel()
+
+	const orgID = "org-daily-restart"
+	store := tenant.NewStore()
+	store.Set(orgID, &tenant.OrgConfig{
+		Budgets: &tenant.BudgetsConfig{
+			Enabled:       true,
+			DefaultPeriod: "daily",
+			OrgLimit:      0.01,
+			OrgPeriod:     "daily",
+			HardLimit:     true,
+		},
+	})
+
+	// Simulate fresh process after restart where startup fetches a monthly summary,
+	// while the org enforces a daily budget with $0.094 already spent today.
+	p := New(nil, testPricing(), true, store)
+	restore := p.NewStartupRestore()
+	var reseededPeriods []string
+	restore.SetReseedLoader(func(period string) *tenant.SpendSummary {
+		reseededPeriods = append(reseededPeriods, period)
+		return &tenant.SpendSummary{
+			Period:      period,
+			PeriodStart: budgetpkg.PeriodStart(period, time.Now().UTC()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{
+				orgID: {TotalSpend: 0.094},
+			},
+		}
+	})
+	// Org config arrives before Restore completes.
+	restore.ConfigChanged(orgID)
+	restore.Restore(&tenant.SpendSummary{
+		Period:      "monthly",
+		PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
+		Orgs: map[string]tenant.OrgSpendSummary{
+			orgID: {TotalSpend: 0.50},
+		},
+	})
+
+	if len(reseededPeriods) != 1 || reseededPeriods[0] != "daily" {
+		t.Fatalf("reseeded periods = %v, want [daily]", reseededPeriods)
+	}
+
+	rc := makeRC("test-model", "test-provider", map[string]string{
+		tenant.MetadataKeyOrgID: orgID,
+	})
+	res := p.ProcessRequest(context.Background(), rc)
+	if res.Action != pipeline.ShortCircuit || res.Error == nil || res.Error.Status != 429 {
+		t.Fatalf("ProcessRequest after restart = (%v, %v), want 429", res.Action, res.Error)
+	}
+}
+
 func TestOrgBudgetPeriods_CollectsDistinctConfiguredPeriods(t *testing.T) {
 	t.Parallel()
 

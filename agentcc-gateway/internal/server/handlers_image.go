@@ -82,8 +82,14 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -104,11 +110,10 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}

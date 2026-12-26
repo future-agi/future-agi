@@ -26,6 +26,7 @@ from accounts.authentication import (
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -58,9 +59,13 @@ from accounts.services.auth_security_rate import (
     release_account_attempt,
     reserve_account_attempt,
 )
+from accounts.services.organization_access import (
+    select_login_membership as _select_login_membership,
+)
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
@@ -70,7 +75,6 @@ from accounts.throttles import TokenRefreshRateThrottle
 from accounts.utils import record_hubspot_login
 from accounts.views.signup import verify_recaptcha
 from accounts.waitlist import services as waitlist_services
-from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -119,7 +123,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)
@@ -129,46 +134,6 @@ def _finish_password_step(user, remember_me):
     except Exception:
         logger.exception("login_config_save_failed", user_id=str(user.pk))
     return result
-
-
-def _select_login_membership(user):
-    """Pick the active organization membership to land in on password login.
-
-    Precedence:
-    1. The user's last selected organization (``selected_organization_id`` or
-       ``currentOrganizationId`` in ``user.config``), if they still hold an
-       active membership in it.
-    2. Otherwise, the active membership with the highest organization role
-       level (``level_or_legacy``: Owner > Admin > Member > Viewer), breaking
-       ties by oldest ``created_at`` and ``pk``.
-    """
-    from accounts.models.organization_membership import OrganizationMembership
-
-    memberships = list(
-        OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
-        .select_related("organization")
-        .order_by("created_at", "pk")
-    )
-    if not memberships:
-        return None
-
-    if waitlist_env_enabled():
-        # The gate is per org: prefer an org this user can work in.
-        ungated = [m for m in memberships if not org_is_gated(m.organization)]
-        if ungated:
-            memberships = ungated
-
-    config = user.config if isinstance(user.config, dict) else {}
-    preferred_org_id = config.get("selected_organization_id") or config.get(
-        "currentOrganizationId"
-    )
-    if preferred_org_id:
-        preferred_str = str(preferred_org_id)
-        for membership in memberships:
-            if str(membership.organization_id) == preferred_str:
-                return membership
-
-    return max(memberships, key=lambda m: m.level_or_legacy)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -360,6 +325,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
+            invalidate_password_reset_tokens(user)
+
             _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
@@ -406,6 +373,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -615,6 +585,14 @@ def _profile_membership(request, user):
     return memberships.order_by("created_at", "pk").first()
 
 
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserInfoResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -639,7 +617,16 @@ def get_user_info(request):
     # Serialize the resolved profile, not the historical foreign key. This
     # instance is local to this read; neither field is written back.
     user.organization = current_org
-    user.organization_role = membership.role if membership else None
+    if membership is None:
+        user.organization_role = None
+    elif membership.level is not None:
+        from tfc.constants.levels import Level
+
+        user.organization_role = Level.LEVEL_TO_ORG_STRING.get(
+            membership.level_or_legacy, membership.role
+        )
+    else:
+        user.organization_role = membership.role
     user_serializer = UserSerializer(user)
     get_started_completed = bool(membership) and (
         user.invited_by_id is not None
@@ -679,7 +666,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -896,15 +883,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):

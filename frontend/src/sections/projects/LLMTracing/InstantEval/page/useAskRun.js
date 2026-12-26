@@ -54,6 +54,11 @@ export const retryServerErrors = (failureCount, error) => {
  * another organization's): retrying won't bring it back.
  */
 export const isNotFound = (error) => statusOf(error) === 404;
+/**
+ * The server says the run is gone, or no longer this person's to read (404,
+ * 403): its answer stands over anything read of the run before.
+ */
+export const isUnavailable = (error) => [403, 404].includes(statusOf(error));
 export const SQUARES_MAX = 1500;
 const TICK_MS = 1000;
 const LIVE = new Set(["pending", "running"]);
@@ -74,7 +79,24 @@ export const askRunKeys = {
   summary: (projectId, taskId, tz) => ["ask-summary", projectId, taskId, tz],
   records: (projectId, taskId, tz) => ["ask-records", projectId, taskId, tz],
   rows: (projectId, taskId) => ["ask-rows", projectId, taskId],
+  split: (projectId, taskId) => ["ask-split", projectId, taskId],
 };
+
+/**
+ * What the cache holds of one run (its summary, squares and rows), whichever
+ * case its ids were written in: a filter for the query client.
+ */
+export function runQueryFilter(projectId, taskId) {
+  const kinds = new Set(Object.values(askRunKeys).map((key) => key()[0]));
+  const same = (value, id) =>
+    String(value ?? "").toLowerCase() === String(id ?? "").toLowerCase();
+  return {
+    predicate: ({ queryKey }) =>
+      kinds.has(queryKey[0]) &&
+      same(queryKey[1], projectId) &&
+      same(queryKey[2], taskId),
+  };
+}
 
 function toAnswer(entry = {}) {
   const answer =
@@ -105,6 +127,11 @@ export function toRecord(row, unit) {
     excerpt: row.excerpt || "",
     trace_id: row.trace_id || null,
     ...(typeof row.sessions === "number" ? { sessions: row.sessions } : {}),
+    // The excerpt's source input could not be read in full: the server sends
+    // an empty excerpt and lists the side here. Absent on rows that were read.
+    ...(Array.isArray(row.content_unavailable)
+      ? { content_unavailable: row.content_unavailable }
+      : {}),
     facets: {
       model: facets.model ?? null,
       turns: finite(facets.turns),
@@ -154,6 +181,8 @@ export function summaryQuestions(summary, configsById = {}) {
   );
   return items.map((item, index) => {
     const saved = configsById[item.config_id] || {};
+    // The answer you want less of, named by the run or the saved question.
+    const problem = item.problem_answer || saved.problemAnswer;
     return {
       configId: item.config_id,
       question: shown[index],
@@ -163,6 +192,7 @@ export function summaryQuestions(summary, configsById = {}) {
       definitions: saved.definitions || {},
       ...(saved.reads ? { reads: saved.reads } : {}),
       ...(saved.templateId ? { templateId: saved.templateId } : {}),
+      ...(problem ? { problemAnswer: problem } : {}),
     };
   });
 }
@@ -299,6 +329,11 @@ export function useAskRun({
         }
         etag.current = read.etag;
         return read.summary;
+      } catch (error) {
+        // Gone, or no longer this person's: if it is ever read again, it is
+        // read in full, never answered from what the page held before.
+        if (isUnavailable(error)) etag.current = null;
+        throw error;
       } finally {
         pollMs.current = Date.now() - started;
       }
@@ -308,7 +343,11 @@ export function useAskRun({
     retry: retryServerErrors,
     meta: { errorHandled: true },
   });
-  const summary = summaryQuery.data || null;
+  // A failed read keeps what was read before, but a run the server says is
+  // gone, or not this person's, shows none of it: on the Ask page and in the
+  // hub alike, and on a page opened again on the same cache.
+  const unavailable = summaryQuery.isError && isUnavailable(summaryQuery.error);
+  const summary = unavailable ? null : summaryQuery.data || null;
   const status = summary
     ? runStatus(summary)
     : summaryQuery.isError
@@ -380,6 +419,9 @@ export function useAskRun({
             question: item.question,
             answerType: item.answerType,
             labels: item.labels || [],
+            ...(item.problemAnswer
+              ? { problemAnswer: item.problemAnswer }
+              : {}),
           })),
     [summary, configsById, pendingQuestions],
   );

@@ -11,14 +11,19 @@ Tests cover:
 """
 
 import asyncio
+import json
 import logging
 import time
 import uuid
+from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
+from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 
 logger = logging.getLogger("tests.usage_events")
@@ -181,6 +186,89 @@ class TestFalconAIConsumer:
         assert call_args["type"] == "error"
         assert "Unknown message type" in call_args["data"]["error"]
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        ("tool_call", "finish_reason", "error_frame", "done"),
+        [
+            pytest.param(False, None, True, False, id="provider-error-after-text"),
+            pytest.param(True, None, True, False, id="provider-error-during-tool"),
+            pytest.param(False, "stop", False, False, id="eof-after-finish"),
+            pytest.param(False, "stop", True, True, id="error-before-done"),
+        ],
+    )
+    async def test_managed_stream_interruption_fails_turn(
+        self,
+        falcon_context,
+        conversation,
+        monkeypatch,
+        tool_call,
+        finish_reason,
+        error_frame,
+        done,
+    ):
+        delta = {"content": "I found"}
+        if tool_call:
+            delta = {
+                "tool_calls": [
+                    {"id": "call-1", "function": {"name": "whoami", "arguments": "{"}}
+                ]
+            }
+        chunk = {"choices": [{"delta": delta, "finish_reason": finish_reason}]}
+        frames = [json.dumps(chunk)]
+        if error_frame:
+            frames.append(json.dumps({"error": {"message": "sample provider detail"}}))
+        if done:
+            frames.append("[DONE]")
+        body = "".join(f"data: {frame}\n\n" for frame in frames)
+        handler = MagicMock(return_value=httpx.Response(200, text=body))
+        monkeypatch.setattr(
+            httpx,
+            "AsyncClient",
+            partial(httpx.AsyncClient, transport=httpx.MockTransport(handler)),
+        )
+        monkeypatch.setattr("ee.usage.deployment.DeploymentMode.is_cloud", lambda: True)
+        monkeypatch.setattr(
+            "ee.licensing.managed_ai._cloud_gateway_credentials",
+            lambda: ("https://gateway.example.invalid", "sample-token"),
+        )
+
+        consumer = _make_consumer()
+        consumer.user = falcon_context.user
+        consumer.organization = falcon_context.organization
+        consumer.organization_id = str(falcon_context.organization.id)
+        consumer.workspace = falcon_context.workspace
+        consumer._get_conversation_and_history = AsyncMock(
+            return_value=(conversation, [])
+        )
+        consumer._save_assistant_message = AsyncMock()
+        consumer._emit_chat_usage = MagicMock()
+        conversation_id = str(conversation.id)
+        with (
+            patch("ee.falcon_ai.consumers.StreamBuffer") as buffer,
+            patch(
+                "ee.falcon_ai.consumers.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch.object(AgentLoop, "MAX_ITERATIONS", 1),
+            patch.object(AgentLoop, "_execute_tool", new_callable=AsyncMock) as execute,
+        ):
+            await consumer._run_agent(conversation_id, "Summarize this trace", "")
+
+        handler.assert_called_once()
+        events = [call.args[0] for call in consumer.send_json.await_args_list]
+        if not tool_call:
+            assert any(event["type"] == "text_delta" for event in events)
+        assert events[-1]["type"] == "error"
+        assert events[-1]["data"]["conversation_id"] == conversation_id
+        assert "partial" in events[-1]["data"]["error"]
+        assert "sample provider detail" not in repr(events)
+        assert not {"done", "tool_call_start"}.intersection(e["type"] for e in events)
+        buffer.return_value.set_status.assert_called_with("error")
+        buffer.return_value.append_event.assert_called_with(events[-1])
+        execute.assert_not_awaited()
+        consumer._save_assistant_message.assert_not_awaited()
+        consumer._emit_chat_usage.assert_not_called()
+
     # --- Rate limiting ---
 
     @patch("ee.falcon_ai.consumers.StreamBuffer")
@@ -292,6 +380,21 @@ class TestFalconAIConsumer:
         call_args = consumer.send_json.call_args[0][0]
         assert call_args["type"] == "feedback_updated"
         assert call_args["message_id"] == msg_id
+
+    @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
+    async def test_feedback_taken_back_is_stored_as_empty(self, mock_update):
+        """The page sends null for a vote taken back; the column allows no null."""
+        mock_update.return_value = True
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+
+        msg_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "feedback", "message_id": msg_id, "feedback": None}
+        )
+        mock_update.assert_awaited_once_with(msg_id, "")
+        assert consumer.send_json.call_args[0][0]["type"] == "feedback_updated"
 
     @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
     async def test_feedback_message_not_found(self, mock_update):
@@ -416,6 +519,45 @@ class TestFalconAIConsumer:
         assert event.properties["raw_cost_usd"] == "0.02"
         assert event.properties["pricing_source"] == "gateway"
 
+    @pytest.mark.parametrize(
+        ("model", "gateway_cost", "held", "expected"),
+        [
+            ("gemini-3.7-flash", 0.02, True, 0.01),
+            ("gemini-3.7-flash", 0.02, False, 0.02),
+            ("turing_small", 0.02, True, 0.02),
+            # No gateway cost: 1M input tokens at the price of the catalogue.
+            ("gemini-3.7-flash", 0, True, 0.75),
+            ("gemini-3.7-flash", 0, False, 1.5),
+        ],
+    )
+    async def test_emit_chat_usage_keeps_the_held_price(
+        self, settings, monkeypatch, model, gateway_cost, held, expected
+    ):
+        """Gemini 3.7 Flash costs twice as much from 1 January 2027;
+        PLATFORM_AI_PRICES_AT keeps the price of a chat turn."""
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        settings.PLATFORM_AI_PRICES_AT = (
+            datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+        )
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+        )
+        consumer = _make_consumer()
+        consumer.organization_id = "org-123"
+        with (
+            patch("ee.falcon_ai.consumers.emit") as emit,
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            credits = config.get.return_value.calculate_ai_credits
+            credits.return_value = 3
+            consumer._emit_chat_usage(1_000_000, 0, model, "conv-123", gateway_cost)
+
+        credits.assert_called_once_with(pytest.approx(expected))
+        properties = emit.call_args.args[0].properties
+        assert float(properties["raw_cost_usd"]) == pytest.approx(expected)
+        assert float(properties["gateway_cost_usd"]) == gateway_cost
+
     @patch("ee.falcon_ai.consumers.check_usage")
     @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
     @patch("ee.falcon_ai.consumers.StreamBuffer")
@@ -517,7 +659,9 @@ class TestFalconAIConsumer:
 
         assert mock_save_user_message.await_count == 1
         assert mock_save_assistant.await_count == 1
-        mock_update_tokens.assert_awaited_once_with(conversation_id, 165)
+        assert mock_save_assistant.await_args.args[1]["input_tokens"] == 120
+        assert mock_save_assistant.await_args.args[1]["output_tokens"] == 45
+        mock_update_tokens.assert_not_awaited()
         # The run gets the socket's own workspace check for its tool calls.
         assert (
             mock_agent_loop.call_args.kwargs["workspace_check"]
@@ -645,6 +789,84 @@ class TestFalconAIConsumer:
         buffered = [c.args[0] for c in stream_buffer.append_event.call_args_list]
         assert any(e["type"] == "tool_call_result" for e in buffered)
         assert one_time_text not in repr(buffered)
+
+    @pytest.mark.asyncio
+    @patch("ee.falcon_ai.consumers.check_usage")
+    @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
+    @patch("ee.falcon_ai.consumers.StreamBuffer")
+    @patch("ee.falcon_ai.consumers.AgentLoop")
+    @patch.object(
+        FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock)
+    @patch.object(
+        FalconAIConsumer, "_get_conversation_and_history", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_user_message", new_callable=AsyncMock)
+    @patch.object(FalconAIConsumer, "_emit_chat_usage")
+    async def test_turn_for_deleted_chat_sends_no_done(
+        self,
+        mock_emit_usage,
+        mock_save_user_message,
+        mock_get_history,
+        mock_save_assistant,
+        mock_update_tokens,
+        mock_agent_loop,
+        mock_stream_buffer,
+        mock_fetch_urls,
+        mock_check_usage,
+    ):
+        mock_fetch_urls.return_value = ""
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        stream_buffer = mock_stream_buffer.return_value
+        agent = mock_agent_loop.return_value
+        agent.partial_content = None
+        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        agent.run = AsyncMock(
+            return_value={
+                "id": str(uuid.uuid4()),
+                "content": "",
+                "tool_calls": [],
+                "model_used": "turing_large",
+                "mode": "general",
+                "input_tokens": 10,
+                "output_tokens": 3,
+            }
+        )
+        # The chat was deleted during the turn: the save finds no conversation.
+        mock_save_assistant.return_value = None
+        mock_save_user_message.return_value = MagicMock(id=uuid.uuid4())
+        mock_get_history.return_value = (MagicMock(id=uuid.uuid4()), [])
+
+        org = _make_org("org-123")
+        workspace = MagicMock(id=uuid.uuid4())
+        consumer = _make_consumer(
+            query_string=f"workspace_id={workspace.id}",
+            user=_make_user(organization=org),
+        )
+        consumer.organization = org
+        consumer.organization_id = str(org.id)
+        consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
+        consumer.user = consumer.scope["user"]
+        consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
+        consumer._chat_access_allowed = AsyncMock(return_value=True)
+
+        conversation_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "chat", "conversation_id": conversation_id, "message": "Hi"}
+        )
+        await consumer._agent_task
+
+        sent_types = [c.args[0]["type"] for c in consumer.send_json.call_args_list]
+        assert "done" not in sent_types
+        stream_buffer.cleanup_after_done.assert_not_called()
+        assert stream_buffer.set_status.call_args.args == ("cancelled",)
+        mock_update_tokens.assert_not_awaited()
+        # Usage already incurred before the delete is still recorded once.
+        mock_emit_usage.assert_called_once()
+        assert mock_emit_usage.call_args.args[:2] == (10, 3)
 
 
 def _member_with_legacy_fk(*, membership_active):

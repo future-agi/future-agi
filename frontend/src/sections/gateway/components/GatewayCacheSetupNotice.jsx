@@ -6,6 +6,8 @@ import {
   CACHE_CONFIG_PATH_ENV,
   CACHE_SETUP_DOCS_URL,
 } from "../utils/cacheSetup";
+import Box from "@mui/material/Box";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 /**
  * Tells the operator how to turn on the gateway's own response cache, which
@@ -25,8 +27,8 @@ const GatewayCacheSetupNotice = ({ gatewayCacheEnabled, sx }) => {
   return (
     <Alert severity="info" sx={sx} data-testid="gateway-cache-setup-notice">
       <Typography variant="body2">
-        {lead} Set <code>{CACHE_CONFIG_KEY}</code> in the gateway config file
-        that <code>{CACHE_CONFIG_PATH_ENV}</code> points to, then restart the
+        {lead} Set <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{CACHE_CONFIG_KEY}</Box> in the gateway config file
+        that <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>{CACHE_CONFIG_PATH_ENV}</Box> points to, then restart the
         gateway.{" "}
         <Link
           href={CACHE_SETUP_DOCS_URL}

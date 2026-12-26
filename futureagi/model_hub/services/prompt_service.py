@@ -9,6 +9,11 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from model_hub.utils.prompt_config import (
+    TEMPLATE_FORMAT_JINJA2,
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
 from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
@@ -127,14 +132,13 @@ def _extract_variables(prompt_config):
     if not prompt_config or not isinstance(prompt_config, list):
         return list(variables)
 
-    # Determine template_format from the first config entry
+    # Determine template_format from the first config entry, preferring the
+    # current run_prompt_config key over the legacy configuration key.
     template_format = None
     if prompt_config:
-        template_format = (
-            prompt_config[0].get("configuration", {}).get("template_format")
-        )
+        template_format = resolve_prompt_template_format(prompt_config[0])
 
-    use_jinja = template_format in ("jinja", "jinja2")
+    use_jinja = canonical_template_format(template_format) == TEMPLATE_FORMAT_JINJA2
 
     for cfg in prompt_config:
         messages = cfg.get("messages", [])
@@ -373,6 +377,34 @@ def create_prompt_version(
         "is_draft": version.is_draft,
         "variable_names": variable_names,
     }
+
+
+def agents_using_prompt(template: Any, workspace: Any = None) -> list[dict[str, str]]:
+    """The Playground agents with a step that uses this prompt, by name.
+
+    Like the agent list, only agents of the prompt's organization and of the
+    given workspace (else the prompt's own) are named.
+    """
+    from agent_playground.models.prompt_template_node import PromptTemplateNode
+
+    workspace_id = getattr(workspace, "pk", None) or template.workspace_id
+    agents = (
+        PromptTemplateNode.no_workspace_objects.filter(
+            prompt_template=template,
+            node__deleted=False,
+            node__graph_version__deleted=False,
+            node__graph_version__graph__deleted=False,
+            node__graph_version__graph__is_template=False,
+            node__graph_version__graph__organization_id=template.organization_id,
+            node__graph_version__graph__workspace_id=workspace_id,
+        )
+        .order_by("node__graph_version__graph__name", "node__graph_version__graph_id")
+        .values_list(
+            "node__graph_version__graph_id", "node__graph_version__graph__name"
+        )
+        .distinct()
+    )
+    return [{"id": str(pk), "name": name} for pk, name in agents]
 
 
 def delete_prompt_template(template: Any, now: datetime | None = None) -> datetime:

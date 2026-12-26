@@ -51,7 +51,7 @@ function GroupMenu({ group, actions }) {
         }}
         sx={{ p: 0.25, opacity: 0.7, "&:hover": { opacity: 1 } }}
       >
-        <Iconify icon="mdi:dots-horizontal" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -77,7 +77,7 @@ function GroupMenu({ group, actions }) {
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon={a.icon} width={18} />
+                  <Iconify icon={a.icon} width={16} />
                 </ListItemIcon>
                 <ListItemText primaryTypographyProps={{ typography: "s1" }}>
                   {a.label}
@@ -317,7 +317,7 @@ const PivotTable = ({
               onClick={onTranspose}
               color={transpose ? "primary" : "default"}
             >
-              <Iconify icon="mdi:swap-horizontal" width={18} />
+              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
             </IconButton>
           </CustomTooltip>
         </Stack>
@@ -547,7 +547,7 @@ const PivotTable = ({
                                 <Typography
                                   typography="s1"
                                   sx={tabular}
-                                  fontWeight={weak ? 700 : 400}
+                                  fontWeight={weak ? 600 : 400}
                                   color={
                                     cell?.value == null
                                       ? "text.disabled"

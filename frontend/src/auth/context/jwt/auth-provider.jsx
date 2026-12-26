@@ -29,7 +29,10 @@ import {
   SS_KEY_ORG_ROLE,
   SS_KEY_USER_ID,
 } from "src/utils/sessionKeys";
+import { clearTwoFactorChallenge } from "src/utils/twoFactorChallenge";
 import {
+  awaitPendingSsoHandoff,
+  hasPendingSsoHandoff,
   SAML_AUTH_GENERATION_KEY,
   SESSION_KEYS_TO_CLEAR,
 } from "src/auth/saml-bootstrap";
@@ -37,6 +40,7 @@ import {
   bootstrapCurrentUser,
   isSessionReplaced,
 } from "src/auth/bootstrap-current-user";
+import { recordWsUidCapability } from "src/components/websocket/open-authenticated-socket";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -135,6 +139,9 @@ export function AuthProvider({ children }) {
 
   const initialize = useCallback(async () => {
     try {
+      if (hasPendingSsoHandoff()) {
+        await awaitPendingSsoHandoff();
+      }
       dropSosRefreshToken();
       const storedToken = localStorage.getItem(STORAGE_KEY);
       const current = storedToken ? await readStoredSession(storedToken) : null;
@@ -324,6 +331,7 @@ export function AuthProvider({ children }) {
     );
 
     const user = userResponse.data;
+    recordWsUidCapability(userResponse?.headers);
 
     setSession(accessToken, pinResolvedOrganization(user));
     // The API kept the refresh token in its HttpOnly cookie when the response
@@ -409,10 +417,12 @@ export function AuthProvider({ children }) {
       setSession(null);
       clearTokens();
       resetPostHogUser();
-      sessionStorage.removeItem("2fa_challenge");
+      clearTwoFactorChallenge();
       sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem(AUTH_ACCOUNT_ID_KEY);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
+      // A return path stored for this session must not steer the next login.
+      localStorage.removeItem("redirectUrl");
       resetAllUserStores();
       dispatch({
         type: "LOGOUT",

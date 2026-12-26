@@ -3,7 +3,8 @@ from __future__ import annotations
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any, TypedDict
 
@@ -64,11 +65,19 @@ _RETELL_CALL_URL = "https://api.retellai.com/v2/get-call"
 _VAPI_WEB_CALL = "vapi.websocketCall"
 _VAPI_ENDED = frozenset({"ended"})
 _VAPI_PAGE_LIMIT = 100
+_VAPI_DEFAULT_MAX_LIST_PAGES = 10
+_VAPI_MAX_LIST_PAGES = 50
 _RETELL_CALLS_URL = "https://api.retellai.com/v3/list-calls"
 _RETELL_ENDED = frozenset({"ended", "not_connected", "error"})
 _RETELL_PAGE_LIMIT = 1000
 _REQUEST_TIMEOUT_SECONDS = 10
 _CALL_READ_BUDGET_SECONDS = 40
+_CALL_READ_BUDGET_PER_EXTRA_CALL_SECONDS = 0.25
+_MAX_CALL_READ_BUDGET_SECONDS = 120
+_RATE_LIMIT_MAX_RETRIES = 2
+_RATE_LIMIT_DEFAULT_BACKOFF_SECONDS = 1.0
+_RATE_LIMIT_INLINE_WAIT_CAP_SECONDS = 5.0
+_MAX_RETRY_AFTER_SECONDS = 60.0
 _CALL_EVENTS = ("scenario_started", "call_connected")
 
 
@@ -82,6 +91,7 @@ class ProviderCalls(StrEnum):
     NO_CALLS = "no_calls"
     TOO_MANY_CALLS = "too_many_calls"
     UNREACHABLE = "unreachable"
+    RATE_LIMITED = "rate_limited"
     CALL_NOT_FOUND = "call_not_found"
 
 
@@ -91,6 +101,12 @@ def unchecked_confirmation(outcome: ProviderCalls) -> str:
 
 class ProviderCallsActive(RuntimeError):
     pass
+
+
+class ProviderRateLimited(RuntimeError):
+    def __init__(self, retry_after: float | None = None) -> None:
+        super().__init__("provider_rate_limited")
+        self.retry_after = retry_after
 
 
 class RunStop(TypedDict):
@@ -316,9 +332,20 @@ def provider_calls(job: HostedHarnessJob) -> ProviderCalls:
             )
         reader = _vapi_calls if connector == "vapi" else _retell_calls
         return reader(api_key, target, attempt.created_at)
+    except ProviderRateLimited as error:
+        _log_rate_limited(job, connector, error.retry_after)
+        if error.retry_after is not None:
+            remember_check(job, retry_after=error.retry_after)
+        return ProviderCalls.RATE_LIMITED
     except requests.HTTPError as error:
         if _key_rejected(error):
             return ProviderCalls.KEY_REJECTED
+        if _rate_limited(error):
+            retry_after = _parse_retry_after(error.response)
+            _log_rate_limited(job, connector, retry_after)
+            if retry_after is not None:
+                remember_check(job, retry_after=retry_after)
+            return ProviderCalls.RATE_LIMITED
         _log_unreachable(job, connector, error)
         return ProviderCalls.UNREACHABLE
     except (requests.RequestException, ValueError) as error:
@@ -335,6 +362,17 @@ def _log_unreachable(job: HostedHarnessJob, connector: str, error: Exception) ->
         job_id=str(job.id),
         connector=connector,
         error=type(error).__name__,
+    )
+
+
+def _log_rate_limited(
+    job: HostedHarnessJob, connector: str, retry_after: float | None
+) -> None:
+    logger.warning(
+        "hosted_harness_cancel_provider_rate_limited",
+        job_id=str(job.id),
+        connector=connector,
+        retry_after=retry_after,
     )
 
 
@@ -402,6 +440,200 @@ def _key_rejected(error: requests.HTTPError) -> bool:
     return error.response is not None and error.response.status_code in (401, 403)
 
 
+def _rate_limited(error: requests.HTTPError) -> bool:
+    return error.response is not None and error.response.status_code == 429
+
+
+def _parse_retry_after(response: Any) -> float | None:
+    headers = getattr(response, "headers", None)
+    if not isinstance(headers, Mapping):
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        raw = headers.get("retry-after")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        now = datetime.now(UTC)
+        seconds = (retry_at - now).total_seconds()
+    return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
+
+
+def _call_read_budget_seconds(remaining_count: int) -> float:
+    if _CALL_READ_BUDGET_SECONDS <= 0:
+        return float(_CALL_READ_BUDGET_SECONDS)
+    extra = (
+        max(0, remaining_count - _VAPI_PAGE_LIMIT)
+        * _CALL_READ_BUDGET_PER_EXTRA_CALL_SECONDS
+    )
+    return min(
+        float(_MAX_CALL_READ_BUDGET_SECONDS),
+        float(_CALL_READ_BUDGET_SECONDS) + extra,
+    )
+
+
+def _vapi_list_page_limit(remaining_count: int) -> int:
+    needed = (remaining_count + _VAPI_PAGE_LIMIT - 1) // _VAPI_PAGE_LIMIT + 2
+    return min(_VAPI_MAX_LIST_PAGES, max(_VAPI_DEFAULT_MAX_LIST_PAGES, needed))
+
+
+def _vapi_get(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    timeout: float,
+    params: Mapping[str, str] | None = None,
+    deadline: float | None = None,
+) -> Any:
+    current_timeout = timeout
+    for attempt in range(_RATE_LIMIT_MAX_RETRIES + 1):
+        if params is not None:
+            response = requests.get(
+                url, headers=headers, params=params, timeout=current_timeout
+            )
+        else:
+            response = requests.get(url, headers=headers, timeout=current_timeout)
+        if getattr(response, "status_code", None) == 429:
+            retry_after = _parse_retry_after(response)
+            wait = (
+                retry_after
+                if retry_after is not None
+                else min(
+                    _RATE_LIMIT_DEFAULT_BACKOFF_SECONDS * (2**attempt),
+                    _RATE_LIMIT_INLINE_WAIT_CAP_SECONDS,
+                )
+            )
+            can_retry = (
+                attempt < _RATE_LIMIT_MAX_RETRIES
+                and wait <= _RATE_LIMIT_INLINE_WAIT_CAP_SECONDS
+            )
+            if can_retry and deadline is not None:
+                left = deadline - time.monotonic()
+                can_retry = left > wait + 1.0
+            if can_retry:
+                if wait > 0:
+                    time.sleep(wait)
+                if deadline is not None:
+                    current_timeout = min(
+                        max(deadline - time.monotonic(), 0.1),
+                        _REQUEST_TIMEOUT_SECONDS,
+                    )
+                continue
+            raise ProviderRateLimited(retry_after=retry_after)
+        response.raise_for_status()
+        return response
+    raise ProviderRateLimited()
+
+
+def _parse_vapi_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _oldest_vapi_cursor(calls: list[Any]) -> tuple[str | None, datetime | None]:
+    oldest_raw: str | None = None
+    oldest_dt: datetime | None = None
+    for call in calls:
+        if not isinstance(call, Mapping):
+            continue
+        raw = call.get("createdAt")
+        if raw is None:
+            raw = call.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        ts = raw.strip()
+        parsed = _parse_vapi_timestamp(ts)
+        if oldest_raw is None:
+            oldest_raw, oldest_dt = ts, parsed
+        elif parsed is not None and oldest_dt is not None:
+            if parsed < oldest_dt:
+                oldest_raw, oldest_dt = ts, parsed
+        elif ts < oldest_raw:
+            oldest_raw, oldest_dt = ts, parsed
+    return oldest_raw, oldest_dt
+
+
+def _vapi_list_pages(
+    api_key: str,
+    assistant_id: str,
+    since: datetime,
+    *,
+    wanted_ids: set[str] | None = None,
+    deadline: float | None = None,
+    max_pages: int = _VAPI_DEFAULT_MAX_LIST_PAGES,
+) -> tuple[list[Any] | None, bool]:
+    collected: list[Any] = []
+    seen_ids: set[str] = set()
+    cursor: str | None = None
+    cursor_dt: datetime | None = None
+    headers = {"Authorization": f"Bearer {api_key}"}
+
+    for page in range(max_pages):
+        timeout = float(_REQUEST_TIMEOUT_SECONDS)
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if page > 0 and left <= 0:
+                return collected, True
+            if left > 0:
+                timeout = min(left, _REQUEST_TIMEOUT_SECONDS)
+
+        params = {
+            "assistantId": assistant_id,
+            "createdAtGe": since.isoformat(),
+            "limit": str(_VAPI_PAGE_LIMIT),
+        }
+        if cursor is not None:
+            params["createdAtLt"] = cursor
+
+        response = _vapi_get(
+            _VAPI_CALLS_URL,
+            params=params,
+            headers=headers,
+            timeout=timeout,
+            deadline=deadline,
+        )
+        calls = response.json()
+        if not isinstance(calls, list):
+            if page == 0:
+                return None, False
+            return collected, True
+
+        collected.extend(calls)
+        if wanted_ids is not None:
+            for call in calls:
+                if isinstance(call, Mapping) and call.get("id"):
+                    seen_ids.add(str(call["id"]))
+            if wanted_ids.issubset(seen_ids):
+                return collected, False
+
+        if len(calls) < _VAPI_PAGE_LIMIT:
+            return collected, False
+
+        oldest_raw, oldest_dt = _oldest_vapi_cursor(calls)
+        if oldest_raw is None or oldest_raw == cursor:
+            return collected, True
+        if oldest_dt is not None and cursor_dt is not None and oldest_dt >= cursor_dt:
+            return collected, True
+        cursor, cursor_dt = oldest_raw, oldest_dt
+
+    return collected, True
+
+
 def _job_secrets(job: HostedHarnessJob) -> dict[str, str]:
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
@@ -458,21 +690,11 @@ def _livekit_rooms(job: HostedHarnessJob, config: Mapping[str, Any]) -> Provider
 
 
 def _vapi_calls(api_key: str, assistant_id: str, since: datetime) -> ProviderCalls:
-    response = requests.get(
-        _VAPI_CALLS_URL,
-        params={
-            "assistantId": assistant_id,
-            "createdAtGe": since.isoformat(),
-            "limit": str(_VAPI_PAGE_LIMIT),
-        },
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
-    )
-    response.raise_for_status()
-    calls = response.json()
-    if not isinstance(calls, list):
+    deadline = time.monotonic() + _call_read_budget_seconds(0)
+    calls, truncated = _vapi_list_pages(api_key, assistant_id, since, deadline=deadline)
+    if calls is None:
         return ProviderCalls.UNKNOWN
-    if len(calls) >= _VAPI_PAGE_LIMIT:
+    if truncated:
         return ProviderCalls.TOO_MANY_CALLS
     ours = [
         call
@@ -532,9 +754,16 @@ def _known_calls(
     remaining = [call_id for call_id in call_ids if call_id not in ended_ids]
     if not remaining:
         return ProviderCalls.ENDED
-    deadline = time.monotonic() + _CALL_READ_BUDGET_SECONDS
+    deadline = time.monotonic() + _call_read_budget_seconds(len(remaining))
     listed = (
-        _vapi_statuses(api_key, target, since)
+        _vapi_statuses(
+            api_key,
+            target,
+            since,
+            wanted_ids=set(remaining),
+            deadline=deadline,
+            max_pages=_vapi_list_page_limit(len(remaining)),
+        )
         if connector == "vapi"
         else _retell_statuses(api_key, target, since)
     )
@@ -578,19 +807,23 @@ def _status_read_again(
         return listed
 
 
-def _vapi_statuses(api_key: str, assistant_id: str, since: datetime) -> dict[str, str]:
-    response = requests.get(
-        _VAPI_CALLS_URL,
-        params={
-            "assistantId": assistant_id,
-            "createdAtGe": since.isoformat(),
-            "limit": str(_VAPI_PAGE_LIMIT),
-        },
-        headers={"Authorization": f"Bearer {api_key}"},
-        timeout=_REQUEST_TIMEOUT_SECONDS,
+def _vapi_statuses(
+    api_key: str,
+    assistant_id: str,
+    since: datetime,
+    *,
+    wanted_ids: set[str] | None = None,
+    deadline: float | None = None,
+    max_pages: int = _VAPI_DEFAULT_MAX_LIST_PAGES,
+) -> dict[str, str]:
+    calls, _ = _vapi_list_pages(
+        api_key,
+        assistant_id,
+        since,
+        wanted_ids=wanted_ids,
+        deadline=deadline,
+        max_pages=max_pages,
     )
-    response.raise_for_status()
-    calls = response.json()
     return {
         str(call["id"]): str(call.get("status") or "")
         for call in (calls if isinstance(calls, list) else [])
@@ -626,12 +859,12 @@ def _retell_statuses(api_key: str, agent_id: str, since: datetime) -> dict[str, 
 
 
 def _vapi_status(api_key: str, call_id: str, timeout: float) -> str:
-    response = requests.get(
+    response = _vapi_get(
         f"{_VAPI_CALLS_URL}/{call_id}",
         headers={"Authorization": f"Bearer {api_key}"},
         timeout=timeout,
+        deadline=time.monotonic() + timeout,
     )
-    response.raise_for_status()
     call = response.json()
     return str(call.get("status") or "") if isinstance(call, Mapping) else ""
 

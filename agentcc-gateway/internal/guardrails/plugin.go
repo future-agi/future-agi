@@ -1,7 +1,9 @@
 package guardrails
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -156,6 +158,14 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			return pipeline.ResultError(err)
 		}
 		keyPolicy, reqPolicy = kp, rp
+	} else if reqPolicyStr := rc.Metadata["x-guardrail-policy"]; reqPolicyStr != "" {
+		if _, valid := policy.ParseRequestPolicy(reqPolicyStr); !valid {
+			rc.Flags.GuardrailRefused = true
+			return pipeline.ResultError(models.ErrBadRequest(
+				"invalid_policy",
+				fmt.Sprintf("invalid X-Guardrail-Policy value: %q (valid: log-only, disabled, strict)", reqPolicyStr),
+			))
+		}
 	}
 
 	// 0. Fail closed: a request the gateway cannot read, all or part of it
@@ -178,6 +188,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 			return pipeline.ResultError(p.refuseUnreadableRequest(rc, rewriting[0], "rewrites the request", reason))
 		}
 	}
+
+	redactions := p.redactionsToConfirm(ctx, rc, keyPolicy, reqPolicy)
+	ctx = p.withReadMessages(ctx, rc)
 
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
@@ -216,6 +229,10 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		if err := rc.PassThrough.ApplyChecks(); err != nil {
 			return pipeline.ResultError(p.refuseUnwrittenRewrite(rc, err))
 		}
+		if check, err := p.confirmRedactions(ctx, rc, redactions); err != nil {
+			return pipeline.ResultError(refuseUnappliedRewrite(rc, check, err.Error()))
+		}
+		recordWrittenRedactions(rc)
 	}
 
 	// 3. Say which output checks will read the answer, so the handler gives
@@ -346,7 +363,7 @@ func refuseUnappliedRewrite(rc *models.RequestContext, check, reason string) *mo
 func (p *GuardrailPlugin) rewritingCheck(rc *models.RequestContext) string {
 	if p.engine != nil {
 		for _, rule := range p.engine.preGuardrails {
-			if rewritesRequest(rule.guardrail) {
+			if rewritesRequest(redacting(rule.guardrail, rule.action, rule.threshold)) {
 				return rule.guardrail.Name()
 			}
 		}
@@ -550,6 +567,7 @@ func (p *GuardrailPlugin) eachOrgCheck(rc *models.RequestContext, stage Stage, f
 				g = m.Masked()
 			}
 		}
+		g = redactingOrgCheck(g, check)
 		if g != nil && g.Stage() == stage {
 			if !f(name, check, g) {
 				return
@@ -720,7 +738,8 @@ type orgCheck struct {
 //   - pipeline_mode unset or "sequential" runs the checks one at a time in
 //     name order, the first block stopping the rest; any other stored value
 //     runs them concurrently and stops waiting as soon as one blocks. On the
-//     request, the checks that rewrite it run first, one at a time.
+//     request, the checks that rewrite it run first, one at a time, and
+//     beside one that redacts so do the checks readsFirst names.
 func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.RequestContext, stage Stage) pipeline.PluginResult {
 	if p.tenantStore == nil {
 		return pipeline.ResultContinue()
@@ -781,13 +800,34 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	// not finish refuses the request.
 	var readers []int
 	for i, c := range checks {
+		if stage == StagePre && readsFirst(checks, i) {
+			first, blocked := p.runOrgChecksSequential(ctx, checks[i:i+1], inputFor, timeout, failOpen)
+			outcomes[i] = first[0]
+			if blocked >= 0 {
+				blockIdx = i
+				break
+			}
+			continue
+		}
 		if stage != StagePre || !rewritesRequest(c.g) {
 			readers = append(readers, i)
 			continue
 		}
-		cr, unapplied := p.runRequestRewriter(ctx, c.g, inputFor(c.g), timeout, failOpen)
+		in := inputFor(c.g)
+		if in != nil {
+			in.Action = c.action
+		}
+		var beforeReq []byte
+		if c.action == ActionRedact && in != nil && in.Request != nil {
+			beforeReq, _ = json.Marshal(in.Request.Messages)
+		}
+		cr, unapplied := p.runRequestRewriter(ctx, c.g, in, timeout, failOpen)
 		if unapplied != "" {
 			return pipeline.ResultError(refuseUnappliedRewrite(rc, c.name, unapplied))
+		}
+		if c.action == ActionRedact && cr != nil && in != nil && in.Request != nil {
+			afterReq, _ := json.Marshal(in.Request.Messages)
+			cr.InputRewritten = cr.InputRewritten || !bytes.Equal(beforeReq, afterReq)
 		}
 		outcomes[i] = cr
 		if orgCheckBlocks(c, cr) {
@@ -886,7 +926,8 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 }
 
 // collectOrgChecks returns the snapshot's enabled checks for this stage, sorted
-// by name so execution order (sequential) and result order are deterministic.
+// by name (and by valuesFirst when one redacts) so execution order (sequential)
+// and result order are deterministic.
 // Every implementation comes from the snapshot, built from the same config as
 // the check's settings.
 func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []orgCheck {
@@ -917,6 +958,7 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 				g = m.Masked()
 			}
 		}
+		g = redactingOrgCheck(g, check)
 		if g == nil {
 			slog.Debug("guardrail implementation not found",
 				"name", name,
@@ -931,7 +973,7 @@ func (p *GuardrailPlugin) collectOrgChecks(snap *orgSnapshot, stage Stage) []org
 
 		checks = append(checks, orgCheck{name: name, check: check, g: g})
 	}
-	return checks
+	return valuesFirst(checks)
 }
 
 // orgCheckBlocks reports whether a check outcome blocks the request.
@@ -952,7 +994,7 @@ func orgCheckBlocks(c orgCheck, cr *CheckResult) bool {
 func (p *GuardrailPlugin) runOrgChecksSequential(ctx context.Context, checks []orgCheck, inputFor func(Guardrail) *CheckInput, timeout time.Duration, failOpen bool) ([]*CheckResult, int) {
 	outcomes := make([]*CheckResult, len(checks))
 	for i, c := range checks {
-		outcomes[i] = p.runOrgCheck(ctx, c.g, inputFor(c.g), timeout, failOpen)
+		outcomes[i] = p.runOrgCheckForRule(ctx, c, inputFor(c.g), timeout, failOpen && !mustRedact(c))
 		if orgCheckBlocks(c, outcomes[i]) {
 			return outcomes, i
 		}
@@ -980,8 +1022,8 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 	ch := make(chan outcome, len(checks))
 	outcomes := make([]*CheckResult, len(checks))
 	for i, c := range checks {
-		if mutatesInput(c.g) {
-			outcomes[i] = p.runOrgCheck(runCtx, c.g, inputFor(c.g), timeout, failOpen)
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) || readsFirst(checks, i) {
+			outcomes[i] = p.runOrgCheckForRule(runCtx, c, inputFor(c.g), timeout, failOpen && !mustRedact(c))
 			if orgCheckBlocks(c, outcomes[i]) {
 				return outcomes, i
 			}
@@ -989,7 +1031,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 	}
 	pending := 0
 	for i, c := range checks {
-		if mutatesInput(c.g) {
+		if willMutateInput(c.g, orgCheckAction(c.check, c.g)) || readsFirst(checks, i) {
 			continue
 		}
 		pending++
@@ -998,6 +1040,7 @@ func (p *GuardrailPlugin) runOrgChecksParallel(ctx context.Context, checks []org
 			ch <- outcome{idx: i, cr: &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}}
 			continue
 		}
+		owned.Action = orgCheckAction(c.check, c.g)
 		go func(i int, c orgCheck, owned *CheckInput) {
 			ch <- outcome{idx: i, cr: p.runGuardrailSafe(runCtx, c.g, owned, timeout, failOpen)}
 		}(i, c, owned)
@@ -1049,6 +1092,15 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 	switch action {
 	case ActionWarn:
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", c.name, cr.Message))
+	case ActionRedact:
+		slog.Info("guardrail triggered (redact mode)",
+			"guardrail", c.name,
+			"org_id", orgID,
+			"score", cr.Score,
+			"threshold", threshold,
+			"outcome", outcome,
+			"message", message,
+		)
 	case ActionLog, ActionMask:
 		// A mask rewrote what the check read (its Masked variant) and the
 		// request goes on, as in log mode.
@@ -1110,6 +1162,9 @@ func (p *GuardrailPlugin) orgCheckGuardrail(orgID, name string, check *tenant.Gu
 // rewrite the request (g is then its Masked variant), else its action as
 // parseAction reads it.
 func orgCheckAction(check *tenant.GuardrailCheck, g Guardrail) Action {
+	if check == nil {
+		return ActionLog
+	}
 	if check.Action == actionMask && CanMask(g) {
 		return ActionMask
 	}
@@ -1260,11 +1315,11 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 	if res.err != nil {
 		slog.Error("dynamic guardrail error",
 			"guardrail", g.Name(),
-			"error", models.RedactSecrets(res.err.Error()),
+			"error", loggedGuardrailError(ctx, res.err),
 			"fail_open", failOpen,
 		)
 		return &CheckResult{
-			FailureAdmitted: failOpen,
+			FailureAdmitted: failOpen && !errors.Is(res.err, ErrMisconfigured),
 			Pass:            false,
 			Score:           1.0,
 			Message:         failureMessage(g.Name(), res.err),
@@ -1474,6 +1529,17 @@ func (p *GuardrailPlugin) processResult(rc *models.RequestContext, result *Pipel
 		))
 	}
 
+	if rc.Request == nil || rc.GuardrailInspectionOnly {
+		for i := range result.Triggered {
+			if result.Triggered[i].Outcome == "redacted" {
+				result.Triggered[i].Outcome = "logged"
+				if !strings.Contains(result.Triggered[i].Message, passThroughNote) {
+					result.Triggered[i].Message += passThroughNote
+				}
+			}
+		}
+	}
+
 	p.applyMetadata(rc, result)
 	return pipeline.ResultContinue()
 }
@@ -1482,15 +1548,24 @@ func (p *GuardrailPlugin) applyMetadata(rc *models.RequestContext, result *Pipel
 	if len(result.Triggered) > 0 {
 		rc.Flags.GuardrailTriggered = true
 		names := make([]string, len(result.Triggered))
+		redacted := false
 		for i, tg := range result.Triggered {
 			names[i] = tg.Name
+			if tg.Outcome == "redacted" {
+				redacted = true
+			}
 		}
 		rc.Metadata["guardrail_name"] = strings.Join(names, ",")
 
 		if len(result.Warnings) > 0 {
-			rc.Metadata["guardrail_action"] = "warned"
 			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
-		} else {
+		}
+		switch {
+		case redacted:
+			rc.Metadata["guardrail_action"] = "redacted"
+		case len(result.Warnings) > 0:
+			rc.Metadata["guardrail_action"] = "warned"
+		default:
 			rc.Metadata["guardrail_action"] = "logged"
 		}
 
@@ -1547,6 +1622,8 @@ func actionString(a Action) string {
 		return "warn"
 	case ActionLog:
 		return "log"
+	case ActionRedact:
+		return "redact"
 	case ActionMask:
 		return actionMask
 	default:

@@ -11,6 +11,7 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import {
   Box,
   Checkbox,
+  Chip,
   FormControlLabel,
   Skeleton,
   Stack,
@@ -59,6 +60,11 @@ import { erroredTriesOf } from "./erroredTries";
 import useResultsUrlState from "./useResultsUrlState";
 import usePausedResults from "./usePausedResults";
 import { useRescore } from "src/sections/common/Runs/useRescore";
+import {
+  evalIdOn,
+  newestRuns,
+  rescoreAsk,
+} from "src/sections/common/Runs/rescoreTargets";
 import { useEvalVersionDoor } from "./headers/useEvalVersionDoor";
 import useResultsPrefs from "./useResultsPrefs";
 import {
@@ -111,7 +117,7 @@ import ResultsVerdict from "./ResultsVerdict";
 import { movedOn, triageRunOf } from "./triageRun";
 import usePagePair from "../paths/usePagePair";
 import RunsChip from "./RunsChip";
-import { primaryPassMetric } from "./resultsSimple";
+import { primaryPassMetric, resolveRequestedMetric } from "./resultsSimple";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import { useVoiceSummary } from "src/api/develop/r4";
 import { callTable } from "src/sections/common/Analysis/voiceSummaryModel";
@@ -455,7 +461,7 @@ const RunResultsView = ({
   }, [data, runCfg, baselineId, withControlState]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const rowIds = useMemo(() => rows.map((r) => r.example_id), [rows]);
-  // The header says `Completed · n evals not scored` when eval cells failed.
+  // The header says `Completed · n scores missing` when eval cells failed.
   const failures = useMemo(() => evalFailures(rows, runIds), [rows, runIds]);
   useEffect(() => {
     if (!shareId || resultsBlocked) return undefined;
@@ -601,13 +607,30 @@ const RunResultsView = ({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const focusedMetric = useMemo(
+    () => resolveRequestedMetric(url.metric, summary),
+    [url.metric, summary],
+  );
+  const defaultPrimaryMetric = useMemo(
+    () => primaryPassMetric(metrics),
+    [metrics],
+  );
+  const primaryMetric = useMemo(
+    () =>
+      focusedMetric && metrics.some((m) => m.key === focusedMetric.key)
+        ? focusedMetric
+        : defaultPrimaryMetric,
+    [focusedMetric, metrics, defaultPrimaryMetric],
+  );
+  const primaryMetricKey =
+    focusedMetric?.key ?? defaultPrimaryMetric?.key ?? null;
   const scorePin = useMemo(
     () =>
       scorePinFor(summary, {
         gridWidth,
-        primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
+        primaryKey: primaryMetricKey,
       }),
-    [summary, gridWidth],
+    [summary, gridWidth, primaryMetricKey],
   );
   const below1500 = useMediaQuery("(max-width:1499.95px)");
   const layout = useResultsColumns({
@@ -626,7 +649,7 @@ const RunResultsView = ({
     taskSuite,
     voice: Boolean(voice),
     scorePin,
-    primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
+    primaryKey: primaryMetricKey,
     expectedDefault: !(
       below1500 &&
       ((summary?.runs ?? []).filter((r) => !r.not_found).length >= 3 ||
@@ -678,11 +701,16 @@ const RunResultsView = ({
         sortBy: (sort) => patch({ sort }),
         openEvalDetails: (g) => setEvalDetails(g.def),
         rerunEval: (g) =>
-          requestRescore({
-            runs: rescoreRuns.filter((r) => g.def?.uem_ids?.[r.run_id]),
-            evalIdsOf: (r) => [g.def?.uem_ids?.[r.run_id]],
-            evalNames: [g.def?.name ?? g.key],
-          }),
+          requestRescore(
+            rescoreAsk({
+              // The newest run that has this evaluation: a run scored again
+              // holds only the evaluation it was scored with.
+              runs: newestRuns(
+                rescoreRuns.filter((r) => evalIdOn(g.def, r.run_id)),
+              ),
+              defs: [g.def],
+            }),
+          ),
         readOnly,
         mode,
       }),
@@ -700,7 +728,19 @@ const RunResultsView = ({
       rescoreRuns,
     ],
   );
-  const primaryMetric = useMemo(() => primaryPassMetric(metrics), [metrics]);
+  useEffect(() => {
+    if (!focusedMetric?.key) return undefined;
+    const targetRun = firstCandidate || baselineId || runIds[0];
+    if (!targetRun) return undefined;
+    const t = setTimeout(() => {
+      const api = gridRef.current?.api;
+      const colId = `${focusedMetric.key}|${targetRun}`;
+      if (api && !api.isDestroyed?.() && api.getColumn?.(colId)) {
+        api.ensureColumnVisible(colId, "auto");
+      }
+    }, 150);
+    return () => clearTimeout(t);
+  }, [focusedMetric?.key, firstCandidate, baselineId, runIds]);
   // Below 1500 px the toolbar keeps one row with a shorter Search and an
   // icon Filter; the ActionBar folds the rest by priority.
   const narrowToolbar = useMediaQuery("(max-width:1439.95px)");
@@ -1274,7 +1314,7 @@ const RunResultsView = ({
     if (n) leadNames.current[id] = n;
   });
   const taskWorse = useMemo(() => {
-    if (!multiRun || !lead || !primaryMetric?.name) return null;
+    if (!multiRun || !lead) return null;
     const base = runsById[baselineId]?.label ?? "the baseline";
     const label = `${lead.label} worse than ${base}`;
     const active = url.pills.some(
@@ -1283,16 +1323,18 @@ const RunResultsView = ({
     const names = lead.worseRows
       .map((id) => leadNames.current[id])
       .filter(Boolean);
-    // Step 24: the evaluator's display name (`Answer correctness`), the one
-    // the verdict and column header show, never its id.
-    const evalName = evaluatorLabel(primaryMetric) || primaryMetric.name;
+    // Step 24: the display name (`Answer correctness`) of the evaluator the
+    // verdict's worse rows are on, never its id and never the evaluator
+    // that is only shown first; no name when the verdict gives none.
+    const evalName = evaluatorLabel(lead.worseOn);
+    const onEval = evalName ? ` on ${evalName}` : "";
     return {
-      label: `${evalName} worse`,
+      label: evalName ? `${evalName} worse` : "Worse",
       count: lead.worse,
       active,
       tooltip: lead.worse
-        ? `${lead.label} passes fewer tries than ${base} on ${evalName}${names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ` +${names.length - 6}` : ""}` : ""}. The verdict's number; click to show only these.`
-        : `No ${datasetKind === "task_suite" ? "task" : "row"} got worse on ${evalName} for ${lead.label}`,
+        ? `${lead.label} passes fewer tries than ${base}${onEval}${names.length ? `: ${names.slice(0, 6).join(", ")}${names.length > 6 ? ` +${names.length - 6}` : ""}` : ""}. The verdict's number; click to show only these.`
+        : `No ${datasetKind === "task_suite" ? "task" : "row"} got worse${onEval} for ${lead.label}`,
       onClick: () =>
         patch({
           filters: active
@@ -1319,7 +1361,6 @@ const RunResultsView = ({
   }, [
     multiRun,
     lead,
-    primaryMetric,
     runsById,
     baselineId,
     url.pills,
@@ -1379,7 +1420,7 @@ const RunResultsView = ({
         id: "results.regressed",
         label: "Show rows worse than the baseline",
         keywords: ["regressed", "worse", "filter"],
-        icon: "mdi:trending-down",
+        icon: "solar:graph-down-linear",
         run: () => patch({ show: "regressed" }),
       },
       {
@@ -1391,7 +1432,7 @@ const RunResultsView = ({
               : "Show diff vs expected"
             : `Switch diff vs ${nextDiff === "expected" ? "expected" : "baseline"}`,
         keywords: ["diff", "expected", "reference", "compare"],
-        icon: "mdi:vector-difference",
+        icon: "solar:transfer-horizontal-linear",
         run: () =>
           patch({
             diff:
@@ -1409,14 +1450,14 @@ const RunResultsView = ({
           id: `results.baseline.${r.run_id}`,
           label: `Make ${r.label} baseline`,
           keywords: ["baseline", r.label],
-          icon: "mdi:flag-outline",
+          icon: "solar:flag-linear",
           run: () => onBaselineChange(r.run_id),
         },
         {
           id: `results.pair.${r.run_id}`,
           label: `Compare ${r.label} vs ${baseLabel}`,
           keywords: ["side by side", r.label],
-          icon: "mdi:compare-horizontal",
+          icon: "solar:transfer-horizontal-linear",
           run: () =>
             navigate(
               taskCompareHref({
@@ -1433,6 +1474,8 @@ const RunResultsView = ({
       ...[
         ["avg", "Average"],
         ["median", "Median"],
+        ["lowest", "Minimum"],
+        ["highest", "Maximum"],
         // L7c g6 (agg:basic, HIDE): `Pass rate` read a second pass rate
         // (ties counted as passes, CI in score units) that disagreed with
         // the leaderboard on multi-try runs; Average is the pass rate of a
@@ -1448,8 +1491,16 @@ const RunResultsView = ({
       ].map(([agg, label]) => ({
         id: `results.agg.${agg}`,
         label: `Header numbers: ${label}`,
-        keywords: ["aggregate", "average", "median", "pass rate", "header"],
-        icon: "mdi:sigma",
+        keywords: [
+          "aggregate",
+          "average",
+          "median",
+          "minimum",
+          "maximum",
+          "pass rate",
+          "header",
+        ],
+        icon: "solar:chart-square-linear",
         // One this build's results read does not answer stays listed with
         // the shared line, and running it changes nothing.
         ...(resultsAggOffered(agg) ? {} : { hint: NOT_IN_RELEASE }),
@@ -1462,7 +1513,7 @@ const RunResultsView = ({
         id: "results.clearFilters",
         label: "Clear filters and search",
         keywords: ["reset", "all rows"],
-        icon: "mdi:filter-remove-outline",
+        icon: "solar:filter-linear",
         when: () =>
           url.pills.length > 0 || !!url.filter || show !== "all" || !!search,
         run: () => {
@@ -1474,7 +1525,7 @@ const RunResultsView = ({
         id: "results.sideBySideRow",
         label: "Open side by side for this row",
         shortcut: "openSideBySide",
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         run: () => openSideBySide(url.row, url.run, url.trial),
       },
     ].filter(Boolean),
@@ -1682,8 +1733,14 @@ const RunResultsView = ({
   // (the panel's own keys, in the filtered order) and the grid follows it;
   // closed, they move the grid's row cursor.
   const ROW_KEYS_REASON = "The open row panel moves the rows";
+  // D and R are the open panel's own keys (diff, raw).
+  const PANEL_KEY_REASON = "The open row panel uses this key";
   useShortcuts("results", {
-    density: () => setDensity(nextDensity(density)),
+    density: {
+      run: () => setDensity(nextDensity(density)),
+      when: () => !drawerOpen,
+      reason: PANEL_KEY_REASON,
+    },
     diffToggle: toggleDiff,
     next: {
       run: () => moveCursor(1),
@@ -1764,9 +1821,7 @@ const RunResultsView = ({
     // IT-R4 G3 (P6): R = review the cursor row (Review tab, votes focused).
     reviewTab: {
       run: () => {
-        const node = drawerOpen
-          ? gridRef.current?.api?.getRowNode?.(url.row)
-          : focusedNode();
+        const node = focusedNode();
         if (!node?.data) return;
         openRow(node.data, undefined, { dtab: "review" });
         setTimeout(() => {
@@ -1776,8 +1831,8 @@ const RunResultsView = ({
           vote?.focus?.();
         }, 600);
       },
-      when: () => multiRun,
-      reason: "Review compares two runs",
+      when: () => multiRun && !drawerOpen,
+      reason: drawerOpen ? PANEL_KEY_REASON : "Review compares two runs",
     },
   });
 
@@ -2005,7 +2060,6 @@ const RunResultsView = ({
               frozen={Boolean(paused)}
               onWorse={showWorse}
               onWhy={whyFirstWorse}
-              primaryName={primaryMetric?.name}
               onLead={setLead}
               worseAnyOf={worseAnyOf}
               incompleteEvidence={evidenceRefused}
@@ -2218,6 +2272,29 @@ const RunResultsView = ({
         />
       ) : null}
 
+      {url.metric && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={0.75}
+          data-testid="results-focused-metric-bar"
+        >
+          <Chip
+            size="small"
+            color="primary"
+            variant="outlined"
+            data-testid="results-focused-metric-chip"
+            label={`Metric: ${
+              focusedMetric
+                ? evaluatorLabel(focusedMetric) ||
+                  focusedMetric.name ||
+                  focusedMetric.key
+                : String(url.metric).replace(/^(?:eval|ops|system|human):/, "")
+            }`}
+            onDelete={() => patch({ metric: null })}
+          />
+        </Stack>
+      )}
       {url.diff !== "off" && (
         <Stack
           direction="row"
@@ -2291,6 +2368,9 @@ const RunResultsView = ({
           baselineId={baselineId}
           summary={summary}
           readOnly={readOnly}
+          // The grid's Human preference column gets the same two.
+          experimentId={mode === "experiment" ? experimentId : undefined}
+          voteRunIds={runIds}
           url={url}
           mode={mode}
           rowIds={rowIds}
@@ -2343,6 +2423,7 @@ const RunResultsView = ({
                 />
               ) : (
                 <ResultsGrid
+                  datasetId={datasetId}
                   experimentId={
                     mode === "experiment" ? experimentId : undefined
                   }

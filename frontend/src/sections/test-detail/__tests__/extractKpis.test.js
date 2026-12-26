@@ -70,6 +70,8 @@ describe("extractKpis", () => {
     ["debug_failures_connected_calls", AGENT_TYPES.VOICE, 15],
     ["debug_failures_connected_calls", AGENT_TYPES.CHAT, null],
     ["has_debug_failures_analysis", AGENT_TYPES.CHAT, null],
+    ["skipped_dataset_row_count", AGENT_TYPES.VOICE, 0],
+    ["skipped_dataset_row_count", AGENT_TYPES.CHAT, 3],
   ])("keeps %s out of every bucket (%s, %s)", (key, agentType, value) => {
     const { evalMetrics, callDetails, systemMetrics, deterministicEvals } =
       extractKpis({ [key]: value, total_calls: 20 }, agentType);
@@ -79,4 +81,58 @@ describe("extractKpis", () => {
     expect(systemMetrics).not.toHaveProperty(key);
     expect(deterministicEvals.map((e) => e.id)).not.toContain(key);
   });
+
+  // Every key the run's KPI answer always has (kpi_data in
+  // simulate/views/run_test.py). Each evaluation adds its own key to these, so
+  // a run without evaluations must show none.
+  it.each([AGENT_TYPES.VOICE, AGENT_TYPES.CHAT])(
+    "shows no evaluation for a run without one (%s)",
+    (agentType) => {
+      const answer = {
+        total_calls: 4,
+        scenario_count: 2,
+        started_at: "2026-12-24T10:00:00Z",
+        completed_calls: 4,
+        avg_score: 0,
+        avg_response: 0,
+        calls_attempted: 4,
+        connected_calls: 4,
+        calls_connected_percentage: 100,
+        scenario_graphs: {},
+        agent_type: agentType,
+        is_inbound: true,
+        avg_agent_latency: 0,
+        avg_user_interruption_count: 0,
+        avg_user_interruption_rate: 0,
+        avg_user_wpm: 0,
+        avg_bot_wpm: 0,
+        avg_talk_ratio: 0,
+        avg_ai_interruption_count: 0,
+        avg_ai_interruption_rate: 0,
+        avg_stop_time_after_interruption: 0,
+        agent_talk_percentage: 0,
+        customer_talk_percentage: 0,
+        avg_total_tokens: 0,
+        avg_input_tokens: 0,
+        avg_output_tokens: 0,
+        avg_chat_latency_ms: 0,
+        avg_turn_count: 0,
+        avg_csat_score: 0,
+        failed_calls: 0,
+        debug_failures_connected_calls: 4,
+        failing_calls: 0,
+        has_debug_failures_analysis: false,
+        total_duration: 60,
+        skipped_dataset_row_count: 0,
+      };
+
+      const { evalMetrics, deterministicEvals } = extractKpis(
+        answer,
+        agentType,
+      );
+
+      expect(evalMetrics).toEqual({});
+      expect(deterministicEvals).toEqual([]);
+    },
+  );
 });

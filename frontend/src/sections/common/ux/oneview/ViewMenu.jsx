@@ -100,17 +100,18 @@ function ChoicesBlock({ choices, actions, onDone }) {
                   role="radio"
                   aria-checked={on}
                   size="small"
-                  variant={on ? "contained" : "outlined"}
-                  color={on ? "primary" : "inherit"}
+                  variant="outlined"
+                  color="inherit"
                   disabled={o.disabled}
                   onClick={() => c.onChange?.(o.value)}
                   sx={{
                     typography: "s3",
-                    height: 24,
                     minWidth: 0,
                     px: 1,
-                    textTransform: "none",
-                    ...(on ? {} : { borderColor: "divider" }),
+                    borderColor: on ? "text.primary" : "divider",
+                    ...(on
+                      ? { bgcolor: "action.selected", color: "text.primary" }
+                      : {}),
                   }}
                 >
                   {o.label}
@@ -128,7 +129,7 @@ function ChoicesBlock({ choices, actions, onDone }) {
               size="small"
               color="inherit"
               data-testid={`view-action-${a.id}`}
-              startIcon={a.icon ? <Iconify icon={a.icon} width={16} /> : null}
+              startIcon={a.icon ? <Iconify icon={a.icon} width={14} /> : null}
               onClick={(e) => {
                 onDone?.();
                 a.onClick?.(e);
@@ -310,14 +311,14 @@ export default function ViewMenu({
         id: `view.options.${surface}`,
         label: "View options…",
         keywords: ["view", "display", "density", "layout", "options"],
-        icon: "mdi:tune-variant",
+        icon: "solar:tuning-2-linear",
         run: () => setOpen(true),
       },
       {
         id: `view.reset.${surface}`,
         label: "Reset view",
         keywords: ["default", "restore", "view"],
-        icon: "mdi:restore",
+        icon: "solar:restart-linear",
         run: resetView,
         when: () => modified,
       },
@@ -327,7 +328,7 @@ export default function ViewMenu({
               id: `view.save.${surface}`,
               label: "Save view as…",
               keywords: ["saved view", "bookmark"],
-              icon: "mdi:content-save-outline",
+              icon: "solar:diskette-linear",
               // Where this server keeps no views, open the menu that says
               // why, not a name dialog whose save can only fail.
               run: () => (model.notStored ? setOpen(true) : setNaming(true)),
@@ -352,7 +353,7 @@ export default function ViewMenu({
       onClick={() => setOpen(true)}
       sx={{ color: "text.secondary", position: "relative" }}
     >
-      <Iconify icon="mdi:tune-variant" width={18} />
+      <Iconify icon="solar:tuning-2-linear" width={16} />
       {modified && <Dot sx={{ position: "absolute", top: 4, right: 4 }} />}
     </IconButton>
   ) : (
@@ -366,7 +367,7 @@ export default function ViewMenu({
       aria-expanded={open}
       disabled={disabled}
       onClick={() => setOpen(true)}
-      startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
+      startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
       sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
     >
       View
@@ -389,7 +390,7 @@ export default function ViewMenu({
         {button}
       </CustomTooltip>
       {inline ? (
-        <Paper variant="outlined" sx={{ width: 300, mt: 0.5, borderRadius: 1 }}>
+        <Paper variant="outlined" sx={{ width: 300, mt: 0.5 }}>
           <Box role="dialog" aria-label="View options" sx={{ pb: 0.5 }}>
             <ChoicesBlock choices={choices} actions={actions} />
             {density && (
@@ -410,12 +411,7 @@ export default function ViewMenu({
                         value={d.value}
                         aria-label={d.label}
                         title={d.label}
-                        sx={{
-                          typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
-                        }}
+                        sx={{ typography: "s3" }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}
                       </ToggleButton>
@@ -580,7 +576,7 @@ export default function ViewMenu({
                             aria-label={`Delete ${v.name}`}
                             onClick={() => handleDeleteSavedView(v)}
                           >
-                            <Iconify icon="mdi:trash-can-outline" width={16} />
+                            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                           </IconButton>
                         </CustomTooltip>
                       )}
@@ -593,7 +589,7 @@ export default function ViewMenu({
                       color="inherit"
                       disabled={model.notStored}
                       startIcon={
-                        <Iconify icon="mdi:content-save-outline" width={16} />
+                        <Iconify icon="solar:diskette-linear" width={14} />
                       }
                       onClick={() => {
                         setOpen(false);
@@ -606,7 +602,7 @@ export default function ViewMenu({
                     <Button
                       size="small"
                       color="inherit"
-                      startIcon={<Iconify icon="mdi:link-variant" width={16} />}
+                      startIcon={<Iconify icon="solar:link-linear" width={14} />}
                       onClick={() => model.copyLink(null)}
                       sx={{ typography: "s2", color: "text.secondary" }}
                     >
@@ -622,7 +618,7 @@ export default function ViewMenu({
                 size="small"
                 color="inherit"
                 disabled={!modified}
-                startIcon={<Iconify icon="mdi:restore" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={14} />}
                 onClick={() => {
                   setOpen(false);
                   resetView();
@@ -667,12 +663,7 @@ export default function ViewMenu({
                         value={d.value}
                         aria-label={d.label}
                         title={d.label}
-                        sx={{
-                          typography: "s3",
-                          py: 0.5,
-                          px: 0.5,
-                          textTransform: "none",
-                        }}
+                        sx={{ typography: "s3" }}
                       >
                         {SHORT_DENSITY[d.value] ?? d.label}
                       </ToggleButton>
@@ -837,7 +828,7 @@ export default function ViewMenu({
                             aria-label={`Delete ${v.name}`}
                             onClick={() => handleDeleteSavedView(v)}
                           >
-                            <Iconify icon="mdi:trash-can-outline" width={16} />
+                            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                           </IconButton>
                         </CustomTooltip>
                       )}
@@ -850,7 +841,7 @@ export default function ViewMenu({
                       color="inherit"
                       disabled={model.notStored}
                       startIcon={
-                        <Iconify icon="mdi:content-save-outline" width={16} />
+                        <Iconify icon="solar:diskette-linear" width={14} />
                       }
                       onClick={() => {
                         setOpen(false);
@@ -863,7 +854,7 @@ export default function ViewMenu({
                     <Button
                       size="small"
                       color="inherit"
-                      startIcon={<Iconify icon="mdi:link-variant" width={16} />}
+                      startIcon={<Iconify icon="solar:link-linear" width={14} />}
                       onClick={() => model.copyLink(null)}
                       sx={{ typography: "s2", color: "text.secondary" }}
                     >
@@ -879,7 +870,7 @@ export default function ViewMenu({
                 size="small"
                 color="inherit"
                 disabled={!modified}
-                startIcon={<Iconify icon="mdi:restore" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={14} />}
                 onClick={() => {
                   setOpen(false);
                   resetView();

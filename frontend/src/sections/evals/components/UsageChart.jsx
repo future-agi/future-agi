@@ -79,7 +79,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
         type: "datetime",
         tickAmount: Math.min(volumeData.length, 12),
         labels: {
-          style: { fontSize: "12px", colors: theme.palette.text.secondary },
+          style: { fontSize: "11px", colors: theme.palette.text.secondary },
           datetimeUTC: false,
           datetimeFormatter: { day: "MMM dd", month: "MMM ''yy" },
         },
@@ -92,13 +92,13 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
               title: {
                 text: "Volume",
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
               labels: {
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   colors: theme.palette.text.secondary,
                 },
                 formatter: (v) => (v != null ? Math.round(v).toString() : ""),
@@ -111,13 +111,13 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
               title: {
                 text: valueLabel,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
               labels: {
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   colors: theme.palette.text.secondary,
                 },
                 formatter: (v) => (v != null ? `${Math.round(v * 100)}%` : ""),
@@ -131,7 +131,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
             {
               labels: {
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   colors: theme.palette.text.secondary,
                 },
                 formatter: (v) => (v != null ? Math.round(v).toString() : ""),
@@ -149,7 +149,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
       legend: {
         position: "top",
         horizontalAlign: "right",
-        fontSize: "12px",
+        fontSize: "11px",
         labels: { colors: theme.palette.text.secondary },
         markers: { width: 8, height: 8, radius: 2 },
       },

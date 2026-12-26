@@ -12,6 +12,10 @@ vi.mock("src/api/agents/agentDetail", async () => ({
     state.asked = args;
     return state.values;
   },
+  useAgentVersion: (...args) => {
+    state.versionAsked = args;
+    return { data: args[1] ? state.version : undefined };
+  },
   useChangeVersion: () => ({ mutate, isPending: false }),
 }));
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
@@ -43,6 +47,8 @@ beforeEach(() => {
   mutate.mockReset();
   snackbar.mockReset();
   state.versions = { data: { pages: [{ results: [] }] }, isLoading: false };
+  state.version = undefined;
+  state.versionAsked = undefined;
   state.values = {
     isLoading: false,
     data: {
@@ -282,5 +288,164 @@ describe("AgentEnvValues", () => {
     expect(
       screen.getByTestId("agent-env-row-anthropic_key"),
     ).toBeInTheDocument();
+  });
+
+  it("allows editing env values on a non-production version and sends source_version_id", () => {
+    state.versions = {
+      data: {
+        pages: [
+          {
+            results: [
+              {
+                id: "v4",
+                version_number: 4,
+                version_name_display: "v4",
+                is_latest: true,
+                check: { status: "failed" },
+              },
+              {
+                id: "v2",
+                version_number: 2,
+                version_name_display: "v2",
+                is_production: true,
+                check: { status: "passed" },
+              },
+            ],
+          },
+        ],
+      },
+      isLoading: false,
+    };
+
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
+    );
+
+    expect(state.asked).toEqual(["agent-1", "v4"]);
+    expect(
+      screen.getByText(
+        "Saving changes here makes a new version from v4 with these values.",
+      ),
+    ).toBeInTheDocument();
+
+    typeKey("sk-v4-fixed");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save as a new version" }),
+    );
+
+    expect(mutate).toHaveBeenCalledWith(
+      {
+        kind: "credentials",
+        source_version_id: "v4",
+        secret_values: { [KEY]: "sk-v4-fixed" },
+      },
+      expect.any(Object),
+    );
+  });
+
+  const failedV4 = () => ({
+    data: {
+      pages: [
+        {
+          results: [
+            {
+              id: "v4",
+              version_number: 4,
+              version_name_display: "v4",
+              is_latest: true,
+              check: { status: "failed" },
+            },
+            {
+              id: "v2",
+              version_number: 2,
+              version_name_display: "v2",
+              is_production: true,
+              check: { status: "passed" },
+            },
+          ],
+        },
+      ],
+    },
+    isLoading: false,
+  });
+
+  it("does not carry a value typed on one version into a save from another", () => {
+    state.versions = failedV4();
+    const at = (versionId) => (
+      <AgentEnvValues
+        agentId="agent-1"
+        agent={agent}
+        versionId={versionId}
+        canEdit
+      />
+    );
+    const { rerender } = render(at(undefined));
+
+    typeKey("typed-on-v2");
+    rerender(at("v4"));
+
+    expect(
+      screen.queryByRole("button", { name: "Save as a new version" }),
+    ).toBeNull();
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveValue("");
+
+    rerender(at(undefined));
+
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveValue(
+      "typed-on-v2",
+    );
+  });
+
+  it("says production stays put when saving from a non-production version", () => {
+    state.versions = failedV4();
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
+    );
+
+    typeKey("sk-v4-fixed");
+
+    expect(
+      screen.getByText(/Production stays on v2: once the check passes/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Once its check passes it becomes the production/),
+    ).toBeNull();
+  });
+
+  it("names a version past the first page of versions and lists its failed check", () => {
+    state.versions = failedV4();
+    state.version = {
+      id: "v1",
+      label: "v1",
+      check: "failed",
+      checkFailure: { missing: ["SUPPORT_DB_URL"], invalid: [KEY] },
+    };
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v1" canEdit />,
+    );
+
+    expect(state.versionAsked).toEqual(["agent-1", "v1"]);
+    expect(
+      screen.getByText(
+        "Saving changes here makes a new version from v1 with these values.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("agent-env-row-SUPPORT_DB_URL")).getByRole(
+        "alert",
+      ),
+    ).toHaveTextContent("Missing in v1's check. Add a value.");
+    expect(
+      within(screen.getByTestId(`agent-env-row-${KEY}`)).getByRole("alert"),
+    ).toHaveTextContent("Rejected by the provider in v1's check.");
+  });
+
+  it("does not fetch a version the first page of versions already lists", () => {
+    state.versions = failedV4();
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
+    );
+
+    expect(state.versionAsked).toEqual(["agent-1", null]);
   });
 });

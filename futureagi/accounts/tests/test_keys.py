@@ -443,6 +443,33 @@ class TestGetSecretKeysPagination:
         assert metadata["total_rows"] == 3
         assert metadata["total_pages"] == 2
 
+    def test_type_is_filtered_before_paging(
+        self, auth_client, seeded_keys, user, organization
+    ):
+        """A page of one kind of key is full and counted, whatever else exists."""
+        from accounts.models.user import OrgApiKey
+
+        for index in range(2):  # Newest first, so these head the unfiltered list.
+            OrgApiKey.objects.create(
+                name=f"mcp-{index}",
+                api_key=f"api-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-mcp-{index}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="mcp",
+                user=user,
+            )
+
+        everything = auth_client.get(SECRET_KEYS_URL)
+        assert _metadata(everything)["total_rows"] == 5
+
+        first = auth_client.get(f"{SECRET_KEYS_URL}?type=user&page_size=2")
+        second = auth_client.get(
+            f"{SECRET_KEYS_URL}?type=user&page_size=2&current_page_index=1"
+        )
+        assert _metadata(first)["total_rows"] == 3
+        assert len(_rows(first)) == 2
+        assert _seeded_order(first) + _seeded_order(second) == SEEDED_NAMES[::-1]
+
     def test_current_page_index_is_honoured_like_page_number(
         self, auth_client, seeded_keys
     ):
@@ -665,6 +692,8 @@ class TestGetSecretKeysRowContent:
             "can_switch",
             "expires_at",
             "is_expired",
+            "scope",
+            "retired_at",
         }
 
 
@@ -1197,3 +1226,150 @@ class TestSecretKeyExpiry:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+
+def _scoped_call(view, method, path, user, organization, data=None):
+    """Call ``view`` the way authentication leaves a request: with the
+    organization it resolved recorded on it, ``None`` included."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    factory = APIRequestFactory()
+    if data is None:
+        raw = getattr(factory, method)(path)
+    else:
+        raw = getattr(factory, method)(path, data, format="json")
+    raw.organization = organization
+    force_authenticate(raw, user=user)
+    return view(raw)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestKeysNeedTheRequestOrganization:
+    """Key routes act only on the organization the request was scoped to. A
+    request scoped to no organization is refused before any key is read,
+    created or changed."""
+
+    def _list(self, user, organization):
+        from accounts.views.keys import SecretKeyAPIViewSet
+
+        view = SecretKeyAPIViewSet.as_view({"get": "get_secret_keys"})
+        return _scoped_call(
+            view, "get", f"{SECRET_KEYS_URL}?search=scoped-key", user, organization
+        )
+
+    def test_list_reads_the_request_organization(self, user, organization):
+        from accounts.models.user import OrgApiKey
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, organization)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert "scoped-key" in str(response.data)
+
+    def test_list_without_an_organization_is_refused(self, user, organization):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION
+
+        OrgApiKey.objects.create(
+            name="scoped-key", organization=organization, type="user", user=user
+        )
+
+        response = self._list(user, None)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert "scoped-key" not in str(response.data)
+
+    def test_organization_key_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import CanReadOrganizationKey, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+
+        response = _scoped_call(
+            GetKeysView.as_view(), "get", "/accounts/keys/", user, None
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert CanReadOrganizationKey.message in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_organization_key_handler_without_an_organization_is_refused(
+        self, user, organization
+    ):
+        from types import SimpleNamespace
+
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, GetKeysView
+
+        before = OrgApiKey.all_objects.filter(type="system").count()
+        request = SimpleNamespace(organization=None, user=user, headers={})
+
+        response = GetKeysView().get(request)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        assert OrgApiKey.all_objects.filter(type="system").count() == before
+
+    def test_delete_without_an_organization_is_refused(
+        self, mocker, user, organization
+    ):
+        from accounts.models.user import OrgApiKey
+        from accounts.views.keys import NO_KEY_ORGANIZATION, SecretKeyAPIViewSet
+
+        key = OrgApiKey.objects.create(
+            name="kept-key", organization=organization, type="user", user=user
+        )
+        revoke = mocker.patch("accounts.views.keys._publish_key_revocation")
+
+        response = _scoped_call(
+            SecretKeyAPIViewSet.as_view({"delete": "delete_secret_key"}),
+            "delete",
+            "/accounts/key/delete_secret_key/",
+            user,
+            None,
+            data={"key_id": str(key.id)},
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert NO_KEY_ORGANIZATION in str(response.data)
+        revoke.assert_not_called()
+        key.refresh_from_db()
+        assert key.deleted is False
+
+
+@pytest.mark.django_db
+def test_get_secret_keys_clamps_oversized_page_size(auth_client, user, organization):
+    """An oversized page_size on get_secret_keys is clamped to API_MAX_PAGE_SIZE."""
+    from accounts.models.user import OrgApiKey
+    from common.utils.page_limits import API_MAX_PAGE_SIZE
+
+    total_seeded = API_MAX_PAGE_SIZE + 5
+    OrgApiKey.objects.bulk_create(
+        [
+            OrgApiKey(
+                name=f"cap-key-{i:03d}",
+                api_key=f"api-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                secret_key=f"secret-cap-{i:03d}-{uuid.uuid4().hex[:8]}",
+                organization=organization,
+                type="user",
+                user=user,
+            )
+            for i in range(total_seeded)
+        ]
+    )
+
+    response = auth_client.get(f"{SECRET_KEYS_URL}?page_size=5000")
+
+    assert response.status_code == status.HTTP_200_OK
+    metadata = _metadata(response)
+    assert metadata["page_size"] == API_MAX_PAGE_SIZE
+    assert metadata["total_rows"] == total_seeded
+    assert metadata["total_pages"] == 2
+    assert len(_rows(response)) == API_MAX_PAGE_SIZE

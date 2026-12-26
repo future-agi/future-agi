@@ -297,6 +297,9 @@ def _run_task(module, name, kwargs, concurrency, rerun):
         patch.multiple(
             module, Cell=DEFAULT, Column=DEFAULT, Row=DEFAULT, Dataset=DEFAULT
         ),
+        # Code columns refuse up front while the deployment switch is off; this
+        # test is about pool size, and the refusal has its own tests.
+        patch("model_hub.services.column_code.preflight_column_code"),
     ):
         getattr(module, name)._original_func(**call)
     return pool

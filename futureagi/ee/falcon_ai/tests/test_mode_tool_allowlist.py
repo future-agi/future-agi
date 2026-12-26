@@ -148,6 +148,55 @@ class TestModeToolAllowlist:
         assert widget_event["data"]["widgets"][0]["title"] == "Runs"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("focus", "added_tool"),
+        [
+            ("datasets", "add_dataset_rows"),
+            ("evaluations", "get_eval_template"),
+            ("experiments", "get_experiment"),
+            ("prompts", "list_prompt_versions"),
+        ],
+    )
+    async def test_imagine_context_pick_adds_its_tools_and_keeps_the_canvas(
+        self, falcon_context, conversation, focus, added_tool
+    ):
+        """The pick reaches the model as tools and as text; the widget still draws."""
+        agent = AgentLoop(falcon_context, conversation)
+        recorded_messages: list[list[dict]] = []
+        agent.llm_client.stream_completion = _model_that_always_calls(
+            "render_widget", RENDER_ALL, recorded_messages=recorded_messages
+        )
+        send_callback = AsyncMock()
+
+        result = await agent.run(
+            "Compare this trace with what we have",
+            [],
+            send_callback,
+            context_page="imagine",
+            # What the web chat sends: the page stays, the pick comes beside it.
+            context_info={
+                "page": "imagine",
+                "focus": focus,
+                "entity_type": "trace",
+                "entity_id": "9a1f6f0e-2b7c-4d53-8f0b-6f6d0c1b7e21",
+                "extra": {"projectId": "p-1", "instruction": "You are in IMAGINE mode"},
+            },
+        )
+
+        assert agent.mode == "imagine"
+        assert added_tool in {t.name for t in agent._all_tools}
+        # Offered with their full definition, however the message ranks the rest.
+        offered = {t.name for t in agent.tools}
+        assert {"render_widget", "get_trace", "get_span"} <= offered
+        assert len(offered) <= 40
+        system_prompt = recorded_messages[0][0]["content"]
+        assert f"the user chose the {focus} context" in system_prompt
+        assert "You are in IMAGINE mode" in system_prompt
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == ("render_widget", "completed")
+        assert len(_events(send_callback, "widget_render")) == 1
+
+    @pytest.mark.asyncio
     async def test_mode_restricted_create_workspace_in_datasets_mode_is_refused(
         self, falcon_context, conversation
     ):

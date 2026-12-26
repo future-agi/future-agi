@@ -473,3 +473,240 @@ def test_start_evaluation_hosted_agent_with_request_none(
             request=None,
         )
     assert exc_info.value.code == "public_base_url_missing"
+
+
+def test_sweep_idle_training_runs_closes_idle_run(trainer, lock, provider):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="idle-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.CLOSED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="idle-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    closed = sweep_idle_training_runs()
+    assert closed == 1
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FINISHED
+    assert tr.finished_at is not None
+
+
+def test_sweep_idle_training_runs_skips_run_with_live_session(trainer, lock, provider):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="live-session-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(last_seen_at=stale)
+    tr = RlTrainingRun.no_workspace_objects.get(name="live-session-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    closed = sweep_idle_training_runs()
+    assert closed == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+
+def test_sweep_idle_training_runs_skips_run_with_active_job(
+    trainer, chat_agent, started
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _start(trainer, {"training_run": "active-job-run"})
+    assert resp.status_code == 201
+    job_id = resp.json()["run_id"]
+
+    tr = RlTrainingRun.no_workspace_objects.get(name="active-job-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(
+        updated_at=timezone.now() - timedelta(hours=25)
+    )
+
+    # Job is still active (queued), so the run must stay RUNNING.
+    assert sweep_idle_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+    # A freshly completed job keeps the 24h idle grace window open.
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        updated_at=timezone.now(),
+    )
+    assert sweep_idle_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+    # Once the completed job itself ages past the 24h cutoff, the idle run closes.
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        updated_at=timezone.now() - timedelta(hours=25)
+    )
+    assert sweep_idle_training_runs() == 1
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FINISHED
+    assert tr.finished_at is not None
+
+
+def test_sweep_idle_training_runs_skips_run_within_idle_window(trainer, lock, provider):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="fresh-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.CLOSED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="fresh-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(
+        updated_at=timezone.now() - timedelta(hours=1)
+    )
+
+    closed = sweep_idle_training_runs()
+    assert closed == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+
+def test_sweep_idle_training_runs_skips_run_with_recent_expired_session(
+    trainer, lock, provider
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="recent-expired-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    now = timezone.now()
+    tr = RlTrainingRun.no_workspace_objects.get(name="recent-expired-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(
+        updated_at=now - timedelta(hours=30)
+    )
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.EXPIRED,
+        last_seen_at=now - timedelta(minutes=20),
+    )
+
+    assert sweep_idle_training_runs() == 0
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.finished_at is None
+
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        last_seen_at=now - timedelta(hours=25)
+    )
+    assert sweep_idle_training_runs() == 1
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FINISHED
+    assert tr.finished_at is not None
+
+
+def test_sweep_idle_training_runs_uses_single_atomic_update(trainer, lock, provider):
+    from datetime import timedelta
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.rl_training_runs import sweep_idle_training_runs
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="atomic-update-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=30)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.CLOSED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="atomic-update-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    with CaptureQueriesContext(connection) as ctx:
+        closed = sweep_idle_training_runs()
+
+    assert closed == 1
+    assert len(ctx) == 1
+    assert ctx[0]["sql"].lstrip().upper().startswith("UPDATE")
+
+
+def test_sweep_rl_sessions_calls_sweep_idle_training_runs(
+    trainer, lock, provider, monkeypatch
+):
+    from datetime import timedelta
+
+    from simulate.tasks import rl_sessions as rl_sessions_tasks
+    from simulate.tasks.rl_sessions import sweep_rl_sessions
+    from tfc.temporal.drop_in import decorator as temporal_decorator
+
+    monkeypatch.setattr(rl_sessions_tasks, "close_old_connections", lambda: None)
+    monkeypatch.setattr(temporal_decorator, "close_old_connections", lambda: None)
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="task-sweep-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.CLOSED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="task-sweep-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    counts = sweep_rl_sessions()
+    assert counts["training_runs_closed_idle"] == 1
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FINISHED
+    assert tr.finished_at is not None
+
+
+def test_join_running_run_bumps_updated_at_and_prevents_idle_sweep(
+    trainer, lock, provider
+):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        sweep_idle_training_runs,
+    )
+
+    resp = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="join-touch-run")
+    assert resp.status_code == 200
+    sid = _events(_content(resp))[0][1]
+
+    stale = timezone.now() - timedelta(hours=25)
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.EXPIRED, last_seen_at=stale
+    )
+    tr = RlTrainingRun.no_workspace_objects.get(name="join-touch-run")
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=stale)
+
+    join_or_create_training_run(
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        environment=lock.environment,
+        name="join-touch-run",
+        trains=tr.trains,
+    )
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.RUNNING
+    assert tr.updated_at > timezone.now() - timedelta(minutes=1)
+    assert sweep_idle_training_runs() == 0

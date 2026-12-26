@@ -24,8 +24,8 @@ from tracer.services.export_destination import (
     PRIVATE_EXPORT_PREFIX,
     WAREHOUSE_TYPES,
     ExportConfigurationError,
-    get_export_destination,
 )
+from tracer.services.export_storage import get_export_destination
 from tracer.utils.bounded_csv import _format_csv_cell
 from tracer.utils.media_offload import (
     MAX_RESPONSE_RESOLVED_BYTES,
@@ -33,10 +33,40 @@ from tracer.utils.media_offload import (
     resolve_media,
 )
 
-PAGE_SIZE = 100
+# Every page repeats the list's fixed reads, so fewer, larger pages finish
+# sooner. A session page stays within the candidates one session read examines.
+PAGE_SIZE = {"traces": 200, "spans": 200, "sessions": 100}
+# Rows that share one budget of inlined media.
+MEDIA_BUDGET_ROWS = 100
 PARQUET_ROW_GROUP_SIZE = 500
 JOB_TIMEOUT_SECONDS = 3600
 QUEUED_JOB_TIMEOUT_SECONDS = 30 * 60
+
+# The export schedules' retry rule and the public API read these texts, so a
+# job that stopped at a limit is told apart from one that only needs a retry.
+EXPORT_TIMED_OUT_MESSAGE = (
+    "Export timed out before every row was read. Choose a shorter time range "
+    "or add a filter."
+)
+EXPORT_BOOKMARKS_MESSAGE = (
+    "This project has more bookmarked traces than an export can filter by. "
+    "Export without the bookmark filter."
+)
+EXPORT_LIMIT_MESSAGES = frozenset({EXPORT_TIMED_OUT_MESSAGE, EXPORT_BOOKMARKS_MESSAGE})
+# A schedule outlives its author's membership; only a new one can run.
+EXPORT_AUTHOR_MESSAGE = (
+    "The person who created this export no longer has access to the project. "
+    "Create it again."
+)
+EXPORT_WORKSPACE_MESSAGE = (
+    "Export workspace is no longer available to the person who created this "
+    "export. Create it again."
+)
+
+
+class ExportLimitReached(Exception):
+    """A limit stopped the export; repeating the same export stops again. The
+    message is one of ``EXPORT_LIMIT_MESSAGES``."""
 
 
 @dataclass
@@ -54,8 +84,10 @@ def read_observe_page(job, cursor):
     Do not call the bounded CSV endpoint: it deliberately resets pagination.
     Sorting is presentation only; use the list's stable default keyset ordering.
     """
+    from accounts.models.workspace import Workspace
     from tfc.middleware.workspace_context import workspace_context
     from tracer.serializers.bulk_export import validate_export_query
+    from tracer.services.clickhouse.list_cursor import list_cursor_boundary_fingerprint
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.utils.workspace_scope import project_queryset_for_request
     from tracer.views.observation_span import ObservationSpanView
@@ -69,15 +101,39 @@ def read_observe_page(job, cursor):
         or not user.is_active
         or not user.can_access_organization(project.organization)
     ):
-        raise ValueError("Export principal is no longer available")
-    if project.workspace_id and (
-        not project.workspace.is_active
-        or not user.can_access_workspace(project.workspace)
-    ):
-        raise ValueError("Export workspace is no longer available")
+        raise ExportConfigurationError(EXPORT_AUTHOR_MESSAGE)
+    workspace = project.workspace
+    if workspace is not None:
+        if (
+            workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != project.organization_id
+            or not user.can_access_workspace(workspace)
+        ):
+            raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
+    else:
+        default_ws = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=project.organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
+            )
+            .select_related("organization")
+            .first()
+        )
+        if default_ws is not None:
+            if not user.can_access_workspace(default_ws):
+                raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
+            workspace = default_ws
+        elif not user.has_global_workspace_access(project.organization):
+            raise ExportConfigurationError(EXPORT_WORKSPACE_MESSAGE)
     options = validate_export_query(job.row_type, job.filters, job.project_id)
     options.update(
-        page_number=0, page_size=PAGE_SIZE, cursor_mode=True, page_wall=False
+        page_number=0,
+        page_size=PAGE_SIZE[job.row_type],
+        cursor_mode=True,
+        page_wall=False,
     )
     options.pop("sort_params", None)
     if cursor:
@@ -85,7 +141,7 @@ def read_observe_page(job, cursor):
     request_obj: Any = SimpleNamespace(
         user=user,
         organization=project.organization,
-        workspace=project.workspace,
+        workspace=workspace,
         validated_query_data=options,
         query_params={},
         data={},
@@ -103,9 +159,7 @@ def read_observe_page(job, cursor):
     view.request = request_obj
     view.action = method
     view.kwargs = {}
-    with workspace_context(
-        project.workspace, organization=project.organization, user=user
-    ):
+    with workspace_context(workspace, organization=project.organization, user=user):
         # Background pages are not bound by the interactive header's wall,
         # but still have a finite per-page deadline inside the job deadline.
         deadline_key = (
@@ -128,6 +182,22 @@ def read_observe_page(job, cursor):
         for column in result.get("config", [])
         if isinstance(column, dict) and column.get("id")
     ]
+    if metadata.get("bookmark_filter_truncated"):
+        # The list filtered by the newest bookmarks only, and says so; a file
+        # cannot, so it would look like all of them.
+        raise ExportLimitReached(EXPORT_BOOKMARKS_MESSAGE)
+    next_cursor = metadata.get("next_cursor")
+    # A page that stopped at its own time limit is not a complete answer, but
+    # its rows are exact and its cursor resumes the scan where it stopped, so
+    # the export reads on. A cursor that did not move would repeat for ever.
+    resumable = bool(
+        metadata.get("query_complete") is False
+        and metadata.get("has_more")
+        and next_cursor
+        and "query_provenance" not in metadata
+        and list_cursor_boundary_fingerprint(next_cursor)
+        != list_cursor_boundary_fingerprint(cursor)
+    )
     # Require explicit completeness, including membership and ordering. A
     # lower-bound total is fine between pages, never at the end of the chain.
     exact_empty = (
@@ -136,7 +206,7 @@ def read_observe_page(job, cursor):
         and "query_complete" not in metadata
         and not metadata.get("has_more")
     )
-    complete = (
+    complete = resumable or (
         (metadata.get("query_complete") is True or exact_empty)
         and metadata.get("query_exact") is not False
         and metadata.get("ordering_exact") is not False
@@ -147,7 +217,7 @@ def read_observe_page(job, cursor):
     return ExportPage(
         rows=rows,
         fields=fields,
-        next_cursor=metadata.get("next_cursor"),
+        next_cursor=next_cursor,
         has_more=bool(metadata.get("has_more")),
         complete=complete,
     )
@@ -271,7 +341,7 @@ def run_export(job_id, *, destination=None, read_page=None):
             with spool.open("w", encoding="utf-8") as target:
                 while True:
                     if (timezone.now() - now).total_seconds() >= JOB_TIMEOUT_SECONDS:
-                        raise ValueError("Export deadline exceeded")
+                        raise ExportLimitReached(EXPORT_TIMED_OUT_MESSAGE)
                     page = read_page(job, cursor)
                     if not page.complete or (
                         page.has_more
@@ -281,13 +351,15 @@ def run_export(job_id, *, destination=None, read_page=None):
                     if page.next_cursor and not page.has_more:
                         raise ValueError("Export continuation is inconsistent")
                     fields.update(dict.fromkeys(page.fields))
-                    # One budget per page: media past it is a placeholder.
-                    page_budget = ResolveBudget()
-                    for row in page.rows:
+                    media_budget = ResolveBudget()
+                    for index, row in enumerate(page.rows):
+                        if index and index % MEDIA_BUDGET_ROWS == 0:
+                            media_budget = ResolveBudget()
                         fields.update(dict.fromkeys(row))
                         # Offloaded media is exported as a data URI, never as
-                        # a token; the job's project scopes the lookup.
-                        row = resolve_media(row, job.project_id, budget=page_budget)
+                        # a token; the job's project scopes the lookup. Media
+                        # past the budget is a placeholder.
+                        row = resolve_media(row, job.project_id, budget=media_budget)
                         target.write(
                             json.dumps(row, default=str, ensure_ascii=False) + "\n"
                         )
@@ -322,7 +394,7 @@ def run_export(job_id, *, destination=None, read_page=None):
             from tracer.services.export_schedule import complete_scheduled_export
 
             complete_scheduled_export(job, location=location, row_count=row_count)
-    except ExportConfigurationError as exc:
+    except (ExportConfigurationError, ExportLimitReached) as exc:
         fail_export(job_id, str(exc))
     except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
         # Never persist vendor errors, filter values or credentials in status.

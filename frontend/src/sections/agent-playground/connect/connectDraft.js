@@ -116,6 +116,38 @@ export const preflightMissingFileNames = (result) =>
 
 export const preflightRejectedNames = (result) => keyGate(result).rejected;
 
+const normalizeSourceFiles = (raw) => {
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  return [
+    ...new Set(list.map((path) => String(path ?? "").trim()).filter(Boolean)),
+  ];
+};
+
+export const preflightEnvSources = (result) => {
+  const out = {};
+  (result?.credentials?.requirements || []).forEach((item) => {
+    const name = String(item?.environment_name ?? "").trim();
+    if (!name) return;
+    const files = normalizeSourceFiles(item?.source_files ?? item?.source_file);
+    if (!files.length) return;
+    out[name] = [...new Set([...(out[name] || []), ...files])];
+  });
+  return out;
+};
+
+export const mergeEnvSources = (...maps) => {
+  const out = {};
+  maps.forEach((map) => {
+    if (!map || typeof map !== "object") return;
+    Object.entries(map).forEach(([name, raw]) => {
+      const files = normalizeSourceFiles(raw);
+      if (!files.length) return;
+      out[name] = [...new Set([...(out[name] || []), ...files])];
+    });
+  });
+  return out;
+};
+
 export const preflightChoiceGroups = (result) =>
   unmetChoices(result).map((choice) => ({
     names: [...new Set(choice.options.flat().map(String))],

@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import { Controller, useController, useWatch } from "react-hook-form";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 
 export { webhookPayload } from "./task_webhook";
 
@@ -21,7 +23,9 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
   const saved = Boolean(useWatch({ control, name: "webhook_saved" }));
   const operator = useWatch({ control, name: "webhook_condition.operator" });
   const evals = useWatch({ control, name: "evalsDetails" }) || [];
-  const runType = useWatch({ control, name: "runType" });
+  const signingSecret = useWatch({ control, name: "webhook_signing_secret" });
+  const [copied, setCopied] = useState("");
+  const rowType = useWatch({ control, name: "rowType" });
   const { field: urlInput, fieldState: urlState } = useController({
     control,
     name: "webhook_url",
@@ -81,6 +85,7 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
 
   const urlField = (
     <TextField
+      {...replayBlockProps()}
       name={urlInput.name}
       inputRef={urlInput.ref}
       value={urlInput.value ?? ""}
@@ -101,13 +106,23 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
     />
   );
 
+  if (rowType === "sessions") {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1, py: 2 }}>
+        <Typography variant="subtitle2">Result webhook (optional)</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Results of session tasks are not sent to a webhook.
+        </Typography>
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2, py: 2 }}>
       <Typography variant="subtitle2">Result webhook (optional)</Typography>
       <Typography variant="body2" color="text.secondary">
-        Send matching span or trace results to a public HTTP(S) endpoint.
-        {runType !== "continuous" &&
-          " Delivery runs only for continuous tasks."}
+        Send each matching span or trace result to a public HTTPS address, in a
+        signed request of its own.
       </Typography>
       {saved && !replacing && !clearing && (
         <Box sx={statusBoxSx} data-testid="task-webhook-saved">
@@ -164,6 +179,35 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
             onClick={undoClear}
           >
             Undo
+          </Button>
+        </Box>
+      )}
+      {saved && !clearing && signingSecret && (
+        <Box sx={statusBoxSx} data-testid="task-webhook-secret">
+          <Box sx={{ flex: "1 1 200px", minWidth: 0 }}>
+            <Typography variant="body2" fontWeight={600}>
+              Signing secret
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              {`X-FutureAGI-Signature is "v1=" and the hex HMAC-SHA256, with this secret, of the X-FutureAGI-Timestamp header, a dot and the request body.`}
+            </Typography>
+          </Box>
+          <Button
+            type="button"
+            size="small"
+            variant="outlined"
+            color="inherit"
+            aria-label="Copy signing secret"
+            onClick={async () => {
+              const ok = await copyToClipboard(signingSecret);
+              setCopied(ok ? "Copied" : "Copy failed");
+            }}
+          >
+            {copied || "Copy"}
           </Button>
         </Box>
       )}
@@ -227,7 +271,7 @@ const TaskWebhookFields = ({ control, disabled = false }) => {
             once; the receiving endpoint should tolerate duplicates.
             {saved
               ? " Use Clear to turn delivery off."
-              : " Clear the URL to disable."}
+              : " The signing secret is shown here once the task is saved. Clear the URL to disable."}
           </Typography>
         </>
       )}

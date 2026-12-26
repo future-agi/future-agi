@@ -46,18 +46,18 @@ const OUTCOME_ROLE = {
 const SETS = [
   {
     id: "target",
-    label: "Target",
+    label: "Tests it practised on",
     tip: "The failing scenarios the candidates were tuned on",
   },
   {
     id: "held",
-    label: "Held back",
+    label: "Tests it never saw",
     tip: "Never shown to the candidates: they check the change holds",
   },
   {
     id: "other",
     label: "Other",
-    tip: "Not targets or held back: only checked for whether the change broke them",
+    tip: "Neither practised on nor kept unseen: only checked for whether the change broke them",
   },
 ];
 const chipOf = (row) =>
@@ -65,8 +65,8 @@ const chipOf = (row) =>
 // The Set column: a protected case is must-pass whatever else holds, so its
 // row says so; any other Other row says nothing.
 const SET_LABEL = {
-  target: "Target",
-  held: "Held back",
+  target: "Tests it practised on",
+  held: "Tests it never saw",
   protected: "Must-pass",
 };
 

@@ -190,6 +190,7 @@ def test_create_additional_org_sets_skip_signup_credit_and_enforces_cap_and_rate
             "_provision_default_subscription",
             side_effect=_fake_provision,
         ),
+        patch.object(organization_views, "_seed_selfhost_mcp_default"),
     ):
         mock_filter.return_value.count.return_value = 1
         resp = view.post.__wrapped__(view, _make_req("Second Org"))

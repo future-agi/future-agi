@@ -248,10 +248,10 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "errors.requestId",
     label: "Copy request id on error states (needs x-request-id exposed)",
     madeRealBy: "EVAL",
-    ships: "hidden",
+    ships: "shown",
     gate: "L6 sections/common/ux/ErrorState.jsx (shown when the header reads)",
     options: [],
-    why: "origin/dev sets no CORS_EXPOSE_HEADERS; cross-origin the header is unreadable.",
+    why: "CORS_EXPOSE_HEADERS lists X-Request-ID, so the header reads cross-origin too.",
   },
   {
     id: "shell.notFound",
@@ -336,7 +336,7 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "list.organize.star",
     label: "Star datasets",
     ships: "shown",
-    gate: "develop/realBackendCaps.js listStars",
+    gate: "develop/realBackendCaps.js listStars; live features.dataset_stars.allowed === true",
     options: ["org:star"],
     madeRealBy: "ORG",
   },
@@ -545,7 +545,7 @@ export const LAUNCH_SURFACES = Object.freeze([
     id: "dataset.filtersSystem.pills",
     label: "Failed-only filters and system pills",
     ships: "shown",
-    gate: "DevelopBarRightSection/DevelopBarLeftSection.jsx FailedOnlyChip; launchSearch query rules",
+    gate: "DevelopBarRightSection/DevelopBarLeftSection.jsx FailedOnlyChip; DataGrid/useDataGridView.js (no hidden filter in the view); CollabFooterLinks.jsx; collabFilterFields.js; launchSearch query rules",
     options: ["grid:failed-only", "grid:system-pills"],
     entries: {
       search: [
@@ -830,7 +830,9 @@ export const LAUNCH_SURFACES = Object.freeze([
     label: "Add production failures (?add=production)",
     madeRealBy: "IN",
     ships: "shown",
-    gate: "L6 DataTab/dataAccessGate.js + DatasetHeaderBar.jsx",
+    // The doors open common/AddData/AddDataSheet.jsx, which the dashboard
+    // layout mounts (AddDataSheetHost).
+    gate: "L6 DataTab/dataAccessGate.js + DatasetHeaderBar.jsx; develop/importOptions.js; ADD_ROWS_TILE_SURFACE",
     options: ["create:from-production"],
     entries: {
       search: [{ key: "add", values: ["production"], on: ON_DATASET_PAGE }],
@@ -1663,8 +1665,8 @@ export const LAUNCH_SURFACES = Object.freeze([
   },
   {
     id: "evals.agreementTools",
-    label: "Improve judge instructions against human labels",
-    why: "This capability serves improvement only; it does not claim compare, training or confidence reports.",
+    label: "Improve, compare and train a judge against human labels",
+    why: "Compare reads stored scores and scores missing rows as a charged evaluation; training files hold the judge's inputs and the reviewers' verdicts.",
     madeRealBy: "EVAL",
     ships: "shown",
     claimRequired: true,
@@ -1790,13 +1792,22 @@ export const ADD_ROWS_TILE_SURFACE = Object.freeze({
   "empty-row": "dataset.addRows",
 });
 
-/** Keymap sheet sections a launch build lists (others are hidden pages). */
+/**
+ * Keymap sections whose keys work in a launch build (utils/launchVisibility.js
+ * reads this list too). Not `leaderboard`, `summary` and `experiments`: no
+ * screen of a release build binds them.
+ */
 export const LAUNCH_KEYMAP_SURFACES = Object.freeze([
   "global",
   "list",
   "grid",
   "row",
+  "results",
+  "drawer",
+  "matrix",
+  "taskCompare",
   "review",
+  "paths",
 ]);
 
 const globRe = (glob) =>

@@ -112,7 +112,7 @@ export default function RepoAgentScan({
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
         />
         <Box flex={1} minWidth={0}>
@@ -132,7 +132,7 @@ export default function RepoAgentScan({
           size="small"
           variant="outlined"
           onClick={() => setAttempt((n) => n + 1)}
-          startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={13} />}
           sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
         >
           Retry

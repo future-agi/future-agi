@@ -3,24 +3,25 @@ package ratelimit
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
-// The org's rate_limiting section reaches this plugin as metadata the handler
-// stamps from the org config (applyOrgRateLimitOverrides, contract K7). Each
-// value is a decimal limit, except per_model_rpm: a JSON object of model ->
-// requests per minute holding the request's model.
+// Legacy stamped metadata keys kept for backward compatibility with callers and
+// isolated plugin unit tests that construct RequestContexts without a tenant
+// store. When tenantStore is wired, live org configs are read directly.
 const (
 	metaOrgRPM            = "org_rate_limit_rpm"
 	metaOrgTPM            = "org_rate_limit_tpm"
@@ -30,14 +31,15 @@ const (
 	metaPerModelRPM       = "org_rate_limit_per_model_rpm"
 	metaPerKeyMaxParallel = "org_rate_limit_per_key_max_parallel"
 
-	// metaTPMHold carries a token reservation from ProcessRequest to
-	// ProcessResponse. The ratelimit_ prefix is reserved: a caller's metadata
-	// cannot set it.
-	metaTPMHold = "ratelimit_tpm_hold"
-	// metaParallelHold carries the in-flight slot of per_key_max_parallel
-	// (lease id|local) to ProcessResponse, which gives it back. Reserved like
-	// metaTPMHold.
-	metaParallelHold = "ratelimit_parallel_hold"
+	// Dimension identifiers used across metrics, error metadata, and headers.
+	dimRPM         = "rpm"
+	dimTPM         = "tpm"
+	dimRPS         = "rps"
+	dimConcurrency = "concurrency"
+
+	// maxLeaseKeepaliveDuration caps any lease keepalive goroutine so even a
+	// hypothetical missed finalizer can never leak a lease or goroutine forever.
+	maxLeaseKeepaliveDuration = time.Hour
 )
 
 // limitName is a limit as a refusal names it: the field that set it and what
@@ -46,19 +48,325 @@ type limitName struct{ field, what string }
 
 var (
 	limitKeyOwn         = limitName{"rate_limit_rpm", "this API key's own requests per minute"}
+	limitKeyOwnTPM      = limitName{"rate_limit_tpm", "this API key's own tokens per minute"}
 	limitPerKeyRPM      = limitName{"per_key_rpm", "requests per minute for each API key of this organization"}
 	limitNodeRPM        = limitName{"rate_limiting.global_rpm", "requests per minute for each API key on this gateway"}
 	limitOrgRPM         = limitName{"global_rpm", "this organization's requests per minute, all keys together"}
 	limitOrgTPM         = limitName{"global_tpm", "this organization's tokens per minute, all keys together"}
+	limitOrgRPS         = limitName{"global_rps", "this organization's requests per second, all keys together"}
+	limitOrgConcurrent  = limitName{"global_max_concurrent", "this organization's in-flight requests"}
+	limitTeamRPM        = limitName{"team_rpm", "requests per minute for this team"}
+	limitTeamTPM        = limitName{"team_tpm", "tokens per minute for this team"}
+	limitTeamRPS        = limitName{"team_rps", "requests per second for this team"}
+	limitTeamConcurrent = limitName{"team_max_concurrent", "in-flight requests for this team"}
 	limitPerKeyTPM      = limitName{"per_key_tpm", "tokens per minute for each API key of this organization"}
-	limitPerModel       = limitName{"per_model_rpm", "requests per minute for each model in this organization"}
-	limitPerUser        = limitName{"per_user_rpm", "requests per minute for each user in this organization"}
+	limitKeyRPS         = limitName{"key_rps", "requests per second for this API key"}
 	limitPerKeyParallel = limitName{"per_key_max_parallel", "in-flight requests for each API key of this organization"}
+	limitPerUser        = limitName{"per_user_rpm", "requests per minute for each user in this organization"}
+	limitUserTPM        = limitName{"user_tpm", "tokens per minute for each user in this organization"}
+	limitUserRPS        = limitName{"user_rps", "requests per second for each user in this organization"}
+	limitUserConcurrent = limitName{"user_max_concurrent", "in-flight requests for each user in this organization"}
+	limitPerModel       = limitName{"per_model_rpm", "requests per minute for each model in this organization"}
+	limitModelTPM       = limitName{"model_tpm", "tokens per minute for each model in this organization"}
+	limitModelRPS       = limitName{"model_rps", "requests per second for each model in this organization"}
+	limitModelConc      = limitName{"model_max_concurrent", "in-flight requests for each model in this organization"}
+	limitProviderRPM    = limitName{"provider_rpm", "requests per minute for this provider"}
+	limitProviderTPM    = limitName{"provider_tpm", "tokens per minute for this provider"}
+	limitProviderRPS    = limitName{"provider_rps", "requests per second for this provider"}
+	limitProviderConc   = limitName{"provider_max_concurrent", "in-flight requests for this provider"}
 )
 
+type checkMeta struct {
+	name         limitName
+	scopeKind    string
+	scopeHeader  string
+	dimension    string
+	isKeyOwnTPM  bool
+	keyTokenMeta bool // also mirror into ratelimit_tokens_limit/remaining metadata
+}
+
+type leaseMeta struct {
+	name        limitName
+	scopeKind   string
+	scopeHeader string
+}
+
+// requestState holds active request-scoped and provider-scoped rate-limit holds
+// on rc.RateLimitState so both ProcessResponse and rc.AddFinalizer can settle
+// and release cleanly, once.
+type requestState struct {
+	mu                        sync.Mutex
+	requestHold               *requestHold
+	providerHold              *ProviderHold
+	providerRejectionRecorded bool
+}
+
+type requestHold struct {
+	plugin          *Plugin
+	tpmKeys         []string
+	estimate        int64
+	window          int64
+	tpmLocal        bool
+	remaining       int64
+	setKeyTokenMeta bool
+
+	leaseKeys     []string
+	leaseID       string
+	leaseLocal    bool
+	stopKeepalive func()
+
+	once sync.Once
+}
+
+func (p *Plugin) getOrInitState(rc *models.RequestContext) *requestState {
+	if rc == nil {
+		return nil
+	}
+	if st, ok := rc.RateLimitState.(*requestState); ok && st != nil {
+		return st
+	}
+	st := &requestState{}
+	rc.RateLimitState = st
+	rc.AddFinalizer(func() {
+		p.finalizeState(rc, st, false)
+	})
+	return st
+}
+
+func (p *Plugin) finalizeRequest(rc *models.RequestContext) {
+	if rc == nil {
+		return
+	}
+	st, ok := rc.RateLimitState.(*requestState)
+	if !ok || st == nil {
+		return
+	}
+	p.finalizeState(rc, st, true)
+}
+
+func (p *Plugin) finalizeState(rc *models.RequestContext, st *requestState, fromPostPlugin bool) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	rh := st.requestHold
+	ph := st.providerHold
+	st.mu.Unlock()
+	if rh != nil {
+		rh.finalize(rc, fromPostPlugin)
+	}
+	if ph != nil {
+		ph.settle(rc, fromPostPlugin)
+	}
+}
+
+func (h *requestHold) finalize(rc *models.RequestContext, fromPostPlugin bool) {
+	h.once.Do(func() {
+		if h.stopKeepalive != nil {
+			h.stopKeepalive()
+		}
+		if len(h.leaseKeys) > 0 {
+			h.plugin.releaseLeases(h.leaseKeys, h.leaseID, h.leaseLocal)
+			h.plugin.activeLeases.Add(-int64(len(h.leaseKeys)))
+		}
+		if len(h.tpmKeys) == 0 {
+			return
+		}
+		if rc != nil && rc.Flags.CacheHit {
+			return
+		}
+		delta := int64(0)
+		if used, known := usedTokens(rc); known {
+			delta = used - h.estimate
+		} else if shouldRefundEstimate(rc, fromPostPlugin) {
+			delta = -h.estimate
+		}
+		if delta != 0 {
+			h.plugin.multi.Settle(h.tpmKeys, h.window, delta, h.tpmLocal)
+		}
+		if rc != nil {
+			remaining := h.remaining - delta
+			if remaining < 0 {
+				remaining = 0
+			}
+			remStr := strconv.FormatInt(remaining, 10)
+			rc.SetResponseHeader("x-ratelimit-remaining-tokens", remStr)
+			if h.setKeyTokenMeta && rc.Metadata != nil {
+				rc.Metadata["ratelimit_tokens_remaining"] = remStr
+			}
+		}
+	})
+}
+
+// shouldRefundEstimate reports whether a pre-request TPM reservation with no
+// recorded actual usage should be refunded. Any counted request without an
+// upstream response refunds unless it completed cleanly on the non-response
+// native pass-through endpoint that uses tokens (genai_embed) with no errors
+// or timeout. A token count reserves nothing (estimateTokens).
+func shouldRefundEstimate(rc *models.RequestContext, fromPostPlugin bool) bool {
+	if rc == nil {
+		return true
+	}
+	if rc.Response != nil || rc.EmbeddingResponse != nil {
+		return false
+	}
+	if !fromPostPlugin || len(rc.Errors) > 0 || rc.Flags.Timeout {
+		return true
+	}
+	switch rc.EndpointType {
+	case "genai_embed":
+		if rc.Metadata != nil {
+			if code, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && code >= 400 {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
+}
+
+func (p *Plugin) releaseLeases(keys []string, id string, local bool) {
+	if len(keys) == 0 || id == "" {
+		return
+	}
+	if p.multiConc != nil {
+		p.multiConc.ReleaseN(keys, id, local)
+		return
+	}
+	for _, k := range keys {
+		p.conc.Release(k, id, local)
+	}
+}
+
+func (p *Plugin) acquireLeases(checks []redisstate.LeaseCheck, id string) redisstate.LeaseDecision {
+	if len(checks) == 0 {
+		return redisstate.LeaseDecision{Allowed: true, Refused: -1}
+	}
+	if p.multiConc != nil {
+		d := p.multiConc.AcquireN(checks, id, redisstate.DefaultLeaseTTL)
+		if d.Local {
+			p.recordRedisFallback("lease")
+		}
+		return d
+	}
+	// Fallback when a custom ConcurrencyLimiter does not implement MultiConcurrencyLimiter.
+	acquired := make([]string, 0, len(checks))
+	var anyLocal bool
+	for i := range checks {
+		ok, local := p.conc.Acquire(checks[i].Key, id, checks[i].Limit, redisstate.DefaultLeaseTTL)
+		anyLocal = anyLocal || local
+		if !ok {
+			for _, k := range acquired {
+				p.conc.Release(k, id, anyLocal)
+			}
+			checks[i].Active = checks[i].Limit
+			checks[i].Remaining = 0
+			return redisstate.LeaseDecision{Refused: i, Local: anyLocal}
+		}
+		checks[i].Active = 1
+		checks[i].Remaining = checks[i].Limit - 1
+		if checks[i].Remaining < 0 {
+			checks[i].Remaining = 0
+		}
+		acquired = append(acquired, checks[i].Key)
+	}
+	return redisstate.LeaseDecision{Allowed: true, Refused: -1, Local: anyLocal}
+}
+
+// isCountedEndpoint reports whether an endpoint participates in org-level rate
+// limiting (chat, completions, responses, anthropic messages/count_tokens,
+// gemini /v1beta, embeddings, speech/transcription relay, decision, video).
+// Non-token media/management routes (images, audio TTS/STT, OCR, rerank, search,
+// files) stay uncounted unless explicitly stamped.
+func isCountedEndpoint(rc *models.RequestContext) bool {
+	if rc == nil {
+		return false
+	}
+	switch rc.EndpointType {
+	case "", "chat", "completion", "responses",
+		"anthropic_messages", "anthropic_count_tokens",
+		"genai_generate", "genai_stream", "genai_count_tokens", "genai_embed",
+		"embedding",
+		"speech_relay", "transcription_relay",
+		"decision", "video":
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveOrgConfig returns the active RateLimitConfig for orgID on counted
+// endpoints, reading live from tenantStore when wired and falling back to
+// legacy handler-stamped metadata for isolated unit tests.
+func (p *Plugin) resolveOrgConfig(rc *models.RequestContext, orgID string) *tenant.RateLimitConfig {
+	if orgID == "" {
+		return nil
+	}
+	p.mu.RLock()
+	store := p.tenantStore
+	p.mu.RUnlock()
+
+	if store != nil {
+		if !isCountedEndpoint(rc) {
+			return nil
+		}
+		if orgCfg := store.Get(orgID); orgCfg != nil && orgCfg.RateLimiting != nil && orgCfg.RateLimiting.Enabled {
+			if orgCfg.RateLimiting.HasAnyLimits() {
+				return orgCfg.RateLimiting
+			}
+			return nil
+		}
+		// When tenantStore is present and has an explicit entry without enabled
+		// limits, still honor handler-stamped metadata only if no tenant entry
+		// existed (e.g. mixed unit tests).
+		if store.Get(orgID) != nil {
+			return nil
+		}
+	}
+
+	if !hasOrgLimits(rc) {
+		return nil
+	}
+	return rateLimitConfigFromMetadata(rc)
+}
+
+func rateLimitConfigFromMetadata(rc *models.RequestContext) *tenant.RateLimitConfig {
+	rl := &tenant.RateLimitConfig{
+		Enabled:           true,
+		GlobalRPM:         int(stampedLimit(rc, metaOrgRPM)),
+		GlobalTPM:         int(stampedLimit(rc, metaOrgTPM)),
+		PerKeyRPM:         int(stampedLimit(rc, metaPerKeyRPM)),
+		PerKeyTPM:         int(stampedLimit(rc, metaPerKeyTPM)),
+		PerUserRPM:        int(stampedLimit(rc, metaPerUserRPM)),
+		PerKeyMaxParallel: int(stampedLimit(rc, metaPerKeyMaxParallel)),
+	}
+	if v := rc.Metadata[metaPerModelRPM]; v != "" && !callerSupplied(rc, metaPerModelRPM) {
+		var m map[string]int64
+		if json.Unmarshal([]byte(v), &m) == nil && len(m) > 0 {
+			if len(m) == 1 {
+				for _, rpm := range m {
+					if rpm > 0 {
+						rl.PerModelRPM = int(rpm)
+					}
+				}
+			}
+			modelsMap := make(map[string]*tenant.RateLimitBucket, len(m))
+			for name, rpm := range m {
+				if rpm > 0 {
+					modelsMap[name] = &tenant.RateLimitBucket{RPM: int(rpm)}
+				}
+			}
+			if len(modelsMap) > 0 {
+				rl.Models = modelsMap
+			}
+		}
+	}
+	return rl
+}
+
 // hasOrgLimits reports whether the handler stamped any of the org's own
-// limits (per_key_rpm is the per-key limit's, read in ProcessRequest). It
-// only reads the map, so an org without limits pays no allocation.
+// limits. It only reads the map, so an org without limits pays no allocation.
 func hasOrgLimits(rc *models.RequestContext) bool {
 	return rc.Metadata[metaOrgRPM] != "" || rc.Metadata[metaOrgTPM] != "" ||
 		rc.Metadata[metaPerKeyTPM] != "" || rc.Metadata[metaPerUserRPM] != "" ||
@@ -66,8 +374,7 @@ func hasOrgLimits(rc *models.RequestContext) bool {
 }
 
 // stampedLimit is the positive limit under key, or 0. A value the caller sent
-// in its own metadata (CustomMetadataKeys) is never a limit: the reserved
-// org_ prefix keeps it out today, and this keeps it out should that change.
+// in its own metadata (CustomMetadataKeys) is never a limit.
 func stampedLimit(rc *models.RequestContext, key string) int64 {
 	v := rc.Metadata[key]
 	if v == "" || callerSupplied(rc, key) {
@@ -92,14 +399,50 @@ func requestOrgID(rc *models.RequestContext) string {
 	return rc.Metadata["key_org_id"]
 }
 
-// requestUserID is contract K4's user id: the agent context's user id
-// (x-agentcc-user-id or metadata.agent.user_id), else the body's user
-// (rc.UserID), else none. When the request names no user the auth plugin
-// fills rc.UserID with the key's owner, the user budgets fall back to; that
-// is not a user this limit counts, unless the body itself names it.
+// requestTeamID reuses the exact team identity model used by Budgets
+// (auth plugin's key_team, else rbac_team).
+func requestTeamID(rc *models.RequestContext) string {
+	if team := rc.Metadata["key_team"]; team != "" {
+		return team
+	}
+	return rc.Metadata["rbac_team"]
+}
+
+// keyLookupKeys returns the candidate keys checked against rate_limiting.keys,
+// matching the Budgets key identity order (id, name, prefix).
+func keyLookupKeys(rc *models.RequestContext) []string {
+	var out [3]string
+	n := 0
+	for _, k := range []string{
+		rc.Metadata["auth_key_id"],
+		rc.Metadata["auth_key_name"],
+		rc.Metadata["auth_key_prefix"],
+	} {
+		if k != "" {
+			out[n] = k
+			n++
+		}
+	}
+	return out[:n]
+}
+
+// requestUserID resolves the explicit user ID for rate limiting (explicit-user):
+// agent context UserID (x-agentcc-user-id / metadata.agent.user_id), else
+// explicit x-agentcc-user-id / x-agentcc-user request header (so Anthropic
+// Messages, Gemini /v1beta, Completions, and Responses support it uniformly),
+// else the body's user (rc.UserID). Never falls back to implicit auth_key_owner
+// unless the body explicitly named it.
 func requestUserID(rc *models.RequestContext) string {
 	if rc.Agent.UserID != "" {
 		return rc.Agent.UserID
+	}
+	if rc.RequestHeaders != nil {
+		if v := strings.TrimSpace(rc.RequestHeaders.Get("x-agentcc-user-id")); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(rc.RequestHeaders.Get("x-agentcc-user")); v != "" {
+			return v
+		}
 	}
 	u := rc.UserID
 	if u != "" && u == rc.Metadata["auth_key_owner"] && !bodyNamesUser(rc, u) {
@@ -119,289 +462,586 @@ func bodyNamesUser(rc *models.RequestContext, u string) bool {
 	return false
 }
 
-// modelLimit is one per-model counter: the model counted and its requests
-// per minute.
-type modelLimit struct {
-	model string
-	rpm   int64
-}
-
-// stampedModelLimits is the per-model limits this request counts against.
-// The first is the stamped object's entry for the request's model, or its
-// only entry: the handler stamps the model before routing may rename it (a
-// model_map alias), so the stamped name is the one counted. When a routing
-// override sends the request to another model (rc.RoutedModel: a
-// routing.targets or conditional route model_override), that model is
-// counted too (OME-1057), under its own entry or else the same limit, since
-// the org's per_model_rpm is one limit applied to each model. As with the
-// per-model budget, which judges both names, the routed model's RPM cannot
-// be bypassed through an alias, and the requested name's keeps counting.
-func stampedModelLimits(rc *models.RequestContext) ([2]modelLimit, int) {
-	var out [2]modelLimit
-	v := rc.Metadata[metaPerModelRPM]
-	if v == "" || callerSupplied(rc, metaPerModelRPM) {
-		return out, 0
-	}
-	var m map[string]int64
-	if json.Unmarshal([]byte(v), &m) != nil {
-		return out, 0
-	}
-	var requested modelLimit
-	if r := m[rc.Model]; r > 0 {
-		requested = modelLimit{rc.Model, r}
-	} else if len(m) == 1 {
-		for model, r := range m {
-			if r > 0 {
-				requested = modelLimit{model, r}
+// requestModels returns the model names counted for this request: the requested
+// model (or the single stamped legacy model name) plus rc.RoutedModel when a
+// routing override renamed it, so aliases cannot bypass model limits.
+func requestModels(rc *models.RequestContext) ([2]string, int) {
+	var out [2]string
+	n := 0
+	primary := rc.Model
+	if primary == "" {
+		if v := rc.Metadata[metaPerModelRPM]; v != "" && !callerSupplied(rc, metaPerModelRPM) {
+			var m map[string]int64
+			if json.Unmarshal([]byte(v), &m) == nil && len(m) == 1 {
+				for model := range m {
+					primary = model
+				}
 			}
 		}
 	}
-	n := 0
-	if requested.rpm > 0 {
-		out[n] = requested
+	if primary != "" {
+		out[n] = primary
 		n++
 	}
-	if routed := rc.RoutedModel; routed != "" && routed != rc.Model && routed != requested.model {
-		r := m[routed]
-		if r <= 0 {
-			r = requested.rpm
-		}
-		if r > 0 {
-			out[n] = modelLimit{routed, r}
-			n++
-		}
+	if routed := rc.RoutedModel; routed != "" && routed != primary {
+		out[n] = routed
+		n++
 	}
 	return out, n
 }
 
-// keyPart is a value as a part of a counter key: as it is when it is at most
-// 64 bytes and holds none of ':', '{', '}', else "#" and its SHA-256 (128
-// bits, hex). A raw part never starts with '#', so the two never meet, and no
-// part holds ':', so a key names one (org, kind, value) only.
-func keyPart(s string) string {
-	if s != "" && len(s) <= 64 && !strings.ContainsAny(s, ":{}") && s[0] != '#' {
-		return s
-	}
-	sum := sha256.Sum256([]byte(s))
-	return "#" + hex.EncodeToString(sum[:16])
-}
+// processKeyOnlyLimits enforces config-file key limits (rate_limit_rpm and
+// rate_limit_tpm) through MultiLimiter so key-level TPM is shared in Redis
+// across replicas and emits x-ratelimit-*-tokens headers.
+func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestContext, orgID, keyID string, keyOwnRPM, keyOwnTPM int64) pipeline.PluginResult {
+	var checks []redisstate.LimitCheck
+	var metas []checkMeta
 
-func orgCounter(org, kind string) string {
-	return "org:" + keyPart(org) + ":" + kind
-}
-
-func orgCounterFor(org, kind, value, unit string) string {
-	return "org:" + keyPart(org) + ":" + kind + ":" + keyPart(value) + ":" + unit
-}
-
-// tokenScope is which token counters a reservation was added to.
-const (
-	scopeOrgTPM = 1 << iota
-	scopeKeyTPM
-)
-
-// processOrg checks the request against the key's RPM (keyRPM, from source)
-// and every org limit the handler stamped, together: the request is counted
-// against all of them or, when one refuses, against none.
-func (p *Plugin) processOrg(ctx context.Context, rc *models.RequestContext, orgID, keyID, realKeyID string, keyRPM int64, source limitName) pipeline.PluginResult {
-	var checkBuf [7]redisstate.LimitCheck
-	var nameBuf [7]limitName
-	var tokensBuf [7]bool
-	checks, names, tokens := checkBuf[:0], nameBuf[:0], tokensBuf[:0]
-	add := func(key string, limit, cost int64, name limitName, isTokens bool) {
-		checks = append(checks, redisstate.LimitCheck{Key: key, Limit: limit, Cost: cost})
-		names = append(names, name)
-		tokens = append(tokens, isTokens)
-	}
-
-	if keyRPM > 0 {
-		add(keyID, keyRPM, 1, source, false) // the key's counter, as Allow keeps it
-	}
-	if n := stampedLimit(rc, metaOrgRPM); n > 0 {
-		add(orgCounter(orgID, "rpm"), n, 1, limitOrgRPM, false)
-	}
-	// A request a routing override sends to another model counts under both
-	// names, together: both must have room, and a refusal counts under
-	// neither. The refusal names the field only, never the routed model.
-	modelLimits, nModel := stampedModelLimits(rc)
-	for _, ml := range modelLimits[:nModel] {
-		add(orgCounterFor(orgID, "model", ml.model, "rpm"), ml.rpm, 1, limitPerModel, false)
-	}
-	if user := requestUserID(rc); user != "" {
-		if n := stampedLimit(rc, metaPerUserRPM); n > 0 {
-			add(orgCounterFor(orgID, "user", user, "rpm"), n, 1, limitPerUser, false)
+	rpm := keyOwnRPM
+	rpmName := limitKeyOwn
+	if rpm == 0 {
+		if n := stampedLimit(rc, metaPerKeyRPM); n > 0 {
+			rpm, rpmName = n, limitPerKeyRPM
 		}
 	}
-	orgTPM := stampedLimit(rc, metaOrgTPM)
-	var keyTPM int64
-	if realKeyID != "" {
-		keyTPM = stampedLimit(rc, metaPerKeyTPM)
+	if rpm == 0 && p.cfg.GlobalRPM > 0 {
+		rpm, rpmName = int64(p.cfg.GlobalRPM), limitNodeRPM
 	}
-	var estimate int64
-	scope := 0
-	if orgTPM > 0 || keyTPM > 0 {
-		estimate = estimateTokens(rc)
+	scopeHeader := "key:" + keyID
+	rpmKey := requestWindowKey(keyID)
+	tpmKey := tokenWindowKey(keyID)
+	if orgID != "" {
+		rpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
+		tpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "tpm")
 	}
-	if orgTPM > 0 {
-		add(orgCounter(orgID, "tpm"), orgTPM, estimate, limitOrgTPM, true)
-		scope |= scopeOrgTPM
+
+	if rpm > 0 {
+		checks = append(checks, redisstate.LimitCheck{
+			Key:           rpmKey,
+			Limit:         rpm,
+			Cost:          1,
+			WindowSeconds: redisstate.RPMWindowSeconds,
+		})
+		metas = append(metas, checkMeta{
+			name:        rpmName,
+			scopeKind:   tenant.RateLimitScopeKey,
+			scopeHeader: scopeHeader,
+			dimension:   dimRPM,
+		})
 	}
-	if keyTPM > 0 {
-		add(orgCounterFor(orgID, "key", realKeyID, "tpm"), keyTPM, estimate, limitPerKeyTPM, true)
-		scope |= scopeKeyTPM
-	}
-	// The key's in-flight slot is taken before any counter is added to, and
-	// given back when a counter refuses: the request holds all or none.
-	var leaseKey, leaseID string
-	if realKeyID != "" {
-		if n := stampedLimit(rc, metaPerKeyMaxParallel); n > 0 {
-			leaseKey = orgCounterFor(orgID, "key", realKeyID, "parallel")
-			leaseID = newLeaseID()
-			ok, local := p.conc.Acquire(leaseKey, leaseID, n, leaseTTL(ctx))
-			if !ok {
-				return pipeline.ResultError(rateLimitExceeded(limitPerKeyParallel, n, 1))
-			}
-			rc.Metadata[metaParallelHold] = leaseID + "|" + localFlag(local)
-		}
+	estimate := p.estimateTokens(ctx, rc, nil)
+	if keyOwnTPM > 0 {
+		checks = append(checks, redisstate.LimitCheck{
+			Key:           tpmKey,
+			Limit:         keyOwnTPM,
+			Cost:          estimate,
+			WindowSeconds: redisstate.RPMWindowSeconds,
+			Strict:        true,
+		})
+		metas = append(metas, checkMeta{
+			name:         limitKeyOwnTPM,
+			scopeKind:    tenant.RateLimitScopeKey,
+			scopeHeader:  scopeHeader,
+			dimension:    dimTPM,
+			isKeyOwnTPM:  true,
+			keyTokenMeta: true,
+		})
 	}
 	if len(checks) == 0 {
-		return pipeline.ResultContinue() // only per_user_rpm and no user id, or only the slot
+		return pipeline.ResultContinue()
 	}
 
 	d := p.multi.AllowN(checks)
+	if d.Local {
+		p.recordRedisFallback("allow")
+	}
 	if !d.Allowed {
-		p.releaseParallel(rc)
 		c := checks[d.Refused]
-		return pipeline.ResultError(rateLimitExceeded(names[d.Refused], c.Limit, c.ResetSeconds))
+		m := metas[d.Refused]
+		p.recordRejection(m.scopeKind, m.dimension)
+		stampRejectionMetadata(rc, m.scopeHeader, m.dimension)
+		if m.isKeyOwnTPM {
+			rc.Metadata["ratelimit_tokens_limit"] = strconv.FormatInt(c.Limit, 10)
+			rc.Metadata["ratelimit_tokens_remaining"] = strconv.FormatInt(c.Remaining, 10)
+			if c.Strict && c.Cost > c.Limit {
+				return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, true))
+			}
+			return pipeline.ResultError(keyTokenLimitExceeded(m.scopeHeader, c.Limit, c.Remaining, c.ResetSeconds))
+		}
+		if c.Strict && c.Cost > c.Limit {
+			return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, false))
+		}
+		return pipeline.ResultError(rateLimitExceeded(m.name, m.scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds))
 	}
 
-	// x-ratelimit-*-requests and -tokens report the tightest counter of each.
-	req, tok := -1, -1
-	for i := range checks {
-		switch {
-		case tokens[i] && (tok < 0 || checks[i].Remaining < checks[tok].Remaining):
-			tok = i
-		case !tokens[i] && (req < 0 || checks[i].Remaining < checks[req].Remaining):
-			req = i
-		}
-	}
-	if req >= 0 {
-		rc.Metadata["ratelimit_limit"] = strconv.FormatInt(checks[req].Limit, 10)
-		rc.Metadata["ratelimit_remaining"] = strconv.FormatInt(checks[req].Remaining, 10)
-		rc.Metadata["ratelimit_reset"] = strconv.Itoa(checks[req].ResetSeconds)
-	}
-	if tok >= 0 {
-		rc.SetResponseHeader("x-ratelimit-limit-tokens", strconv.FormatInt(checks[tok].Limit, 10))
-		rc.SetResponseHeader("x-ratelimit-remaining-tokens", strconv.FormatInt(checks[tok].Remaining, 10))
-		rc.SetResponseHeader("x-ratelimit-reset-tokens", strconv.Itoa(checks[tok].ResetSeconds))
-		rc.Metadata[metaTPMHold] = tokenHold{
-			estimate:  estimate,
-			window:    d.Window,
-			local:     d.Local,
-			scope:     scope,
-			remaining: checks[tok].Remaining,
-		}.encode()
-	}
+	p.applyAdmittedHeadersAndHold(ctx, rc, checks, metas, nil, nil, "", false, d, estimate)
 	return pipeline.ResultContinue()
 }
 
-// estimateTokens is what a request is expected to use, held against its
-// token limits while it runs: its messages at ~4 characters a token plus its
-// max_completion_tokens or max_tokens, or its embedding input's length / 4.
-// A request of another kind holds nothing and counts its usage when done.
-func estimateTokens(rc *models.RequestContext) int64 {
+// processMultiScope evaluates every configured dimension (RPM, RPS, TPM,
+// max_concurrent) across org, team, key, user, and model scopes atomically:
+// every active scope must have room, or zero counters/leases are consumed.
+func (p *Plugin) processMultiScope(
+	ctx context.Context,
+	rc *models.RequestContext,
+	orgID string,
+	orgRL *tenant.RateLimitConfig,
+	keyID, realKeyID string,
+	keyOwnRPM, keyOwnTPM int64,
+) pipeline.PluginResult {
+	var checks []redisstate.LimitCheck
+	var metas []checkMeta
+	var leaseChecks []redisstate.LeaseCheck
+	var leaseMetas []leaseMeta
+
+	addCounter := func(key string, limit, cost, windowSec int64, meta checkMeta) {
+		if limit <= 0 {
+			return
+		}
+		checks = append(checks, redisstate.LimitCheck{
+			Key:           key,
+			Limit:         limit,
+			Cost:          cost,
+			WindowSeconds: windowSec,
+			Strict:        meta.dimension == dimTPM,
+		})
+		metas = append(metas, meta)
+	}
+	addLease := func(key string, limit int64, meta leaseMeta) {
+		if limit <= 0 {
+			return
+		}
+		leaseChecks = append(leaseChecks, redisstate.LeaseCheck{Key: key, Limit: limit})
+		leaseMetas = append(leaseMetas, meta)
+	}
+
+	// Resolve effective buckets across all 5 request-level scopes.
+	orgBucket := orgRL.EffectiveOrgBucket()
+
+	teamID := requestTeamID(rc)
+	var teamBucket tenant.RateLimitBucket
+	if teamID != "" {
+		teamBucket = orgRL.ResolveBucket(tenant.RateLimitScopeTeam, teamID)
+	}
+
+	var keyBucket tenant.RateLimitBucket
+	if realKeyID != "" {
+		keyBucket = orgRL.ResolveBucket(tenant.RateLimitScopeKey, keyLookupKeys(rc)...)
+	}
+	effKeyRPM := keyOwnRPM
+	effKeyRPMName := limitKeyOwn
+	if effKeyRPM == 0 && keyBucket.RPM > 0 {
+		effKeyRPM, effKeyRPMName = int64(keyBucket.RPM), limitPerKeyRPM
+	}
+	if effKeyRPM == 0 && p.cfg.GlobalRPM > 0 {
+		effKeyRPM, effKeyRPMName = int64(p.cfg.GlobalRPM), limitNodeRPM
+	}
+	effKeyTPM := keyOwnTPM
+	effKeyTPMName := limitKeyOwnTPM
+	effKeyIsOwnTPM := keyOwnTPM > 0
+	if effKeyTPM == 0 && keyBucket.TPM > 0 {
+		effKeyTPM, effKeyTPMName = int64(keyBucket.TPM), limitPerKeyTPM
+	}
+
+	userID := requestUserID(rc)
+	var userBucket tenant.RateLimitBucket
+	if userID != "" {
+		userBucket = orgRL.ResolveBucket(tenant.RateLimitScopeUser, userID)
+	}
+
+	modelNames, nModels := requestModels(rc)
+	var modelBuckets [2]tenant.RateLimitBucket
+	hasModelTPM := false
+	for i := 0; i < nModels; i++ {
+		modelBuckets[i] = orgRL.ResolveBucket(tenant.RateLimitScopeModel, modelNames[i])
+		if modelBuckets[i].TPM > 0 {
+			hasModelTPM = true
+		}
+	}
+
+	// Estimate tokens only when at least one active scope has a TPM limit.
+	needsTPM := orgBucket.TPM > 0 || teamBucket.TPM > 0 || effKeyTPM > 0 || userBucket.TPM > 0 || hasModelTPM
+	var estimate int64
+	if needsTPM {
+		estimate = p.estimateTokens(ctx, rc, orgRL)
+	}
+
+	// 1. Org scope.
+	addCounter(redisstate.OrgScopeKey(orgID, "rpm"), int64(orgBucket.RPM), 1, redisstate.RPMWindowSeconds,
+		checkMeta{name: limitOrgRPM, scopeKind: tenant.RateLimitScopeOrg, scopeHeader: "org", dimension: dimRPM})
+	addCounter(redisstate.OrgScopeKey(orgID, "rps"), int64(orgBucket.RPS), 1, redisstate.RPSWindowSeconds,
+		checkMeta{name: limitOrgRPS, scopeKind: tenant.RateLimitScopeOrg, scopeHeader: "org", dimension: dimRPS})
+	addCounter(redisstate.OrgScopeKey(orgID, "tpm"), int64(orgBucket.TPM), estimate, redisstate.RPMWindowSeconds,
+		checkMeta{name: limitOrgTPM, scopeKind: tenant.RateLimitScopeOrg, scopeHeader: "org", dimension: dimTPM})
+	addLease(redisstate.OrgScopeKey(orgID, "conc"), int64(orgBucket.MaxConcurrent),
+		leaseMeta{name: limitOrgConcurrent, scopeKind: tenant.RateLimitScopeOrg, scopeHeader: "org"})
+
+	// 2. Team scope.
+	if teamID != "" {
+		sh := "team:" + teamID
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeTeam, teamID, "rpm"), int64(teamBucket.RPM), 1, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitTeamRPM, scopeKind: tenant.RateLimitScopeTeam, scopeHeader: sh, dimension: dimRPM})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeTeam, teamID, "rps"), int64(teamBucket.RPS), 1, redisstate.RPSWindowSeconds,
+			checkMeta{name: limitTeamRPS, scopeKind: tenant.RateLimitScopeTeam, scopeHeader: sh, dimension: dimRPS})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeTeam, teamID, "tpm"), int64(teamBucket.TPM), estimate, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitTeamTPM, scopeKind: tenant.RateLimitScopeTeam, scopeHeader: sh, dimension: dimTPM})
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeTeam, teamID, "conc"), int64(teamBucket.MaxConcurrent),
+			leaseMeta{name: limitTeamConcurrent, scopeKind: tenant.RateLimitScopeTeam, scopeHeader: sh})
+	}
+
+	// 3. Key scope.
+	keyScopeHeader := "key:" + keyID
+	counterKeyID := realKeyID
+	if counterKeyID == "" {
+		counterKeyID = keyID
+	}
+	if realKeyID != "" && len(orgRL.Keys) > 0 {
+		for _, candidate := range keyLookupKeys(rc) {
+			if _, ok := orgRL.Keys[candidate]; ok {
+				counterKeyID = candidate
+				break
+			}
+		}
+	}
+	addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rpm"), effKeyRPM, 1, redisstate.RPMWindowSeconds,
+		checkMeta{name: effKeyRPMName, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPM})
+	if realKeyID != "" {
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "rps"), int64(keyBucket.RPS), 1, redisstate.RPSWindowSeconds,
+			checkMeta{name: limitKeyRPS, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader, dimension: dimRPS})
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "conc"), int64(keyBucket.MaxConcurrent),
+			leaseMeta{name: limitPerKeyParallel, scopeKind: tenant.RateLimitScopeKey, scopeHeader: keyScopeHeader})
+	}
+	if effKeyTPM > 0 && (realKeyID != "" || effKeyIsOwnTPM) {
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, counterKeyID, "tpm"), effKeyTPM, estimate, redisstate.RPMWindowSeconds,
+			checkMeta{
+				name:         effKeyTPMName,
+				scopeKind:    tenant.RateLimitScopeKey,
+				scopeHeader:  keyScopeHeader,
+				dimension:    dimTPM,
+				isKeyOwnTPM:  effKeyIsOwnTPM,
+				keyTokenMeta: effKeyIsOwnTPM,
+			})
+	}
+
+	// 4. User scope.
+	if userID != "" {
+		sh := "user:" + userID
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeUser, userID, "rpm"), int64(userBucket.RPM), 1, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitPerUser, scopeKind: tenant.RateLimitScopeUser, scopeHeader: sh, dimension: dimRPM})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeUser, userID, "rps"), int64(userBucket.RPS), 1, redisstate.RPSWindowSeconds,
+			checkMeta{name: limitUserRPS, scopeKind: tenant.RateLimitScopeUser, scopeHeader: sh, dimension: dimRPS})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeUser, userID, "tpm"), int64(userBucket.TPM), estimate, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitUserTPM, scopeKind: tenant.RateLimitScopeUser, scopeHeader: sh, dimension: dimTPM})
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeUser, userID, "conc"), int64(userBucket.MaxConcurrent),
+			leaseMeta{name: limitUserConcurrent, scopeKind: tenant.RateLimitScopeUser, scopeHeader: sh})
+	}
+
+	// 5. Model scope (requested model + routed override model).
+	// When a routing override renamed rc.Model -> rc.RoutedModel, keep the
+	// external refusal scope on rc.Model so hidden routing targets are never
+	// disclosed to callers.
+	for i := 0; i < nModels; i++ {
+		mName := modelNames[i]
+		mb := modelBuckets[i]
+		visibleModel := mName
+		if i > 0 && rc.Model != "" {
+			visibleModel = rc.Model
+		}
+		sh := "model:" + visibleModel
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rpm"), int64(mb.RPM), 1, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitPerModel, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPM})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "rps"), int64(mb.RPS), 1, redisstate.RPSWindowSeconds,
+			checkMeta{name: limitModelRPS, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimRPS})
+		addCounter(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "tpm"), int64(mb.TPM), estimate, redisstate.RPMWindowSeconds,
+			checkMeta{name: limitModelTPM, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh, dimension: dimTPM})
+		addLease(redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeModel, mName, "conc"), int64(mb.MaxConcurrent),
+			leaseMeta{name: limitModelConc, scopeKind: tenant.RateLimitScopeModel, scopeHeader: sh})
+	}
+
+	// Acquire all concurrency leases atomically before touching any counter.
+	var leaseID string
+	var leaseLocal bool
+	var leaseKeys []string
+	if len(leaseChecks) > 0 {
+		leaseID = newLeaseID()
+		ld := p.acquireLeases(leaseChecks, leaseID)
+		if !ld.Allowed {
+			c := leaseChecks[ld.Refused]
+			m := leaseMetas[ld.Refused]
+			p.recordRejection(m.scopeKind, dimConcurrency)
+			stampRejectionMetadata(rc, m.scopeHeader, dimConcurrency)
+			return pipeline.ResultError(rateLimitExceeded(m.name, m.scopeHeader, dimConcurrency, c.Limit, c.Remaining, 1))
+		}
+		leaseLocal = ld.Local
+		leaseKeys = make([]string, len(leaseChecks))
+		for i, lc := range leaseChecks {
+			leaseKeys[i] = lc.Key
+		}
+	}
+
+	// Check all RPM, RPS, and TPM counters atomically in one Redis Lua call.
+	var d redisstate.LimitDecision
+	if len(checks) > 0 {
+		d = p.multi.AllowN(checks)
+		if d.Local {
+			p.recordRedisFallback("allow")
+		}
+		if !d.Allowed {
+			p.releaseLeases(leaseKeys, leaseID, leaseLocal)
+			c := checks[d.Refused]
+			m := metas[d.Refused]
+			p.recordRejection(m.scopeKind, m.dimension)
+			stampRejectionMetadata(rc, m.scopeHeader, m.dimension)
+			if m.isKeyOwnTPM {
+				rc.Metadata["ratelimit_tokens_limit"] = strconv.FormatInt(c.Limit, 10)
+				rc.Metadata["ratelimit_tokens_remaining"] = strconv.FormatInt(c.Remaining, 10)
+				if c.Strict && c.Cost > c.Limit {
+					return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, true))
+				}
+				return pipeline.ResultError(keyTokenLimitExceeded(m.scopeHeader, c.Limit, c.Remaining, c.ResetSeconds))
+			}
+			if c.Strict && c.Cost > c.Limit {
+				return pipeline.ResultError(oversizedTokenLimitExceeded(m.name, m.scopeHeader, c.Limit, c.Cost, false))
+			}
+			return pipeline.ResultError(rateLimitExceeded(m.name, m.scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds))
+		}
+	}
+
+	p.applyAdmittedHeadersAndHold(ctx, rc, checks, metas, leaseChecks, leaseKeys, leaseID, leaseLocal, d, estimate)
+	return pipeline.ResultContinue()
+}
+
+func (p *Plugin) applyAdmittedHeadersAndHold(
+	ctx context.Context,
+	rc *models.RequestContext,
+	checks []redisstate.LimitCheck,
+	metas []checkMeta,
+	leaseChecks []redisstate.LeaseCheck,
+	leaseKeys []string,
+	leaseID string,
+	leaseLocal bool,
+	d redisstate.LimitDecision,
+	estimate int64,
+) {
+	// Report the tightest remaining counter per dimension.
+	rpmIdx, tpmIdx, rpsIdx := -1, -1, -1
+	var tpmKeys []string
+	setKeyTokenMeta := false
+	for i := range checks {
+		switch metas[i].dimension {
+		case dimRPM:
+			if rpmIdx < 0 || checks[i].Remaining < checks[rpmIdx].Remaining {
+				rpmIdx = i
+			}
+		case dimTPM:
+			tpmKeys = append(tpmKeys, checks[i].Key)
+			if metas[i].keyTokenMeta {
+				setKeyTokenMeta = true
+			}
+			if tpmIdx < 0 || checks[i].Remaining < checks[tpmIdx].Remaining {
+				tpmIdx = i
+			}
+		case dimRPS:
+			if rpsIdx < 0 || checks[i].Remaining < checks[rpsIdx].Remaining {
+				rpsIdx = i
+			}
+		}
+	}
+
+	if rpmIdx >= 0 {
+		rc.Metadata["ratelimit_limit"] = strconv.FormatInt(checks[rpmIdx].Limit, 10)
+		rc.Metadata["ratelimit_remaining"] = strconv.FormatInt(checks[rpmIdx].Remaining, 10)
+		rc.Metadata["ratelimit_reset"] = strconv.Itoa(checks[rpmIdx].ResetSeconds)
+	}
+	if rpsIdx >= 0 {
+		rc.SetResponseHeader("x-ratelimit-limit-rps", strconv.FormatInt(checks[rpsIdx].Limit, 10))
+		rc.SetResponseHeader("x-ratelimit-remaining-rps", strconv.FormatInt(checks[rpsIdx].Remaining, 10))
+		rc.SetResponseHeader("x-ratelimit-reset-rps", strconv.Itoa(checks[rpsIdx].ResetSeconds))
+	}
+	if tpmIdx >= 0 {
+		limitStr := strconv.FormatInt(checks[tpmIdx].Limit, 10)
+		remStr := strconv.FormatInt(checks[tpmIdx].Remaining, 10)
+		rc.SetResponseHeader("x-ratelimit-limit-tokens", limitStr)
+		rc.SetResponseHeader("x-ratelimit-remaining-tokens", remStr)
+		rc.SetResponseHeader("x-ratelimit-reset-tokens", strconv.Itoa(checks[tpmIdx].ResetSeconds))
+		if setKeyTokenMeta {
+			rc.Metadata["ratelimit_tokens_limit"] = limitStr
+			rc.Metadata["ratelimit_tokens_remaining"] = remStr
+		}
+	}
+	if len(leaseChecks) > 0 {
+		concIdx := 0
+		for i := 1; i < len(leaseChecks); i++ {
+			if leaseChecks[i].Remaining < leaseChecks[concIdx].Remaining {
+				concIdx = i
+			}
+		}
+		rc.SetResponseHeader("x-ratelimit-limit-concurrency", strconv.FormatInt(leaseChecks[concIdx].Limit, 10))
+		rc.SetResponseHeader("x-ratelimit-remaining-concurrency", strconv.FormatInt(leaseChecks[concIdx].Remaining, 10))
+	}
+
+	if len(tpmKeys) == 0 && len(leaseKeys) == 0 {
+		return
+	}
+
+	var stopKeepalive func()
+	if len(leaseKeys) > 0 {
+		p.activeLeases.Add(int64(len(leaseKeys)))
+		if p.multiConc != nil {
+			keepaliveCtx, cancelKeepalive := context.WithTimeout(context.WithoutCancel(ctx), maxLeaseKeepaliveDuration)
+			stopLoop := redisstate.StartLeaseKeepalive(
+				keepaliveCtx, p.multiConc, leaseKeys, leaseID, leaseLocal,
+				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
+			)
+			stopKeepalive = func() {
+				stopLoop()
+				cancelKeepalive()
+			}
+		}
+	}
+
+	var tpmRemaining int64
+	if tpmIdx >= 0 {
+		tpmRemaining = checks[tpmIdx].Remaining
+	}
+	hold := &requestHold{
+		plugin:          p,
+		tpmKeys:         tpmKeys,
+		estimate:        estimate,
+		window:          d.Window,
+		tpmLocal:        d.Local,
+		remaining:       tpmRemaining,
+		setKeyTokenMeta: setKeyTokenMeta,
+		leaseKeys:       leaseKeys,
+		leaseID:         leaseID,
+		leaseLocal:      leaseLocal,
+		stopKeepalive:   stopKeepalive,
+	}
+	st := p.getOrInitState(rc)
+	st.mu.Lock()
+	st.requestHold = hold
+	st.mu.Unlock()
+}
+
+func (p *Plugin) getModelDB() *modeldb.ModelDB {
+	p.mu.RLock()
+	fn := p.modelDB
+	p.mu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	return fn()
+}
+
+// estimateTokens computes the pre-request token reservation for TPM limits
+// across Chat, Completions, Embeddings, Anthropic Messages, OpenAI Responses,
+// and Gemini /v1beta (using rc.PassThrough.ChatRequest on native pass-through
+// routes). Output tokens use explicit max_completion_tokens / max_tokens, else
+// min(modelDB.MaxOutputTokens, cap) with cap = the org's default_output_tokens
+// and fallback min(1024, cap) for unknown models. With default_output_tokens
+// unset (or no org config, as for a key's own rate_limit_tpm) nothing is
+// reserved for output, so a request without max_tokens holds its prompt only.
+func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig) int64 {
+	if rc == nil {
+		return 0
+	}
+	// Counting tokens uses none, whatever the prompt's size. A count is still a
+	// request, and is refused once the minute's tokens are spent.
+	switch rc.EndpointType {
+	case "anthropic_count_tokens", "genai_count_tokens":
+		return 0
+	}
 	switch {
 	case rc.Request != nil:
-		n := int64(tokenizer.EstimateTokens(rc.Request.Messages))
-		if m := rc.Request.MaxCompletionTokens; m != nil && *m > 0 {
-			n += int64(*m)
-		} else if m := rc.Request.MaxTokens; m != nil && *m > 0 {
-			n += int64(*m)
-		}
-		return n
+		input := int64(tokenizer.EstimateTokens(rc.Request.Messages))
+		return input + p.estimateOutputTokens(rc, rc.Request.MaxCompletionTokens, rc.Request.MaxTokens, orgRL)
 	case rc.EmbeddingRequest != nil:
-		return int64(len(rc.EmbeddingRequest.Input)/4 + 1)
+		return estimateEmbeddingTokens(rc.EmbeddingRequest)
+	case rc.PassThrough != nil:
+		chatReq, _ := rc.PassThrough.ChatRequest(ctx)
+		if chatReq != nil {
+			input := int64(tokenizer.EstimateTokens(chatReq.Messages))
+			return input + p.estimateOutputTokens(rc, chatReq.MaxCompletionTokens, chatReq.MaxTokens, orgRL)
+		}
 	}
 	return 0
 }
 
-// tokenHold is a token reservation: what was held, where, and the tightest
-// token counter's remaining tokens after it.
-type tokenHold struct {
-	estimate  int64
-	window    int64
-	local     bool
-	scope     int
-	remaining int64
-}
-
-func (h tokenHold) encode() string {
-	local := "0"
-	if h.local {
-		local = "1"
+func (p *Plugin) estimateOutputTokens(rc *models.RequestContext, maxCompletion, maxTokens *int, orgRL *tenant.RateLimitConfig) int64 {
+	switch rc.EndpointType {
+	case "embedding", "genai_embed", "anthropic_count_tokens", "genai_count_tokens", "video":
+		return 0
 	}
-	return strconv.FormatInt(h.estimate, 10) + "|" + strconv.FormatInt(h.window, 10) + "|" + local + "|" +
-		strconv.Itoa(h.scope) + "|" + strconv.FormatInt(h.remaining, 10)
-}
-
-func decodeTokenHold(s string) (tokenHold, bool) {
-	f := strings.Split(s, "|")
-	if len(f) != 5 {
-		return tokenHold{}, false
+	if maxCompletion != nil && *maxCompletion > 0 {
+		return int64(*maxCompletion)
 	}
-	est, err1 := strconv.ParseInt(f[0], 10, 64)
-	win, err2 := strconv.ParseInt(f[1], 10, 64)
-	scope, err3 := strconv.Atoi(f[3])
-	rem, err4 := strconv.ParseInt(f[4], 10, 64)
-	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-		return tokenHold{}, false
+	if maxTokens != nil && *maxTokens > 0 {
+		return int64(*maxTokens)
 	}
-	return tokenHold{estimate: est, window: win, local: f[2] == "1", scope: scope, remaining: rem}, true
-}
-
-// settleTokens replaces a request's token reservation with the tokens it
-// used: the response's usage when it has one; nothing when the request failed
-// with no answer at all (an upstream error, or a later plugin refused it);
-// the estimate when it was answered without usage (a stream that ended
-// before the upstream reported it). The hold is removed, so a request is
-// settled once, before the parallel post-plugins read the metadata.
-func (p *Plugin) settleTokens(rc *models.RequestContext) {
-	raw := rc.Metadata[metaTPMHold]
-	delete(rc.Metadata, metaTPMHold)
-	h, ok := decodeTokenHold(raw)
-	if !ok {
-		return
+	capTokens := int64(orgRL.EffectiveDefaultOutputTokens())
+	if capTokens <= 0 {
+		return 0
 	}
-	delta := int64(0)
-	if used, known := usedTokens(rc); known {
-		delta = used - h.estimate
-	} else if rc.Response == nil && rc.EmbeddingResponse == nil && len(rc.Errors) > 0 {
-		delta = -h.estimate
-	}
-	if delta != 0 {
-		orgID := requestOrgID(rc)
-		var keys [2]string
-		n := 0
-		if h.scope&scopeOrgTPM != 0 {
-			keys[n] = orgCounter(orgID, "tpm")
-			n++
+	if mdb := p.getModelDB(); mdb != nil {
+		for _, m := range []string{rc.RoutedModel, rc.Model} {
+			if m == "" {
+				continue
+			}
+			if _, maxOut, ok := mdb.GetLimits(m); ok && maxOut > 0 {
+				if int64(maxOut) < capTokens {
+					return int64(maxOut)
+				}
+				return capTokens
+			}
 		}
-		if h.scope&scopeKeyTPM != 0 {
-			keys[n] = orgCounterFor(orgID, "key", rc.Metadata["auth_key_id"], "tpm")
-			n++
+	}
+	if int64(tenant.FallbackTPMOutputTokens) < capTokens {
+		return int64(tenant.FallbackTPMOutputTokens)
+	}
+	return capTokens
+}
+
+func estimateEmbeddingTokens(req *models.EmbeddingRequest) int64 {
+	if req == nil || len(req.Input) == 0 {
+		return 0
+	}
+	var single string
+	if json.Unmarshal(req.Input, &single) == nil {
+		if single == "" {
+			return 0
 		}
-		p.multi.Settle(keys[:n], h.window, delta, h.local)
+		n := len(strings.Fields(single))*13/10 + 1
+		if c := (len(single) + 3) / 4; c > n {
+			n = c
+		}
+		return int64(n)
 	}
-	remaining := h.remaining - delta
-	if remaining < 0 {
-		remaining = 0
+	var list []string
+	if json.Unmarshal(req.Input, &list) == nil {
+		var total int64
+		for _, s := range list {
+			if s == "" {
+				continue
+			}
+			n := len(strings.Fields(s))*13/10 + 1
+			if c := (len(s) + 3) / 4; c > n {
+				n = c
+			}
+			total += int64(n)
+		}
+		if total > 0 {
+			return total
+		}
 	}
-	rc.SetResponseHeader("x-ratelimit-remaining-tokens", strconv.FormatInt(remaining, 10))
+	return int64(len(req.Input)/4 + 1)
 }
 
 // usedTokens is the request's token usage, when its response reported one. A
 // withheld answer's usage counts: the provider gave it (answerUsage).
 func usedTokens(rc *models.RequestContext) (int64, bool) {
+	if rc == nil {
+		return 0, false
+	}
 	if u := answerUsage(rc); u != nil {
 		if u.TotalTokens > 0 {
 			return int64(u.TotalTokens), true
@@ -418,40 +1058,8 @@ func usedTokens(rc *models.RequestContext) (int64, bool) {
 	return 0, false
 }
 
-// leaseTTL is how long a slot lives when nobody releases it: the request's
-// deadline plus a minute, so a pod that dies mid-request frees its slot. A
-// request with no deadline is held for at most defaultLeaseTTL.
-func leaseTTL(ctx context.Context) time.Duration {
-	if d, ok := ctx.Deadline(); ok {
-		return time.Until(d) + time.Minute
-	}
-	return defaultLeaseTTL
-}
-
-const defaultLeaseTTL = 11 * time.Minute
-
 func newLeaseID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
-}
-
-func localFlag(local bool) string {
-	if local {
-		return "1"
-	}
-	return "0"
-}
-
-// releaseParallel gives back the request's in-flight slot, once: the hold is
-// removed, so a second call does nothing.
-func (p *Plugin) releaseParallel(rc *models.RequestContext) {
-	raw := rc.Metadata[metaParallelHold]
-	delete(rc.Metadata, metaParallelHold)
-	id, local, ok := strings.Cut(raw, "|")
-	if !ok || id == "" {
-		return
-	}
-	key := orgCounterFor(requestOrgID(rc), "key", rc.Metadata["auth_key_id"], "parallel")
-	p.conc.Release(key, id, local == "1")
 }

@@ -109,7 +109,7 @@ const Option = ({ option, active, onPick }) => {
     >
       <Iconify
         icon={kindIcon(kind)}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>

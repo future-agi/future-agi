@@ -24,13 +24,26 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, Count, DecimalField, F, Q, QuerySet, Sum, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from pydantic import ValidationError
 
 from integrations.services.github_app import installation_connected
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -125,6 +138,7 @@ from simulate.services.harness_verify import (
     preview_required_held_back,
     read_held_back,
     require_held_back,
+    retry_on_deadlock,
 )
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
@@ -180,19 +194,42 @@ def counts_as_attempt(fix_run: AgentFixRun) -> bool:
     )
 
 
+def fix_runs_for_verdict(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Slim queryset for the verdict poll: only the attempt, its source run (and
+    environment for reader visibility), and its candidates."""
+    return runs.select_related("source_run__environment").prefetch_related("candidates")
+
+
+def used_attempts_queryset(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
+    """Outside attempts and sandbox-free verify runs on ``source_run`` that use one of
+    the baseline's attempts (``counts_as_attempt``), oldest first.
+
+    Filters in SQL with ``EXISTS`` so unchecked retries are never loaded and no
+    ``candidates`` prefetch runs.
+    """
+    has_verdict = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run_id=OuterRef("pk"),
+        verdict__isnull=False,
+    )
+    return AgentFixRun.no_workspace_objects.filter(
+        Q(request__outside_candidate__number__isnull=False)
+        | Q(request__verify_change__number__isnull=False),
+        ~Q(state__in=AgentFixRun.UNCHECKED_ENDINGS) | Exists(has_verdict),
+        source_run=source_run,
+    ).order_by("created_at", "id")
+
+
+def used_attempts_count(
+    source_run: HostedHarnessJob, *, limit: int = OUTSIDE_ATTEMPTS_MAX
+) -> int:
+    """Count used attempts up to ``limit`` with an ordered LIMIT/EXISTS query."""
+    return used_attempts_queryset(source_run)[:limit].count()
+
+
 def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
     """Every outside attempt and sandbox-free verify run on ``source_run`` that uses one
     of the baseline's attempts (counts_as_attempt), oldest first."""
-    all_verify = AgentFixRun.no_workspace_objects.filter(
-        Q(request__outside_candidate__number__isnull=False)
-        | Q(request__verify_change__number__isnull=False),
-        source_run=source_run,
-    ).order_by("created_at", "id")
-    return [
-        attempt
-        for attempt in all_verify.prefetch_related("candidates")
-        if counts_as_attempt(attempt)
-    ]
+    return list(used_attempts_queryset(source_run))
 
 
 def attempts_used(
@@ -273,11 +310,15 @@ def read_then_mark(
     served = read(readable)
     if readable is None:
         return served
-    with transaction.atomic():
-        marked = cases_readable(request, environment)
-        if marked != readable:
-            served = read(marked)
-    return served
+
+    def _mark() -> _Served:
+        with transaction.atomic():
+            marked = cases_readable(request, environment)
+            if marked != readable:
+                return read(marked)
+            return served
+
+    return retry_on_deadlock(_mark)
 
 
 def import_readable(
@@ -309,16 +350,20 @@ def import_readable(
         traces = SessionTraces(environment.id)
     seen = frozenset(preview_required_held_back(environment).seen_keys)
     keys = _shown_keys(environment, evidence_import, seen, traces)
+
     # Marked only now, as before: first every case it may read, then the cases the
     # read shows.
-    with transaction.atomic():
-        marked = frozenset(require_held_back(environment).seen_keys)
-        if marked != seen:
-            # Changed since the preview, by another call: followed again with the
-            # cases marked; a refusal now rolls the marking back.
-            keys = _shown_keys(environment, evidence_import, marked, traces)
-        readable = frozenset(require_held_back(environment, keys).seen_keys)
-    return readable
+    def _mark() -> Readable:
+        with transaction.atomic():
+            marked = frozenset(require_held_back(environment).seen_keys)
+            marked_keys = keys
+            if marked != seen:
+                # Changed since the preview, by another call: followed again with the
+                # cases marked; a refusal now rolls the marking back.
+                marked_keys = _shown_keys(environment, evidence_import, marked, traces)
+            return frozenset(require_held_back(environment, marked_keys).seen_keys)
+
+    return retry_on_deadlock(_mark)
 
 
 def resolve_import_readable(
@@ -490,7 +535,7 @@ def _attempt_scope(
             ),
             surfaces=allowed_surfaces,
             locked_paths=list(constraints.locked_paths),
-            budget_usd=BUDGET_CREDITS_MAX / 100,
+            budget_usd=float(BUDGET_CREDITS_MAX),
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
             allowed_models=seen,
@@ -662,7 +707,7 @@ def outside_attempt_request(
                 "locked_paths": merge_locked_paths(
                     constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
-                "budget_usd": budget_credits / 100,
+                "budget_usd": float(budget_credits),
                 "outside_candidate": OutsideCandidate(
                     summary=summary, number=number, reader=reader
                 ).model_dump(mode="json"),
@@ -683,9 +728,7 @@ def attempt_budget_credits(
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(
-        1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous) * 100)
-    )
+    hold = max(1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous)))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",
@@ -1128,6 +1171,7 @@ def coding_agent_brief(
         raw_blocked = _source_run_result_blocker(ran, source_run=source_run)
 
     blocked = _launch_blocked(raw_blocked)
+    attempts_refused = attempts_used(used, reader=reader)
     request, files = None, []
     try:
         if permanent is None:
@@ -1144,15 +1188,21 @@ def coding_agent_brief(
                     version=version,
                 )
                 attempt_budget_credits(source_run, request, previous)
-            files = _source_archive_file_paths(source_run, kind=kind)
+            if attempts_refused is None:
+                files = _source_archive_file_paths(source_run, kind=kind)
     except HostedHarnessError as exc:
         if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
             blocked = _launch_blocked(exc)
-    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and (
-        refused := attempts_used(used, reader=reader)
-    ):
-        blocked = _launch_blocked(refused)
-    held_back = set(request.held_back_scenario_keys) if request else set()
+    if (
+        blocked is None or blocked.code in _ACTIVE_EPOCH_CODES
+    ) and attempts_refused is not None:
+        blocked = _launch_blocked(attempts_refused)
+    attempt_held_back = set(request.held_back_scenario_keys) if request else set()
+    held_back = (
+        attempt_held_back | run_held_back(source_run, ran)
+        if request and reader is not None
+        else attempt_held_back
+    )
     scenarios = {one.key: one for one in ran}
     targets = [
         CodingAgentTarget(
@@ -1165,7 +1215,12 @@ def coding_agent_brief(
         for key in (request.target_scenario_keys if request else [])
         if key not in held_back
     ]
-    failures = source_failures(source_run, request) if request else []
+    brief_request = (
+        request.model_copy(update={"held_back_scenario_keys": sorted(held_back)})
+        if request and held_back != attempt_held_back
+        else request
+    )
+    failures = source_failures(source_run, brief_request) if brief_request else []
     commit = base_commit(source_run)
     environment_version = (
         source_run.environment_version or environment.environment_version
@@ -1190,7 +1245,11 @@ def coding_agent_brief(
         base_commit=commit,
         files=files,
         targets=targets,
-        protected_scenario_keys=request.protected_scenario_keys if request else [],
+        protected_scenario_keys=(
+            [key for key in request.protected_scenario_keys if key not in held_back]
+            if request
+            else []
+        ),
         locked_paths=request.locked_paths if request else [],
         failures=failures,
         attempts=OutsideAttempts(used=used, max=OUTSIDE_ATTEMPTS_MAX),
@@ -1203,7 +1262,7 @@ def coding_agent_brief(
             commit=commit,
             used=used,
             locked=request.locked_paths if request else [],
-            held_back=bool(held_back) if request else None,
+            held_back=bool(attempt_held_back) if request else None,
             reader=reader,
         ),
     )

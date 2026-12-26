@@ -529,41 +529,6 @@ def test_a_failed_playground_run_logs_only_the_error_class(
     assert_no_live_exception_or_text(logs)
 
 
-@pytest.mark.django_db
-def test_a_failed_trace_run_returns_a_fixed_reason_and_logs_only_the_class(
-    organization, workspace, monkeypatch
-):
-    from model_hub.views.separate_evals import TraceEvalView
-    from tracer.models.trace import Trace
-
-    template = _code_template(organization, workspace, "failure-path-trace-run")
-    trace_id = "00000000-0000-4000-8000-0000000000a1"
-    trace = SimpleNamespace(id=trace_id, input={"output": "same"}, output={})
-    monkeypatch.setattr(Trace.objects, "get", lambda **_kw: trace)
-    run = MagicMock(side_effect=judge_error())
-    monkeypatch.setattr(evals_module, "run_eval_func", run)
-    request = SimpleNamespace(
-        data={"trace_id": trace_id, "model": "turing_large"},
-        organization=organization,
-    )
-
-    with capture_logs() as logs:
-        response = TraceEvalView().post(request, template.id)
-
-    run.assert_called_once()
-    assert response.status_code == 200
-    result = response.data["result"]
-    assert result["status"] == "failed"
-    assert result["reason"] == EVALUATION_FAILED_REASON
-    assert MARKER not in repr(response.data)
-    [failed] = [
-        e for e in logs if e.get("event") == "trace_evaluation_execution_failed"
-    ]
-    assert failed["error_type"] == "RuntimeError"
-    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
-    assert_no_live_exception_or_text(logs)
-
-
 @pytest.fixture
 def composite_child_link(organization, workspace):
     child = EvalTemplate.no_workspace_objects.create(

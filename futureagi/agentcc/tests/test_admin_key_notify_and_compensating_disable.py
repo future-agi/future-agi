@@ -539,6 +539,7 @@ def test_sync_keys_revokes_tracked_orphan_key_instead_of_adopting_it(
                             "name": "orphan-sync-key",
                             "owner": "owner",
                             "status": "active",
+                            "source": "sync",
                             "metadata": {"org_id": str(organization.id)},
                         }
                     ]
@@ -570,6 +571,7 @@ def test_sync_keys_revokes_tracked_orphan_key_instead_of_adopting_it(
                             "name": "orphan-sync-key",
                             "owner": "owner",
                             "status": "active",
+                            "source": "sync",
                             "metadata": {"org_id": str(organization.id)},
                         }
                     ]

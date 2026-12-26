@@ -110,3 +110,107 @@ def test_sync_billing_config_and_usage_post_migrate_wire_saml_grandfather():
         value_bool=True,
         deleted=False,
     ).exists()
+
+
+@pytest.mark.django_db
+def test_sync_billing_config_restores_soft_deleted_default_and_raises_on_errors(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from django.core.management.base import CommandError
+    from django.utils import timezone
+
+    from ee.usage.services.config import BillingConfig
+
+    # Create or reuse a default PlanEntitlement row, soft-delete it, and mock billing.yaml.
+    target, _ = PlanEntitlement._base_manager.update_or_create(
+        feature="monitors",
+        plan=PlanChoices.FREE,
+        organization=None,
+        defaults={
+            "value_int": 3,
+            "value_bool": None,
+            "deleted": False,
+            "deleted_at": None,
+        },
+    )
+    PlanEntitlement._base_manager.filter(pk=target.pk).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    restore_config = SimpleNamespace(
+        _schema=SimpleNamespace(entitlements={"monitors": {PlanChoices.FREE: 5}})
+    )
+    monkeypatch.setattr(
+        BillingConfig, "reload", classmethod(lambda cls: restore_config)
+    )
+
+    # Dry-run sees it without IntegrityError; apply revives deleted=False, deleted_at=None.
+    call_command("sync_billing_config", "--dry-run")
+    call_command("sync_billing_config")
+    restored = PlanEntitlement._base_manager.get(pk=target.pk)
+    assert restored.deleted is False
+    assert restored.deleted_at is None
+    assert restored.value_int == 5
+
+    # Invalid billing config entry must fail with CommandError instead of exiting 0.
+    bad_config = SimpleNamespace(
+        _schema=SimpleNamespace(entitlements={"monitors": {"nonexistent_plan": 5}})
+    )
+    monkeypatch.setattr(BillingConfig, "reload", classmethod(lambda cls: bad_config))
+    with pytest.raises(CommandError, match="invalid billing.yaml entry error"):
+        call_command("sync_billing_config")
+
+
+@pytest.mark.django_db
+def test_sync_billing_config_prefers_active_row_when_soft_deleted_twin_exists(
+    monkeypatch,
+):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from ee.usage.services.config import BillingConfig
+
+    PlanEntitlement._base_manager.filter(
+        feature="monitors", plan=PlanChoices.FREE, organization=None
+    ).delete()
+    deleted_twin = PlanEntitlement._base_manager.create(
+        feature="monitors",
+        plan=PlanChoices.FREE,
+        organization=None,
+        value_int=1,
+        value_bool=None,
+        deleted=True,
+        deleted_at=timezone.now(),
+    )
+    active_twin = PlanEntitlement._base_manager.create(
+        feature="monitors",
+        plan=PlanChoices.FREE,
+        organization=None,
+        value_int=3,
+        value_bool=None,
+        deleted=False,
+        deleted_at=None,
+    )
+
+    twin_config = SimpleNamespace(
+        _schema=SimpleNamespace(entitlements={"monitors": {PlanChoices.FREE: 7}})
+    )
+    monkeypatch.setattr(BillingConfig, "reload", classmethod(lambda cls: twin_config))
+
+    dry_out = StringIO()
+    call_command("sync_billing_config", "--dry-run", stdout=dry_out)
+    assert "3 → 7" in dry_out.getvalue()
+    assert "1 → 7" not in dry_out.getvalue()
+    active_twin.refresh_from_db()
+    assert active_twin.value_int == 3
+
+    call_command("sync_billing_config", stdout=StringIO())
+    active_twin.refresh_from_db()
+    deleted_twin.refresh_from_db()
+    assert active_twin.deleted is False
+    assert active_twin.value_int == 7
+    assert deleted_twin.deleted is True
+    assert deleted_twin.value_int == 1

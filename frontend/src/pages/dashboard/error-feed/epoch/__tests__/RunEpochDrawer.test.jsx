@@ -52,8 +52,8 @@ const DEFAULTS = {
     { id: "prompt", label: "Instructions", allowed: true, reason: null },
     { id: "code", label: "Code", allowed: false, reason: "Not in the repo" },
   ],
-  budget_credits: 1500,
-  budget_credits_max: 50000,
+  budget_credits: 15,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
@@ -408,7 +408,7 @@ describe("RunEpochDrawer: the plan", () => {
     ).toBe(false);
   });
 
-  it("filters out environments still building and lists only Ready ones", async () => {
+  it("keeps non-ready environments visible and labels them Not ready", async () => {
     const reads = answer;
     api.get.mockImplementation((url, config) =>
       url === "/simulate/api/harness-environments/"
@@ -428,7 +428,68 @@ describe("RunEpochDrawer: the plan", () => {
     renderDrawer();
     const list = await screen.findByTestId("epoch-environments");
     expect(within(list).getByText("Ready line")).toBeInTheDocument();
-    expect(within(list).queryByText("Building line")).toBeNull();
+    expect(within(list).getByText("Building line")).toBeInTheDocument();
+    expect(within(list).getByTestId("environment-not-ready")).toHaveTextContent(
+      "Not ready",
+    );
+  });
+
+  it("paginates past the first 100 environments when page 1 has no pickable rows", async () => {
+    const reads = answer;
+    api.get.mockImplementation((url, config) => {
+      if (url === "/simulate/api/harness-environments/") {
+        const page = config?.params?.page ?? 1;
+        if (page === 1) {
+          return Promise.resolve({
+            data: {
+              count: 101,
+              next: "/simulate/api/harness-environments/?page=2",
+              results: [
+                {
+                  ...envRow(VOICE_ENV, "Non-pickable page 1", "github"),
+                  epoch_pickable: false,
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            count: 101,
+            next: null,
+            results: [envRow(ENV, "Page two environment", "github")],
+          },
+        });
+      }
+      return reads(url, config);
+    });
+    renderDrawer();
+    const list = await screen.findByTestId("epoch-environments");
+    expect(within(list).getByText("Page two environment")).toBeInTheDocument();
+  });
+
+  it("shows a retryable error instead of empty state when a later environment page fails", async () => {
+    const reads = answer;
+    api.get.mockImplementation((url, config) => {
+      if (url === "/simulate/api/harness-environments/") {
+        const page = config?.params?.page ?? 1;
+        if (page === 1) {
+          return Promise.resolve({
+            data: {
+              count: 101,
+              next: "/simulate/api/harness-environments/?page=2",
+              results: [],
+            },
+          });
+        }
+        return Promise.reject(new Error("page 2 failed"));
+      }
+      return reads(url, config);
+    });
+    renderDrawer();
+    expect(
+      await screen.findByText("Could not load your environments."),
+    ).toBeInTheDocument();
   });
 
   it("stores return context in sessionStorage when Build an environment is clicked", async () => {
@@ -719,7 +780,7 @@ describe("RunEpochDrawer: the review", () => {
       case_ids: [CASE_A],
       surfaces: ["prompt"],
       locked_paths: [],
-      budget_credits: 1500,
+      budget_credits: 15,
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
       notify_me: true,

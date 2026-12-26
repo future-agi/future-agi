@@ -59,7 +59,7 @@ export function SamplingWindow({ start, end, ongoing = false }) {
         sx={{
           "& > summary": {
             cursor: "pointer",
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
           },
         }}

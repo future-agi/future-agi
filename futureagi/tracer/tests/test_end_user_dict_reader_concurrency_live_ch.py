@@ -6,7 +6,7 @@ id refuses a second in-flight query on that session ("Attempt to execute
 concurrent queries within the same session"), which surfaced as intermittent
 500s from the Sessions list when several pages loaded at once.
 
-Reads only: ``dictGetOrNull`` over random ids, no DDL and no DML. The target is
+Reads only: `end_users` lookups over random ids, no DDL and no DML. The target is
 the loopback ``test_*`` database conftest proves is the test sidecar.
 """
 

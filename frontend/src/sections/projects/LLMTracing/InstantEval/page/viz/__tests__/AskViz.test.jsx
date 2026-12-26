@@ -11,6 +11,7 @@ import {
   AskTimeline,
   matchesFilter,
 } from "../index";
+import { CONTENT_UNAVAILABLE_VALUE } from "src/components/traceDetailDrawer/contentUnavailable";
 import { normalizeQuestion, runTally, summarizeRecords } from "../askSummary";
 import {
   buildTimeline,
@@ -376,6 +377,49 @@ describe("AskTimeline", () => {
       configId: QUESTIONS[1].configId,
       answer: null,
     });
+  });
+});
+
+describe("AskTimeline's card for a row whose input could not be read", () => {
+  const CHIP = "content-unavailable-chip";
+
+  // Hovers the bottom square of the first column with rows and returns
+  // that square's record.
+  function hoverFirstSquare(records) {
+    const { container } = renderViz(AskTimeline, { records });
+    const { timeline, colW, pitch, baseY } = geometryOf(records, run.window);
+    const col = timeline.columns.findIndex((c) => c.items.length);
+    const svg = container.querySelector("svg[role='img']");
+    fireEvent.mouseMove(svg, {
+      clientX: col * colW + colW / 2,
+      clientY: baseY - pitch / 2,
+    });
+    return timeline.columns[col].items[0].record;
+  }
+
+  it("marks the label with the chip and no preview wording", () => {
+    const record = hoverFirstSquare(
+      run.records.map((r) => ({
+        ...r,
+        excerpt: "",
+        content_unavailable: ["input"],
+      })),
+    );
+    expect(screen.getByText("Click to open")).toBeInTheDocument();
+    expect(record.label).not.toBe("");
+    expect(screen.getByText(record.label)).toBeInTheDocument();
+    expect(screen.getByTestId(CHIP)).toHaveAttribute(
+      "aria-label",
+      CONTENT_UNAVAILABLE_VALUE,
+    );
+    expect(screen.queryByText(/preview/i)).toBeNull();
+  });
+
+  it("shows no chip for a row that was read", () => {
+    const record = hoverFirstSquare(run.records);
+    expect(screen.getByText("Click to open")).toBeInTheDocument();
+    expect(screen.getByText(record.excerpt)).toBeInTheDocument();
+    expect(screen.queryByTestId(CHIP)).toBeNull();
   });
 });
 

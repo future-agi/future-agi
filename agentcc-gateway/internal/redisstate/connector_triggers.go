@@ -6,10 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
+
+const maxTriggerEndpointRecordBytes = 16 << 10
 
 // ConnectorTriggerStore atomically replaces a bounded org snapshot. Replay
 // reservations, subscriptions, jobs and receipts cannot commit independently.
@@ -26,6 +29,13 @@ func NewConnectorTriggerStore(client *Client, prefix string) *ConnectorTriggerSt
 func (s *ConnectorTriggerStore) key(org string) string {
 	digest := sha256.Sum256([]byte(org))
 	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":{" + hex.EncodeToString(digest[:]) + "}:state"
+}
+func (s *ConnectorTriggerStore) orgsKey() string {
+	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":orgs"
+}
+func (s *ConnectorTriggerStore) endpointKey(endpointID string) string {
+	digest := sha256.Sum256([]byte(endpointID))
+	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":ep:{" + hex.EncodeToString(digest[:]) + "}"
 }
 func (s *ConnectorTriggerStore) do(ctx context.Context, org string, fn func(context.Context, redis.UniversalClient) error) error {
 	if s == nil || s.client == nil || org == "" || len(org) > 256 || len(s.prefix) > 1024 {
@@ -49,6 +59,10 @@ if old ~= ARGV[1] then return 0 end
 redis.call('SET', KEYS[1], ARGV[2])
 return 1
 `)
+var triggerEndpointLoad = redis.NewScript(`
+if redis.call('STRLEN', KEYS[1]) > 16384 then return redis.error_reply('trigger endpoint oversized') end
+return redis.call('GET', KEYS[1])
+`)
 
 func (s *ConnectorTriggerStore) Load(ctx context.Context, org string) ([]byte, error) {
 	var raw []byte
@@ -70,9 +84,74 @@ func (s *ConnectorTriggerStore) CompareSwap(ctx context.Context, org string, old
 	}
 	var changed bool
 	err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		// Record the org in the durable org index before committing state so
+		// workers still visit orgs with queued jobs even after connection or
+		// tenant-config revocation, while a state CAS error still commits no
+		// snapshot change.
+		if err := r.SAdd(ctx, s.orgsKey(), org).Err(); err != nil {
+			return err
+		}
 		n, err := triggerSnapshotCAS.Run(ctx, r, []string{s.key(org)}, string(old), string(next)).Int()
 		changed = err == nil && n == 1
 		return err
 	})
 	return changed, err
+}
+
+// RecordOrg adds org to the durable connector-trigger org index so delivery
+// workers visit it across restarts and after connection revocation.
+func (s *ConnectorTriggerStore) RecordOrg(ctx context.Context, org string) error {
+	return s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		return r.SAdd(ctx, s.orgsKey(), org).Err()
+	})
+}
+
+// ListOrgs returns the sorted set of org IDs recorded in durable trigger state.
+func (s *ConnectorTriggerStore) ListOrgs(ctx context.Context) ([]string, error) {
+	var orgs []string
+	err := s.do(ctx, "_", func(ctx context.Context, r redis.UniversalClient) error {
+		members, err := r.SMembers(ctx, s.orgsKey()).Result()
+		if err != nil {
+			return err
+		}
+		sort.Strings(members)
+		orgs = members
+		return nil
+	})
+	return orgs, err
+}
+
+// PutEndpoint stores the bounded non-secret reverse-lookup metadata for an
+// active webhook trigger endpoint ID.
+func (s *ConnectorTriggerStore) PutEndpoint(ctx context.Context, endpointID string, raw []byte) error {
+	if len(raw) == 0 || len(raw) > maxTriggerEndpointRecordBytes {
+		return errors.New("trigger endpoint record size invalid")
+	}
+	return s.do(ctx, endpointID, func(ctx context.Context, r redis.UniversalClient) error {
+		return r.Set(ctx, s.endpointKey(endpointID), raw, 0).Err()
+	})
+}
+
+// GetEndpoint returns the stored reverse-lookup metadata for endpointID, or
+// (nil, nil) if no record exists.
+func (s *ConnectorTriggerStore) GetEndpoint(ctx context.Context, endpointID string) ([]byte, error) {
+	var raw []byte
+	err := s.do(ctx, endpointID, func(ctx context.Context, r redis.UniversalClient) error {
+		value, err := triggerEndpointLoad.Run(ctx, r, []string{s.endpointKey(endpointID)}).Text()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		if err == nil {
+			raw = []byte(value)
+		}
+		return err
+	})
+	return raw, err
+}
+
+// DeleteEndpoint removes endpointID from the reverse-lookup index.
+func (s *ConnectorTriggerStore) DeleteEndpoint(ctx context.Context, endpointID string) error {
+	return s.do(ctx, endpointID, func(ctx context.Context, r redis.UniversalClient) error {
+		return r.Del(ctx, s.endpointKey(endpointID)).Err()
+	})
 }

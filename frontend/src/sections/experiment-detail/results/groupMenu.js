@@ -50,10 +50,22 @@ export function fromHeaderItems(items) {
 const AGG_ITEMS = [
   { value: "avg", label: "Average" },
   { value: "median", label: "Median" },
+  // The lowest and highest row value of the run. Offered on score columns
+  // only: on a pass/fail or yes/no column they are always 0% or 100%.
+  { value: "lowest", label: "Minimum", rangeOnly: true },
+  { value: "highest", label: "Maximum", rangeOnly: true },
   // W1-4: the share of answered rows the judge said N/A on (an eval whose
   // judge can answer N/A on a run in view: R3 `answers_na`).
   { value: "na_rate", label: "N/A rate", naOnly: true },
 ];
+
+/**
+ * Whether a column's values spread over a range, so its Minimum and Maximum
+ * say something: not a pass/fail, yes/no or pairwise column (0 or 1 a row).
+ */
+export function rangeAggOffered(def) {
+  return !["pass_fail", "thumbs", "pairwise"].includes(def?.output_type);
+}
 
 /**
  * W1-8: the trial reducers of an eval whose runs have k > 1 tries per row:
@@ -126,7 +138,9 @@ export function buildGroupMenu(group, o) {
     const pick = (a) =>
       resultsAggOffered(a.value) ? () => o.setAgg(a.value) : () => {};
     AGG_ITEMS.filter(
-      (a) => !a.naOnly || (group.kind === "eval" && def?.answers_na),
+      (a) =>
+        (!a.naOnly || (group.kind === "eval" && def?.answers_na)) &&
+        (!a.rangeOnly || rangeAggOffered(def)),
     ).forEach((a) =>
       items.push({
         label: a.label,
@@ -163,14 +177,14 @@ export function buildGroupMenu(group, o) {
         : { onClick: () => {}, disabled: true, secondary: NOT_IN_RELEASE };
     items.push({
       label: "Sort by biggest regression",
-      icon: "material-symbols:trending-down-rounded",
+      icon: "solar:graph-down-linear",
       disabled: !o.multiRun || !run,
       divider: metricLike,
       ...sortItem(`delta:${group.key}:${run}:asc`),
     });
     items.push({
       label: "Sort by biggest improvement",
-      icon: "material-symbols:trending-up-rounded",
+      icon: "solar:graph-up-linear",
       disabled: !o.multiRun || !run,
       ...sortItem(`delta:${group.key}:${run}:desc`),
     });
@@ -180,8 +194,8 @@ export function buildGroupMenu(group, o) {
     items.push({
       label: o.showReasons ? "Hide reasons" : "Show reasons",
       icon: o.showReasons
-        ? "mdi:text-box-remove-outline"
-        : "mdi:text-box-outline",
+        ? "solar:document-text-linear"
+        : "solar:document-linear",
       onClick: o.toggleReasons,
       divider: true,
     });
@@ -192,8 +206,8 @@ export function buildGroupMenu(group, o) {
       label: def.higher_is_better ? "Higher is better" : "Lower is better",
       secondary: "Direction is set on the eval",
       icon: def.higher_is_better
-        ? "material-symbols:arrow-upward-rounded"
-        : "material-symbols:arrow-downward-rounded",
+        ? "solar:arrow-up-linear"
+        : "solar:arrow-down-linear",
       disabled: true,
       divider: group.kind !== "eval",
     });
@@ -202,14 +216,14 @@ export function buildGroupMenu(group, o) {
   if (group.kind === "eval" && o.openEvalDetails) {
     items.push({
       label: "Eval details",
-      icon: "mdi:information-outline",
+      icon: "solar:info-circle-linear",
       onClick: () => o.openEvalDetails(group),
     });
   }
   if (group.kind === "eval" && o.rerunEval && !o.readOnly) {
     items.push({
       label: "Re-score this eval…",
-      icon: "mdi:refresh",
+      icon: "solar:restart-linear",
       onClick: () => o.rerunEval(group),
     });
   }
@@ -219,7 +233,7 @@ export function buildGroupMenu(group, o) {
   else
     items.push({
       label: "Hide column",
-      icon: "mdi:eye-off-outline",
+      icon: "solar:eye-closed-linear",
       onClick: o.hide,
       divider: true,
     });

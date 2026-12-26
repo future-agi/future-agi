@@ -163,6 +163,9 @@ def test_unsafe_connections_rejected(key, value):
         {"pg_user": ""},
         {"hosted": "false"},
         {"peerdb_url": "http://secret@flow"},
+        {"trajectory_dedup_mode": "ON"},
+        {"trajectory_dedup_mode": ""},
+        {"trajectory_dedup_mode": "shadow"},
     ],
 )
 def test_direct_config_cannot_bypass_validation(changes):
@@ -457,6 +460,89 @@ def test_native_write_boundary_rejects_cdc_and_source_ddl(harness, monkeypatch):
     harness.raw.insert.assert_not_called()
 
 
+def test_native_write_boundary_admits_only_the_packaged_040_upgrade(
+    harness, monkeypatch
+):
+    monkeypatch.setattr(cli.native, "inspect_native", Mock(return_value=()))
+    upgrade = cli.native.native_upgrade_statements("default")
+
+    def bootstrap(client, **kwargs):
+        for sql in (
+            # Another database, one column, or a changed type is not packaged.
+            upgrade["spans"].replace("default.spans", "other.spans", 1),
+            upgrade["spans"].split(",\n")[0] + ";",
+            upgrade["spans"].replace("'inline'", "'items_v1'", 1),
+            upgrade["spans"].replace("ADD COLUMN", "MODIFY COLUMN", 1),
+        ):
+            with pytest.raises(cli.InstallError, match="packaged DDL"):
+                client.command(sql)
+        client.command(upgrade["trajectory_items"])
+        client.command(upgrade["spans"])
+        return ("trajectory_items", cli.native.NATIVE_040_UPGRADE)
+
+    monkeypatch.setattr(cli.native, "bootstrap_native", bootstrap)
+    assert harness.run(phase="native", apply=True) == {
+        "ready": True,
+        "created_objects": ["trajectory_items"],
+        "applied_upgrades": [cli.native.NATIVE_040_UPGRADE],
+        "applied": True,
+    }
+    assert [c.args[0] for c in harness.raw.command.call_args_list] == [
+        upgrade["trajectory_items"],
+        upgrade["spans"],
+    ]
+    harness.raw.insert.assert_not_called()
+
+
+def test_native_inspection_reports_the_named_upgrade_separately(harness, monkeypatch):
+    monkeypatch.setattr(
+        cli.native,
+        "inspect_native",
+        Mock(return_value=("spans_hourly_rollup_mv", cli.native.NATIVE_040_UPGRADE)),
+    )
+    assert harness.run(phase="native") == {
+        "ready": False,
+        "missing_objects": ["spans_hourly_rollup_mv"],
+        "pending_upgrades": [cli.native.NATIVE_040_UPGRADE],
+        "applied": False,
+    }
+    harness.raw.command.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, "", "off", " OFF "])
+def test_dedup_mode_off_or_unset_is_the_default(value):
+    env = {} if value is None else {"FI_TRAJECTORY_DEDUP_MODE": value}
+    assert cli.Config.from_env(env).trajectory_dedup_mode == "off"
+
+
+@pytest.mark.parametrize("value", ["canary", "on", " On "])
+@pytest.mark.parametrize("apply", [False, True])
+def test_native_phase_refuses_trajectory_dedup_in_this_release(value, apply):
+    """A downgrade to the previous release is safe only while no span
+    references trajectory items, so this release keeps dedup off on OSS."""
+    config = cli.Config.from_env({"FI_TRAJECTORY_DEDUP_MODE": value})
+    assert config.trajectory_dedup_mode == value.strip().lower()
+    pg_connect, ch_connect, request = Mock(), Mock(), Mock()
+    with pytest.raises(cli.InstallError, match="FI_TRAJECTORY_DEDUP_MODE must be off"):
+        cli.run(
+            config,
+            apply=apply,
+            phase="native",
+            pg_connect=pg_connect,
+            ch_connect=ch_connect,
+            request=request,
+        )
+    pg_connect.assert_not_called()
+    ch_connect.assert_not_called()
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("value", ["onn", "true", "1"])
+def test_unknown_dedup_mode_is_rejected(value):
+    with pytest.raises(cli.InstallError, match="off, canary or on"):
+        cli.Config.from_env({"FI_TRAJECTORY_DEDUP_MODE": value})
+
+
 def test_native_write_boundary_allows_packaged_039_spans_upgrade(harness, monkeypatch):
     monkeypatch.setattr(
         cli.native,
@@ -683,3 +769,45 @@ def test_main_sanitizes_driver_error_and_never_retries(monkeypatch, capsys):
         and "secret" not in out.err
         and "customer-value" not in out.err
     )
+
+
+def test_main_prints_bootstrap_error_columns_while_keeping_driver_errors_class_only(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        cli.Config, "from_env", Mock(return_value=cli.Config.from_env({}))
+    )
+    monkeypatch.setattr(cli, "_wall_clock_limit", lambda *_: nullcontext())
+
+    for error, expected_fragments in (
+        (
+            cli.native.NativeBootstrapError(
+                "spans: incompatible native table contract "
+                "(spans: missing/unexpected columns ['extra_col'])"
+            ),
+            ("NativeBootstrapError", "extra_col", "missing/unexpected columns"),
+        ),
+        (
+            cli.core.BootstrapError(
+                "spans.duration: incompatible type/default expression"
+            ),
+            ("BootstrapError", "spans.duration"),
+        ),
+    ):
+        monkeypatch.setattr(cli, "run", Mock(side_effect=error))
+        assert cli.main(["--apply"]) == 1
+        err = capsys.readouterr().err
+        for fragment in expected_fragments:
+            assert fragment in err
+        assert "no automatic retry or cleanup" in err
+
+    monkeypatch.setattr(
+        cli,
+        "run",
+        Mock(side_effect=RuntimeError("password=secret-dsn; DEFAULT 'secret-default'")),
+    )
+    assert cli.main(["--apply"]) == 1
+    driver_err = capsys.readouterr().err
+    assert "RuntimeError" in driver_err
+    assert "secret-dsn" not in driver_err
+    assert "secret-default" not in driver_err

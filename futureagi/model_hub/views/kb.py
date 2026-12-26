@@ -39,7 +39,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
     ViewSet for handling KnowledgeBase operations.
     """
 
-    queryset = KnowledgeBase.objects.all()
+    queryset = KnowledgeBase.no_workspace_objects.all()
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
     filter_backends = [filters.SearchFilter]
@@ -187,7 +187,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
             instance = self.get_object()
             instance.deleted = True
             instance.deleted_at = timezone.now()
-            instance.save()
+            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             return self._gm.success_response(
                 "Knowledge base soft deleted successfully", status=204
             )

@@ -16,6 +16,9 @@ class InstantEvalRun(models.Model):
     ``cityHash64(row id)`` order, which is a uniform random sample that reads
     the same rows every time. ``hash_cursor`` is the largest hash read so far,
     so "Read 1,000 more" continues with the next rows in that order.
+
+    Canonical row-lock order across Instant eval and deletion paths:
+    ``InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer``.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -117,7 +120,16 @@ class InstantEvalRow(models.Model):
     # The trace or session itself errored (not the eval).
     error = models.BooleanField(default=False)
     excerpt = models.TextField(blank=True, default="")
+    # The span input the excerpt is cut from could not be read in full (its
+    # trajectory content is gone, or reads are killed): the excerpt is then
+    # empty, the search skips it and the export and the UI mark it. A
+    # database default keeps the previous build's inserts working.
+    excerpt_unavailable = models.BooleanField(default=False, db_default=False)
     trace_id = models.CharField(max_length=255, null=True, blank=True)
+    # The prompt version of the row's first LLM span linked to one, stored
+    # only while Ask's split by version is on: empty when the row ran none,
+    # NULL when it was not read for it.
+    prompt_version = models.CharField(max_length=64, null=True, blank=True)
 
     class Meta:
         db_table = "tracer_instant_eval_row"

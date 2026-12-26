@@ -1,5 +1,5 @@
 import { Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   forwardRef,
@@ -69,7 +69,7 @@ const EvalsGrid = forwardRef(
         suppressHeaderContextMenu: true,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
         },
       }),

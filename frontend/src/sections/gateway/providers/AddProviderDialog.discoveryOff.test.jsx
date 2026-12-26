@@ -12,6 +12,9 @@ const { discover, hydrate, save, inventory } = vi.hoisted(() => ({
   save: vi.fn(),
   inventory: { config: {}, orgConfig: {} },
 }));
+vi.mock("./providerDiscovery", () => ({
+  PROVIDER_MODEL_DISCOVERY_ENABLED: false,
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => false,
@@ -266,6 +269,7 @@ describe("launch discovery OFF", () => {
     show({ name: "openai", config: { models: ["untrusted-legacy-id"], default_timeout: 30 } });
     await screen.findByText("gpt-4o");
     expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "test-dummy-key-value");
     await pastDebounce();
     expect(discover).not.toHaveBeenCalled();
@@ -348,7 +352,8 @@ describe("connected presets", () => {
     expect(screen.getByLabelText("API path prefix")).toHaveValue("/saved");
     expect(screen.getByLabelText("Timeout")).toHaveValue("42");
     expect(screen.getByLabelText("Max concurrent")).toHaveValue(7);
-    expect(screen.getByLabelText(/^API key/)).toHaveValue("");
+    expect(screen.getByLabelText(/^API key/)).toHaveAttribute("readonly");
+    expect(screen.getByLabelText(/^API key/)).toHaveValue("••••••••");
     await screen.findByText("gpt-4o");
     expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
     expect(save).not.toHaveBeenCalled();

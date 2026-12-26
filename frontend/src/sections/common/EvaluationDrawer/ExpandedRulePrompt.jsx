@@ -99,7 +99,8 @@ const ExpandedRulePrompt = ({
             },
             inputProps: {
               style: {
-                minHeight: "100%",
+                // Fill the box minus the textarea's own top and bottom padding, so it never scrolls.
+                minHeight: "calc(100% - 12px)",
               },
             },
           }}

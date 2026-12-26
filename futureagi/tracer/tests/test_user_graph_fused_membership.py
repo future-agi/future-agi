@@ -19,6 +19,10 @@ from tracer.services.clickhouse.v2.query_builders.user_time_series import (
     UserGraphMembershipPlan,
     UserTimeSeriesQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 pytestmark = pytest.mark.unit
 PROJECT = "11111111-1111-4111-8111-111111111111"
@@ -44,6 +48,9 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
+    # SQL compiles as with the trajectory store off, without a schema probe.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        yield
 
 
 def _leaf(

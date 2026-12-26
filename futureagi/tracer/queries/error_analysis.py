@@ -31,9 +31,17 @@ from tracer.models.trace_error_analysis_task import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    require_full_content,
+)
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
+
+# The consumer named when a span's full content cannot be read.
+TRACE_ERROR_ANALYSIS_CONSUMER = "trace_error_analysis"
 
 
 class TraceErrorAnalysisDB:
@@ -81,9 +89,18 @@ class TraceErrorAnalysisDB:
 
         ``project_id`` is the trace's verified project: the same trace id can
         exist in another project or organization.
+
+        The spans feed the trace error-analysis LLM (its execution tree, the
+        judge's read and search tools): a span whose full input or output
+        could not be read raises ``TrajectoryContentUnavailable`` rather than
+        hand the agent a preview as content.
         """
         with get_reader() as reader:
-            return reader.list_by_trace(str(trace_id), project_id=str(project_id))
+            spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
+        checked: list[CHSpan] = require_full_content(
+            spans, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+        )
+        return checked
 
     def get_or_create_error_pattern(
         self,
@@ -205,8 +222,10 @@ class TraceErrorAnalysisDB:
                 project_id__in=[str(pid) for pid in project_ids],
             )
 
+            # No join to ``trace``: collector traces live in ClickHouse only,
+            # with no PG Trace row, and an inner join would drop their analyses.
             result: TraceErrorAnalysis | None = (
-                query.select_related("trace", "project")
+                query.select_related("project")
                 .prefetch_related("error_details", "analysis_error_groups")
                 .order_by("-analysis_date")
                 .first()
@@ -293,7 +312,14 @@ class TraceErrorAnalysisDB:
                 return []
             with get_reader() as reader:
                 spans = reader.list_by_trace(trace_id, project_id=str(project_id))
-            return [s for s in spans if (s.status or "").upper() == "ERROR"]
+            errors = [s for s in spans if (s.status or "").upper() == "ERROR"]
+            checked: list[CHSpan] = require_full_content(
+                errors, consumer=TRACE_ERROR_ANALYSIS_CONSUMER
+            )
+            return checked
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A trace whose content cannot be read is not "no error spans".
+            raise
         except Exception as e:
             logger.exception(f"Error in get_error_spans_for_trace: {str(e)}")
             return []
@@ -1174,7 +1200,9 @@ class TraceErrorAnalysisDB:
     ) -> QuerySet:
         """
         Get all TraceErrorDetail records for a set of trace IDs in one project.
-        Returns queryset with analysis and trace pre-loaded.
+        Returns queryset with analysis and project pre-loaded. ``trace`` is not
+        joined: a ClickHouse-only trace has no PG Trace row, and an inner join
+        would drop its details.
 
         Trace ids are chosen by the client, so the same id can have analyses
         in several projects or organizations; only analyses of ``project_id``
@@ -1189,7 +1217,7 @@ class TraceErrorAnalysisDB:
                     analysis__trace_id__in=trace_ids,
                     analysis__project_id=project_id,
                 )
-                .select_related("analysis", "analysis__trace", "analysis__project")
+                .select_related("analysis", "analysis__project")
                 .order_by("-analysis__analysis_date", "error_id"),
             )
         except Exception as e:
@@ -1201,7 +1229,8 @@ class TraceErrorAnalysisDB:
     ) -> QuerySet:
         """
         Get the latest TraceErrorAnalysis in ``project_id`` for each trace in
-        the given set. Returns queryset with trace and project pre-loaded.
+        the given set. Returns queryset with project pre-loaded; ``trace`` is
+        not joined, so ClickHouse-only traces (no PG Trace row) are kept.
 
         The project filter runs before ``distinct("trace_id")``, so the latest
         row is picked among the project's own analyses only. No project: no
@@ -1215,7 +1244,7 @@ class TraceErrorAnalysisDB:
                 TraceErrorAnalysis.objects.filter(
                     trace_id__in=trace_ids, project_id=project_id
                 )
-                .select_related("trace", "project")
+                .select_related("project")
                 .order_by("trace_id", "-analysis_date")
                 .distinct("trace_id"),
             )
@@ -1485,12 +1514,13 @@ class TraceErrorAnalysisDB:
             )
             return 0
         try:
-            # Get the analysis and error details for this trace
+            # Get the analysis and error details for this trace. No join to
+            # ``trace``: a ClickHouse-only trace has no PG Trace row.
             analysis = (
                 TraceErrorAnalysis.objects.filter(
                     trace_id=trace_id, project_id=project_id
                 )
-                .select_related("project", "trace")
+                .select_related("project")
                 .first()
             )
 
@@ -1500,7 +1530,7 @@ class TraceErrorAnalysisDB:
 
             error_details = list(
                 TraceErrorDetail.objects.filter(analysis=analysis).select_related(
-                    "analysis__project", "analysis__trace"
+                    "analysis__project"
                 )
             )
 
@@ -1536,7 +1566,7 @@ class TraceErrorAnalysisDB:
                 try:
                     # Check if already embedded
                     if self._embedding_exists_for_detail(
-                        detail.id, clusterer.table_name
+                        detail.id, clusterer.table_name, project_id=analysis.project_id
                     ):
                         logger.debug(
                             f"Embedding already exists for error detail {detail.id}"
@@ -1600,9 +1630,13 @@ class TraceErrorAnalysisDB:
             return 0
 
     def _embedding_exists_for_detail(
-        self, error_detail_id: str, table_name: str
+        self, error_detail_id: str, table_name: str, *, project_id: Any
     ) -> bool:
-        """Check if embedding already exists for an error detail"""
+        """Check if embedding already exists for an error detail.
+
+        The embeddings are stored under ``eval_id = project_id``, the first
+        column of the table's sorting key. Without it the check scans every
+        project's embeddings."""
         try:
             from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 
@@ -1612,13 +1646,17 @@ class TraceErrorAnalysisDB:
                 query = f"""
                     SELECT 1
                     FROM {table_name}
-                    WHERE deleted = 0
+                    WHERE eval_id = %(project_id)s
+                    AND deleted = 0
                     AND metadata.value[indexOf(metadata.key, 'error_detail_pk')] = %(detail_id)s
                     LIMIT 1
                 """
                 result = db.execute_read(
                     query,
-                    {"detail_id": str(error_detail_id)},
+                    {
+                        "project_id": str(project_id),
+                        "detail_id": str(error_detail_id),
+                    },
                     max_result_rows=1,
                 )
                 return len(result) > 0

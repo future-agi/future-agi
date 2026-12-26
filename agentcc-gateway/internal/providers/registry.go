@@ -95,6 +95,9 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 		pcfg := cfg.Providers[name]
 		// Apply provider presets (auto-fill base_url, api_format from type).
 		applyProviderPreset(&pcfg)
+		if strings.EqualFold(pcfg.APIFormat, "cohere") && isCohereCompatURL(pcfg.BaseURL) {
+			pcfg.APIFormat = "openai"
+		}
 		if !slices.Contains(providerFormats, pcfg.APIFormat) {
 			r.skipped[name] = true
 			slog.Warn("skipping provider with unsupported api_format", "provider", name, "api_format", pcfg.APIFormat)
@@ -208,6 +211,9 @@ func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig 
 var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia", "twelvelabs"}
 
 func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
+	if strings.EqualFold(cfg.APIFormat, "cohere") && isCohereCompatURL(cfg.BaseURL) {
+		cfg.APIFormat = "openai"
+	}
 	switch cfg.APIFormat {
 	case "openai":
 		if cfg.DecisionProxy == nil && cfg.DecisionDialContext == nil && cfg.Proxy == nil && cfg.DialContext == nil {

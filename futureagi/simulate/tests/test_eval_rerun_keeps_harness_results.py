@@ -6,6 +6,7 @@ config. The rerun clears only the platform's rows, and no platform writer puts a
 pending row over a harness result: only a sealed platform verdict replaces one.
 """
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -428,6 +429,164 @@ def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_editing_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.harness_managed = True
+    column.save(update_fields=["harness_managed"])
+    original_name = column.name
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(url, {"name": "Changed by user"}, format="json")
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
+    assert b"is set by the harness and can't be edited here." in response.content
+    column.refresh_from_db()
+    assert column.name == original_name
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_rerunning_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.harness_managed = True
+    column.save(update_fields=["harness_managed"])
+    execution = call.test_execution
+    url = (
+        f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/"
+    )
+
+    with (
+        patch("simulate.views.run_test.is_harness_run_test", return_value=True),
+        patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task,
+    ):
+        response = auth_client.post(
+            url,
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
+    assert b"is set by the harness and can't be re-run here." in response.content
+    task.apply_async.assert_not_called()
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_editing_and_rerunning_unflagged_uuid5_harness_eval(
+    organization, workspace, auth_client
+):
+    from simulate.services.eval_config_edit import _HARNESS_EVAL_NAMESPACE
+
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+    run_test = execution.run_test
+    unflagged = SimulateEvalConfig.objects.create(
+        id=uuid.uuid5(
+            _HARNESS_EVAL_NAMESPACE,
+            f"{run_test.id}:{column.eval_template_id}:Harness Judge",
+        ),
+        name="Harness Judge",
+        eval_template=column.eval_template,
+        run_test=run_test,
+        mapping={},
+        harness_managed=False,
+    )
+    call.eval_outputs = {str(unflagged.id): dict(HARNESS)}
+    call.save(update_fields=["eval_outputs"])
+    url = f"/simulate/run-tests/{run_test.id}/eval-configs/{unflagged.id}/update/"
+
+    with (
+        patch("simulate.views.run_test.is_harness_run_test", return_value=True),
+        patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task,
+    ):
+        edit_resp = auth_client.post(url, {"name": "Changed by user"}, format="json")
+        rerun_resp = auth_client.post(
+            url,
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+
+    assert edit_resp.status_code == 409, edit_resp.content
+    assert edit_resp.json()["code"] == "harness_result_column"
+    assert rerun_resp.status_code == 409, rerun_resp.content
+    assert rerun_resp.json()["code"] == "harness_result_column"
+    task.apply_async.assert_not_called()
+    unflagged.refresh_from_db()
+    assert unflagged.name == "Harness Judge"
+    call.refresh_from_db()
+    assert call.eval_outputs[str(unflagged.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_harness_eval_with_own_mapping_and_refuses_clearing(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.mapping = {"output": "result"}
+    column.save(update_fields=["mapping"])
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        ok_resp = auth_client.post(url, {"name": "Updated by user"}, format="json")
+        clear_resp = auth_client.post(url, {"mapping": {}}, format="json")
+
+    assert ok_resp.status_code == 200, ok_resp.content
+    assert clear_resp.status_code == 400, clear_resp.content
+    assert b"needs at least one input mapped" in clear_resp.content
+    column.refresh_from_db()
+    assert column.name == "Updated by user"
+    assert column.mapping == {"output": "result"}
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_user_created_unmapped_eval_on_harness_run(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    user_column = SimulateEvalConfig.objects.create(
+        name="User Ask Eval",
+        eval_template=column.eval_template,
+        run_test=call.test_execution.run_test,
+        mapping={},
+    )
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{user_column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(
+            url,
+            {"config": {"run_config": {"agent_mode": "deep"}}, "run": False},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    user_column.refresh_from_db()
+    assert user_column.config["run_config"]["agent_mode"] == "deep"
 
 
 @pytest.mark.integration

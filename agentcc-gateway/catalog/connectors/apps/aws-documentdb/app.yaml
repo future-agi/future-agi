@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-documentdb"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon DocumentDB"
 description: "Manage Amazon DocumentDB MongoDB-compatible clusters, instances, global clusters, and snapshots."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/documentdb/latest/developerguide/API_Operations.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/documentdb/latest/developerguide/API_Operations.html"

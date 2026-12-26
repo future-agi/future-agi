@@ -37,7 +37,7 @@ export const RowNotFound = ({ onOpenHistory, onClose, onFirstRow, detail }) => (
     sx={{ py: 8, px: 3, textAlign: "center" }}
     data-testid="row-not-found"
   >
-    <Iconify icon="solar:widget-linear" width={30} sx={{ color: "text.disabled" }} />
+    <Iconify icon="solar:widget-linear" width={27} sx={{ color: "text.disabled" }} />
     <Typography
       typography="s1"
       color="text.primary"
@@ -177,7 +177,7 @@ export const RowBanner = ({
               ? "solar:danger-triangle-linear"
               : "solar:eye-linear")
         }
-        width={16}
+        width={14}
       />
     </Box>
     <Typography

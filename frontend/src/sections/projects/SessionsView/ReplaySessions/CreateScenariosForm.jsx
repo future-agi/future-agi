@@ -82,8 +82,8 @@ const getExpandActions = (onSaveClick, isLoading = false) => [
       ) : (
         <SvgColor
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
             bgcolor: "text.primary",
           }}
           src="/assets/icons/ic_floppy_save.svg"
@@ -283,8 +283,8 @@ const AgentDefinitionDetails = () => {
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 200ms ease",
                 transformOrigin: "center",
@@ -412,8 +412,8 @@ const ScenarioDetails = () => {
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 200ms ease",
                 transformOrigin: "center",
@@ -514,8 +514,8 @@ const AdditionalDetails = () => {
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
               transition: "transform 200ms ease",
               transformOrigin: "center",

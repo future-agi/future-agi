@@ -48,7 +48,7 @@ const TAG_GAP_PX = 4; // matches sx gap: 0.5 → 4px
 const PLUS_CHIP_RESERVE_PX = 44; // rough reservation for the "+N" chip
 
 const TAG_TEXT_SX = {
-  fontSize: 12,
+  fontSize: 11,
   color: "text.secondary",
   whiteSpace: "nowrap",
 };
@@ -725,17 +725,17 @@ const EvalsListView = () => {
                   sx={{
                     width: 24,
                     height: 24,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                   }}
                 >
                   {isSystem ? (
-                    <Iconify icon="solar:shield-check-bold" width={14} />
+                    <Iconify icon="solar:shield-check-bold" width={13} />
                   ) : (
                     getInitials(name)
                   )}
                 </Avatar>
-                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                   {name}
                 </Typography>
               </Box>
@@ -753,7 +753,7 @@ const EvalsListView = () => {
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -776,7 +776,7 @@ const EvalsListView = () => {
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", fontVariantNumeric: "tabular-nums" }}
+              sx={{ fontSize: "11px", fontVariantNumeric: "tabular-nums" }}
             >
               {version}
             </Typography>
@@ -790,7 +790,7 @@ const EvalsListView = () => {
         size: 120,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
             {OUTPUT_TYPE_LABELS[getValue()] || getValue()}
           </Typography>
         ),
@@ -802,7 +802,7 @@ const EvalsListView = () => {
         size: 110,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
             {getValue() === "composite" ? "Composite" : "Single"}
           </Typography>
         ),
@@ -941,8 +941,8 @@ const EvalsListView = () => {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           onClick={(e) => setFilterAnchorEl(e.currentTarget)}
           sx={{
             borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
@@ -954,7 +954,7 @@ const EvalsListView = () => {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
+          startIcon={<Iconify icon="solar:list-check-bold" width={14} />}
           onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
           sx={{
             borderColor:
@@ -975,7 +975,7 @@ const EvalsListView = () => {
                 size="small"
                 disabled={!canEditEvals}
                 onClick={() => setAddGroupOpen(true)}
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
               >
                 Add group
               </Button>
@@ -995,7 +995,7 @@ const EvalsListView = () => {
                 variant="outlined"
                 color="primary"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={() => setAddGroupOpen(true)}
                 disabled={!canEditEvals}
                 sx={{ typography: "body2" }}
@@ -1005,7 +1005,7 @@ const EvalsListView = () => {
               <Button
                 variant="contained"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={20} />}
+                startIcon={<Iconify icon="solar:add-linear" width={18} />}
                 onClick={() => navigate("/dashboard/evaluations/create")}
                 disabled={!canEditEvals}
                 sx={{ typography: "body2" }}
@@ -1033,7 +1033,7 @@ const EvalsListView = () => {
           return (
             <Chip
               key={tag.value}
-              icon={<Iconify icon={tag.icon} width={14} />}
+              icon={<Iconify icon={tag.icon} width={13} />}
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}

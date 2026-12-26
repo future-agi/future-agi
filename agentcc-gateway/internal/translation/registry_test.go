@@ -20,6 +20,7 @@ func (f *fakeTranslator) ResponseFromCanonical(*models.ChatCompletionResponse) (
 }
 func (f *fakeTranslator) StreamEventsFromCanonical(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
 	return nil, nil

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "harbor-registry"
-version: "1.0.0"
+version: "1.0.3"
 name: "Harbor"
 description: "Operate CNCF Harbor container projects, OCI artifacts, replication policies, and retention rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "vendor.domains"
     url: "https://goharbor.io/docs/main/build-customize-contribute/configure-swagger/"

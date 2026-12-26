@@ -37,6 +37,18 @@ func seedSpendCatalogue(t *testing.T, g *managedTestGateway, enabled bool) time.
 	return at
 }
 
+// spendRaceEvery spaces the token listings a -race run sweeps. The detector
+// slows the full sweep (2.5-5 min plain, a few full-context prompts a row) past
+// twenty minutes, over the package's whole -timeout, and the race step looks
+// for unsynchronised access rather than per-listing arithmetic, which the
+// plain build checks on every listing. A -race run keeps every inclusive
+// listing (no full-context prompt), the stock maximizer and every
+// spendRaceEvery-th eligible listing in sweep order.
+const spendRaceEvery = 16
+
+// spendRaceMaximizer is the listing both profiles peak at (wantMax below).
+const spendRaceMaximizer = "openai/gpt-6-astra"
+
 // Reconstruct the admitted launch envelope's 830 stock / 859 CAT-2 rows from the
 // bundled catalogue, not a copied price fixture: full input context, default
 // and maximal output for each token listing, and the maximal admissible shape
@@ -51,7 +63,7 @@ func TestSpendGuardLaunchEnvelopeParity(t *testing.T) {
 			g.credits.SetMaxOutput(catalogueSpendEstimator(g).MaxOutput)
 			g.ledger.SetMicros("org-m", 1<<50)
 			var mu sync.Mutex
-			rows, inclusiveRows := 0, 0
+			rows, inclusiveRows, eligible, swept := 0, 0, 0, 0
 			maxHold := int64(0)
 			// A token row's message fills the model's whole context, 4 bytes a
 			// token: about 1 GB over a mode's rows for each scenario, from only
@@ -86,6 +98,13 @@ func TestSpendGuardLaunchEnvelopeParity(t *testing.T) {
 						if !cat.ServesManaged(snapshot.ProviderID, id) || !m.Servable(at) {
 							continue
 						}
+						eligible++
+						if raceEnabled && (eligible-1)%spendRaceEvery != 0 && id != spendRaceMaximizer {
+							if card, ok := cat.PriceCard(snapshot.ProviderID, id, ""); ok && card.Inclusive == nil {
+								continue
+							}
+						}
+						swept++
 						t.Run(id, func(t *testing.T) {
 							t.Parallel()
 							card, ok := cat.PriceCard(snapshot.ProviderID, id, "")
@@ -169,6 +188,10 @@ func TestSpendGuardLaunchEnvelopeParity(t *testing.T) {
 			wantRows, wantInclusive, wantMax := 830, 0, int64(106_470_000)
 			if enabled {
 				wantRows, wantInclusive = 859, 29
+			}
+			if raceEnabled {
+				t.Logf("race build: swept %d of %d eligible listings, %d rows", swept, eligible, rows)
+				wantRows = rows // a sample: the plain build pins the full count
 			}
 			if rows != wantRows || inclusiveRows != wantInclusive || maxHold != wantMax {
 				t.Fatalf("envelope rows=%d inclusive=%d max=%d want=%d/%d/%d", rows, inclusiveRows, maxHold, wantRows, wantInclusive, wantMax)

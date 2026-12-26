@@ -13,7 +13,7 @@ from model_hub.views import separate_evals
 
 PRIVATE_ERROR = "private database detail and SQL"
 
-_TARGET_METHODS = (
+_TARGET_HANDLERS = (
     ("CellErrorLocalizerView", "post"),
     ("CellErrorLocalizerView", "get"),
     ("GetEvalTemplateNameView", "post"),
@@ -37,9 +37,9 @@ _TARGET_METHODS = (
     ("GroundTruthDeleteView", "delete"),
     ("GroundTruthTriggerEmbeddingView", "post"),
     ("EvalFeedbackListView", "get"),
-    ("TraceEvalView", "post"),
     ("VersionCompareView", "get"),
     ("EvalPlayGroundAPIView", "post"),
+    (None, "_execute_playground_eval"),
     ("EvalCodeSnippetAPIView", "get"),
     ("EvalPlayGroundFeedbackAPIView", "post"),
     ("UpdateEvalTemplateView", "post"),
@@ -266,21 +266,22 @@ def test_eval_template_bulk_delete_sanitizes_unexpected_errors(monkeypatch):
     _assert_sanitized_400(response)
 
 
-def _target_method_nodes():
+def _target_handler_nodes():
     module_path = Path(separate_evals.__file__)
     tree = ast.parse(module_path.read_text())
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
-    for class_name, method_name in _TARGET_METHODS:
-        class_node = classes[class_name]
-        yield next(
+    for class_name, name in _TARGET_HANDLERS:
+        owner = tree if class_name is None else classes[class_name]
+        function = next(
             node
-            for node in class_node.body
-            if isinstance(node, ast.FunctionDef) and node.name == method_name
+            for node in owner.body
+            if isinstance(node, ast.FunctionDef) and node.name == name
         )
+        yield class_name or name, function
 
 
 def test_all_target_unexpected_handlers_preserve_sanitized_400_contract():
-    for method in _target_method_nodes():
+    for _, method in _target_handler_nodes():
         outer_try = next(node for node in method.body if isinstance(node, ast.Try))
         handler = next(
             item
@@ -298,30 +299,27 @@ def test_all_target_unexpected_handlers_preserve_sanitized_400_contract():
         )
         assert any(keyword.arg == "error_type" for keyword in logger_call.keywords)
 
-        response_call = next(
+        response_calls = [
             node
             for statement in handler.body
             for node in ast.walk(statement)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "bad_request"
-        )
-        assert all(
-            not isinstance(node, ast.Name) or node.id != handler.name
-            for argument in response_call.args
-            for node in ast.walk(argument)
-        )
+        ]
+        assert response_calls
+        assert not _responds_with_exception(handler)
 
 
 def _responds_with_exception(handler):
-    """Whether a self._gm response is built from the exception itself
+    """Whether a response is built from the exception itself
     (str(exc), an f-string, ...); one of its attributes does not count."""
     for statement in handler.body:
         for call in ast.walk(statement):
             if not (
                 isinstance(call, ast.Call)
                 and isinstance(call.func, ast.Attribute)
-                and ast.unparse(call.func.value) == "self._gm"
+                and ast.unparse(call.func.value) in {"self._gm", "gm"}
             ):
                 continue
             for argument in [*call.args, *(k.value for k in call.keywords)]:
@@ -347,7 +345,7 @@ def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
     preview and SDK paths already return the same text).
     """
     run_evals = set()
-    for (view, _), method in zip(_TARGET_METHODS, _target_method_nodes(), strict=True):
+    for view, method in _target_handler_nodes():
         for node in ast.walk(method):
             if not isinstance(node, ast.Try) or not any(
                 isinstance(call, ast.Call)
@@ -366,14 +364,6 @@ def test_eval_runs_show_exception_text_only_for_safe_setup_errors():
                         "UnavailableModelError",
                     }, f"{view}.{method.name} line {handler.lineno}"
     assert run_evals == {
-        "TraceEvalView",
-        "EvalPlayGroundAPIView",
+        "_execute_playground_eval",
         "TestEvaluationTemplateAPIView",
     }
-
-
-def test_trace_eval_failed_result_never_embeds_runtime_exception_text():
-    source = inspect.getsource(inspect.unwrap(separate_evals.TraceEvalView.post))
-
-    assert "reason=str(eval_error)" not in source
-    assert "Evaluation could not be completed. Please retry." in source

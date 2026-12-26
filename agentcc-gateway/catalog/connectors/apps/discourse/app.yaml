@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "discourse"
-version: "1.0.0"
+version: "1.0.1"
 name: "Discourse"
 description: "Modern open-source discussion forum API for topics, posts, categories, badges, and moderation."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.discourse.org/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.discourse.org/"

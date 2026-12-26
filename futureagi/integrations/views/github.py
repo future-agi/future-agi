@@ -10,7 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import RequiresUserSignIn
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from integrations.models import (
     ORG_SCOPED_PLATFORMS,
     ConnectionStatus,
@@ -128,7 +128,7 @@ def _error(message: str, status_code: int, *, code: str | None = None) -> Respon
 
 class GitHubInstallView(APIView):
     # Linking an outside account needs the user's own sign-in.
-    permission_classes = [IsAuthenticated, RequiresUserSignIn]
+    permission_classes = [IsAuthenticated, RequiresUserSignIn, RefusesSupportSession]
 
     @validated_request(
         IntegrationEmptyRequestSerializer,
@@ -167,10 +167,19 @@ def _integrations_url() -> str:
     return f"{app_url.rstrip('/')}/dashboard/settings/integrations"
 
 
+def _popup_redirect(url: str) -> HttpResponseRedirect:
+    response = HttpResponseRedirect(url)
+    # The install can run in a popup the Integrations page opened. Django's
+    # default Cross-Origin-Opener-Policy: same-origin on this cross-origin hop
+    # moves the popup into a new browsing context group, so the opener reads it
+    # as closed and the popup can no longer settle the attempt.
+    # SecurityMiddleware only sets the header when the view has not.
+    response["Cross-Origin-Opener-Policy"] = "unsafe-none"
+    return response
+
+
 def _callback_redirect(outcome: str) -> HttpResponseRedirect:
-    return HttpResponseRedirect(
-        f"{_integrations_url()}?{urlencode({'github': outcome})}"
-    )
+    return _popup_redirect(f"{_integrations_url()}?{urlencode({'github': outcome})}")
 
 
 class GitHubInstallRequestView(APIView):
@@ -243,7 +252,7 @@ def github_install_callback(request: HttpRequest) -> HttpResponse:
         "code": request.GET.get("code", ""),
         "installation_id": request.GET.get("installation_id", ""),
     }
-    return HttpResponseRedirect(
+    return _popup_redirect(
         f"{app_url.rstrip('/')}/dashboard/settings/integrations?"
         f"{urlencode({key: value for key, value in handoff.items() if value})}"
     )
@@ -276,7 +285,7 @@ class GitHubInstallCompleteResponseSerializer(serializers.Serializer):
 class GitHubInstallCompleteView(APIView):
     """The signed-in user finishes the install GitHub redirected them back from."""
 
-    permission_classes = [IsAuthenticated, RequiresUserSignIn]
+    permission_classes = [IsAuthenticated, RequiresUserSignIn, RefusesSupportSession]
 
     @validated_request(
         GitHubInstallCompleteSerializer,

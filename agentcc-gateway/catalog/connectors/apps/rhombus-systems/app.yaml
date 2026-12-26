@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rhombus-systems"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rhombus Systems"
 description: "Monitor cloud security cameras, AI motion alerts, environmental sensors, and doors on Rhombus."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://apidocs.rhombussystems.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.rhombussystems.com/"

@@ -478,10 +478,10 @@ const ChartsView = () => {
               startIcon={
                 hasActiveFilter ? (
                   <Badge variant="dot" color="error" overlap="circular">
-                    <Iconify icon="solar:filter-linear" width={16} />
+                    <Iconify icon="solar:filter-linear" width={14} />
                   </Badge>
                 ) : (
-                  <Iconify icon="solar:filter-linear" width={16} />
+                  <Iconify icon="solar:filter-linear" width={14} />
                 )
               }
             >

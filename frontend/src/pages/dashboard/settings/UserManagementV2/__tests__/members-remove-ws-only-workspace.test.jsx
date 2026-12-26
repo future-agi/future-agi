@@ -131,25 +131,57 @@ const ORG_REMOVE_QUESTION =
   "This is the user's only workspace. Removing them will also remove them from the organization entirely.";
 
 // Backend replies, as the axios interceptor rejects them (flattened body).
-// CANNOT_REMOVE_LAST_WS in tfc/utils/error_codes.py; IsOrganizationAdmin in tfc/permissions/rbac.py.
+// CANNOT_REMOVE_LAST_WS in tfc/utils/error_codes.py.
 const LAST_WORKSPACE_ERROR = {
   result:
     "Cannot remove member from their only workspace. To remove them entirely, use 'Remove from organization' instead.",
 };
-const ORG_ADMIN_REQUIRED = { result: "Organization admin access required." };
 
-// The backend decides: a last workspace is refused, and org removal needs an org Admin or Owner.
-function serve({ hasOtherWorkspaces = false, actorIsOrgAdmin = false } = {}) {
+// Success answers in accounts/views/rbac_views.py. MemberRemoveAPIView gives a
+// workspace admin the first one too: only an org Admin's removal revokes keys.
+const REMOVED_FROM_WORKSPACE = {
+  data: {
+    status: true,
+    result: { message: "Member removed from workspace.", user_id: member.id },
+  },
+};
+const removedFromOrganization = (createdGatewayKeys) => ({
+  data: {
+    status: true,
+    result: {
+      message: "Member removed from organization.",
+      user_id: member.id,
+      created_gateway_keys: createdGatewayKeys,
+    },
+  },
+});
+const GATEWAY_KEYS = [
+  { id: "00000000-0000-4000-8000-000000000201", name: "Billing service" },
+  { id: "00000000-0000-4000-8000-000000000202", name: "Support bot" },
+];
+const KEYS_WARNING =
+  "The AI Gateway keys this person created in this organization stop working at once, so replace them first.";
+
+// The backend decides: a last workspace is refused, and the member leaves the
+// organization only when an org Admin or Owner removes them.
+function serve({
+  hasOtherWorkspaces = false,
+  actorIsOrgAdmin = false,
+  createdGatewayKeys = [],
+} = {}) {
   fixture.del.mockImplementation((url) => {
     if (url === WORKSPACE_URL) {
       return hasOtherWorkspaces
-        ? Promise.resolve({ data: { result: {} } })
+        ? Promise.resolve(REMOVED_FROM_WORKSPACE)
         : Promise.reject(LAST_WORKSPACE_ERROR);
     }
     if (url === fixture.memberRemoveUrl) {
-      return actorIsOrgAdmin
-        ? Promise.resolve({ data: { result: {} } })
-        : Promise.reject(ORG_ADMIN_REQUIRED);
+      if (actorIsOrgAdmin) {
+        return Promise.resolve(removedFromOrganization(createdGatewayKeys));
+      }
+      return hasOtherWorkspaces
+        ? Promise.resolve(REMOVED_FROM_WORKSPACE)
+        : Promise.reject(LAST_WORKSPACE_ERROR);
     }
     return Promise.reject({ result: `unexpected request ${url}` });
   });
@@ -157,12 +189,10 @@ function serve({ hasOtherWorkspaces = false, actorIsOrgAdmin = false } = {}) {
 
 // Workspace Members' remove flow. Stays mounted when closed, like the page-level
 // mounts in UserManagementV2, so leftover dialog state would show up here.
-function renderRemoval() {
+function renderRemoval(action = "remove-ws-member") {
   const onClose = vi.fn();
   function MembersPage() {
-    const [openActionForm, setOpenActionForm] = React.useState({
-      action: "remove-ws-member",
-    });
+    const [openActionForm, setOpenActionForm] = React.useState({ action });
     return (
       <>
         <AllActionForm
@@ -303,7 +333,7 @@ describe("Workspace Members: removing a member whose only workspace this is", ()
         [fixture.memberRemoveUrl, { data: { user_id: member.id } }],
       ]);
       expect(fixture.snackbar).toHaveBeenCalledWith(
-        "Member removed from organization",
+        "Member removed from organization.",
         {
           variant: "success",
         },
@@ -330,5 +360,75 @@ describe("Workspace Members: removing a member whose only workspace this is", ()
     );
     expect(screen.queryByText(ONLY_WORKSPACE_NOTICE)).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Members: AI Gateway keys of a removed member", () => {
+  const KEYS_TOAST = [
+    "Member removed from organization. AI Gateway keys that no longer work: Billing service, Support bot",
+    { variant: "success", persist: true },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fixture.auth = {
+      user: {
+        id: "actor-1",
+        email: "actor@example.test",
+        organization_role: "Admin",
+      },
+      orgLevel: LEVELS.ADMIN,
+      wsLevel: null,
+      effectiveLevel: LEVELS.ADMIN,
+    };
+    serve({ actorIsOrgAdmin: true, createdGatewayKeys: GATEWAY_KEYS });
+  });
+
+  it("G01: removal from the organization warns first and names the revoked keys after", async () => {
+    const { onClose } = renderRemoval("remove-member");
+    expect(screen.getByText(KEYS_WARNING)).toBeVisible();
+
+    await click("Remove");
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(fixture.snackbar.mock.calls).toEqual([KEYS_TOAST]);
+  });
+
+  it("G02: only the organization step of the last-workspace flow warns", async () => {
+    const { onClose } = renderRemoval();
+    expect(screen.getByText(WORKSPACE_QUESTION)).toBeVisible();
+    expect(screen.queryByText(KEYS_WARNING)).toBeNull();
+
+    await click("Remove");
+    expect(await screen.findByText(ORG_REMOVE_QUESTION)).toBeVisible();
+    expect(screen.getByText(KEYS_WARNING)).toBeVisible();
+
+    await click("Remove from organization");
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(fixture.snackbar.mock.calls).toEqual([KEYS_TOAST]);
+  });
+
+  it("G03: a workspace admin, whose removal keeps the keys, sees no warning and is told what was removed", async () => {
+    fixture.auth = {
+      user: {
+        id: "actor-1",
+        email: "actor@example.test",
+        organization_role: "Member",
+      },
+      orgLevel: LEVELS.MEMBER,
+      wsLevel: LEVELS.WORKSPACE_ADMIN,
+      effectiveLevel: LEVELS.WORKSPACE_ADMIN,
+    };
+    serve({ hasOtherWorkspaces: true });
+    const { onClose } = renderRemoval("remove-member");
+    expect(screen.queryByText(KEYS_WARNING)).toBeNull();
+
+    await click("Remove");
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(fixture.snackbar.mock.calls).toEqual([
+      ["Member removed from workspace.", { variant: "success" }],
+    ]);
   });
 });

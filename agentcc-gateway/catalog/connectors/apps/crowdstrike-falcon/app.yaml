@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "crowdstrike-falcon"
-version: "1.0.0"
+version: "1.0.1"
 name: "CrowdStrike Falcon"
 description: "Cloud-native EDR/XDR platform for endpoint threat detection, IOC management, and host containment."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://falcon.crowdstrike.com/documentation/category/c3d64b8e/falcon-apis"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://falcon.crowdstrike.com/documentation/category/c3d64b8e/falcon-apis"

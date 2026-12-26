@@ -26,7 +26,11 @@ PACKAGE_JSON = "typescript/futureagi/package.json"
 # release-please uses this head in every repository, so the SDK has its own,
 # unrelated pending release branch of the same name.
 RELEASE_HEAD = re.compile(r"release-please--\S+")
-POINTER = re.compile(r"release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+")
+RELEASE_LINE = re.compile(r"release/v[0-9]+\.[0-9]+")
+RELEASE_TAG = re.compile(
+    r"(?:release/)?v[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[A-Za-z0-9.]+)?"
+)
+POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
 Mode = Literal["named", "explicit", "pinned"]
 Probe = Callable[[str, Mode], tuple[str, list[str]] | None]
 
@@ -63,11 +67,16 @@ def validate_ref(ref: str) -> None:
 
 def automatic_candidates(head: str, base: str, pointer: str) -> list[tuple[str, Mode]]:
     """A release-please branch name is never a candidate, as head or base: the SDK
-    has its own branch of that name. A release-please pull request into main pairs
-    only with the release pointer of main's tip, held to the explicit rules (it
-    must exist and carry the harness; no fallback)."""
+    has its own branch of that name. A release/vX.Y release line is refused as
+    head and left out of the chain when used as base. A release-please pull
+    request into main pairs only with the release pointer of main's tip, held to
+    the explicit rules (it must exist and carry the harness; no fallback)."""
     if pointer and not POINTER.fullmatch(pointer):
         raise ResolutionError("Invalid release pointer")
+    if RELEASE_LINE.fullmatch(head or ""):
+        raise ResolutionError(
+            f"Release line {head} cannot pair SDK refs by branch name"
+        )
     if RELEASE_HEAD.fullmatch(head or "") and base == "main":
         if not pointer:
             raise ResolutionError("A release-please pull request into main needs the release pointer of main's tip")
@@ -75,7 +84,11 @@ def automatic_candidates(head: str, base: str, pointer: str) -> list[tuple[str, 
     if pointer:
         raise ResolutionError("A release pointer applies only to a release-please pull request into main")
     order = (head, "dev", base, "main") if (head == "pre-prod" and base == "main") else (head, base, "dev", "main")
-    named = [ref for ref in order if ref and not RELEASE_HEAD.fullmatch(ref)]
+    named = [
+        ref
+        for ref in order
+        if ref and not RELEASE_HEAD.fullmatch(ref) and not RELEASE_LINE.fullmatch(ref)
+    ]
     return [(ref, "named") for ref in named] + [(BOOTSTRAP_REF, "pinned")]
 
 
@@ -169,6 +182,13 @@ class GitProbe:
 
 
 def branch_inputs() -> tuple[str, str]:
+    ref = os.environ.get("GITHUB_REF", "")
+    if ref.startswith("refs/tags/"):
+        tag = ref.removeprefix("refs/tags/")
+        if RELEASE_TAG.fullmatch(tag):
+            raise ResolutionError(
+                f"Release-named tag {tag} cannot pair SDK refs by ref name"
+            )
     if os.environ.get("GITHUB_EVENT_NAME") != "merge_group":
         return os.environ.get("HEAD_REF", ""), os.environ.get("BASE_REF", "")
     # A queue ref is not a product feature branch. Prefer the actual target to

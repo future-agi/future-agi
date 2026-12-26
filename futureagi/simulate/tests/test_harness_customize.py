@@ -17,6 +17,7 @@ from simulate.models import (
 )
 from simulate.services import harness_releases
 from simulate.services.harness_releases import (
+    ANY_WORKSPACE,
     complete_customization,
     customization_launch_for,
     design_name,
@@ -284,9 +285,17 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization, expected_design=None):
+        def register(
+            environment_dir,
+            suite_dir,
+            *,
+            organization,
+            workspace=None,
+            expected_design=None,
+        ):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "c" * 64,
                 name=job.payload["metadata"]["design"]["name"],
                 object_key="releases/copy",
@@ -300,6 +309,7 @@ class TestSettleCustomization:
             )
             suite = HarnessSuiteRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "d" * 64,
                 name=f"{environment.name}_base",
                 environment=environment,
@@ -324,16 +334,18 @@ class TestSettleCustomization:
         assert result["environment_release_id"] == str(registered["environment"].id)
         assert result["suite_release_id"] == str(registered["suite"].id)
         assert result["scenario_count"] == 1
+        # The copy stays in the workspace it was made in.
+        assert registered["suite"].workspace_id == job.workspace_id
         copy = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(registered["environment"].id)
         )
         assert copy["system"] is False
         assert copy["derived_from"]["digest"] == retail.environment.digest
         original = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(retail.environment.id)
         )
         assert original["derived_from"] is None
@@ -673,7 +685,14 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization, expected_design=None):
+    def register(
+        environment_dir,
+        suite_dir,
+        *,
+        organization,
+        workspace=None,
+        expected_design=None,
+    ):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,
@@ -713,6 +732,8 @@ def test_a_parked_copy_continues_and_seals(
     assert settled.state == HostedHarnessJob.State.COMPLETED
     assert settled.payload["metadata"]["customization_result"]["scenario_count"] == 2
     assert settled.current_attempt_number == 2
+    assert harness_releases.parked_checkpoint(settled) is None
+    assert kept["object_key"] not in store
 
 
 @pytest.mark.django_db
@@ -746,6 +767,7 @@ class TestParkedCopy:
 
         assert early.status_code == 409, early.content
         assert early.json()["error"] == "customization_still_stopping"
+        assert early.json()["retryable"] is True
         job = HostedHarnessJob.no_workspace_objects.get(id=parked.id)
         assert job.state == HostedHarnessJob.State.PARKED
         assert harness_releases.parked_checkpoint(job) is not None
@@ -812,13 +834,95 @@ class TestParkedCopy:
 
         assert response.status_code == 404, response.content
 
-    def test_cancelling_a_parked_copy_ends_it(self, parked, monkeypatch):
+    def test_cancelling_a_parked_copy_ends_it(self, parked, store):
         from simulate.services.hosted_harness import request_cancellation
+
+        kept = harness_releases.parked_checkpoint(parked)
+        assert kept is not None
+        assert kept["object_key"] in store
 
         canceled = request_cancellation(parked, "user_canceled")
 
         assert canceled.state == HostedHarnessJob.State.CANCELED
         assert canceled.terminal_at is not None
+        assert harness_releases.parked_checkpoint(canceled) is None
+        assert kept["object_key"] not in store
+
+    @pytest.mark.parametrize("end", ["cancel", "fail"])
+    def test_ending_a_copy_removes_only_its_own_workspace(self, parked, store, end):
+        from simulate.services.hosted_harness import request_cancellation
+
+        others = [
+            f"harness-authoring/{parked.organization_id}/{parked.id}/b.tar.gz",
+            f"harness-customizations/{parked.organization_id}/{uuid.uuid4()}/b.tar.gz",
+            f"harness-customizations/{uuid.uuid4()}/{parked.id}/b.tar.gz",
+        ]
+        for key in others:
+            store[key] = b"kept"
+            payload = dict(parked.payload)
+            payload["metadata"] = {
+                **payload["metadata"],
+                "customization_parked": {"object_key": key},
+            }
+            HostedHarnessJob.no_workspace_objects.filter(id=parked.id).update(
+                payload=payload, state=HostedHarnessJob.State.PARKED
+            )
+            parked.refresh_from_db()
+
+            if end == "cancel":
+                ended = request_cancellation(parked, "user_canceled")
+                assert ended.state == HostedHarnessJob.State.CANCELED
+            else:
+                HostedHarnessJob.no_workspace_objects.filter(id=parked.id).update(
+                    state=HostedHarnessJob.State.RUNNING
+                )
+                ended = harness_releases.fail_customization(parked, "x", "failed")
+                assert ended.state == HostedHarnessJob.State.FAILED
+
+            assert store[key] == b"kept"
+            assert "customization_parked" not in ended.payload["metadata"]
+
+    def test_continuing_and_reparking_with_new_workspace_removes_old_checkpoint(
+        self, parked, store, auth_client
+    ):
+        from simulate.tests.test_harness_compositions import _targz
+
+        first = harness_releases.parked_checkpoint(parked)
+        assert first is not None
+        first_key = first["object_key"]
+        assert first_key in store
+
+        resumed = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+        assert resumed.status_code == 202, resumed.content
+
+        second_archive = _targz({"design.json": b'{"step": 2}'})
+        reparked = harness_releases.park_customization(parked, second_archive)
+        second = harness_releases.parked_checkpoint(reparked)
+        assert second is not None
+        second_key = second["object_key"]
+        assert second_key != first_key
+        assert first_key not in store
+        assert store[second_key] == second_archive
+
+    def test_settling_a_resumed_copy_with_failure_removes_its_checkpoint(
+        self, parked, store, auth_client
+    ):
+        first = harness_releases.parked_checkpoint(parked)
+        assert first is not None
+        first_key = first["object_key"]
+        assert first_key in store
+
+        resumed = auth_client.post(
+            f"{CUSTOMIZE}{parked.id}/continue/", {}, format="json"
+        )
+        assert resumed.status_code == 202, resumed.content
+
+        settled = harness_releases.fail_customization(parked, "design_failed", "failed")
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert harness_releases.parked_checkpoint(settled) is None
+        assert first_key not in store
 
     def test_a_parked_copy_keeps_waiting(self, parked):
         from simulate.services.harness_environment import (
@@ -835,6 +939,92 @@ class TestParkedCopy:
         )
         assert status_for(parked) == STATUS_AWAITING_APPROVAL
         assert parked.state in _TERMINAL_JOB_STATES
+
+    def test_parked_copy_reports_can_continue_and_refuses_conversation_messages(
+        self, parked, auth_client
+    ):
+        from simulate.models import HostedHarnessConversationMessage
+        from simulate.services.harness_provider import serialize_job
+
+        serialized = serialize_job(parked)
+        assert serialized["job"]["metadata"]["customization_can_continue"] is True
+        assert harness_releases.continuable_customization(parked) is True
+
+        before_msgs = HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=parked
+        ).count()
+        response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Approve the design proposal and proceed.",
+                "client_request_id": "parked-copy-msg-1",
+            },
+            format="json",
+        )
+        assert response.status_code == 409, response.content
+        body = response.json()
+        assert body["code"] == "conversation_closed"
+        assert "continue" in body["message"].lower()
+        assert (
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation__job=parked
+            ).count()
+            == before_msgs
+        )
+
+    def test_ended_copy_reports_cannot_continue_and_refuses_conversation_messages(
+        self, parked, auth_client
+    ):
+        from simulate.services.harness_provider import serialize_job
+
+        parked.state = HostedHarnessJob.State.COMPLETED
+        parked.save(update_fields=["state"])
+        serialized = serialize_job(parked)
+        assert serialized["job"]["metadata"]["customization_can_continue"] is False
+
+        response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Change one more rule.",
+                "client_request_id": "ended-copy-msg-1",
+            },
+            format="json",
+        )
+        assert response.status_code == 409, response.content
+        body = response.json()
+        assert body["code"] == "conversation_closed"
+        assert "start a new one" in body["message"].lower()
+
+        # Timed-out recoverable customization (FAILED + design_unfinished + saved workspace)
+        # is also refused with 409 conversation_closed pointing the caller to continue.
+        from simulate.models import HostedHarnessConversation
+
+        HostedHarnessConversation.no_workspace_objects.update_or_create(
+            job=parked,
+            defaults={
+                "organization": parked.organization,
+                "latest_workspace_object_key": "workspaces/recoverable.tar.gz",
+            },
+        )
+        parked.state = HostedHarnessJob.State.FAILED
+        parked.failure = {"code": "design_unfinished", "message": "timed out"}
+        parked.save(update_fields=["state", "failure"])
+        assert (
+            serialize_job(parked)["job"]["metadata"]["customization_can_continue"]
+            is True
+        )
+        recoverable_response = auth_client.post(
+            f"/simulate/api/harness-jobs/{parked.id}/conversation/messages/",
+            {
+                "content": "Resume timed-out copy.",
+                "client_request_id": "recoverable-copy-msg-1",
+            },
+            format="json",
+        )
+        assert recoverable_response.status_code == 409, recoverable_response.content
+        rec_body = recoverable_response.json()
+        assert rec_body["code"] == "conversation_closed"
+        assert "continue" in rec_body["message"].lower()
 
 
 @pytest.mark.django_db
@@ -861,6 +1051,7 @@ class TestPausedSandbox:
 
         assert early.status_code == 409, early.content
         assert early.json()["error"] == "customization_still_stopping"
+        assert early.json()["retryable"] is True
         assert early.json()["message"] == (
             "This copy is still stopping. Try again in a moment."
         )
@@ -892,8 +1083,13 @@ class TestPausedSandbox:
         assert response.status_code == 202, response.content
         job.refresh_from_db()
         assert job.payload["metadata"]["attempt_cycle_start"] == 2
+        assert job.credentials_revoked_through == attempt.attempt_number == 1
         resumed = _attempted(job)
         assert resumed.attempt_number == 2
+        unchanged, continued = harness_releases.continue_customization(job)
+        assert not continued
+        unchanged.refresh_from_db()
+        assert unchanged.credentials_revoked_through == 1
         # Its first infrastructure failure is retried, as a new copy's would be.
         assert _gateway()._should_retry(resumed, "infrastructure")
 
@@ -1125,9 +1321,10 @@ class TestTimedOutCopy:
                 "workspace_id": job.workspace_id,
             },
         )
-        conversation.latest_workspace_object_key = "saved-approved-design"
+        key = f"harness-conversations/{job.organization_id}/{conversation.id}/a.tar.gz"
+        conversation.latest_workspace_object_key = key
         conversation.save(update_fields=["latest_workspace_object_key"])
-        store["saved-approved-design"] = _checkpoint()
+        store[key] = _checkpoint()
         return job
 
     def test_continue_restores_checkpoint_and_clears_failure(
@@ -1148,6 +1345,20 @@ class TestTimedOutCopy:
 
         with tarfile.open(fileobj=io.BytesIO(checkpoint)) as archive:
             assert archive.extractfile("design.json").read() == b"{}"
+
+    def test_a_copy_starts_again_only_from_its_own_chat_workspace(self, failed, store):
+        organization_id = failed.organization_id
+        for key in (
+            f"harness-conversations/{organization_id}/{uuid.uuid4()}/a.tar.gz",
+            f"harness-conversations/{uuid.uuid4()}/{failed.conversation.id}/a.tar.gz",
+            f"harness-authoring/{organization_id}/{failed.id}/a.tar.gz",
+        ):
+            store[key] = _checkpoint()
+            failed.payload["metadata"]["customization_resume_object_key"] = key
+
+            launch = customization_launch_for(failed)
+
+            assert harness_releases.DESIGN_CHECKPOINT_PATH not in dict(launch.uploads)
 
     def test_without_a_checkpoint_cannot_continue(self, failed, auth_client):
         from simulate.models import HostedHarnessConversation

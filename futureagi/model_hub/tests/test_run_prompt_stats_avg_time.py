@@ -25,8 +25,8 @@ def test_get_prompt_stats_returns_none_avg_time_when_no_timed_cells():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.01},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.01,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -34,6 +34,28 @@ def test_get_prompt_stats_returns_none_avg_time_when_no_timed_cells():
     assert stats["avg_time"] is None
     assert stats["avg_tokens"] == 75.0
     assert stats["avg_cost"] == 0.005
+
+
+@pytest.mark.unit
+def test_get_prompt_stats_keeps_the_cost_of_a_cheap_prompt():
+    """gpt-4o-mini, 100 + 50 tokens per cell: not rounded to 0."""
+    rp = MagicMock(id="rp-1", name="Prompt A", model="gpt-4o-mini")
+    qs = MagicMock()
+    qs.aggregate.return_value = {
+        "total_prompt_tokens": 200,
+        "total_completion_tokens": 100,
+        "total_response_time": 0,
+        "timed_cells_count": 0,
+        "cells_count": 2,
+    }
+
+    with (
+        patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
+        patch("tfc.utils.functions.run_prompt_cells_cost", return_value=0.00009),
+    ):
+        stats = get_prompt_stats([rp], "dataset-1")
+
+    assert stats["avg_cost"] == 0.000045
 
 
 @pytest.mark.unit
@@ -52,8 +74,8 @@ def test_get_prompt_stats_averages_only_timed_cells():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.04},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.04,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -87,8 +109,8 @@ def test_get_prompt_stats_ignores_non_finite_response_time():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.0},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.0,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -149,3 +171,31 @@ def test_delete_column_view_reraises_http404_instead_of_500():
     ):
         with pytest.raises(Http404):
             view.delete(request, "00000000-0000-0000-0000-000000000000", "col-missing")
+
+
+@pytest.mark.unit
+def test_get_prompt_stats_handles_unpriced_model_returning_none_total_cost():
+    rp = MagicMock(
+        id="rp-1",
+        name="Prompt Placeholder",
+        model="unpriced-custom-model-xyz",
+    )
+    agg_result = {
+        "total_prompt_tokens": 100,
+        "total_completion_tokens": 50,
+        "total_response_time": 1.5,
+        "timed_cells_count": 1,
+        "cells_count": 2,
+    }
+    qs = MagicMock()
+    # The stats, then the cost's own sums: one stretch, as the model has no
+    # scheduled price.
+    qs.aggregate.side_effect = [agg_result, {"prompt_0": 100, "completion_0": 50}]
+
+    with patch("tfc.utils.functions.Cell.objects.filter", return_value=qs):
+        stats = get_prompt_stats([rp], "dataset-1")
+
+    assert stats["avg_cost"] == 0.0
+    assert stats["avg_tokens"] == 75.0
+    assert stats["avg_time"] == 1.5
+    assert len(stats["prompts"]) == 1

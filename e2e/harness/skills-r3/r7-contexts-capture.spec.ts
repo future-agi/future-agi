@@ -42,7 +42,7 @@ test('R7 context surface states', async ({ browser, request, scopeActors }) => {
   const overflows = [];
   const labels: Record<string, string> = { context: 'Instructions', links: 'Linked skills', use: 'Install', versions: 'Versions', tests: 'Tests', consumers: 'Connected apps', recovery: 'Rollback' };
   await page.goto('/dashboard/skills/contexts');
-  await expect(page.getByRole('button', { name: 'Create agent context', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create agent context', exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('textbox', { name: /Search agent contexts/ })).toHaveCount(0);
   await shot('contexts-first-run');
   const leaves = [];

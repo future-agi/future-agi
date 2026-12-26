@@ -64,7 +64,32 @@ def resolve_fixed_runtime_resources(
     return cpu, memory, disk
 
 
-def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
+_DEFAULT_ORG_CONCURRENT_WORLDS = 16
+
+
+def org_concurrent_world_cap() -> int:
+    from django.conf import settings
+
+    raw = getattr(
+        settings, "HARNESS_MAX_ORG_CONCURRENT_WORLDS", _DEFAULT_ORG_CONCURRENT_WORLDS
+    )
+    return max(1, int(raw if raw is not None else _DEFAULT_ORG_CONCURRENT_WORLDS))
+
+
+def org_active_hosted_worlds(organization_id: Any) -> int:
+    """Count active hosted sandbox slots currently held by an organization."""
+    from simulate.models import SandboxSlot
+
+    return SandboxSlot.no_workspace_objects.filter(
+        organization_id=organization_id,
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        state__in=(SandboxSlot.State.ACQUIRING, SandboxSlot.State.ACTIVE),
+    ).count()
+
+
+def configured_capacity(
+    payload: Mapping[str, Any], *, organization_id: Any = None
+) -> SandboxCapacity:
     from django.conf import settings
 
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
@@ -114,7 +139,24 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         if "LIVEKIT_URL" in aliases or "livekit_url" in config_keys:
             connector = "livekit"
     scenario_count = int(payload.get("scenario_count") or 1)
-    ceiling = getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8)
+    global_ceiling = getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8)
+    org_cap = org_concurrent_world_cap()
+    ceiling = min(global_ceiling, org_cap)
+    org_limited = False
+    resolved_org_id = (
+        organization_id
+        if organization_id is not None
+        else payload.get("organization_id")
+    )
+    if resolved_org_id:
+        remaining_org_worlds = org_cap - org_active_hosted_worlds(resolved_org_id)
+        if remaining_org_worlds <= 0:
+            raise InsufficientSandboxResourcesError(
+                "organization concurrent hosted simulation world cap reached"
+            )
+        if remaining_org_worlds < ceiling:
+            ceiling = remaining_org_worlds
+            org_limited = True
     capacity = select_capacity(
         runtime,
         scenario_count=scenario_count,
@@ -123,10 +165,14 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         ceiling=ceiling,
         dockerfile=unpinned,
     )
-    if capacity.parallelism < min(requested, scenario_count, ceiling):
+    if capacity.parallelism < min(requested, scenario_count, global_ceiling):
         limited_by: WidthLimit
         if not enabled:
             limited_by = "flag_off"
+        elif (
+            org_limited or org_cap < global_ceiling
+        ) and capacity.parallelism >= ceiling:
+            limited_by = "slot_limit"
         elif (
             profiles
             and not unpinned

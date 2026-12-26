@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cognism"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cognism"
 description: "GDPR-compliant B2B sales intelligence with phone-verified mobiles and intent signals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.cognism.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.cognism.com/"

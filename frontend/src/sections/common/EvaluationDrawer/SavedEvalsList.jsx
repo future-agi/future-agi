@@ -19,6 +19,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { useEvaluationContext } from "./context/EvaluationContext";
 import { formatDistanceToNow } from "date-fns";
 import { canonicalEntries, canonicalValues } from "src/utils/utils";
+import { displayEvalDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 
 // ── Constants ──
 
@@ -196,7 +197,7 @@ const EvalRow = ({
         {/* Type icon (replaces status dot) */}
         <Iconify
           icon={t.icon}
-          width={16}
+          width={14}
           sx={{ color: t.color, flexShrink: 0 }}
         />
 
@@ -205,7 +206,7 @@ const EvalRow = ({
           variant="body2"
           fontWeight={600}
           noWrap
-          sx={{ fontSize: "12px", flex: 1, minWidth: 0 }}
+          sx={{ fontSize: "11px", flex: 1, minWidth: 0 }}
         >
           {item.name}
         </Typography>
@@ -219,7 +220,7 @@ const EvalRow = ({
             px: 0.6,
             py: 0.15,
             borderRadius: "4px",
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
             color: t.color,
             bgcolor: t.bg,
@@ -238,7 +239,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="svg-spinners:ring-resize"
-                width={14}
+                width={13}
                 sx={{
                   color:
                     rawStatus === "notstarted"
@@ -255,7 +256,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:check-circle-bold"
-                width={14}
+                width={13}
                 sx={{ color: "accent.pass", flexShrink: 0 }}
               />
             </Box>
@@ -266,7 +267,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.warning.fg", flexShrink: 0 }}
               />
             </Box>
@@ -277,7 +278,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "accent.fail", flexShrink: 0 }}
               />
             </Box>
@@ -288,7 +289,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:stop-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.warning.fg", flexShrink: 0 }}
               />
             </Box>
@@ -311,7 +312,7 @@ const EvalRow = ({
                 >
                   <Iconify
                     icon="solar:stop-circle-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "error.main" }}
                   />
                 </IconButton>
@@ -340,7 +341,7 @@ const EvalRow = ({
                           ? "solar:refresh-linear"
                           : "solar:play-circle-linear"
                       }
-                      width={16}
+                      width={14}
                       sx={{
                         color: runReason ? "text.disabled" : "primary.main",
                       }}
@@ -361,7 +362,7 @@ const EvalRow = ({
                 >
                   <Iconify
                     icon="solar:pen-linear"
-                    width={16}
+                    width={14}
                     sx={{
                       color: editReason ? "text.disabled" : "text.secondary",
                     }}
@@ -381,7 +382,7 @@ const EvalRow = ({
               >
                 <Iconify
                   icon="solar:trash-bin-trash-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </IconButton>
@@ -393,7 +394,7 @@ const EvalRow = ({
           icon={
             open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -418,7 +419,7 @@ const EvalRow = ({
             <Typography
               key={variable}
               variant="caption"
-              sx={{ fontSize: "12px", color: "text.secondary" }}
+              sx={{ fontSize: "11px", color: "text.secondary" }}
             >
               <Box
                 component="span"
@@ -426,7 +427,7 @@ const EvalRow = ({
                   fontFamily: "monospace",
                   fontWeight: 600,
                   color: "text.primary",
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {variable}
@@ -450,7 +451,7 @@ const EvalRow = ({
         {item.updated_at && (
           <Typography
             variant="caption"
-            sx={{ fontSize: "12px", color: "text.disabled", ml: "auto" }}
+            sx={{ fontSize: "11px", color: "text.disabled", ml: "auto" }}
           >
             {ago(item.updated_at)}
           </Typography>
@@ -477,7 +478,7 @@ const EvalRow = ({
         >
           <Typography
             variant="caption"
-            sx={{ fontSize: "12px", flex: 1, color: "text.secondary" }}
+            sx={{ fontSize: "11px", flex: 1, color: "text.secondary" }}
           >
             {confirmAction === "delete"
               ? (typeof confirmText?.delete === "function"
@@ -561,7 +562,7 @@ const EvalRow = ({
                       <Tag label={v} mono />
                       <Iconify
                         icon="solar:arrow-right-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled" }}
                       />
                       <Tag label={resolved || "—"} outlined />
@@ -665,8 +666,8 @@ const EvalRow = ({
                   <Row label="Owner" value={isSystem ? "System" : "User"} />
                 )}
                 {item.evalGroup && <Row label="Group" value={item.evalGroup} />}
-                {item.description && (
-                  <Row label="About" value={item.description} />
+                {displayEvalDescription(item) && (
+                  <Row label="About" value={displayEvalDescription(item)} />
                 )}
               </Box>
             </Sec>
@@ -674,7 +675,7 @@ const EvalRow = ({
             {/* ── Tags ── */}
             {item.eval_template_tags?.length > 0 && (
               <Sec title="Tags">
-                <Typography sx={{ fontSize: "12px", color: "text.primary" }}>
+                <Typography sx={{ fontSize: "11px", color: "text.primary" }}>
                   {item.eval_template_tags.slice(0, 8).join(" · ")}
                   {item.eval_template_tags.length > 8 && (
                     <Box
@@ -700,7 +701,7 @@ const Sec = ({ title, children }) => (
   <Box>
     <Typography
       sx={{
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 600,
         textTransform: "none",
         letterSpacing: "0.6px",
@@ -726,7 +727,7 @@ const Tag = ({ label, mono, outlined }) => (
 const CChip = ({ icon, label, hl }) => (
   <Chip
     size="small"
-    icon={<Iconify icon={icon} width={12} />}
+    icon={<Iconify icon={icon} width={11} />}
     label={label}
     sx={{
       bgcolor: hl ? "status.info.bg" : "background.neutral",
@@ -744,7 +745,7 @@ const Row = ({ label, value }) => (
   <Box sx={{ display: "flex", gap: 0.75 }}>
     <Typography
       sx={{
-        fontSize: "12px",
+        fontSize: "11px",
         color: "text.disabled",
         width: 55,
         flexShrink: 0,
@@ -752,7 +753,7 @@ const Row = ({ label, value }) => (
     >
       {label}
     </Typography>
-    <Typography sx={{ fontSize: "12px", color: "text.primary" }} noWrap>
+    <Typography sx={{ fontSize: "11px", color: "text.primary" }} noWrap>
       {value}
     </Typography>
   </Box>
@@ -763,6 +764,7 @@ const Row = ({ label, value }) => (
 const SavedEvalsList = ({
   evals,
   onDeleteEvalClick,
+  onBulkDeleteEvalClick,
   onRunEvalClick,
   onStopEvalClick,
   onEditEvalClick,
@@ -816,6 +818,7 @@ const SavedEvalsList = ({
     onAutoSelectApplied(applied.map(({ token }) => token));
   }, [evals, autoSelectRequests, onAutoSelectApplied]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const toggle = (item) =>
     setSel((p) => {
       const n = new Set(p);
@@ -843,12 +846,39 @@ const SavedEvalsList = ({
   const bulkDeleteHidden = Boolean(reasonFor(null, "bulkDelete"));
 
   const handleBulkDelete = async () => {
+    if (bulkDeleting || selected.length === 0) return;
+    setBulkDeleting(true);
     try {
-      await Promise.all(selected.map((e) => onDeleteEvalClick?.(e)));
+      if (onBulkDeleteEvalClick) {
+        const result = await onBulkDeleteEvalClick(selected);
+        const failedIds = Array.isArray(result?.failed)
+          ? result.failed.map((f) => f?.id).filter(Boolean)
+          : [];
+        if (failedIds.length > 0) {
+          setSel(new Set(failedIds));
+        } else {
+          setSel(new Set());
+          onClose?.();
+        }
+      } else {
+        const outcomes = await Promise.allSettled(
+          selected.map((e) => onDeleteEvalClick?.(e)),
+        );
+        const failedIds = selected
+          .filter((_, idx) => outcomes[idx]?.status === "rejected")
+          .map((e) => e.id);
+        if (failedIds.length > 0) {
+          setSel(new Set(failedIds));
+        } else {
+          setSel(new Set());
+          onClose?.();
+        }
+      }
+    } catch {
+      // Keep selection intact so the user can retry failed deletions.
     } finally {
+      setBulkDeleting(false);
       setConfirmBulkDelete(false);
-      setSel(new Set());
-      onClose?.();
     }
   };
 
@@ -888,7 +918,7 @@ const SavedEvalsList = ({
           <Typography
             variant="body2"
             fontWeight={600}
-            sx={{ fontSize: "12px", flex: 1 }}
+            sx={{ fontSize: "11px", flex: 1 }}
           >
             {hasSel
               ? `${selected.length} of ${evals.length} selected`
@@ -899,7 +929,7 @@ const SavedEvalsList = ({
               <Button
                 variant="outlined"
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={handleAddClick}
                 disabled={Boolean(addReason)}
                 sx={{
@@ -967,7 +997,7 @@ const SavedEvalsList = ({
             <>
               <Typography
                 variant="caption"
-                sx={{ fontSize: "12px", color: "text.secondary", flex: 1 }}
+                sx={{ fontSize: "11px", color: "text.secondary", flex: 1 }}
               >
                 {selected.length} selected
               </Typography>
@@ -978,7 +1008,7 @@ const SavedEvalsList = ({
                     variant="outlined"
                     color="error"
                     startIcon={
-                      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={13} />
                     }
                     disabled={Boolean(bulkDeleteReason)}
                     onClick={() => setConfirmBulkDelete(true)}
@@ -995,7 +1025,7 @@ const SavedEvalsList = ({
                 size="small"
                 variant="contained"
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={14} />
                 }
                 disabled={Boolean(runAllReason)}
                 onClick={async () => {
@@ -1030,6 +1060,7 @@ const SavedEvalsList = ({
             variant="contained"
             color="error"
             size="small"
+            disabled={bulkDeleting}
             onClick={handleBulkDelete}
           >
             Delete
@@ -1043,6 +1074,7 @@ const SavedEvalsList = ({
 SavedEvalsList.propTypes = {
   evals: PropTypes.array,
   onDeleteEvalClick: PropTypes.func,
+  onBulkDeleteEvalClick: PropTypes.func,
   onRunEvalClick: PropTypes.func,
   onStopEvalClick: PropTypes.func,
   onEditEvalClick: PropTypes.func,

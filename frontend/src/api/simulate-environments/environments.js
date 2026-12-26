@@ -38,6 +38,11 @@ import {
   EMPTY_ENV_FILTERS,
   buildEnvironmentListParams,
 } from "src/api/simulate-environments/environmentListParams";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  ENVIRONMENTS_TABLE_STALE_TIME_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export const SIMULATE_ENVIRONMENTS_KEY = ["simulate-environments"];
 // The prefix every page of the list shares — invalidating it refetches whatever
@@ -91,6 +96,11 @@ export const listRefetchInterval = (data) => {
   return live.length ? PARKED_REFETCH_MS : false;
 };
 
+const listStatusSignature = (data) =>
+  (data?.results ?? [])
+    .map((row) => `${row?.id ?? ""}:${row?.status ?? ""}:${row?.stage ?? ""}`)
+    .join("|");
+
 // Server-paginated: `page` is the table's 0-indexed page, the endpoint is
 // 1-indexed. keepPreviousData holds the current page on screen while the next
 // one loads, so paging doesn't flash an empty table.
@@ -99,6 +109,17 @@ export function useMyEnvironments({
   pageSize = 25,
   filters = EMPTY_ENV_FILTERS,
 } = {}) {
+  const queryClient = useQueryClient();
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT ||
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW,
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+
   return useQuery({
     queryKey: myEnvironmentsQueryKey(page, pageSize, filters),
     queryFn: () =>
@@ -107,11 +128,20 @@ export function useMyEnvironments({
       ),
     select: toPage,
     placeholderData: keepPreviousData,
-    // Poll while a row on this page is still building or running, so it flips
-    // to its final state without a reload. `select` never touches the cache, so
-    // `query.state.data` is the raw payload with the backend's `status`; an
-    // unknown status stops the poll rather than polling forever.
-    refetchInterval: (query) => listRefetchInterval(query.state.data),
+    staleTime: ENVIRONMENTS_TABLE_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const baseMs = listRefetchInterval(query.state.data);
+      // With the socket up too: a design proposed or approved in its chat changes
+      // the row's status, and no job update says so.
+      if (connected && baseMs !== false) return baseMs;
+      return fallbackRefetchInterval(query, {
+        active: baseMs !== false,
+        baseMs: baseMs || LIST_REFETCH_MS,
+        signature: listStatusSignature(query.state.data),
+      });
+    },
   });
 }
 
@@ -124,6 +154,32 @@ export function useDeleteEnvironment() {
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+}
+
+export function useDeleteEnvironments() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (environments) => {
+      const results = await Promise.allSettled(
+        environments.map((env) => deleteHarnessEnvironment(env.id)),
+      );
+      const deleted = [];
+      const failed = [];
+      results.forEach((result, index) => {
+        const env = environments[index];
+        if (result.status === "fulfilled") {
+          deleted.push(env);
+        } else {
+          failed.push({ env, error: result.reason });
+        }
+      });
+      return { deleted, failed };
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
     },
   });

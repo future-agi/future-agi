@@ -516,6 +516,56 @@ class TestGraphPartialUpdate:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["description"] is None
 
+    def test_update_max_concurrent_nodes(self, authenticated_client, graph):
+        """Test updating agent step concurrency."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 3}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["max_concurrent_nodes"] == 3
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 3
+
+    def test_update_rejects_zero_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 0}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "greater than zero" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_update_rejects_too_large_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        """A value the integer column cannot hold is a clean 400, not a 500."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 2_147_483_648}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_create_rejects_too_large_max_concurrent_nodes(self, authenticated_client):
+        url = reverse("graph-list")
+        response = authenticated_client.post(
+            url,
+            data={"name": "Too Wide", "max_concurrent_nodes": 2_147_483_648},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+
     def test_update_does_not_touch_versions(
         self, authenticated_client, graph, graph_version, node, input_port
     ):
@@ -1327,6 +1377,48 @@ class TestGraphBulkDelete:
         assert graph1.deleted is True
         assert graph2.deleted is True
 
+    def test_bulk_delete_select_all_without_workspace_deletes_admin_org_graphs(
+        self, api_client, organization, workspace, user
+    ):
+        """An org admin with workspace=None bulk-deletes workspace-bound graphs in the org."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Workspace Graph",
+            created_by=user,
+        )
+        org_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Org Wide Graph",
+            created_by=user,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = api_client.post(url, data={"select_all": True}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_graph.refresh_from_db()
+        org_graph.refresh_from_db()
+        assert ws_graph.deleted is True
+        assert org_graph.deleted is True
+
     def test_bulk_delete_select_all_with_exclude_ids(
         self, authenticated_client, organization, workspace, user
     ):
@@ -1763,6 +1855,44 @@ class TestGraphCreateVersion:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["version_number"] == 1
+
+    def test_create_version_rejects_foreign_ref_port_id(
+        self, authenticated_client, graph, foreign_org_port
+    ):
+        """Snapshot create rejects a foreign-org ref_port_id and rolls back."""
+        version_count = GraphVersion.no_workspace_objects.filter(graph=graph).count()
+        port_id = uuid.uuid4()
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            {
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": "subgraph",
+                        "name": "Sub",
+                        "ports": [
+                            {
+                                "id": str(port_id),
+                                "key": "custom",
+                                "display_name": "out",
+                                "direction": "output",
+                                "ref_port_id": str(foreign_org_port.id),
+                            }
+                        ],
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(response.data)
+        assert (
+            GraphVersion.no_workspace_objects.filter(graph=graph).count()
+            == version_count
+        )
+        assert not Port.no_workspace_objects.filter(id=port_id).exists()
 
 
 # ==================== Version Update Tests ====================

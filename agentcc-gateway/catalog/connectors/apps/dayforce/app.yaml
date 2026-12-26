@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dayforce"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dayforce"
 description: "Continuous cloud payroll, employee HR records, schedules, and time-away ops."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.dayforce.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.dayforce.com"

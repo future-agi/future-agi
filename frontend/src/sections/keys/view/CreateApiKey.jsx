@@ -7,6 +7,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  MenuItem,
   TextField,
   Typography,
 } from "@mui/material";
@@ -17,27 +18,37 @@ import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
 import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
+import { replayBlockProps } from "src/utils/replay-block";
 import { expiresAtFromDate } from "./keyExpiry";
+import { createKeyBody, DEFAULT_KEY_ACCESS, KEY_ACCESS } from "./keyScopes";
 
 // KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
 const isDuplicateName = (error) =>
   error?.statusCode === 400 &&
   error.result === "Keys with this already name exists.";
 
-const CreateApiKey = ({ open, onClose, refreshGrid }) => {
+const CreateApiKey = ({
+  open,
+  onClose,
+  refreshGrid,
+  onCreated,
+  showAccess = true,
+}) => {
   const [keyName, setKeyName] = useState("");
   const [expiryDate, setExpiryDate] = useState(null);
+  const [access, setAccess] = useState(DEFAULT_KEY_ACCESS);
   const [showKeys, setShowKeys] = useState(false);
 
   const handleClose = () => {
     setKeyName("");
     setExpiryDate(null);
+    setAccess(DEFAULT_KEY_ACCESS);
     setShowKeys(false);
     reset();
     onClose();
@@ -60,19 +71,41 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
   } = useMutation({
     mutationFn: (name) =>
       axios.post(endpoints.keys.generateSecretKey, {
-        key_name: name,
+        ...createKeyBody(name, access),
         ...(expiresAt && { expires_at: expiresAt }),
       }),
     meta: { errorHandled: true },
     onError: (err) => {
       if (!isDuplicateName(err)) handleError(err);
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
       setShowKeys(true);
       // trackEvent(Events.saveApiClicked, { [PropertyName.click]: true });
-      refreshGrid();
+      const result = response?.data?.result || {};
+      const apiKey = result.api_key || result.apiKey || "";
+      const secretKey = result.secret_key || result.secretKey || "";
+      if (apiKey && secretKey) {
+        onCreated?.({
+          apiKey,
+          secretKey,
+          maskedApiKey: result.masked_api_key || result.maskedApiKey || "",
+          maskedSecretKey:
+            result.masked_secret_key || result.maskedSecretKey || "",
+        });
+      }
+      refreshGrid?.();
     },
   });
+
+  useEffect(() => {
+    if (!open) {
+      setKeyName("");
+      setExpiryDate(null);
+      setAccess(DEFAULT_KEY_ACCESS);
+      setShowKeys(false);
+      reset();
+    }
+  }, [open, reset]);
 
   const nameTaken = submittedName === keyName && isDuplicateName(error);
 
@@ -94,6 +127,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
       open={open}
       onClose={handleClose}
       aria-labelledby="api-key-dialog"
+      data-show-access={showAccess ? "true" : "false"}
       fullWidth
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
@@ -114,7 +148,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
             alignItems="center"
             justifyContent="space-between"
           >
-            <Typography color="text.primary" fontWeight={600} fontSize="16px">
+            <Typography color="text.primary" fontWeight={600} fontSize="14px">
               {isSecretKey ? "Key’s Generated" : "Key Name"}
             </Typography>
             <IconButton onClick={handleClose}>
@@ -165,10 +199,34 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                 }}
                 sx={{ marginTop: 2 }}
               />
+              {/* A key made for a code snippet sends data, so only the Keys
+                  pages offer a narrower one. */}
+              {showAccess && (
+                <TextField
+                  select
+                  label="Access"
+                  value={access}
+                  onChange={(e) => setAccess(e.target.value)}
+                  helperText={
+                    KEY_ACCESS.find(({ value }) => value === access)?.help ||
+                    "Acts as you, with everything you can do."
+                  }
+                  fullWidth
+                  size="small"
+                  sx={{ marginTop: 2 }}
+                >
+                  {KEY_ACCESS.map(({ value, label }) => (
+                    <MenuItem key={value} value={value}>
+                      {label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              )}
             </Box>
           </ShowComponent>
           <ShowComponent condition={isSecretKey}>
             <Box
+              {...replayBlockProps()}
               sx={{
                 marginTop: 2,
                 display: "flex",
@@ -203,8 +261,8 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}
@@ -240,8 +298,8 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}
@@ -311,4 +369,6 @@ CreateApiKey.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
   refreshGrid: PropTypes.func,
+  onCreated: PropTypes.func,
+  showAccess: PropTypes.bool,
 };

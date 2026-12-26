@@ -106,8 +106,8 @@ export function WherePicker({ value, options, onChange, currentBlock }) {
     <Stack spacing={0.75} data-testid="rerun-where">
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:map-marker-outline"
-          width={16}
+          icon="solar:map-point-wave-linear"
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s2" color="text.secondary">
@@ -221,7 +221,7 @@ export function SourceChanges({ config, value, onChange }) {
           onChange={set("body_template")}
           multiline
           minRows={2}
-          inputProps={{ style: { fontFamily: "monospace", fontSize: 12 } }}
+          inputProps={{ style: { fontFamily: "monospace", fontSize: 11 } }}
         />
       </Stack>
     );

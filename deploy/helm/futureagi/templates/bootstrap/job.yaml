@@ -31,11 +31,13 @@ bundled datastores (wave -2) are ready and before the rest of the release
 {{- end -}}
 {{- /* Database changes are authorized for this job only: the explicit local
 mode, plus the operator pair a hosted ENV_TYPE (production) requires. */ -}}
-{{- $component := dict
+{{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
+{{- $omegaScheduleEnv := include "futureagi.omega.scheduleEnv" . | fromYaml | default dict -}}
+{{- $component := mergeOverwrite (dict) $omegaEnvFromPins (dict
       "SERVICE_TYPE" "bootstrap"
       "STARTUP_DB_MUTATION_MODE" "operator"
       "NO_STARTUP_DB_MUTATIONS" "false"
-      "REGISTER_TEMPORAL_SCHEDULES" "true" -}}
+      "REGISTER_TEMPORAL_SCHEDULES" "true") $omegaScheduleEnv -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -94,6 +96,8 @@ spec:
             {{- end }}
             {{- end }}
           {{- with .Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}

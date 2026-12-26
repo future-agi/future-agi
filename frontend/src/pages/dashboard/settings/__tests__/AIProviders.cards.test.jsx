@@ -56,6 +56,11 @@ vi.mock("src/components/form-code-editor", async () => {
   };
 });
 
+import { enqueueSnackbar } from "notistack";
+import {
+  customModelPage,
+  customModelRow,
+} from "src/api/model/__tests__/customModelPages";
 import AIProviders from "../AIProviders";
 
 // Synthetic configs; nothing here is shaped like a real credential.
@@ -82,27 +87,26 @@ beforeEach(() => {
     cloud("vertex_ai", "Vertex AI", null, null),
   ];
   customModels = [
-    {
+    customModelRow({
       id: "cm-llama",
       user_model_id: "team-llama",
-      input_token_cost: 1,
-      output_token_cost: 2,
       config_json: LLAMA_CONFIG,
-    },
-    {
+    }),
+    // An older row: a workspace, but no stored configuration.
+    customModelRow({
       id: "cm-draft",
       user_model_id: "draft-model",
       input_token_cost: 3,
       output_token_cost: 4,
       config_json: null,
-    },
+    }),
   ];
-  axios.get.mockImplementation(async (url) => {
+  axios.get.mockImplementation(async (url, config) => {
     if (url === endpoints.develop.apiKey.status) {
       return { data: { result: { providers } } };
     }
     if (url === endpoints.settings.customModal.getCustomModal) {
-      return { data: { results: customModels } };
+      return { data: customModelPage(customModels, config?.params) };
     }
     throw new Error(`unexpected GET ${url}`);
   });
@@ -188,15 +192,23 @@ async function saveConfig(dialogTitle, config) {
   );
 }
 
-async function confirmDelete() {
-  const dialog = await screen.findByRole("dialog", { name: /^Delete API key/ });
+async function confirmDelete(noun = "API key") {
+  const name = `Delete ${noun}`;
+  const dialog = await screen.findByRole("dialog", { name });
+  expect(
+    within(dialog).getByText(`Are you sure you want to delete this ${noun}?`),
+  ).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: /^Delete API key/ }),
-    ).not.toBeInTheDocument(),
-  );
+  // It keeps its words until it is gone, while it fades out.
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(dialog).toHaveTextContent(name);
 }
+
+// The bins stand in the order of the cards.
+const binOf = (modelId) =>
+  screen.getAllByRole("button", { name: "Delete" })[
+    customModels.findIndex((model) => model.user_model_id === modelId)
+  ];
 
 describe("Settings > AI Providers cloud provider cards", () => {
   it("saves a key for a provider without one", async () => {
@@ -291,12 +303,16 @@ describe("Settings > AI Providers custom model cards", () => {
     await showCategory("Custom model");
     expect(await screen.findByText("team-llama")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await confirmDelete();
+    fireEvent.click(binOf("team-llama"));
+    await confirmDelete("custom model");
 
     expect(axios.delete).toHaveBeenCalledWith(
       endpoints.settings.customModal.deleteModel,
       { data: { ids: ["cm-llama"] } },
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Custom model has been deleted",
+      { variant: "success" },
     );
     await waitFor(() =>
       expect(screen.queryByText("team-llama")).not.toBeInTheDocument(),
@@ -305,5 +321,112 @@ describe("Settings > AI Providers custom model cards", () => {
     expect(
       screen.getByRole("button", { name: /^Custom model \(1\)/ }),
     ).toBeInTheDocument();
+  });
+
+  it("says the custom model could not be deleted", async () => {
+    axios.delete.mockRejectedValue(new Error("Network Error"));
+    renderPage();
+    await showCategory("Custom model");
+    expect(await screen.findByText("team-llama")).toBeInTheDocument();
+
+    fireEvent.click(binOf("team-llama"));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete custom model",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "We couldn't delete this custom model. Try again.",
+        { variant: "error" },
+      ),
+    );
+    expect(screen.getByText("team-llama")).toBeInTheDocument();
+  });
+
+  it("deletes a model that has no stored configuration", async () => {
+    renderPage();
+    await showCategory("Custom model");
+    expect(await screen.findByText("draft-model")).toBeInTheDocument();
+
+    fireEvent.click(binOf("draft-model"));
+    await confirmDelete("custom model");
+
+    expect(axios.delete).toHaveBeenCalledWith(
+      endpoints.settings.customModal.deleteModel,
+      { data: { ids: ["cm-draft"] } },
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("draft-model")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("adds a configuration to a model that has none", async () => {
+    renderPage();
+    await showCategory("Custom model");
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    const added = { key: "synthetic", api_base: "http://draft.example.test" };
+    await saveConfig("Configure draft-model", added);
+
+    expect(axios.patch).toHaveBeenCalledWith(
+      endpoints.settings.customModal.editCustomModel,
+      {
+        model_name: "draft-model",
+        input_token_cost: 3,
+        output_token_cost: 4,
+        id: "cm-draft",
+        config_json: added,
+      },
+    );
+    expect(await screen.findByText(/draft\.example\.test/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no change on a model of the whole organization", async () => {
+    customModels = [
+      customModelRow({
+        id: "cm-org",
+        user_model_id: "org-model",
+        config_json: null,
+        read_only: true,
+      }),
+    ];
+    renderPage();
+    await showCategory("Custom model");
+    expect(await screen.findByText("org-model")).toBeInTheDocument();
+    for (const name of ["Add", "Delete", "Edit", "Edit prices"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows, counts and finds every custom model, not only the newest", async () => {
+    customModels = Array.from({ length: 56 }, (_, i) =>
+      customModelRow({ id: `cm-${i}`, user_model_id: `model-${55 - i}` }),
+    );
+    renderPage();
+    await showCategory("Custom model");
+
+    expect(await screen.findByText("model-0")).toBeInTheDocument();
+    expect(screen.getByText("model-55")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Custom model (56)" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Search Custom Model"), {
+      target: { value: "model-0" },
+    });
+    expect(
+      await screen.findByRole("button", { name: "Custom model (1)" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("model-55")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await confirmDelete("custom model");
+    expect(axios.delete).toHaveBeenCalledWith(
+      endpoints.settings.customModal.deleteModel,
+      { data: { ids: ["cm-55"] } },
+    );
   });
 });

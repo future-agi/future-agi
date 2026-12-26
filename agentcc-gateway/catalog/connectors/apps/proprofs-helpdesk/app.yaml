@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "proprofs-helpdesk"
-version: "1.0.0"
+version: "1.0.1"
 name: "ProProfs Help Desk"
 description: "Shared-inbox helpdesk software uniting customer tickets, child tickets, and canned responses."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.proprofsdesk.com/help/api-documentation/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.proprofsdesk.com/help/api-documentation/"

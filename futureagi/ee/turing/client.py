@@ -8,12 +8,13 @@ All turing-specific business logic (modality validation, model upgrades)
 is centralized here.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
 from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 
 logger = structlog.get_logger(__name__)
 
@@ -42,9 +43,13 @@ class TuringClient:
         # A judge refuses a blank reply, so that reply records no usage.
         self.is_judge = is_judge
         self._usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-        self._cost = {"prompt_cost": 0.0, "completion_cost": 0.0, "total_cost": 0.0}
+        self._cost: dict[str, Any] = {
+            "prompt_cost": 0.0,
+            "completion_cost": 0.0,
+            "total_cost": 0.0,
+        }
 
-    def _call_managed_gateway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _call_managed_gateway(self, payload: dict[str, Any]) -> dict[str, Any]:
         from ee.licensing.managed_ai import chat_completion
 
         return chat_completion(payload)
@@ -52,7 +57,7 @@ class TuringClient:
     @staticmethod
     def resolve_model(
         model: str,
-        detected_media_types: Optional[Dict[str, str]] = None,
+        detected_media_types: dict[str, str] | None = None,
     ) -> str:
         """
         Resolve the effective model based on detected media types.
@@ -108,12 +113,12 @@ class TuringClient:
         )
 
     @property
-    def token_usage(self) -> Dict[str, int]:
+    def token_usage(self) -> dict[str, int]:
         """Get accumulated token usage across all calls."""
         return self._usage
 
     @property
-    def cost(self) -> Dict[str, float]:
+    def cost(self) -> dict[str, Any]:
         """Get accumulated cost across all calls."""
         return self._cost
 
@@ -149,15 +154,28 @@ class TuringClient:
             + usage.get("completion_tokens", 0),
             "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
         }
-        cost = llm.cost
+        cost = llm.cost or {}
+        if cost_is_unknown(self._cost) or cost_is_unknown(cost):
+            # A call with no known price makes the whole cost unknown, in any
+            # order of calls, so a reader bills it as unknown and not as the
+            # priced part.
+            self._cost = {
+                "prompt_cost": None,
+                "completion_cost": None,
+                "total_cost": None,
+                "pricing_source": "unknown",
+            }
+            return
         self._cost = {
-            "prompt_cost": self._cost["prompt_cost"] + cost.get("prompt_cost", 0.0),
-            "completion_cost": self._cost["completion_cost"]
-            + cost.get("completion_cost", 0.0),
-            "total_cost": self._cost["total_cost"] + cost.get("total_cost", 0.0),
+            "prompt_cost": (self._cost.get("prompt_cost") or 0.0)
+            + (cost.get("prompt_cost") or 0.0),
+            "completion_cost": (self._cost.get("completion_cost") or 0.0)
+            + (cost.get("completion_cost") or 0.0),
+            "total_cost": (self._cost.get("total_cost") or 0.0)
+            + (cost.get("total_cost") or 0.0),
         }
 
-    def _accumulate_response_usage(self, response: Dict[str, Any]) -> None:
+    def _accumulate_response_usage(self, response: dict[str, Any]) -> None:
         usage = response.get("usage") or {}
         prompt = usage.get("prompt_tokens", 0)
         completion = usage.get("completion_tokens", 0)
@@ -171,13 +189,13 @@ class TuringClient:
     def chat_completion(
         self,
         model: str,
-        messages: List[Dict[str, Any]],
+        messages: list[dict[str, Any]],
         temperature: float = 0.2,
         max_tokens: int = 50000,
-        response_format: Optional[Dict[str, Any]] = None,
-        knowledge_base_id: Optional[str] = None,
+        response_format: dict[str, Any] | None = None,
+        knowledge_base_id: str | None = None,
         check_internet: bool = False,
-        detected_media_types: Optional[Dict[str, str]] = None,
+        detected_media_types: dict[str, str] | None = None,
     ) -> str:
         """
         Call turing model chat completions.
@@ -245,13 +263,13 @@ class TuringClient:
     def chat_completion_with_tools(
         self,
         model: str,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
-        tool_choice: Optional[str] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
         temperature: float = 0.2,
         max_tokens: int = 16000,
-        detected_media_types: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        detected_media_types: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """
         Call turing model with tool support for agentic loops.
 

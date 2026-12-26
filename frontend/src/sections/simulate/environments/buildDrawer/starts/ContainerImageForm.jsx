@@ -427,7 +427,7 @@ export default function ContainerImageForm({
           <Alert
             severity="info"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={handleOpenEnvironment}
@@ -445,6 +445,7 @@ export default function ContainerImageForm({
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={handleOpenEnvironment}
@@ -548,7 +549,7 @@ export default function ContainerImageForm({
                           ? "solar:alt-arrow-up-linear"
                           : "solar:alt-arrow-down-linear"
                       }
-                      width={14}
+                      width={13}
                     />
                   }
                   sx={{
@@ -618,7 +619,7 @@ export default function ContainerImageForm({
                         ? "solar:alt-arrow-up-linear"
                         : "solar:alt-arrow-down-linear"
                     }
-                    width={14}
+                    width={13}
                   />
                 }
                 sx={{
@@ -660,7 +661,7 @@ export default function ContainerImageForm({
                       <Button
                         component="label"
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         disabled={busy}
                         sx={{ ...T12, minWidth: 0, py: 0 }}
                       >
@@ -701,7 +702,7 @@ export default function ContainerImageForm({
                       <Button
                         component="label"
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         disabled={busy}
                         sx={{ ...T12, minWidth: 0, py: 0 }}
                       >
@@ -742,7 +743,7 @@ export default function ContainerImageForm({
                       <Button
                         component="label"
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         disabled={busy}
                         sx={{ ...T12, minWidth: 0, py: 0 }}
                       >

@@ -15,7 +15,9 @@ docker exec -it backend bash -c "export DJANGO_SETTINGS_MODULE=tfc.settings.test
 """
 
 import asyncio
+import copy
 import os
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -61,6 +63,71 @@ class _FakeResponse:
     def __init__(self, content: str = "ok"):
         self.choices = [_FakeChoice(content)]
         self.usage = _FakeUsage()
+
+
+@pytest.fixture
+def stub_provider_clients(monkeypatch):
+    """Replace the OpenAI SDK client constructors that ``LLM.__init__`` calls.
+
+    ``LLM(provider="openai")`` builds a real ``OpenAI`` client, which raises
+    when no ``OPENAI_API_KEY`` is set. The fallback tests send every request
+    through ``litellm.completion`` / ``litellm.acompletion`` (patched in each
+    test), so the SDK client is never used and a stub is enough. The live
+    tests do not request this fixture and keep the real client.
+    """
+
+    monkeypatch.setattr(llm_module, "OpenAI", lambda *args, **kwargs: MagicMock())
+    monkeypatch.setattr(llm_module, "AsyncOpenAI", lambda *args, **kwargs: MagicMock())
+
+
+def _fallback_payload(messages: list[dict]) -> dict:
+    """A payload as the primary attempt leaves it: it still carries the fields
+    the fallback must strip (``thinking``, ``max_output_tokens``) and a
+    ``max_tokens`` above both fallback models' caps, so the checks on them
+    below are exercised and not true of an empty payload."""
+
+    return {
+        "messages": messages,
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "max_output_tokens": 4096,
+        "max_tokens": 10_000_000,
+    }
+
+
+def _assert_vertex_request(call: dict, modality: str) -> None:
+    """What the Vertex attempt of the final fallback must have sent."""
+
+    assert call["model"] == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
+    assert call.get("drop_params") is True
+    assert "thinking" not in call
+    assert "max_output_tokens" not in call
+    assert call["max_tokens"] == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens
+    content = call["messages"][0]["content"]
+    assert any(block.get("type") == "text" for block in content)
+    if modality == "image":
+        assert any(block.get("type") == "image_url" for block in content)
+    if modality == "audio":
+        assert any(block.get("type") == "image_url" for block in content)
+    if modality == "pdf":
+        assert any(block.get("type") == "file" for block in content)
+
+
+def _assert_openai_request(call: dict, modality: str) -> None:
+    """What the OpenAI attempt of the final fallback must have sent."""
+
+    assert call["model"] == ModelConfigs.OPENAI_GPT_5_1.model_name
+    assert call["max_tokens"] == ModelConfigs.OPENAI_GPT_5_1.max_tokens
+    assert call.get("drop_params") is True
+    assert "max_output_tokens" not in call
+    assert "thinking" not in call
+    content = call["messages"][0]["content"]
+    assert any(block.get("type") == "text" for block in content)
+    if modality == "image":
+        assert any(block.get("type") == "image_url" for block in content)
+    if modality == "audio":
+        assert any(block.get("type") == "input_audio" for block in content)
+    if modality == "pdf":
+        assert any(block.get("type") == "file" for block in content)
 
 
 def _build_sonnet_messages(modality: str) -> list[dict]:
@@ -110,6 +177,7 @@ def _build_vertex_messages(modality: str) -> list[dict]:
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("stub_provider_clients")
 @pytest.mark.parametrize("format_name", ["sonnet", "vertex"])
 @pytest.mark.parametrize("modality", ["text", "image", "audio", "pdf"])
 def test_sync_final_fallback_vertex_then_openai_by_modality(
@@ -128,49 +196,31 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
-    calls = {"n": 0}
+    # The product wraps each attempt in ``except Exception``, which would swallow
+    # anything a check raised inside the stand-in below. So the stand-in only
+    # records what it was called with; every check runs after the call.
+    recorded_calls: list[dict] = []
 
     def _fake_completion(**kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
-            content = kwargs.get("messages", [{}])[0].get("content", [])
-            assert any(block.get("type") == "text" for block in content)
-            if modality == "image":
-                assert any(block.get("type") == "image_url" for block in content)
-            if modality == "audio":
-                assert any(block.get("type") == "image_url" for block in content)
-            if modality == "pdf":
-                assert any(block.get("type") == "file" for block in content)
+        recorded_calls.append(copy.deepcopy(kwargs))
+        if len(recorded_calls) == 1:
             raise RuntimeError("vertex failed")
-
-        assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
-        assert kwargs.get("max_tokens") == ModelConfigs.OPENAI_GPT_5_1.max_tokens
-        assert kwargs.get("drop_params") is True
-        assert "max_output_tokens" not in kwargs
-        assert "thinking" not in kwargs
-
-        content = kwargs.get("messages", [{}])[0].get("content", [])
-        assert any(block.get("type") == "text" for block in content)
-        if modality == "image":
-            assert any(block.get("type") == "image_url" for block in content)
-        if modality == "audio":
-            assert any(block.get("type") == "input_audio" for block in content)
-        if modality == "pdf":
-            assert any(block.get("type") == "file" for block in content)
-
         return _FakeResponse("fallback ok")
 
     monkeypatch.setattr(llm_module.litellm, "completion", _fake_completion)
 
-    out = llm._handle_final_fallback(messages=messages, payload={"messages": messages})
+    out = llm._handle_final_fallback(
+        messages=messages, payload=_fallback_payload(messages)
+    )
     assert out == "fallback ok"
+    assert len(recorded_calls) == 2
+    _assert_vertex_request(recorded_calls[0], modality)
+    _assert_openai_request(recorded_calls[1], modality)
 
 
+@pytest.mark.usefixtures("stub_provider_clients")
 @pytest.mark.parametrize("format_name", ["sonnet", "vertex"])
 @pytest.mark.parametrize("modality", ["text", "image", "audio", "pdf"])
 def test_async_final_fallback_vertex_then_openai_by_modality(
@@ -189,38 +239,28 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
-    calls = {"n": 0}
+    # See the sync test: the stand-in only records; the checks run after the call.
+    recorded_calls: list[dict] = []
 
     async def _fake_acompletion(**kwargs):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            assert (
-                kwargs.get("model") == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
-            )
+        recorded_calls.append(copy.deepcopy(kwargs))
+        if len(recorded_calls) == 1:
             raise RuntimeError("vertex failed")
-
-        assert kwargs.get("model") == ModelConfigs.OPENAI_GPT_5_1.model_name
-        content = kwargs.get("messages", [{}])[0].get("content", [])
-        assert any(block.get("type") == "text" for block in content)
-        if modality == "image":
-            assert any(block.get("type") == "image_url" for block in content)
-        if modality == "audio":
-            assert any(block.get("type") == "input_audio" for block in content)
-        if modality == "pdf":
-            assert any(block.get("type") == "file" for block in content)
-
         return _FakeResponse("fallback ok")
 
     monkeypatch.setattr(llm_module.litellm, "acompletion", _fake_acompletion)
 
     out = asyncio.run(
         llm._handle_final_fallback_async(
-            messages=messages, payload={"messages": messages}
+            messages=messages, payload=_fallback_payload(messages)
         )
     )
     assert out == "fallback ok"
+    assert len(recorded_calls) == 2
+    _assert_vertex_request(recorded_calls[0], modality)
+    _assert_openai_request(recorded_calls[1], modality)
 
 
 @pytest.mark.network

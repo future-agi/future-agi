@@ -23,9 +23,10 @@ import (
 // part on the terminal chunk (when finish_reason arrives).
 func (t *Translator) StreamEventsFromCanonical(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
-	return t.StreamEventsFromCanonicalWithProviderErrors(ctx, chunks, nil)
+	return t.StreamEventsFromCanonicalWithProviderErrors(ctx, rc, chunks, nil)
 }
 
 // StreamEventsFromCanonicalWithProviderErrors owns the provider error channel
@@ -33,9 +34,11 @@ func (t *Translator) StreamEventsFromCanonical(
 // real events, but never synthesize a function call from an interrupted stream.
 func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 	providerErrors <-chan error,
 ) (<-chan []byte, <-chan error) {
+	redactForCaller := models.CallerRedactor(ctx, rc)
 	outCh := make(chan []byte, 32)
 	errCh := make(chan error, 1)
 
@@ -91,7 +94,7 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 				events, err := state.handleChunk(chunk)
 				if err != nil {
 					// Emit a Gemini-format error event then stop.
-					errEvent := buildErrorEvent(err)
+					errEvent := buildErrorEvent(redactForCaller, err)
 					select {
 					case outCh <- errEvent:
 					case <-ctx.Done():
@@ -285,9 +288,12 @@ func sseEvent(gr geminiResponse) ([]byte, error) {
 
 // buildErrorEvent converts an error into a Gemini SSE error payload.
 // Format: data: {"error":{"code":...,"message":"...","status":"INTERNAL"}}\n\n
-func buildErrorEvent(err error) []byte {
+func buildErrorEvent(redact func(string) string, err error) []byte {
+	if redact == nil {
+		redact = models.RedactForCaller
+	}
 	code := http.StatusInternalServerError
-	msg := models.RedactForCaller(err.Error())
+	msg := redact(err.Error())
 	status := "INTERNAL"
 
 	// If it's a translation.ErrNotImplemented, use 501.

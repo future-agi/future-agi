@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-route53"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon Route 53"
 description: "Automate Amazon Route 53 hosted zones, DNS record sets, health checks, and traffic policies."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/Route53/latest/APIReference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/Route53/latest/APIReference/"

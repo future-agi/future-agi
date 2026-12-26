@@ -7,7 +7,9 @@ import (
 
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // Request metadata keys holding the presented key's ACL, written by
@@ -17,6 +19,7 @@ import (
 const (
 	metaKeyAllowedProviders = "auth_allowed_providers"
 	metaKeyAllowedModels    = "auth_allowed_models"
+	metaQueuedOrgProvider   = "queued_org_provider"
 )
 
 // recordKeyACL copies the key's allowed providers and models into rc as
@@ -36,12 +39,10 @@ func recordKeyACL(rc *models.RequestContext, key authpkg.KeyPeek) {
 // called, a key whose allowed_providers does not name rc.Provider is
 // refused with 403. A restricted key is refused when no provider was
 // recorded at all: every resolution records one today, and a path that
-// stops doing so must not let the key through. Internal service keys are
-// exempt, as on chat (resolveRoute).
+// stops doing so must not let the key through. Operator internal keys with
+// an explicit provider list are held to the same rule; internal keys with
+// no provider list remain unrestricted.
 func (h *Handlers) keyProviderACL(rc *models.RequestContext) *models.APIError {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
-	}
 	allowed, ok := rc.Metadata[metaKeyAllowedProviders]
 	switch {
 	case !ok:
@@ -52,6 +53,20 @@ func (h *Handlers) keyProviderACL(rc *models.RequestContext) *models.APIError {
 		return nil
 	}
 	return errKeyProviderDenied(rc.Provider)
+}
+
+// admitRoute is the check of an endpoint that resolves a provider without
+// chat's routing, made once p, the instance to call on rc.Provider with
+// model, is final: the key's rules on the routed model and the provider, then
+// the org's on the provider.
+func (h *Handlers) admitRoute(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string, p providers.Provider) *models.APIError {
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		return apiErr
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		return apiErr
+	}
+	return h.orgPolicyRefusal(rc, orgCfg, rc.Provider, model, p)
 }
 
 // keyAccessGroups is chat's first routing step (resolveRoute step 1) for an
@@ -164,4 +179,11 @@ func (h *Handlers) enforceKeyModelACL(ctx context.Context, rc *models.RequestCon
 // with the message every provider-ACL exit uses.
 func errKeyProviderDenied(providerID string) *models.APIError {
 	return models.ErrForbidden("API key does not have access to provider: " + providerID)
+}
+
+// errKeyNoAllowedProvider is the neutral 403 returned when no candidate
+// provider for the requested model is allowed by the key's allowed_providers
+// list, without naming any disallowed provider.
+func errKeyNoAllowedProvider() *models.APIError {
+	return models.ErrForbidden("API key does not have access to any provider for this model")
 }

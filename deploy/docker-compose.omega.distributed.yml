@@ -1,7 +1,7 @@
 # Optional Omega gateway overlay for the Distributed self-host install.
 # Never included in the default stack.
 #
-# Usage (OMEGA_GATEWAY_IMAGE is required):
+# Usage (builds the gateway from services/omega-gateway unless OMEGA_GATEWAY_IMAGE is set):
 #   docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.omega.distributed.yml --profile omega up -d
 #
 # See deploy/README.md ("Omega gateway (--profile omega, optional)") for the
@@ -15,10 +15,26 @@ services:
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-http://omega-gateway:8088}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
 
+  backend:
+    environment:
+      # Inherit OMEGA_REMOTE_BASE_URL for Django's internal Omega EE URL when set; explicit OMEGA_EE_INTERNAL_URL wins and unset stays empty.
+      OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-${OMEGA_REMOTE_BASE_URL:-}}
+      # Shared host-events keyring so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/omega-host-events-secrets.json
+      OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/omega-host-events-secrets.json:ro
+
   omega-gateway:
-    # No omega-gateway image is published yet, so there is no default: set
-    # OMEGA_GATEWAY_IMAGE to one you built or can pull (deploy/README.md).
-    image: ${OMEGA_GATEWAY_IMAGE:?set OMEGA_GATEWAY_IMAGE to an omega-gateway image you can pull; none is published yet, see deploy/README.md}
+    # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
+    # Compose builds the gateway from this checkout's services/omega-gateway and
+    # tags it futureagi/omega-gateway:local; set OMEGA_GATEWAY_IMAGE to run an
+    # image you can pull instead (deploy/README.md). Paths are relative to the
+    # repository root, the directory of the first -f file.
+    image: ${OMEGA_GATEWAY_IMAGE:-futureagi/omega-gateway:local}
+    build:
+      context: ./services/omega-gateway
+      dockerfile: Dockerfile
     profiles: ["omega"]
     env_file:
       - path: .env
@@ -31,13 +47,14 @@ services:
       HOST: "0.0.0.0"
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
-      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis}
+      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis,omega-ee}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://backend/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
       OMEGA_ASSERTION_ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
       OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: ${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}
       OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: ${OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ${OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL-redis://redis:6379/0}
       OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}}
       OMEGA_CONSOLE_PORT: "8089"
       OMEGA_ASSERTION_JWKS_FILE: /etc/omega-gateway/jwks.json
@@ -51,21 +68,135 @@ services:
       - ${OMEGA_ASSERTION_JWKS_FILE:?set OMEGA_ASSERTION_JWKS_FILE to the Omega issuer JWKS file}:/etc/omega-gateway/jwks.json:ro
       - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-gateway/host-events-secrets.json:ro
       - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?set OMEGA_GATEWAY_ROUTE_POLICY_FILE to the gateway route policy file}:/etc/omega-gateway/route-policy.json:ro
-      - ${OMEGA_CONSOLE_STATIC_DIR:?set OMEGA_CONSOLE_STATIC_DIR to the built Omega Console directory}:/srv/omega-console:ro
+      - ${OMEGA_CONSOLE_STATIC_DIR:-omega_console_static}:/srv/omega-console:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy
+      omega-console-bundle:
+        condition: service_completed_successfully
+        required: false
+      omega-ee:
+        condition: service_healthy
+        required: false
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8088/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
           memory: 512M
           cpus: "1"
     restart: unless-stopped
+
+  omega-console-volume-init:
+    # Prepares the named `omega_console_static` volume so the non-root
+    # `omega-console-bundle` (uid 1000 / `node`) can unpack into `/out` and
+    # `omega-gateway` (uid 1000 / `node`) can read it read-only.
+    image: alpine:3.21
+    profiles: ["omega-console-bundle"]
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - chown -R 1000:1000 /out && chmod -R u+rwX /out && chmod 0755 /out
+    volumes:
+      - omega_console_static:/out
+    restart: "no"
+
+  omega-console-bundle:
+    # Optional opt-in one-shot init container that unpacks an `omega-console-static`
+    # bundle image into the `omega_console_static` volume.
+    # No `omega-console-static` image is published yet. Enable with
+    # `--profile omega-console-bundle` only after setting
+    # `OMEGA_CONSOLE_STATIC_IMAGE` to a locally built image (default tag
+    # `futureagi/omega-console-static:local`) or — once published by omega-ee's
+    # `publish-ee-registry` workflow — the canonical Artifact Registry image
+    # (`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`,
+    # recommended pinned by `@sha256:...` digest). Alternatively set
+    # `OMEGA_CONSOLE_STATIC_DIR` to bind-mount a local build directly.
+    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:local}
+    profiles: ["omega-console-bundle"]
+    depends_on:
+      omega-console-volume-init:
+        condition: service_completed_successfully
+    environment:
+      OMEGA_CONSOLE_TARGET_DIR: /out
+    volumes:
+      - omega_console_static:/out
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    restart: "no"
+
+  omega-ee:
+    # Optional opt-in self-hosted Omega EE runtime (`--profile omega-ee`).
+    # No omega-ee image is published yet. Enable with `--profile omega-ee`
+    # after building a local image (`futureagi/omega-ee:local`) or setting
+    # `OMEGA_EE_IMAGE` to a published/pinned registry image.
+    image: ${OMEGA_EE_IMAGE:-futureagi/omega-ee:local}
+    profiles: ["omega-ee"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      OMEGA_RELEASE_PROFILE: ${OMEGA_RELEASE_PROFILE:-selfhost}
+      OMEGA_WORKSPACE_SANDBOXES: ${OMEGA_WORKSPACE_SANDBOXES:-1}
+      OMEGA_CONTAINER_SANDBOX: ${OMEGA_CONTAINER_SANDBOX:-1}
+      OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-1}
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-ee/host-events-secrets.json
+      OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-ee/host-events-secrets.json:ro
+      - omega_ee_data:/var/lib/omega-ee
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "2"
+    restart: unless-stopped
+
+volumes:
+  omega_console_static: {}
+  omega_ee_data: {}

@@ -3,9 +3,10 @@ import { backendRequestContext } from '../../lib/backend-transport';
 import { test as mockTest } from '../../lib/mock-model-fixtures';
 import { test as scopeTest } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Page, Response, TestInfo } from '@playwright/test';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { POLL } from '../../lib/state-probe';
+import { awaitPageRead, isActivityRead, isRuntimeRead, pollRuntime } from '../../lib/skills-runtime-read';
 // Each flow id is a whole quoted string literal, so `yarn catalog:check` and e2e-coverage
 // read the same ids from this file that Playwright lists (e2e/scripts/flow-ids.mjs).
 const FLOW_IDS: Record<number, string> = {
@@ -54,14 +55,16 @@ const verifiedLoads = `(SELECT * FROM ${liveLoads} WHERE skill_version_id != '')
 
 // Capture only after the same populated state is visible again, including after
 // theme reload. Empty/skeleton frames are never substitutes for the real surface.
-async function captureState(page:Page, info:TestInfo, name:string, ready:()=>Promise<void>) {
+async function captureState(page:Page, info:TestInfo, name:string, ready:()=>Promise<void>,
+  read?:(response:Response)=>boolean) {
   for (const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light']] as const) {
     await page.setViewportSize({width,height:900});
     await page.evaluate(mode => {
       const current = JSON.parse(localStorage.getItem('settings') || '{}');
       localStorage.setItem('settings',JSON.stringify({...current,themeMode:mode}));
     },theme);
-    await page.reload({waitUntil:'domcontentloaded'});
+    if (read) await awaitPageRead(page, read, 'skills-capture.read', () => page.reload({waitUntil:'domcontentloaded'}));
+    else await page.reload({waitUntil:'domcontentloaded'});
     await ready();
     const shot = `${name}--${width}-${theme}`;
     const path = info.outputPath(`${shot}.png`);
@@ -130,19 +133,20 @@ async ({ scenario: s, page },info) => {
   s.emit('python', [s.agent('support', [s.refund, s.tone])]);
   // Wait for the ingested loads before the UI fixes its query window.
   await s.waitForTraces(1);
-  await page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`);
+  await awaitPageRead(page, isRuntimeRead(s.context.id), 'skills-104.runtime',
+    () => page.goto(`/dashboard/skills/contexts/${s.context.id}?tab=runtime`));
   const table = page.getByRole('table', { name: 'Skills loaded at runtime' });
   await expect(table).toContainText(s.refund.name);
   await expect(table).toContainText(s.tone.name);
   await expect(table).not.toContainText(s.unread.name);
   await expect(page.getByText('Linked, no loads recorded', { exact: true })).toBeVisible();
   await expect(page.getByText(s.unread.name, { exact: true }).first()).toBeVisible();
-  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name));
+  await captureState(page,info,'context-runtime--populated',() => expect(table).toContainText(s.refund.name), isRuntimeRead(s.context.id));
   await page.getByRole('tab', { name: 'Linked skills' }).click();
   for (const [skill,value] of [[s.refund,'1 trace'],[s.tone,'1 trace'],[s.unread,'No loads recorded']] as const) {
     await expect(page.getByRole('row').filter({hasText:skill.name}).locator('[data-extra-column]')).toContainText(value);
   }
-  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible());
+  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible({ timeout: 30_000 }));
 });
 
 test('SKILLS-E2E-105: F5 tracing off retains the request without skill loads', meta(5, 'Understand missing loads for an opted-out application',
@@ -152,8 +156,8 @@ async ({ scenario: s, probe, page },info) => {
   await expect.poll(() => probe.ch<{name:string}>('SELECT name FROM spans FINAL WHERE trace_id={t:String} ORDER BY name', { t:id }), POLL.SPAN_VISIBLE)
     .toEqual([{name:'Python support request'}, {name:'prepare answer'}]);
   expect(await probe.pg('SELECT sdk_version,tracing_mode FROM model_hub_hubskillusagedaily WHERE skill_id=$1 AND channel=$2', [s.refund.id,'sdk'])).toEqual([{sdk_version:installedPythonSdkVersion(),tracing_mode:'off'}]);
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
-  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible());
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-105.runtime', () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
+  await captureState(page,info,'skill-runtime--tracing-off',() => expect(page.getByText(/ha(?:s|ve) tracing switched off/).first()).toBeVisible(), isRuntimeRead(s.refund.id));
 });
 
 test('SKILLS-E2E-107: F7 read files without OpenTelemetry', meta(7, 'Load a skill without installing a telemetry stack',
@@ -181,8 +185,10 @@ async ({ scenario:s, page }) => {
     const kind = resource === s.context ? 'agent_context' : 'skill';
     const activity = await s.call('GET', `${resource.id}/usage/?days=7&kind=${kind}`);
     expect(activity.consumers).toEqual(expect.arrayContaining([expect.objectContaining({ channel:'sdk', sdk_version:installedPythonSdkVersion() })]));
-    await page.goto(`/dashboard/skills/${path}${resource.id}?tab=usage`);
-    if (kind === 'skill') await page.getByRole('button', {name:'Counts and details',exact:true}).click();
+    await awaitPageRead(page, isActivityRead(resource.id), `skills-119.${kind}-activity`, async () => {
+      await page.goto(`/dashboard/skills/${path}${resource.id}?tab=usage`);
+      if (kind === 'skill') await page.getByRole('button', {name:'Counts and details',exact:true}).click();
+    });
     await expect(page.getByRole('table', {name:kind === 'skill' ? 'Skill consumers' : 'Agent context consumers'}).getByText(`SDK · ${installedPythonSdkVersion()}`, {exact:true})).toBeVisible();
   }
 });
@@ -235,7 +241,11 @@ async ({ scenario:s, page, probe }) => {
   await expect.poll(() => probe.ch(`SELECT skill_name,error_type FROM ${liveLoads}
     WHERE trace_id={t:String} AND load_status = 'ERROR' AND skill_version_id = ''`,{t:trace}),POLL.SPAN_VISIBLE).toEqual([{skill_name:s.refund.name,error_type:'integrity'}]);
   expect(await probe.ch(`SELECT skill_id FROM ${verifiedLoads} WHERE trace_id={t:String}`,{t:trace})).toEqual([]);
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+  // The Runtime tab's read must already report the failed integrity load before the page opens.
+  await pollRuntime(s.call, s.refund.id, (read) => JSON.stringify(read.failed_loads ?? {}).includes('integrity'),
+    'the runtime read reports the failed integrity load');
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-113.runtime',
+    () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
   const line = page.locator('[data-line="failed-loads"]');
   await expect(line).toContainText('integrity');
   await line.getByRole('link').click();
@@ -254,8 +264,8 @@ async ({ scenario:s, page, actor },info) => {
   s.emit('python',[s.agent('billing',[s.tone],false)],{off:true});
   await readSkillViaMcp(E2E.apiUrl,actor,s.unread.name);
   for (const [r,reason,capture] of [[s.refund,/use an SDK older than/,'skill-runtime--fetched-old-sdk'],[s.tone,/tracing switched off/,'skill-runtime--tracing-off'],[s.unread,/through MCP/,'skill-runtime--mcp-only']] as const) {
-    await page.goto(`/dashboard/skills/${r.id}?tab=runtime`);
-    await captureState(page,info,capture,() => expect(page.getByText(reason).first()).toBeVisible());
+    await awaitPageRead(page, isRuntimeRead(r.id), 'skills-114.runtime', () => page.goto(`/dashboard/skills/${r.id}?tab=runtime`));
+    await captureState(page,info,capture,() => expect(page.getByText(reason).first()).toBeVisible(), isRuntimeRead(r.id));
   }
 });
 
@@ -270,7 +280,8 @@ async ({ scenario:s, page, probe }) => {
     await expect(agent).toContainText(s.tone.name);
     await agent.getByRole('button',{name:'Close agent panel'}).click();
   };
-  await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+  await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-117.runtime',
+    () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
   const versionRow = page.locator('tr[data-row="version"]').first();
   await expect(versionRow).toBeVisible();
   if (await versionRow.getAttribute('aria-expanded') !== 'true') await versionRow.getByRole('cell').first().click();
@@ -337,10 +348,11 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     if (flow !== 11) s.emit('python',[pinned, follower]);
     // Runtime pins its window at mount; wait for every post-move request first.
     await s.waitForTraces(flow === 11 ? 64 : 4);
-    await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+    await awaitPageRead(page, isRuntimeRead(s.refund.id), `skills-${100 + flow}.runtime`,
+      () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
     if (flow === 11) {
-      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
-      await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
+      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible({timeout:45000});
+      await expect(page.locator('[data-section="same-agents"]')).toBeVisible({timeout:45000});
       const listed = page.waitForResponse(r => r.url().includes('/tracer/trace/list_traces_of_session/') && r.request().method() !== 'OPTIONS', {timeout:60000});
       await page.getByRole('link',{name:'Review 32 failed requests'}).click();
       const listResponse = await listed;
@@ -413,7 +425,12 @@ mockTest.describe('F10 background-safe eval fixture', () => {
       // can race its arrival and cache a legitimate pre-score snapshot in the UI.
       await expect.poll(() => probe.ch('SELECT toString(trace_id) AS trace, toUInt8(output_bool) AS score FROM tracer_eval_logger FINAL WHERE eval_task_id={task:String} AND status=\'completed\' AND error=0',
         {task:task.result.id}),POLL.CDC_VISIBLE).toEqual([{trace,score:1}]);
-      await page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`);
+      // The Runtime tab's read must serve the score before the page opens: the browser reads once, no retry.
+      await pollRuntime(s.call, s.refund.id, (read) => (read.rows ?? []).some((row) => (row.evals ?? [])
+        .some((item) => String(item.config_id) === cfg.result.id && Number(item.mean) === 1 && Number(item.coverage) === 1)),
+      'the runtime read serves the evaluation score with full coverage');
+      await awaitPageRead(page, isRuntimeRead(s.refund.id), 'skills-110.runtime',
+        () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
       await expect(page.getByRole('table',{name:'Loaded by'})).toContainText(/1\.00 · 100% evaluated/);
     } finally { await s.revoke(); }
   });

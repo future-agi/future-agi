@@ -119,11 +119,16 @@ export function settingsProblems({
   studio,
   scaling,
   tracing,
+  plan,
+  planCap,
+  existingMaxReplicas,
 }) {
   const { env, problems } = envFromRows(rows, secretRefs);
   const nameError = nameProblem(name);
   const secretError = secretRefsProblem(secretRefs);
-  const scalingErrors = scaling ? scalingProblems(scaling) : {};
+  const scalingErrors = scaling
+    ? scalingProblems(scaling, { plan, planCap, existingMaxReplicas })
+    : {};
   const tracingErrors = tracing ? tracingProblems(tracing) : {};
   const studioError = studioProblem(studio, scaling);
   return {

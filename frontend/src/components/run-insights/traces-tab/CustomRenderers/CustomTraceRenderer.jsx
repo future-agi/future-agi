@@ -17,7 +17,7 @@ import NumericCell from "src/sections/common/DevelopCellRenderer/EvaluateCellRen
 const IgnoredQuickFilters = ["input", "output", "start_time"];
 
 const CustomTraceRenderer = (params) => {
-  const column = params.colDef.col;
+  const column = params.colDef?.context?.col ?? params.colDef.col;
   const outputType = column?.outputType;
   const shouldReverse = column?.reverseOutput;
   const applyQuickFilters = params.applyQuickFilters;

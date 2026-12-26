@@ -8,6 +8,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { replayBlockProps } from "src/utils/replay-block";
 import SandboxIcon from "../components/SandboxIcon";
 import {
   ENV_MAX_ENTRIES,
@@ -23,7 +24,7 @@ const monoInput = {
   "& input": {
     fontFamily:
       '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
-    fontSize: 13,
+    fontSize: 12,
   },
 };
 
@@ -60,6 +61,7 @@ function EnvRow({ row, error, disabled, onChange, onRemove }) {
         }}
       />
       <TextField
+        {...replayBlockProps()}
         size="small"
         placeholder="value"
         value={row.value}
@@ -175,7 +177,7 @@ export default function RunOptions({
               <InputAdornment position="start">
                 <Box
                   component="span"
-                  sx={{ fontFamily: "monospace", fontSize: 13 }}
+                  sx={{ fontFamily: "monospace", fontSize: 12 }}
                 >
                   {WORKSPACE_ROOT}/
                 </Box>

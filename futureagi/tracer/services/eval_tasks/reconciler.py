@@ -9,28 +9,37 @@ import hashlib
 import json
 import time
 from collections import defaultdict
-from contextlib import nullcontext
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager, nullcontext
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
+from uuid import UUID
 
 import structlog
 from django.db import transaction
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, Q, Value, When
 from django.utils import timezone
 
-from tfc.routers import primary_required
+from model_hub.models.evals_metric import EvalTemplate
+from tfc.routers import force_primary, primary_required
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, RowType, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.selectors.eval_tasks.row_resolver import (
     ResolvedRowSet,
     resolve_desired_rows,
 )
-from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.config_hash import (
+    kept_result_hashes,
+    resolved_config_hash,
+    with_refreshed_hash,
+)
 from tracer.services.eval_tasks.cursor_policy import CONTINUOUS_CURSOR_OVERLAP
 from tracer.services.eval_tasks.entries import (
     materialize_pending,
+    requeue_skipped,
     tallying_materialize,
 )
 from tracer.services.eval_tasks.recalculate import drop_pending_entries
@@ -201,6 +210,7 @@ def _apply_resolved(
         result = ReconcileResult(created=created, skipped=tally.skipped)
     else:
         requeued, dropped = _requeue_and_drop(task, resolved=resolved)
+        requeued += _requeue_unevaluated(task, resolved=resolved)
         result = ReconcileResult(
             created=created,
             requeued=requeued,
@@ -239,6 +249,106 @@ def _stamp_reclassified_revision(task: EvalTask) -> None:
     EvalTask.objects.filter(id=task.id).update(reclassified_evals_revision=revision)
 
 
+@contextmanager
+def carry_revisions_over_template_refresh(
+    template_ids: Collection[UUID],
+) -> Iterator[None]:
+    """Keep a refresh of the built-in templates from re-running task history.
+
+    Rewriting a built-in template changes the revision of every task that uses
+    it, so each stamped continuous task would run a full pass and re-evaluate,
+    and bill, its whole history although nobody edited it. Around the write in
+    the body, a task whose marker matched its evals before is stamped with its
+    revision after, so its next poll stays a delta. Only the template change is
+    carried: an edit saved during or after the write still forces a full pass.
+    A marker that did not match holds an edit no pass has covered yet: it is
+    left alone, and that full pass still runs.
+
+    A pass that does run (Resume or a rerun of a historical task, an edit of
+    another eval on the task) compares each result's hash. So every task, of
+    either run type, also records the hashes the write replaced, and its
+    finished results stand (``kept_result_hashes``). The results themselves
+    keep the hash of the definition that produced them.
+
+    Call it inside the transaction that writes the templates: workers keep
+    polling meanwhile, and must see the new definitions and markers together.
+    """
+    uses_template = EvalTask.evals.through.objects.filter(
+        Q(customevalconfig__eval_template_id__in=template_ids)
+        # A composite's hash covers its unpinned children, nested ones too.
+        | Q(customevalconfig__eval_template__template_type="composite")
+    )
+    tasks = (
+        EvalTask.no_workspace_objects.filter(
+            id__in=uses_template.values("evaltask_id"),
+            run_type=RunType.CONTINUOUS,
+            reclassified_evals_revision__isnull=False,
+        )
+        .only("id", "reclassified_evals_revision")
+        .prefetch_related("evals__eval_template")
+        .order_by("id")
+    )
+    with force_primary():
+        covered = [
+            task
+            for task in tasks
+            if task.reclassified_evals_revision == _evals_revision(task)
+        ]
+        before = [
+            (config, resolved_config_hash(config))
+            for config in CustomEvalConfig.no_workspace_objects.filter(
+                id__in=uses_template.values("customevalconfig_id")
+            ).prefetch_related("eval_template")
+        ]
+    yield
+    if not before:
+        return
+    with force_primary():
+        refreshed = EvalTemplate.no_workspace_objects.in_bulk(template_ids)
+        replaced = {}
+        for config, old in before:
+            # As it was before the write, for the same reason as below.
+            config.eval_template = refreshed.get(
+                config.eval_template_id, config.eval_template
+            )
+            new = resolved_config_hash(config)
+            if new != old:
+                replaced[config.id] = (new, old)
+        _record_refreshed_hashes(replaced)
+        for task in covered:
+            # The prefetched evals, as they were before the write: reading them
+            # again would count an edit saved meanwhile as already covered.
+            for config in task.evals.all():
+                config.eval_template = refreshed.get(
+                    config.eval_template_id, config.eval_template
+                )
+            # Conditional: a pass that stamped the task meanwhile wins.
+            EvalTask.no_workspace_objects.filter(
+                id=task.id,
+                reclassified_evals_revision=task.reclassified_evals_revision,
+            ).update(reclassified_evals_revision=_evals_revision(task))
+
+
+def _record_refreshed_hashes(replaced: dict[UUID, tuple[str, str]]) -> None:
+    """Record each eval's (new, old) hash on the live tasks that use it."""
+    links = EvalTask.evals.through.objects.filter(
+        customevalconfig_id__in=list(replaced)
+    )
+    evals_by_task: dict[UUID, list[UUID]] = defaultdict(list)
+    for task_id, config_id in links.values_list("evaltask_id", "customevalconfig_id"):
+        evals_by_task[task_id].append(config_id)
+    tasks = EvalTask.no_workspace_objects.filter(id__in=links.values("evaltask_id"))
+    for task in tasks.only("id", "evals_details").order_by("id"):
+        details = task.evals_details or {}
+        if not isinstance(details, dict):
+            # Nothing here writes the field, so an API client stored its own.
+            continue
+        for config_id in evals_by_task[task.id]:
+            new, old = replaced[config_id]
+            details = with_refreshed_hash(details, config_id, new=new, old=old)
+        EvalTask.no_workspace_objects.filter(id=task.id).update(evals_details=details)
+
+
 def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
     """Park the continuous task's forward watermark at ``now - overlap``.
 
@@ -261,6 +371,84 @@ def _advance_continuous_cursor(task: EvalTask, now: datetime) -> None:
     EvalTask.objects.filter(id=task.id).update(continuous_cursor=parked)
 
 
+def _skip_reasons_to_ask_again(task: EvalTask) -> tuple[str, ...]:
+    """The reasons whose skipped entries this pass puts back to pending.
+
+    The weekly spend limit's, once it no longer blocks the task: the limit was
+    removed or raised above this week's recorded spend, or a new week began. An
+    entry skipped because the week's spend was unknown was never evaluated
+    either, so it comes back too. A continuous task without a limit holds none:
+    the edit that removed its limit put them back (``update_task_configuration``).
+    It is not asked, because finding them reads every skipped entry of the task
+    and a continuous task makes a pass every 30 seconds.
+
+    The run condition's, on a historical task: it reconciles once a run (its
+    start, a rerun, a resume), and since the last run its condition may have
+    changed, or the task it reads may have decided the row. A continuous task
+    applies a changed condition from now on, as it does a new filter
+    (``update_eval_task``): asking the rows it left out again would evaluate,
+    and bill, rows back to the day it started.
+    """
+    from tracer.services.eval_tasks.gates import (
+        CONDITION_SKIP_REASONS,
+        SPEND_SKIP_REASONS,
+        spend_gate,
+    )
+
+    reasons: tuple[str, ...] = ()
+    continuous = task.run_type == RunType.CONTINUOUS
+    limited = getattr(task, "weekly_spend_limit_usd", None) is not None
+    if (limited or not continuous) and spend_gate(task) is None:
+        reasons += SPEND_SKIP_REASONS
+    if not continuous:
+        reasons += CONDITION_SKIP_REASONS
+    return reasons
+
+
+def _requeue_unevaluated(task: EvalTask, *, resolved: ResolvedRowSet) -> int:
+    """Put the entries skipped for a reason that is worth asking again
+    (``_skip_reasons_to_ask_again``) back to pending. Entries skipped for any
+    other reason stay skipped, and so do entries of an eval no longer on the
+    task or of a row this pass proved out of scope: requeueing those would pay
+    for work the task no longer wants."""
+    from tracer.selectors.eval_tasks.progress import rows_skipped_for
+
+    reasons = _skip_reasons_to_ask_again(task)
+    if not reasons:
+        return 0
+    desired = set(resolved.matched_ids)
+    candidates = set(resolved.candidate_ids)
+    ids = []
+    for entry in rows_skipped_for(task, reasons).iterator():
+        identity = _entry_identity(entry, task.row_type)
+        in_scope = (
+            identity in desired
+            if resolved.full_state
+            else identity in desired or identity not in candidates
+        )
+        if in_scope:
+            ids.append(entry.id)
+    requeued = 0
+    for chunk_start in range(0, len(ids), _REQUEUE_CHUNK):
+        requeued += requeue_skipped(
+            EvalLogger.objects.filter(
+                id__in=ids[chunk_start : chunk_start + _REQUEUE_CHUNK],
+                skipped_reason__in=reasons,
+            )
+        )
+    return requeued
+
+
+def requeue_sampled_unevaluated(task: EvalTask) -> int:
+    """``_requeue_unevaluated`` for a task with a sampling policy, whose pass
+    reads its rows in blocks. Every row comes back; the pass then checks each
+    pending row again and drops those the policy no longer selects."""
+    from tracer.selectors.eval_tasks.progress import rows_skipped_for
+
+    reasons = _skip_reasons_to_ask_again(task)
+    return requeue_skipped(rows_skipped_for(task, reasons)) if reasons else 0
+
+
 def _live_count(task: EvalTask) -> int:
     # Primary, on the reconcile transaction's own connection: the count must
     # include the entries this pass just inserted (uncommitted) and any a
@@ -276,6 +464,7 @@ def _requeue_and_drop(
     scope_to_candidates: bool = False,
 ) -> tuple[int, int]:
     hashes = {cfg.id: resolved_config_hash(cfg) for cfg in task.evals.all()}
+    kept_hashes = kept_result_hashes(task, hashes)
     current_eval_ids = set(hashes)
     desired = set(resolved.matched_ids)
     candidates = set(resolved.candidate_ids)
@@ -316,7 +505,8 @@ def _requeue_and_drop(
             # all history. A cursor-less continuous reconcile is a full-state
             # pass; a normal delta must not requeue an old entity that may no
             # longer satisfy the current task filters.
-            if entry.config_hash and entry.config_hash != hashes[cfg_id]:
+            # current_eval: cfg_id is one of the task's evals, never None.
+            if entry.config_hash and entry.config_hash not in kept_hashes[cfg_id]:  # type: ignore[index]
                 requeue_by_cfg[cfg_id].append(entry.id)
         elif (
             current_eval

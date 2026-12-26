@@ -133,6 +133,10 @@ class RunPrompter(BaseModel):
         choices=StatusType.get_choices(),
     )
 
+    # None means a full run; selected-row requests persist their combined scope.
+    queued_row_ids = models.JSONField(null=True, blank=True, default=None)
+    queued_request_id = models.CharField(max_length=200, null=True, blank=True)
+
     run_prompt_config = models.JSONField(null=True, blank=True, default=dict)
 
     def clean(self):
@@ -327,13 +331,16 @@ class PromptVersion(BaseModel):
             )
 
     def add_label(self, label):
-        """Add a label to this prompt version, preventing duplicates"""
-        if not self.labels.filter(id=label.id).exists():
-            self.labels.add(label)
+        """Put a label on this prompt version (moving it off the prompt's other versions), through the one writer."""
+        from model_hub.services.prompt_label import move_label
+
+        move_label(self, label)
 
     def remove_label(self, label):
-        """Remove a label from this prompt version"""
-        self.labels.remove(label)
+        """Take a label off this prompt version, through the one writer."""
+        from model_hub.services.prompt_label import remove_label
+
+        remove_label(self, label)
 
 
 class SchemaTypeChoices(Enum):
@@ -419,4 +426,11 @@ class PromptEvalConfig(BaseModel):
         null=True,
         blank=True,
         default=None,
+    )
+    pinned_version = models.ForeignKey(
+        "model_hub.EvalTemplateVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pinned_prompt_eval_configs",
     )

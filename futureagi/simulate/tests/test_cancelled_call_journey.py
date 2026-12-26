@@ -33,13 +33,9 @@ STOPPED, SKIPPED = "case-stopped", "case-skipped"
 
 
 @pytest.fixture
-def running_run(user, workspace, settings, monkeypatch):
+def running_run(user, workspace, settings):
     """A Run of two cases under way: its attempt is live and the first case's call has started."""
-    from tfc.settings import settings as app_settings
-
     settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
-    # Stop goes through Temporal, as deployed; the view reads the settings module directly.
-    monkeypatch.setattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", True)
     environment, _ = create_hosted_job(
         user.organization,
         _v1_payload(scenario_count=2),

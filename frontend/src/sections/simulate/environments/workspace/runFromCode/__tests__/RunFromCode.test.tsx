@@ -9,13 +9,17 @@ import {
   within,
 } from "src/utils/test-utils";
 
+import type { RlAccess } from "src/api/rl-training/rlAccess";
 import { paths } from "src/routes/paths";
 
 import { UI_ONLY_FEATURES } from "../../../uiOnlyFeatures";
 import RunSimulationMenu from "../RunSimulationMenu";
 import {
   CLIENT_FIRST_WITH,
+  CI_PASS_THRESHOLD,
   CLIENT_INSTALL,
+  CLOUD_API_URL,
+  ciBlocks,
   cliSteps,
   nodeBlocks,
   openRewardExample,
@@ -47,45 +51,34 @@ vi.mock("src/api/simulate-environments/runPolicy", () => ({
   useSimulationRunPolicy: () => ({ data: policyState.data }),
 }));
 const rlAccessState = vi.hoisted(() => ({
+  // useRlAccess's mapped shape (accessFromApi).
   data: {
-    environment_id: "6f1c2a90-env",
+    environmentId: "6f1c2a90-env",
     locked: true,
     lock: {
+      id: "lock-1",
       label: "v1",
-      train_tasks: 12,
-      test_tasks: 8,
-      servable_train_tasks: 12,
-      unserved_count: 0,
-      served_to_trainers: true,
-      env_name: "refunds_desk_v1",
-      model_env_name: "Refunds desk",
-      base_url: "https://api.futureagi.com/simulate/api/rl/v1",
+      trainTasks: 12,
+      testTasks: 8,
+      servedToTrainers: true,
+      envName: "refunds_desk_v1",
+      modelEnvName: "Refunds desk",
+      baseUrl: "https://api.futureagi.com/simulate/api/rl/v1",
     },
     sessions: [],
-  } as {
-    environment_id: string;
-    locked: boolean;
-    lock: {
-      label?: string | null;
-      train_tasks: number;
-      test_tasks: number;
-      servable_train_tasks: number;
-      unserved_count: number;
-      served_to_trainers: boolean;
-      env_name: string | null;
-      model_env_name: string | null;
-      base_url: string;
-    } | null;
-    sessions: unknown[];
-  },
+  } as unknown as RlAccess,
   mintMock: vi.fn(),
+}));
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: rlAccessState.data, isLoading: false }),
 }));
 vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("src/api/simulate-environments/rlAccess")>();
+    await importOriginal<
+      typeof import("src/api/simulate-environments/rlAccess")
+    >();
   return {
     ...actual,
-    useRlAccess: () => ({ data: rlAccessState.data, isLoading: false }),
     mintRlTrainerKey: (...args: Parameters<typeof actual.mintRlTrainerKey>) =>
       rlAccessState.mintMock(...args),
   };
@@ -220,15 +213,16 @@ describe("Run from code", () => {
       "CLI",
       "Python",
       "Node",
+      "Scheduled CI",
       "Your agent (MCP)",
       "Improve",
       "Train externally",
     ]);
-    for (const left of ["CI", "Environment release"])
+    for (const left of ["Environment release"])
       expect(within(panel).queryByRole("button", { name: left })).toBeNull();
   });
 
-  it("shows CLI dry-run estimate with required --suite and includes --max-credits when a limit is configured", async () => {
+  it("shows the CLI dry-run with required --suite and never passes --max-credits, even with a workspace limit (OME-2209)", async () => {
     policyState.data.max_run_credits = 1300;
     renderMenu();
     const { panel } = await openPanel();
@@ -246,50 +240,44 @@ describe("Run from code", () => {
     expect(
       getCommand(
         panel,
-        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --max-credits 1300 --wait",
+        "fagi sim run --env 6f1c2a90-env --suite <suite-version-id> --trials 3 --wait",
       ),
     ).toBeVisible();
+    expect(within(panel).queryByText(/--max-credits/)).toBeNull();
     expect(within(panel).queryByText(/--estimate/)).toBeNull();
+    expect(within(panel).queryByText(/estimate cost/i)).toBeNull();
+    expect(
+      within(panel).getByText(/workspace maximum of 1300 credits per run applies/),
+    ).toBeVisible();
   });
 
-  it("omits --max-credits when no limit is set and always requires --suite", () => {
-    const steps = cliSteps({
-      envId: "env-1",
-      trials: 2,
-      epochs: false,
-      maxCredits: null,
-    });
-    expect(steps[1].cmd).toBe(
-      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --dry-run",
-    );
-    expect(steps[2].cmd).toBe(
-      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --wait",
-    );
-    const withCap = cliSteps({
-      envId: "env-1",
-      trials: 2,
-      epochs: false,
-      maxCredits: 500,
-    });
-    expect(withCap[2].cmd).toBe(
-      "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --max-credits 500 --wait",
-    );
+  it("emits only flags and arguments the published CLI and SDKs accept (OME-2209)", () => {
+    for (const maxCredits of [null, 500]) {
+      const input = { envId: "env-1", trials: 2, epochs: false, maxCredits };
+      const steps = cliSteps(input);
+      expect(steps[1].cmd).toBe(
+        "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --dry-run",
+      );
+      expect(steps[2].cmd).toBe(
+        "fagi sim run --env env-1 --suite <suite-version-id> --trials 2 --wait",
+      );
+      const text = steps
+        .map((step) => `${step.title} ${step.body} ${step.cmd} ${step.hint ?? ""}`)
+        .join("\n");
+      expect(text).not.toMatch(/max-credits|max_credits/);
+      expect(text).not.toMatch(/credit estimate|estimate cost/i);
+      const python = pythonBlocks(input)[0].code;
+      expect(python).toContain(
+        'client.simulation.environments.run(env_id, trials=2)',
+      );
+      expect(python).not.toContain("max_credits");
+      const node = nodeBlocks(input)[0].code;
+      expect(node).not.toContain("max_credits");
+    }
     expect(
-      pythonBlocks({
-        envId: "env-1",
-        trials: 2,
-        epochs: false,
-        maxCredits: 500,
-      })[0].code,
-    ).toContain("max_credits=500");
-    expect(
-      nodeBlocks({
-        envId: "env-1",
-        trials: 2,
-        epochs: false,
-        maxCredits: 500,
-      })[0].code,
-    ).toContain("max_credits: 500");
+      cliSteps({ envId: "env-1", trials: 2, epochs: false, maxCredits: 500 })[2]
+        .body,
+    ).toContain("The workspace maximum of 500 credits per run applies.");
   });
 
   it("puts the environment ID and the header's repeats into the Python code", async () => {
@@ -444,6 +432,7 @@ describe("Run from code", () => {
       "CLI",
       "Python",
       "Node",
+      "Scheduled CI",
       "Your agent (MCP)",
       "Train externally",
     ]);
@@ -514,10 +503,14 @@ describe("Run from code", () => {
       name: /Mint RL trainer key/i,
     });
     await user.click(mint);
-    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1),
+    );
     await waitFor(() => expect(mint).toBeEnabled());
     await user.click(mint);
-    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2),
+    );
 
     const [first, second] = rlAccessState.mintMock.mock.calls.map(
       ([params]) => (params as { keyName: string }).keyName,
@@ -560,15 +553,70 @@ describe("Run from code", () => {
     expect(snippet).toContain("X-Deployment");
     expect(snippet).toContain("X-Session-ID");
     expect(snippet).toContain("/tasks");
-    expect(snippet).toContain("\"split\": \"train\"");
+    expect(snippet).toContain('"split": "train"');
     expect(snippet).toContain("/create");
     expect(snippet).toContain("/task_tools");
     expect(snippet).toContain("/call");
-    expect(snippet).toContain("end_event[\"output\"][\"reward\"]");
+    expect(snippet).toContain('end_event["output"]["reward"]');
     expect(snippet).toContain("/delete");
     expect(snippet).toContain("/delete_session");
     expect(snippet).not.toContain("/environments/");
     expect(snippet).not.toContain("/tools/call");
     expect(snippet).not.toContain("/finish");
+  });
+
+  it("shows a scheduled CI recipe over REST endpoints that exist", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    await user.click(
+      within(panel).getByRole("button", { name: "Scheduled CI" }),
+    );
+    const workflow = within(panel).getByText(
+      (_, el) =>
+        el?.tagName === "PRE" &&
+        (el.textContent ?? "").startsWith("name: Scheduled simulation"),
+    );
+    const text = workflow.textContent ?? "";
+    expect(text).toContain('- cron: "0 6 * * *"');
+    expect(text).toContain(`FI_BASE_URL: ${CLOUD_API_URL}`);
+    expect(text).toContain("ENV_ID: 6f1c2a90-env");
+    expect(text).toContain("ENV_VERSION_ID: <environment-version-id>");
+    expect(text).toContain(`PASS_THRESHOLD: ${CI_PASS_THRESHOLD}`);
+    expect(text).toContain(
+      '"$FI_BASE_URL/simulate/api/harness-environments/$ENV_ID/run/"',
+    );
+    expect(text).toContain(
+      '-H "Idempotency-Key: gha-${{ github.run_id }}-${{ github.run_attempt }}"',
+    );
+    expect(text).toContain(
+      '\\"environment_version_id\\": \\"$ENV_VERSION_ID\\"',
+    );
+    expect(text).toContain("/simulate/v3/test-executions/$RUN_ID/calls/");
+    expect(text).toContain("FI_API_KEY: ${{ secrets.FI_API_KEY }}");
+    expect(text).toContain("exit !(rate >= min)");
+    // Only the REST API: no client flags that the CLI does not have.
+    expect(text).not.toMatch(/\bfagi\b/);
+    expect(
+      within(panel).getByText(
+        (_, el) =>
+          el?.tagName === "PRE" &&
+          (el.textContent ?? "").includes(
+            "/simulate/api/harness-environments/6f1c2a90-env/suite-schedules/",
+          ),
+      ),
+    ).toBeVisible();
+  });
+
+  it("points the CI recipe at a self-hosted install and its credit limit", () => {
+    const [workflow] = ciBlocks({
+      envId: "env-1",
+      trials: 2,
+      epochs: false,
+      sdkUrls: { apiUrl: "https://fi.acme.test", tracesUrl: "" },
+      maxCredits: 500,
+    });
+    expect(workflow.code).toContain("FI_BASE_URL: https://fi.acme.test");
+    expect(workflow.code).toContain('{\\"trials\\": 2,');
+    expect(workflow.code).toContain('\\"max_credits\\": 500}');
   });
 });

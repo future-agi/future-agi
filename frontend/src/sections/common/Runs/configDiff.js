@@ -156,9 +156,12 @@ function provOf(c) {
   return provCache.get(c);
 }
 
+/** A config's own model: the server's run list names it `model.name`. */
+export const namedModelOf = (c) => c?.model?.id ?? c?.model?.name;
+
 /** The run's main model: R2 `model.id` / harness model, else R4 `models` main, voice LLM, agent's first node. */
 const modelOf = (c) =>
-  c?.model?.id ??
+  namedModelOf(c) ??
   c?.harness?.model ??
   c?.voice?.llm?.model ??
   provOf(c)?.models?.find((m) => m.role === "main")?.id ??

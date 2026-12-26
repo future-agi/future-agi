@@ -25,9 +25,10 @@ vi.mock("notistack", async (importOriginal) => {
 });
 
 vi.mock("src/api/simulate-environments/namedSuites", async (importOriginal) => {
-  const actual = await importOriginal<
-    typeof import("src/api/simulate-environments/namedSuites")
-  >();
+  const actual =
+    await importOriginal<
+      typeof import("src/api/simulate-environments/namedSuites")
+    >();
   return {
     ...actual,
     useCreateNamedSuite: () => ({
@@ -99,7 +100,7 @@ describe("BulkSuitePopover", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "The same scenarios, not copies — they stay in any other suite too.",
+        "The same scenarios, not copies. They stay in any other suite too.",
       ),
     ).toBeInTheDocument();
 
@@ -124,9 +125,7 @@ describe("BulkSuitePopover", () => {
         "fi sim scenarios suite add 'Bob'\\''s $100 `gate`' --env 'env-42' 'scn-1' 'scn 2'",
       ),
     );
-    expect(
-      screen.getByRole("button", { name: "Copied" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -150,6 +149,10 @@ describe("BulkSuitePopover", () => {
     );
 
     const input = screen.getByPlaceholderText("Refund release gate");
+    // The existing suites show as soon as the dialog opens, before any typing.
+    expect(
+      await screen.findByRole("option", { name: "Smoke" }),
+    ).toBeInTheDocument();
     await user.type(input, "Sm");
     await user.keyboard("{ArrowDown}{Enter}");
 
@@ -191,7 +194,9 @@ describe("BulkSuitePopover", () => {
 
     rerender(
       <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
       >
         <BulkSuitePopover
           envId="env-42"
@@ -368,7 +373,7 @@ describe("BulkSuitePopover", () => {
     );
 
     fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
-      target: { value: "smoke" },
+      target: { value: "Smoke" },
     });
     await user.click(screen.getByRole("button", { name: "Add to suite · 2" }));
 
@@ -382,7 +387,7 @@ describe("BulkSuitePopover", () => {
       string,
       { action: (key: string) => ReactNode },
     ];
-    expect(message).toBe("2 scenarios added to Smoke.");
+    expect(message).toBe("1 scenario added to Smoke.");
 
     renderModal(snackbarOptions.action("toast-3"));
     await user.click(screen.getByRole("button", { name: "Undo" }));
@@ -390,6 +395,166 @@ describe("BulkSuitePopover", () => {
       suiteId: "suite-existing",
       remove_keys: ["scn-2"],
     });
+
+    anchorEl.remove();
+  });
+
+  it("creates a distinct suite when the typed name differs only by case from an existing suite", async () => {
+    const user = userEvent.setup();
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    mockCreateMutate.mockImplementation(
+      (
+        payload: { name: string; scenario_keys: string[] },
+        options?: { onSuccess?: (created: NamedSuite) => void },
+      ) => {
+        options?.onSuccess?.({
+          id: "suite-lowercase",
+          name: payload.name,
+          description: "",
+          version: 1,
+          scenario_keys: payload.scenario_keys,
+          revs: {},
+          updated_at: "2026-12-03T12:00:00Z",
+        });
+      },
+    );
+
+    renderModal(
+      <BulkSuitePopover
+        envId="env-42"
+        anchorEl={anchorEl}
+        suites={[EXISTING_SUITE]}
+        count={2}
+        resolveKeys={async () => ["scn-1", "scn-2"]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
+      target: { value: "smoke" },
+    });
+    await user.click(screen.getByRole("button", { name: "Add to suite · 2" }));
+
+    await waitFor(() => expect(mockCreateMutate).toHaveBeenCalledTimes(1));
+    expect(mockUpdateMutate).not.toHaveBeenCalled();
+    expect(mockCreateMutate.mock.calls[0][0]).toEqual({
+      name: "smoke",
+      scenario_keys: ["scn-1", "scn-2"],
+    });
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      "2 scenarios added to smoke.",
+      expect.objectContaining({ variant: "success" }),
+    );
+
+    anchorEl.remove();
+  });
+
+  it("reports only newly added scenarios when some selected scenarios are already in the suite", async () => {
+    const user = userEvent.setup();
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    mockUpdateMutateAsync.mockResolvedValue(undefined);
+    mockUpdateMutate.mockImplementation(
+      (
+        _payload: { suiteId: string; add_keys: string[] },
+        options?: { onSuccess?: () => void },
+      ) => {
+        options?.onSuccess?.();
+      },
+    );
+
+    const suiteWithThree: NamedSuite = {
+      ...EXISTING_SUITE,
+      scenario_keys: ["scn-1", "scn-2", "scn-3"],
+    };
+
+    renderModal(
+      <BulkSuitePopover
+        envId="env-42"
+        anchorEl={anchorEl}
+        suites={[suiteWithThree]}
+        count={5}
+        resolveKeys={async () => ["scn-1", "scn-2", "scn-3", "scn-4", "scn-5"]}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
+      target: { value: "Smoke" },
+    });
+    await user.click(screen.getByRole("button", { name: "Add to suite · 5" }));
+
+    await waitFor(() => expect(mockUpdateMutate).toHaveBeenCalledTimes(1));
+    expect(mockUpdateMutate.mock.calls[0][0]).toEqual({
+      suiteId: "suite-existing",
+      add_keys: ["scn-1", "scn-2", "scn-3", "scn-4", "scn-5"],
+    });
+
+    const [message, snackbarOptions] = mockEnqueueSnackbar.mock.calls[0] as [
+      string,
+      { action: (key: string) => ReactNode },
+    ];
+    expect(message).toBe("2 scenarios added to Smoke.");
+
+    renderModal(snackbarOptions.action("toast-partial"));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(mockUpdateMutateAsync).toHaveBeenCalledWith({
+      suiteId: "suite-existing",
+      remove_keys: ["scn-4", "scn-5"],
+    });
+
+    anchorEl.remove();
+  });
+
+  it("shows an already-in-suite notice without mutating when all selected scenarios are already in the suite", async () => {
+    const user = userEvent.setup();
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    const onClose = vi.fn();
+    const onDone = vi.fn();
+    const onSelectSuite = vi.fn();
+
+    const suiteWithAll: NamedSuite = {
+      ...EXISTING_SUITE,
+      scenario_keys: ["scn-1", "scn-2"],
+    };
+
+    renderModal(
+      <BulkSuitePopover
+        envId="env-42"
+        anchorEl={anchorEl}
+        suites={[suiteWithAll]}
+        count={2}
+        resolveKeys={async () => ["scn-1", "scn-2"]}
+        onClose={onClose}
+        onDone={onDone}
+        onSelectSuite={onSelectSuite}
+      />,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
+      target: { value: "Smoke" },
+    });
+    await user.click(screen.getByRole("button", { name: "Add to suite · 2" }));
+
+    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
+    expect(mockUpdateMutate).not.toHaveBeenCalled();
+    expect(mockCreateMutate).not.toHaveBeenCalled();
+
+    const [message, snackbarOptions] = mockEnqueueSnackbar.mock.calls[0] as [
+      string,
+      { variant: string; action: (key: string) => ReactNode },
+    ];
+    expect(message).toBe("All selected scenarios are already in Smoke.");
+    expect(snackbarOptions.variant).toBe("info");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+
+    renderModal(snackbarOptions.action("toast-already"));
+    await user.click(screen.getByRole("button", { name: "View suite" }));
+    expect(mockCloseSnackbar).toHaveBeenCalledWith("toast-already");
+    expect(onSelectSuite).toHaveBeenCalledWith("suite-existing");
 
     anchorEl.remove();
   });

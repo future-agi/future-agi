@@ -1,4 +1,4 @@
-import { Box, Button, Stack } from "@mui/material";
+import { Box, Button, Link, Stack } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import EmptyState from "src/components/empty-state";
 import { paths } from "src/routes/paths";
@@ -38,6 +38,7 @@ export default function ProductionOffState({
             direction="row"
             spacing={1}
             flexWrap="wrap"
+            alignItems="center"
             justifyContent="center"
             useFlexGap
           >
@@ -57,9 +58,11 @@ export default function ProductionOffState({
               From a dataset
             </Button>
             {isAdmin ? (
-              <Button
-                size="small"
-                variant="text"
+              <Link
+                component="button"
+                type="button"
+                underline="always"
+                typography="s2"
                 onClick={() => {
                   onClose();
                   navigate(
@@ -71,7 +74,7 @@ export default function ProductionOffState({
                 }}
               >
                 Environment settings
-              </Button>
+              </Link>
             ) : null}
           </Stack>
         }

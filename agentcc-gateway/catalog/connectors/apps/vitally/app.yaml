@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vitally"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vitally"
 description: "B2B customer success workspace combining customer health scoring, projects, and playbooks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.vitally.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.vitally.io/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jbhunt-360"
-version: "1.0.0"
+version: "1.0.1"
 name: "J.B. Hunt 360"
 description: "Quote and tender domestic intermodal rail-truck and brokerage freight on J.B. Hunt 360."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.jbhunt.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.jbhunt.com/"

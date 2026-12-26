@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sailthru"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sailthru"
 description: "Cross-channel retention marketing platform powering personalized email blasts and content feeds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://getstarted.sailthru.com/developers/api-basics/introduction/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://getstarted.sailthru.com/developers/api-basics/introduction/"

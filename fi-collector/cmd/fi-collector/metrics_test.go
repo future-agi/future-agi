@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -93,6 +94,9 @@ fi_collector_usage_events_enabled 1
 # HELP fi_collector_start_time_seconds Start time of the collector process since the Unix epoch, in seconds.
 # TYPE fi_collector_start_time_seconds gauge
 fi_collector_start_time_seconds 1700000000
+# HELP fi_collector_quota_checks_failed_open_total Quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer, since the process started.
+# TYPE fi_collector_quota_checks_failed_open_total counter
+fi_collector_quota_checks_failed_open_total 0
 # HELP fi_collector_session_id_non_scalar_total Span session.id values that were a list or a map and were read as no session since the process started.
 # TYPE fi_collector_session_id_non_scalar_total counter
 fi_collector_session_id_non_scalar_total 0
@@ -169,6 +173,7 @@ func TestMetricsGolden(t *testing.T) {
 	want := map[string]parsedMetric{
 		"fi_collector_usage_events_enabled":                        {kind: "gauge", value: 1},
 		"fi_collector_start_time_seconds":                          {kind: "gauge", value: 1700000000},
+		"fi_collector_quota_checks_failed_open_total":              {kind: "counter", value: 0},
 		"fi_collector_session_id_non_scalar_total":                 {kind: "counter", value: 0},
 		"fi_collector_writer_dead_letter_write_failures_total":     {kind: "counter", value: 2},
 		"fi_collector_writer_rows_lost_total":                      {kind: "counter", value: 9},
@@ -230,7 +235,7 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	metrics, order := parseExposition(t, rec.Body.String())
 	if want := []string{"fi_collector_usage_events_enabled", "fi_collector_start_time_seconds",
-		"fi_collector_session_id_non_scalar_total",
+		"fi_collector_quota_checks_failed_open_total", "fi_collector_session_id_non_scalar_total",
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
@@ -244,7 +249,7 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
 		`fi_collector_pii_masked_values_total{reason="other"}`,
 		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
-		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
+		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total", "fi_collector_busy_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -478,6 +483,8 @@ type piiMetricsStub struct {
 	projects map[string]server.PIIScrubProjectStats
 }
 
+func (p piiMetricsStub) IngestStats() server.IngestStats { return server.IngestStats{} }
+
 func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats) {
 	return p.stats, p.projects
 }
@@ -585,5 +592,87 @@ func TestMetricsReportAcceptedRows(t *testing.T) {
 	metrics, _ := parseExposition(t, rec.Body.String())
 	if got, ok := metrics["fi_collector_writer_rows_accepted_total"]; !ok || got.kind != "counter" || got.value != 7 {
 		t.Fatalf("fi_collector_writer_rows_accepted_total = %+v, want counter 7", got)
+	}
+}
+
+// A real server 503 busy refusal increments both fi_collector_busy_refusals_total
+// and fi_collector_ingest_rejected_total on /metrics.
+func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	blockCh := make(chan struct{})
+	defer close(blockCh)
+	slowCH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-blockCh:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slowCH.Close()
+	blockedWriter, err := chwriter.New(chwriter.Config{URL: slowCH.URL, DeadLetterFile: t.TempDir() + "/dl2.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockedWriter.Close()
+
+	srv := server.New(server.Config{
+		HTTPAddr:          "127.0.0.1:0",
+		GRPCAddr:          "127.0.0.1:0",
+		IngestBudgetMiB:   2,
+		IngestMaxWait:     5 * time.Millisecond,
+		InsertConcurrency: 1,
+		BatchMaxRows:      1,
+	}, blockedWriter, nil, nil, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.RunWithReady(ctx, func(httpAddr, _ string) {
+			ready <- httpAddr
+		})
+	}()
+	httpAddr := <-ready
+
+	payload := `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"` + strings.Repeat("x", 8*1024) + `"}]}]}]}`
+	client := &http.Client{Timeout: 2 * time.Second}
+	got503 := false
+	for attempt := 0; attempt < 200 && !got503; attempt++ {
+		resp, reqErr := client.Post("http://"+httpAddr+"/v1/traces", "application/json", strings.NewReader(payload))
+		if reqErr != nil {
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			got503 = true
+		}
+	}
+	if !got503 {
+		cancel()
+		<-done
+		t.Fatal("expected at least one 503 busy refusal under busy ingest saturation")
+	}
+
+	rec := httptest.NewRecorder()
+	adminHandler(blockedWriter, nil, srv, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	cancel()
+	<-done
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "fi_collector_busy_refusals_total ") || strings.Contains(body, "\nfi_collector_busy_refusals_total 0\n") {
+		t.Fatalf("expected fi_collector_busy_refusals_total > 0 after 503 refusal, got:\n%s", body)
+	}
+	if !strings.Contains(body, "fi_collector_ingest_rejected_total{reason=") {
+		t.Fatalf("expected fi_collector_ingest_rejected_total series after 503 refusal, got:\n%s", body)
 	}
 }

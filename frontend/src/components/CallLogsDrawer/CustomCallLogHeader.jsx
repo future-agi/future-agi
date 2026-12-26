@@ -154,8 +154,8 @@ const CustomCallLogHeader = ({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <Iconify
                   icon="solar:clock-circle-linear"
-                  width="14px"
-                  height="14px"
+                  width="13px"
+                  height="13px"
                   color="text.disabled"
                 />
                 <Typography
@@ -196,7 +196,7 @@ const CustomCallLogHeader = ({
                 variant="medium"
                 icon={
                   <SvgColor
-                    sx={{ width: 20 }}
+                    sx={{ width: 18 }}
                     src={
                       isInbound
                         ? "/assets/icons/ic_call_inbound.svg"
@@ -322,7 +322,7 @@ const CustomCallLogHeader = ({
             variant="soft"
             size="small"
             onClick={onAnnotate}
-            startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             sx={{
               color: "text.secondary",
               backgroundColor: "action.hover",
@@ -379,7 +379,7 @@ const CustomCallLogHeader = ({
         >
           <SvgColor
             src="/assets/icons/agent/docs.svg"
-            sx={{ height: 16, width: 16, mr: 1 }}
+            sx={{ height: 14, width: 14, mr: 1 }}
           />
           <Typography typography="s2" fontWeight="fontWeightMedium">
             View Docs
@@ -395,8 +395,8 @@ const CustomCallLogHeader = ({
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
             }}
             src="/assets/icons/ic_close.svg"
           />

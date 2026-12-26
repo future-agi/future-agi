@@ -1,0 +1,20 @@
+{
+  "without": {
+    "value": 93,
+    "n": 200,
+    "items": 200,
+    "series": [
+      { "t": "2026-11-24T21:00:00+00:00", "value": 95, "n": 100 },
+      { "t": "2026-11-24T23:00:00+00:00", "value": 91, "n": 100 }
+    ]
+  },
+  "source": {
+    "source": "tool",
+    "origin": "from tool spans",
+    "event_id": "tool:refund_lookup:latency:20261124T2200",
+    "state": "not_it",
+    "word": "refund_lookup slower, Nov 24",
+    "reason": "Earlier versions held at 91 while the tool was slower",
+    "held_value": 91
+  }
+}

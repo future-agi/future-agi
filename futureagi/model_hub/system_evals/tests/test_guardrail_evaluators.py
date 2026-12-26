@@ -348,12 +348,36 @@ def test_secret_description_names_the_placeholder_and_selector_rules():
         assert phrase in description
 
 
+def _gitleaks_stopwords(config: dict) -> set[str]:
+    allowlists = []
+    if isinstance(config.get("allowlist"), dict):
+        allowlists.append(config["allowlist"])
+    allowlists.extend(
+        entry for entry in config.get("allowlists", []) if isinstance(entry, dict)
+    )
+    return {word.lower() for entry in allowlists for word in entry.get("stopwords", [])}
+
+
 def test_placeholders_follow_the_gitleaks_stopwords():
     config = tomllib.loads((REPO_ROOT / ".gitleaks.toml").read_text())
-    stopwords = {word.lower() for word in config["allowlist"]["stopwords"]}
+    stopwords = _gitleaks_stopwords(config)
+    assert stopwords, ".gitleaks.toml must define allowlist stopwords"
     assert set(functions._SECRET_PLACEHOLDERS) == stopwords
     namespace = _load_namespace("secret_key_detection")
     assert namespace["PLACEHOLDERS"] == functions._SECRET_PLACEHOLDERS
+
+
+def test_gitleaks_stopwords_accepts_both_allowlist_and_allowlists():
+    assert _gitleaks_stopwords({"allowlist": {"stopwords": ["Foo"]}}) == {"foo"}
+    assert _gitleaks_stopwords(
+        {"allowlists": [{"stopwords": ["Foo"]}, {"stopwords": ["BAR"]}]}
+    ) == {"foo", "bar"}
+    assert _gitleaks_stopwords(
+        {
+            "allowlist": {"stopwords": ["Foo"]},
+            "allowlists": [{"stopwords": ["BAR"]}, {}],
+        }
+    ) == {"foo", "bar"}
 
 
 # The gateway runs Go RE2, which is linear; the evals run Python re, which
@@ -614,6 +638,11 @@ def _run_restricted_fallback(monkeypatch, settings, name, text, detect_types):
     # some code that plain exec accepts, such as names with a leading underscore.
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     code = yaml.safe_load((YAML_DIR / f"{name}.yaml").read_text())["config"]["code"]
     return functions.custom_code_eval(code, text=text, detect_types=detect_types)

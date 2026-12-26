@@ -8,6 +8,7 @@ import {
   toVersion,
   useAgentEnvironments,
   useAgentVersion,
+  useAgentVersionValues,
   useStoredAgent,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -77,7 +78,7 @@ function DefinitionRow({ row }) {
           color: "text.subtitle",
           width: 128,
           flexShrink: 0,
-          lineHeight: "24px",
+          lineHeight: "22px",
         }}
       >
         {row.label}
@@ -124,7 +125,7 @@ function DefinitionRow({ row }) {
               title={row.multiline ? undefined : String(row.value)}
               sx={{
                 typography: "s1",
-                lineHeight: "24px",
+                lineHeight: "22px",
                 fontFamily: row.mono ? MONO : undefined,
                 ...(row.multiline && {
                   whiteSpace: "pre-wrap",
@@ -180,7 +181,7 @@ function PromptPanel({ row }) {
         data-testid="prompt-text"
         sx={{
           typography: "s1",
-          lineHeight: "24px",
+          lineHeight: "22px",
           whiteSpace: "pre-wrap",
           ...(!open && { maxHeight: 144, overflow: "hidden" }),
         }}
@@ -201,7 +202,7 @@ function PromptPanel({ row }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
             />
           }
           sx={{ mt: 1 }}
@@ -232,11 +233,11 @@ function DefinitionRowSkeleton({ value }) {
       }}
     >
       <Typography
-        sx={{ typography: "s1", lineHeight: "24px", width: 150, flexShrink: 0 }}
+        sx={{ typography: "s1", lineHeight: "22px", width: 150, flexShrink: 0 }}
       >
         <LineSkeleton width={80} />
       </Typography>
-      <Typography sx={{ typography: "s1", lineHeight: "24px", flex: 1 }}>
+      <Typography sx={{ typography: "s1", lineHeight: "22px", flex: 1 }}>
         <LineSkeleton width={value} />
       </Typography>
     </Stack>
@@ -301,11 +302,20 @@ export default function AgentDefinitionTab() {
   // Only an agent with a kind ever stored an Agent; asking for the others
   // would always 404.
   const stored = useStoredAgent(agentId, versionId, { enabled: !!kind });
+  const versionValues = useAgentVersionValues(
+    kind === "source" ? agentId : null,
+    kind === "source" ? versionId : null,
+  );
+  const configuredEnvNames = useMemo(
+    () => (versionValues.data?.names ?? []).map((one) => one.name),
+    [versionValues.data],
+  );
 
   const loading =
     !agent ||
     isLoading ||
     stored.isLoading ||
+    versionValues.isLoading ||
     (!versionId && versionsList.isLoading);
   const versionLabel = version?.label ?? newest?.label ?? null;
   const isCode = kind === "source";
@@ -360,7 +370,13 @@ export default function AgentDefinitionTab() {
       <Note>{stored.error?.message || "Couldn't load the stored Agent"}</Note>
     );
   } else if (details) {
-    configRows = storedAgentRows(details);
+    const isCurrentVersion =
+      version?.isActive === true ||
+      (agent?.activeVersionId != null && versionId === agent.activeVersionId);
+    configRows = storedAgentRows(details, {
+      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
+      configuredEnvNames,
+    });
     configNote = (
       <>
         <Note>{storedNote(details, source)}</Note>
@@ -387,7 +403,7 @@ export default function AgentDefinitionTab() {
     node: observe ? (
       <Typography
         data-testid="observe-project-link"
-        sx={{ typography: "s2_1", lineHeight: "24px" }}
+        sx={{ typography: "s2_1", lineHeight: "22px" }}
       >
         {observe.name}
         <Box component="span" sx={{ color: "text.secondary" }}>
@@ -413,7 +429,7 @@ export default function AgentDefinitionTab() {
         <Typography
           sx={{
             typography: "s2_1",
-            lineHeight: "24px",
+            lineHeight: "22px",
             color: "text.secondary",
           }}
         >
@@ -459,7 +475,7 @@ export default function AgentDefinitionTab() {
     {
       label: "Environments",
       node: environments.isLoading ? (
-        <Typography sx={{ typography: "s2", lineHeight: "24px" }}>
+        <Typography sx={{ typography: "s2", lineHeight: "22px" }}>
           <LineSkeleton width={120} />
         </Typography>
       ) : envs.length ? (
@@ -469,7 +485,7 @@ export default function AgentDefinitionTab() {
           useFlexGap
           columnGap={1.5}
           rowGap={0.5}
-          sx={{ lineHeight: "24px" }}
+          sx={{ lineHeight: "22px" }}
         >
           {envs.map((env) => (
             <Link
@@ -487,7 +503,7 @@ export default function AgentDefinitionTab() {
         <Typography
           sx={{
             typography: "s2_1",
-            lineHeight: "24px",
+            lineHeight: "22px",
             color: "text.secondary",
           }}
         >

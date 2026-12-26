@@ -40,14 +40,10 @@ export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
   return (
     apiKeys.find((k) => {
       if (!k) return false;
-      const candidates = [
-        k.id,
-        k.gateway_key_id,
-        k.gatewayKeyId,
-        k.name,
-        k.key_prefix,
-        k.keyPrefix,
-      ]
+      // Only the identities the gateway budget plugin matches: the gateway
+      // key id and the key name. A Django key UUID or key prefix is refused
+      // at save time, so it must not show as a match here either.
+      const candidates = [k.gateway_key_id, k.gatewayKeyId, k.name]
         .filter(Boolean)
         .map((c) => String(c).trim());
       return candidates.includes(token);
@@ -117,7 +113,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             label={model}
             size="small"
             variant="outlined"
-            icon={<Icon icon="solar:bot-linear" width={14} />}
+            icon={<Icon icon="solar:bot-linear" width={13} />}
           />
           <TextField
             size="small"
@@ -134,7 +130,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             aria-label={`Remove model limit ${model}`}
             onClick={() => handleRemove(model)}
           >
-            <Icon icon="solar:close-linear" width={16} />
+            <Icon icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       ))}
@@ -153,7 +149,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             <TextField
               {...params}
               size="small"
-              placeholder="Model (e.g. gpt-4o)"
+              placeholder="Model (e.g. gpt-5-mini)"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -166,7 +162,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
         />
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           onClick={handleAdd}
           disabled={!newModelName.trim()}
         >
@@ -237,7 +233,7 @@ const BudgetLevelSection = ({
         sx={{ cursor: "pointer" }}
         onClick={() => setExpanded(!expanded)}
       >
-        <Icon icon={icon} width={20} />
+        <Icon icon={icon} width={18} />
         <Typography variant="subtitle1" fontWeight="600" sx={{ flex: 1 }}>
           {title}
         </Typography>
@@ -260,7 +256,7 @@ const BudgetLevelSection = ({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
           />
         </IconButton>
       </Stack>
@@ -373,7 +369,7 @@ const BudgetLevelSection = ({
                     aria-label={`Remove ${entryLabel} ${name}`}
                     onClick={() => handleRemove(name)}
                   >
-                    <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                    <Icon icon="solar:trash-bin-trash-linear" width={16} />
                   </IconButton>
                 </Stack>
                 <PerModelBudgets
@@ -517,7 +513,16 @@ const BudgetsConfigTab = ({
 
   const updateBudget = (key, value) => {
     if (key === "enabled" && value === false && admissionActive) return;
-    onBudgetsChange({ ...budgetConfig, [key]: value });
+    // The Hard limit switch shows ON when no flag is stored, but the gateway
+    // reads a missing hard_limit as warn-only. Save the value it shows.
+    const shownHardLimit =
+      key !== "enabled" &&
+      !dialogOrgBudget &&
+      budgetConfig.hard_limit === undefined &&
+      budgetConfig.hardLimit === undefined
+        ? { hard_limit: true }
+        : {};
+    onBudgetsChange({ ...budgetConfig, ...shownHardLimit, [key]: value });
   };
 
   const handleAlertInput = (e) => {
@@ -561,7 +566,7 @@ const BudgetsConfigTab = ({
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:wallet-linear" width={16} />
+        <Icon icon="solar:wallet-linear" width={14} />
         <Typography component="h3" variant="subtitle1" fontWeight="600">
           Budgets and cost tracking
         </Typography>
@@ -746,7 +751,7 @@ const BudgetsConfigTab = ({
 
       {/* ===== COST TRACKING ===== */}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:banknote-linear" width={20} />
+        <Icon icon="solar:banknote-linear" width={18} />
         <Typography variant="subtitle1" fontWeight="600">
           Custom pricing
         </Typography>
@@ -822,7 +827,7 @@ const BudgetsConfigTab = ({
                   aria-label={`Remove custom pricing ${model}`}
                   onClick={() => handleRemovePricing(model)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
                 </IconButton>
               </Stack>
             </Paper>
@@ -843,7 +848,7 @@ const BudgetsConfigTab = ({
                 <TextField
                   {...params}
                   size="small"
-                  placeholder="Model name (e.g. gpt-4o)"
+                  placeholder="Model name (e.g. gpt-5-mini)"
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();

@@ -656,6 +656,163 @@ class TestRlAccessScreen:
             == 404
         )
 
+    def test_rl_access_reports_rl_availability_and_matches_serializer(
+        self, lock, user, monkeypatch
+    ):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+        from simulate.serializers.rl_ui import (
+            RlUiCompareHeadlineSerializer,
+            RlUiCompareTrainingSerializer,
+            RlUiWorkspaceRunRowSerializer,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        client = _Client()
+        client.force_authenticate(user=user)
+        url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read():
+            body = client.get(url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            return body.get("result", body)
+
+        # Supported chat environment.
+        body = read()
+        assert body["rl_available"] is True
+        assert body["reason"] is None
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+        assert set(serializer.validated_data["lock"]) >= {
+            "id",
+            "locked_at",
+            "stale",
+            "changed_at",
+        }
+        assert "trainer_key" in serializer.validated_data
+
+        # Voice environment refused with plain reason.
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            lambda _env, _ctx: "voice",
+        )
+        voice = read()
+        assert voice["rl_available"] is False
+        assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
+        monkeypatch.undo()
+
+        # Computer-use / live-site environment refused with cua_rl_refusal reason.
+        cua_msg = "This environment targets live websites; it can run evals but cannot be served for RL."
+        monkeypatch.setattr(
+            rl_sessions.rl_built,
+            "cua_rl_refusal",
+            lambda _env: HostedHarnessError(
+                "environment_live_site", cua_msg, status_code=409
+            ),
+        )
+        cua = read()
+        assert cua["rl_available"] is False
+        assert cua["reason"] == cua_msg
+        monkeypatch.undo()
+
+        # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
+        from django.core.cache import cache
+
+        cache.clear()
+        not_built = rl_sessions.rl_built.not_built()
+        calls = 0
+
+        def count_not_built(_lock):
+            nonlocal calls
+            calls += 1
+            return not_built
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", count_not_built)
+        # Published-release lock (RELEASE hashes) is not gated by rl_built.refusal.
+        assert read()["rl_available"] is True
+        assert calls == 0
+        lock.environment_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.environment_version.save(update_fields=["hash_kind"])
+        lock.suite_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.suite_version.save(update_fields=["hash_kind"])
+        unbuilt = read()
+        assert unbuilt["rl_available"] is False
+        assert unbuilt["reason"] == not_built.message
+        # Second read hits cache instead of calling rl_built.refusal again.
+        assert read()["rl_available"] is False
+        assert calls == 1
+        # Retryable refusal and unexpected storage error are skipped on rl-access GET.
+        cache.clear()
+        transient = HostedHarnessError(
+            "environment_unavailable", "retry later", status_code=503, retryable=True
+        )
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: transient)
+        assert read()["rl_available"] is True
+        cache.clear()
+
+        def boom(_lock):
+            raise RuntimeError("s3 boom")
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", boom)
+        assert read()["rl_available"] is True
+        monkeypatch.undo()
+
+        # No active lock on a supported chat environment -> rl_available=False.
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        no_lock = read()
+        assert no_lock["locked"] is False
+        assert no_lock["lock"] is None
+        assert no_lock["rl_available"] is False
+        assert no_lock["reason"] == rl_sessions._UNLOCKED_RL_REFUSAL
+
+        # Nullable serializer contracts accept null values.
+        unlocked = RlAccessResponseSerializer(
+            data={**body, "locked": False, "lock": None, "trainer_key": None}
+        )
+        assert unlocked.is_valid(), unlocked.errors
+        ws_row = RlUiWorkspaceRunRowSerializer(
+            data={
+                "environment_id": str(lock.environment_id),
+                "environment_name": "env",
+                "active_lock": None,
+                "run": None,
+            }
+        )
+        assert ws_row.is_valid(), ws_row.errors
+        cmp_train = RlUiCompareTrainingSerializer(
+            data={"delta": None, "verdict": "not enough to tell"}
+        )
+        assert cmp_train.is_valid(), cmp_train.errors
+        cmp_head = RlUiCompareHeadlineSerializer(
+            data={
+                "basis": "training",
+                "baseline": "first",
+                "delta": None,
+                "verdict": "no_held_out",
+                "training": {"delta": None, "verdict": "not enough to tell"},
+            }
+        )
+        assert cmp_head.is_valid(), cmp_head.errors
+
+    def test_rl_access_denies_other_workspace(self, lock, user, workspace):
+        other_ws = Workspace.objects.create(
+            organization=workspace.organization,
+            name="Other WS 2",
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        client = _Client()
+        client.force_authenticate(user=user)
+        assert (
+            client.get(
+                f"/simulate/api/rl-access/{lock.environment_id}/",
+                HTTP_X_WORKSPACE_ID=str(other_ws.id),
+            ).status_code
+            == 404
+        )
+
 
 class TestMintingABoundKey:
     def test_an_rl_trainer_key_may_name_one_environment_and_other_types_may_not(self):
@@ -717,3 +874,249 @@ def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
     assert section["binding"] is None
     assert section["agent"]["agent_version_id"] is None
     assert section["environment"][0]["name"] == ENV
+
+
+class TestWeightedRewardRecords:
+    """record_call and session_view handling of weighted_reward."""
+
+    @staticmethod
+    def _session(lock, *, test_evaluation=None, weighted_reward=""):
+        session = rl_sessions.open_session_for(
+            rl_sessions.Playable.of(lock),
+            organization=lock.environment.organization,
+            api_key=None,
+            test_evaluation=test_evaluation,
+            weighted_reward=weighted_reward,
+        )
+        session.task = "t1"
+        session.save(update_fields=["task"])
+        return session
+
+    @staticmethod
+    def _finished_answer(block):
+        return {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": 0.0,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": True,
+                        "status": "failed",
+                        "reward_definition": "futureagi.reward.v2",
+                        "weighted_reward": block,
+                    }
+                },
+            },
+        }
+
+    def test_record_call_strips_weighted_reward_for_test_evaluation_session(
+        self, trainer, lock, settings, monkeypatch
+    ):
+        from simulate.services import rl_test_trials
+        from simulate.tests.test_rl_evaluation_policy_only import _evaluation, _start
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        monkeypatch.setattr(rl_test_trials, "_kick", lambda eid: None)
+        evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-u70"}))
+        session = self._session(lock, test_evaluation=evaluation)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.4,
+                "reason": "partial",
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert "weighted_reward" not in (session.grading or {})
+
+    def test_record_call_and_session_view_keep_weighted_reward_for_train_session(
+        self, lock
+    ):
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        block = {
+            "definition": rl_sessions.WEIGHTED_REWARD_V1,
+            "value": 0.4,
+            "reason": "partial",
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(self._finished_answer(block)))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert session.grading["weighted_reward"]["value"] == 0.4
+        view = rl_sessions.session_view(session)
+        assert view["reward"] == 0.0
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["grading"]["weighted_reward"] == block
+
+    def test_session_view_returns_none_when_session_did_not_ask(self, lock):
+        session = self._session(lock)
+        view = rl_sessions.session_view(session)
+        assert view["weighted_reward_definition"] is None
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.444444,
+                "reason": "partial",
+                "partial_cap": 0.5,
+                "score": {
+                    "value": 0.8,
+                    "pass_threshold": 0.9,
+                    "verifier_id": "cer.v1",
+                },
+            },
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "baseline_unreadable",
+            },
+        ],
+    )
+    def test_record_call_and_session_view_preserve_scored_and_null_blocks(
+        self, lock, block
+    ):
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(self._finished_answer(block)))),
+        )
+        session.refresh_from_db()
+        assert session.reward == 0.0
+        assert session.grading["weighted_reward"] == block
+        view = rl_sessions.session_view(session)
+        assert view["weighted_reward_definition"] == rl_sessions.WEIGHTED_REWARD_V1
+        assert view["grading"]["weighted_reward"] == block
+
+    def test_record_call_logs_warning_when_opted_in_weighted_reward_unavailable(
+        self, lock
+    ):
+        from structlog.testing import capture_logs
+
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "computation_failed",
+            }
+        )
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        matching = [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+            and entry.get("log_level") == "warning"
+        ]
+        assert matching == [
+            {
+                "event": "rl_weighted_reward_unavailable",
+                "log_level": "warning",
+                "session_id": str(session.id),
+                "reason": "computation_failed",
+            }
+        ]
+
+    def test_record_call_does_not_warn_when_weighted_reward_reason_is_ungraded(
+        self, lock
+    ):
+        from structlog.testing import capture_logs
+
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "ungraded",
+            }
+        )
+        with capture_logs() as logs:
+            rl_sessions.record_call(
+                session.id,
+                b'{"name": "end_conversation"}',
+                _sse(("end", json.dumps(answer))),
+            )
+        assert not [
+            entry
+            for entry in logs
+            if entry.get("event") == "rl_weighted_reward_unavailable"
+        ]
+
+    def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
+        self, lock, monkeypatch
+    ):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.25,
+                "reason": "partial",
+                "sub_goals": {
+                    "g1": {
+                        "role": "progress",
+                        "weight": 2.0,
+                        "met": True,
+                        "reason": "secret",
+                    },
+                    "g2": {
+                        "role": "guard",
+                        "met": False,
+                    },
+                },
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert session.grading["weighted_reward"]["sub_goals"] == {
+            "g1": {"met": True},
+            "g2": {"met": False},
+        }
+
+    def test_redact_stored_grading_direct(self, lock, monkeypatch):
+        monkeypatch.setattr(rl_sessions, "_allows_failure_sentences", lambda s: False)
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        redacted = rl_sessions._redact_stored_grading(
+            session,
+            {
+                "observations": {
+                    "sub_goal_reasons": {"g1": "x"},
+                    "sub_goals": {"g1": True},
+                },
+                "weighted_reward": {
+                    "value": 0.25,
+                    "sub_goals": {
+                        "g1": {
+                            "role": "progress",
+                            "weight": 2.0,
+                            "met": True,
+                            "reason": "r",
+                        }
+                    },
+                },
+            },
+        )
+        assert redacted["observations"] == {"sub_goals": {"g1": True}}
+        assert redacted["weighted_reward"]["sub_goals"] == {"g1": {"met": True}}

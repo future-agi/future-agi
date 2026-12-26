@@ -184,7 +184,7 @@ const ColumnBarChart = ({
                 value={item.total_cells}
                 sx={{ marginTop: "4px" }}
               />
-              <SvgColor width={24}
+              <SvgColor width={22}
                 // @ts-ignore
                 src="/assets/icons/summary/bar-graph.svg"
                 color={generateAllColors(palette, colors || undefined)[index]}

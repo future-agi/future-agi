@@ -58,11 +58,12 @@
 #     value never invalidates a cached layer.
 #   * HEALTHCHECK: docker/healthcheck.py, which probes only the roles that
 #     listen (backend: GET /health/ on :80).
-#   * Runs as root by default: the published cloud deployment binds :80 and
-#     mounts root-owned volumes into this image. /app/backend and the
-#     directories the app writes to are owned by appuser (uid 1000), so
-#     `--user 1000:1000` (compose `user:`, Helm runAsUser) works; Docker lets
-#     that uid bind :80 (Docker >= 20.10).
+#   * Runs as appuser (uid 1000). /app/backend stays root-owned; the
+#     directories the app writes to, and /data/telemetry (the Distributed
+#     telemetry-data volume), are appuser's. Docker lets that uid bind :80
+#     (Docker >= 20.10). Images built FROM this one (standalone, simulation
+#     runner, EE and cloud) start as root (ONBUILD USER root) and set their
+#     own final USER, so their build steps and defaults stay as they were.
 # ============================================================================
 
 # python:3.11-slim-bookworm (multi-arch index). Bump the digest to pick up
@@ -307,11 +308,12 @@ RUN . /usr/local/lib/futureagi/image-variant.sh \
 COPY docker/healthcheck.py /usr/local/lib/futureagi/healthcheck.py
 
 WORKDIR $PROJECT_ROOT
-RUN mkdir -p media logs static && chown -R appuser:appuser /app
+RUN mkdir -p media logs static
 
 COPY . .
-# The source stays root-owned; the directories the app writes to belong to
-# appuser, so the image also runs as `--user 1000:1000`: logs, media and
+# The source, /app and the project root stay root-owned, so the app cannot
+# add a module where Python imports from; the directories the app writes to
+# belong to appuser, so the image runs as `--user 1000:1000`: logs, media and
 # collected static files under the project root, and under tfc/ (Django's
 # BASE_DIR) the log directory the settings create on import, SAML metadata
 # and logs, and dataset-compare scratch files. Helm mounts an emptyDir on
@@ -334,14 +336,18 @@ RUN test -f agentcc/connector_catalog/catalog.json.gz \
     fi \
     && find tfc/logs logs -mindepth 1 -delete \
     && chown -R appuser:appuser static \
-    && chown appuser:appuser . logs media static \
-        tfc/logs tfc/saml_logs tfc/metadata tfc/compare
+    && chown appuser:appuser logs media static \
+        tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
+    && install -d -m 0700 -o appuser -g appuser /data/telemetry
 
 EXPOSE 80 5555 50051
 
-# Root by default; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
-# hadolint ignore=DL3002
-USER root
+# appuser; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
+# Numeric, so a runtime can tell it is not root (Kubernetes runAsNonRoot).
+USER 1000:1000
+# A build FROM this image starts as root, as it did before this image
+# dropped root: its RUN steps install packages and write under /app.
+ONBUILD USER root
 STOPSIGNAL SIGTERM
 # Roles without a listener report healthy (docker/healthcheck.py). The start
 # period covers a first boot that runs migrations and collectstatic.

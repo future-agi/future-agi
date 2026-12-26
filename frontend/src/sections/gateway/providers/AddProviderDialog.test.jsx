@@ -411,6 +411,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByText("(2 available)");
+    fireEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     fireEvent.change(key, { target: { value: "sk-redirect-test" } });
 
@@ -516,12 +517,9 @@ describe("AddProviderDialog validation", () => {
       /^Failed to fetch models from provider\. Save keeps this provider's current models\.$/,
     );
     expect(save).toBeEnabled();
-    // The key field is not in an error state: blank keeps the stored key.
+    // The key field is read-only and not in an error state: saved key is kept.
     const key = screen.getByLabelText(/API Key/i);
-    expect(key).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep current key",
-    );
+    expect(key).toHaveAttribute("readonly");
     expect(key).toHaveAttribute("aria-invalid", "false");
     expect(
       screen.queryByText(/Enter a new API key, or add model IDs manually/i),
@@ -564,6 +562,7 @@ describe("AddProviderDialog validation", () => {
     );
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });
     await screen.findByRole("button", { name: "Save changes" });
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
     expect(
@@ -573,6 +572,56 @@ describe("AddProviderDialog validation", () => {
       true,
     );
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("replaces the key of a saved provider whose address lists no models", async () => {
+    // A self-hosted address may answer /models with an empty list for any key.
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("custom", {
+      base_url: "https://llm.example.com",
+      default_timeout: 30,
+      models: ["llama-3"],
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Update key" }),
+    );
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: DEBOUNCED_WAIT,
+    });
+
+    // The empty list is still said, as a warning.
+    expect(
+      await screen.findByText(/check that it is valid for this provider/i),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-new",
+      models: ["llama-3"],
+    });
+  });
+
+  it("still blocks Add when a typed key lists no models", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+
+    expect(
+      await screen.findByText(
+        /check that it is valid for this provider/i,
+        undefined,
+        { timeout: DEBOUNCED_WAIT },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add provider" })).toBeDisabled();
   });
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
@@ -595,6 +644,7 @@ describe("AddProviderDialog validation", () => {
 
     await screen.findByRole("button", { name: "Save changes" });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     await userEvent.type(screen.getByLabelText(/API Key/i), "sk-good");
 
     // The refetch carries the replacement AND saved-provider context.
@@ -697,6 +747,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-bad");
     // The dialog debounces the fetch by 600 ms; the default 1 s wait left
@@ -766,6 +817,7 @@ describe("AddProviderDialog validation", () => {
       models: ["gpt-4o"],
     });
 
+    await userEvent.click(screen.getByRole("button", { name: "Update key" }));
     const key = screen.getByLabelText(/API Key/i);
     await userEvent.type(key, "sk-slow");
     await waitFor(() => expect(pending.length).toBe(1));
@@ -1070,6 +1122,7 @@ describe("AddProviderDialog blank credential payloads", () => {
         api_format: "openai",
         models: ["model-a"],
       });
+      fireEvent.click(screen.getByRole("button", { name: "Update key" }));
       fireEvent.change(screen.getByLabelText(/^API key/), {
         target: { value: blank },
       });
@@ -1105,6 +1158,7 @@ describe("AddProviderDialog blank credential payloads", () => {
           base_url: "https://saved.example.com",
           models: ["model-a"],
         });
+        fireEvent.click(screen.getByRole("button", { name: "Update key" }));
         fireEvent.change(screen.getByLabelText(/^API key/), {
           target: { value: typed },
         });
@@ -1239,18 +1293,24 @@ describe("AddProviderDialog presets from the hosts registry", () => {
       expect(screen.getByText(group)).toBeInTheDocument();
     }
     for (const name of [
+      "API Route",
       "Cerebras",
+      "Deepgram",
       "DeepInfra",
+      "DeepSeek",
+      "GreenPT",
       "Hugging Face",
+      "Perplexity",
+      "Telnyx",
       "xAI",
       "Vercel AI Gateway",
       "Custom / Self-hosted",
     ]) {
       expect(screen.getByRole("option", { name })).toBeInTheDocument();
     }
-    // Hosts whose vendors document no route the gateway can use.
-    expect(screen.queryByRole("option", { name: "Perplexity" })).toBeNull();
+    // Hosts whose vendors document no OpenAI chat route the gateway can use.
     expect(screen.queryByRole("option", { name: "Anyscale" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Replicate" })).toBeNull();
   });
 
   it("fills a registry host's endpoint, path prefix and key hint", async () => {
@@ -1537,12 +1597,8 @@ describe("AddProviderDialog saved Base URL guidance", () => {
         target: { value: "/discovery" },
       });
       act(() => vi.advanceTimersByTime(700));
-      expect(fetchMutate).toHaveBeenCalledTimes(2);
-      expect(fetchMutate.mock.calls[1][0]).toEqual({
-        providerName: "custom",
-        apiFormat: "openai",
-        apiPathPrefix: "/discovery",
-      });
+      // Stored-key prefix refetch is skipped once the destination has moved.
+      expect(fetchMutate).toHaveBeenCalledTimes(1);
       for (const [payload] of fetchMutate.mock.calls) {
         expect(payload).not.toHaveProperty("baseUrl");
         expect(payload).not.toHaveProperty("base_url");
@@ -1554,8 +1610,8 @@ describe("AddProviderDialog saved Base URL guidance", () => {
         target: { value: "replacement-key" },
       });
       act(() => vi.advanceTimersByTime(700));
-      expect(fetchMutate).toHaveBeenCalledTimes(3);
-      expect(fetchMutate.mock.calls[2][0]).toEqual({
+      expect(fetchMutate).toHaveBeenCalledTimes(2);
+      expect(fetchMutate.mock.calls[1][0]).toEqual({
         providerName: "custom",
         baseUrl: "https://edited.example.com",
         apiKey: "replacement-key",
@@ -1649,6 +1705,51 @@ describe("AddProviderDialog model discovery", () => {
     });
     // A blank key still means "keep the stored one", so none is sent.
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+  });
+
+  it("does not list with the stored key after a prefix edit and a format change", async () => {
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the format change can be what stops it here.
+    fireEvent.change(connectionField("API path prefix"), {
+      target: { value: "v1/" },
+    });
+    fireEvent.mouseDown(connectionField(/^API format/));
+    fireEvent.click(screen.getByRole("option", { name: /^Anthropic/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not list with the stored key after a prefix edit and a new base URL", async () => {
+    // A by-name fetch lists at the saved base URL, so it would show that
+    // host's models under the new one, where the key is needed again anyway.
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the base URL change can be what stops it here.
+    fireEvent.change(connectionField("API path prefix"), {
+      target: { value: "v1/" },
+    });
+    fireEvent.change(connectionField(/^Base URL/), {
+      target: { value: "https://other-proxy.example.test" },
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
   });
 
   it("does not list again when the dialog merely hydrates the prefix", async () => {
@@ -2123,7 +2224,9 @@ describe("AddProviderDialog System One presets", () => {
     expect(fetchMutate).not.toHaveBeenCalled();
     expect(apiFormatField().textContent).toBe("System One (decision models)");
     // The other built-in model is still on offer.
-    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Select all \d+$/ }),
+    );
     expect(chipLabels()).toEqual(["jev-1.13.0", "jev-latest"]);
 
     const save = screen.getByRole("button", { name: "Save changes" });
@@ -2208,7 +2311,9 @@ describe("AddProviderDialog OpenAI decision models", () => {
     // The count stays the listing's own.
     expect(screen.getByText("(2 available)")).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Select all \d+$/ }),
+    );
     expect(
       Array.from(document.querySelectorAll(".MuiChip-label")).map(
         (el) => el.textContent,
@@ -2223,15 +2328,64 @@ describe("AddProviderDialog OpenAI decision models", () => {
     ).not.toContain(DECISIONS_ONLY_TAG);
 
     await userEvent.click(luna);
-    // Closed first: with autoSelect, blurring an open list toggles the
-    // highlighted option again.
-    await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
     expect(updateMutate.mock.calls[0][0].config.models).toEqual([
       "gpt-4o",
       "gpt-4o-mini",
       "gpt-6-luna",
     ]);
+  });
+
+  it("keeps the search after a pick and clears it once the matches are selected", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini", "o3"] }),
+      ),
+    );
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/^API key/), "sk-good");
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.type(input, "gpt");
+    await userEvent.click(screen.getByRole("option", { name: /^gpt-4o$/ }));
+    expect(input.value).toBe("gpt");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Select 2 matching" }),
+    );
+    expect(input.value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "gpt-4o-mini",
+    ]);
+  });
+
+  it("shows 3 model chips, expands the rest, and collapses back", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["m1", "m2", "m3", "m4", "m5"] }),
+      ),
+    );
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/^API key/), "sk-good");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Select all 5" }),
+    );
+    await userEvent.click(screen.getByText("+2 more"));
+    expect(screen.getByText("m5")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Show less"));
+    expect(screen.queryByText("m5")).toBeNull();
+    expect(screen.getByText("+2 more")).toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByPlaceholderText(/Select models/i),
+      "{Backspace}",
+    );
+    expect(screen.getByRole("button", { name: "m5" })).toBeInTheDocument();
+    expect(screen.getByText(/5 selected/)).toBeInTheDocument();
   });
 
   it("does not let gpt-6-luna stand in for a listing that came back empty", async () => {
@@ -2363,27 +2517,19 @@ describe("AddProviderDialog provider names", () => {
     );
   });
 
-  it("saves Perplexity on its Agent API endpoint through Custom / Self-hosted", async () => {
-    // The composed picker has no Perplexity preset. Keep the endpoint and
-    // path-prefix submission contract through the supported custom flow.
+  it("saves Perplexity Sonar from the dropdown preset with an empty API path prefix (OME-1511)", async () => {
     fetchMutate.mockImplementation(
       deferred((_vars, opts) =>
-        opts?.onSuccess?.({ models: ["perplexity/sonar"] }),
+        opts?.onSuccess?.({ models: ["sonar"] }),
       ),
     );
     renderWithNames([]);
     await userEvent.click(screen.getByLabelText(/^Provider/));
     await userEvent.click(
-      screen.getByRole("option", { name: "Custom / Self-hosted" }),
+      screen.getByRole("option", { name: "Perplexity" }),
     );
-    await userEvent.clear(screen.getByLabelText(/^Name/));
-    await userEvent.type(screen.getByLabelText(/^Name/), "perplexity");
-    await userEvent.type(
-      connectionField(/Base URL/),
-      "https://api.perplexity.ai",
-    );
-    await userEvent.clear(connectionField("API path prefix"));
-    await userEvent.type(connectionField("API path prefix"), "/v1");
+    expect(connectionField(/Base URL/)).toHaveValue("https://api.perplexity.ai");
+    expect(connectionField("API path prefix")).toHaveValue("");
     await userEvent.type(screen.getByLabelText(/API Key/i), "pplx-test");
 
     await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1), {
@@ -2393,11 +2539,11 @@ describe("AddProviderDialog provider names", () => {
       baseUrl: "https://api.perplexity.ai",
       apiKey: "pplx-test",
       apiFormat: "openai",
-      apiPathPrefix: "/v1",
+      apiPathPrefix: "",
     });
     await userEvent.type(
       await screen.findByPlaceholderText(/Select models|type manually/i),
-      "perplexity/sonar{enter}{escape}",
+      "sonar{enter}{escape}",
     );
     await waitFor(() =>
       expect(
@@ -2413,9 +2559,9 @@ describe("AddProviderDialog provider names", () => {
       config: {
         base_url: "https://api.perplexity.ai",
         api_format: "openai",
-        api_path_prefix: "/v1",
+        api_path_prefix: "",
         api_key: "pplx-test",
-        models: ["perplexity/sonar"],
+        models: ["sonar"],
       },
     });
   });
@@ -2522,5 +2668,112 @@ describe("AddProviderDialog provider limit bounds", () => {
     expect(config.default_timeout).toBe(30);
     expect(config.max_concurrent).toBe(12);
     expect(config.conn_pool_size).toBe(20);
+  });
+
+  it("commits a typed unlisted model ID on save even without pressing Enter", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    const combobox = await screen.findByRole("combobox");
+    await userEvent.type(combobox, "ft:gpt-4o:acme:custom-v1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "ft:gpt-4o:acme:custom-v1"]);
+  });
+
+  it("commits an unlisted prefix model ID (gpt-4 alongside gpt-4o) in Edit mode without Enter", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    await screen.findByText("(2 available)");
+    const combobox = await screen.findByRole("combobox");
+    await userEvent.type(combobox, "gpt-4");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "gpt-4"]);
+  });
+
+  it("commits an unlisted prefix model ID (gpt-4 alongside gpt-4o) in Add mode after picking a listed model", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.click(combobox);
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o-mini" }));
+    await userEvent.type(combobox, "gpt-4");
+
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o-mini", "gpt-4"]);
+  });
+
+  it("commits an unlisted typed model ID on blur in Add mode with a listing present and enables Add provider", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "ft:gpt-4o:acme:only");
+    await userEvent.tab();
+
+    expect(screen.getByText("ft:gpt-4o:acme:only")).toBeInTheDocument();
+    const addBtn = screen.getByRole("button", { name: "Add provider" });
+    expect(addBtn).toBeEnabled();
+
+    await userEvent.click(addBtn);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["ft:gpt-4o:acme:only"]);
+  });
+
+  it("does not commit leftover search text after picking a listed option", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "gpt-4");
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o-mini" }));
+    await userEvent.tab();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o-mini"]);
+  });
+
+  it("does not commit search text when clicking Select N matching or Refresh models", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini", "o3"] }),
+      ),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(3 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "gpt");
+
+    // Clicking Refresh models while searching must not commit "gpt" as a chip.
+    await userEvent.click(screen.getByTestId("refresh-provider-models-btn"));
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "gpt" })).toBeNull();
+    expect(combobox).toHaveValue("gpt");
+
+    // Clicking "Select 2 matching" selects only the matching models, not "gpt" or "o3".
+    await userEvent.click(
+      screen.getByRole("button", { name: "Select 2 matching" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "gpt-4o-mini"]);
   });
 });

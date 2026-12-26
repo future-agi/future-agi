@@ -184,8 +184,8 @@ const ChartsDateTimeRangePicker = ({
                 isCustom && selected ? (
                   <Iconify
                     icon="solar:calendar-linear"
-                    height={20}
-                    width={20}
+                    height={18}
+                    width={18}
                   />
                 ) : null
               }

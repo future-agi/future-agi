@@ -35,10 +35,15 @@ vi.mock("src/sections/falcon-ai/components/MessageList", () => ({
 }));
 
 vi.mock("src/sections/falcon-ai/components/ChatInput", () => ({
-  default: ({ onSend }) => (
-    <button type="button" onClick={() => onSend("Summarize this trace")}>
-      Ask Falcon
-    </button>
+  default: ({ onSend, onStop }) => (
+    <>
+      <button type="button" onClick={() => onSend("Summarize this trace")}>
+        Ask Falcon
+      </button>
+      <button type="button" onClick={() => onStop?.()}>
+        Stop Falcon
+      </button>
+    </>
   ),
 }));
 
@@ -98,20 +103,23 @@ const ask = async () => {
 // Falcon's widget event, arriving on the chat panel's socket.
 const deliver = (
   widget,
-  { action = "add", conversationId = "conv-1" } = {},
+  { action = "add", conversationId = "conv-1", messageId } = {},
 ) => {
   act(() => {
     mocks.sockets[mocks.sockets.length - 1].onWidgetRender({
       conversation_id: conversationId,
       action,
       widget,
+      ...(messageId ? { message_id: messageId } : {}),
     });
   });
 };
 
+const panelStore = () => mocks.sockets[mocks.sockets.length - 1]?.store;
+
 // Falcon's reply is complete, as its "done" frame tells the chat.
 const finish = () => {
-  act(() => useFalconStore.getState().setStreaming(false));
+  act(() => panelStore()?.getState().setStreaming(false));
 };
 
 const saveView = () => {
@@ -321,8 +329,8 @@ describe("ImagineTab analysis", () => {
       view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
       await ask();
 
-      expect(useFalconStore.getState().isStreaming).toBe(false);
-      expect(useFalconStore.getState().messages.at(-1).error).toBe(
+      expect(panelStore().getState().isStreaming).toBe(false);
+      expect(panelStore().getState().messages.at(-1).error).toBe(
         "Falcon isn't connected. Try again in a moment.",
       );
       expect(enqueueSnackbar).toHaveBeenCalledWith(
@@ -369,6 +377,25 @@ describe("ImagineTab analysis", () => {
 
       view.rerender(tab());
       expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
+    });
+
+    it("moves a half-width widget without changing its row or spans", async () => {
+      render(tab());
+      await ask();
+      const notes = {
+        ...notesWidget("notes", "Trace A notes"),
+        position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+      };
+      deliver(notes);
+      // Falcon sends only the position keys that change.
+      deliver(
+        { id: "notes", type: "markdown", position: { col: 6 } },
+        { action: "update" },
+      );
+
+      expect(saveView().config.widgets).toEqual([
+        { ...notes, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
+      ]);
     });
 
     it("ignores widgets for a conversation its chat did not ask in", async () => {
@@ -611,10 +638,13 @@ describe("ImagineTab analysis", () => {
       expect(useImagineStore.getState().conversationId).toBeNull();
     });
 
-    it("opening an empty saved view shows an empty chat, not the previous view's thread", () => {
+    it("opening an empty saved view clears its own panel chat without wiping the global Falcon sidebar", () => {
+      // Simulate an active Falcon sidebar thread running in the global store.
       useFalconStore.setState({
-        currentConversationId: "conv-v1",
-        messages: [{ id: "u0", role: "user", content: "Show errors" }],
+        currentConversationId: "sidebar-conv",
+        messages: [{ id: "sb-1", role: "user", content: "Sidebar question" }],
+        isStreaming: true,
+        streamingMessageId: "sb-assistant",
       });
       const view = render(
         tab({
@@ -625,19 +655,91 @@ describe("ImagineTab analysis", () => {
         }),
       );
       fireEvent.click(screen.getByRole("button", { name: "Chat" }));
-      // Falcon is still answering in view one's thread
-      act(() => useFalconStore.getState().setStreaming(true, "assistant-1"));
-      expect(useFalconStore.getState().messages).toHaveLength(1);
+      // Imagine's own panel is answering in view one's thread.
+      act(() => {
+        panelStore().setState({
+          currentConversationId: "conv-v1",
+          messages: [{ id: "u0", role: "user", content: "Show errors" }],
+          isStreaming: true,
+          streamingMessageId: "assistant-1",
+        });
+      });
+      expect(panelStore().getState().messages).toHaveLength(1);
 
       view.rerender(
         tab({ savedViewId: VIEW_2, savedWidgets: [], readOnly: true }),
       );
 
-      const falcon = useFalconStore.getState();
-      expect(falcon.currentConversationId).toBeNull();
-      expect(falcon.messages).toEqual([]);
-      // The chat input is not left waiting on a reply it no longer shows
-      expect(falcon.isStreaming).toBe(false);
+      // The panel's own chat resets cleanly.
+      const own = panelStore().getState();
+      expect(own.currentConversationId).toBeNull();
+      expect(own.messages).toEqual([]);
+      expect(own.isStreaming).toBe(false);
+
+      // The global Falcon sidebar thread and streaming state remain intact.
+      const sidebar = useFalconStore.getState();
+      expect(sidebar.currentConversationId).toBe("sidebar-conv");
+      expect(sidebar.messages).toHaveLength(1);
+      expect(sidebar.isStreaming).toBe(true);
+    });
+
+    it("allows Imagine to send even while the global Falcon sidebar is streaming", async () => {
+      useFalconStore.setState({
+        currentConversationId: "sidebar-conv",
+        isStreaming: true,
+        streamingMessageId: "sb-assistant",
+      });
+
+      render(tab());
+      await ask();
+
+      expect(mocks.sendChat).toHaveBeenCalledTimes(1);
+      expect(useFalconStore.getState().currentConversationId).toBe(
+        "sidebar-conv",
+      );
+      expect(useFalconStore.getState().isStreaming).toBe(true);
+    });
+
+    it("ignores late widget frames from a stopped run after sending the next request", async () => {
+      const view = render(tab());
+      await ask();
+      // Server assigns message_id "msg-1" to the first run.
+      act(() => {
+        panelStore().getState().setStreaming(true, "msg-1");
+      });
+      // User clicks Stop, server acknowledges stop, then user switches trace and sends again.
+      fireEvent.click(screen.getByRole("button", { name: "Stop Falcon" }));
+      finish();
+
+      view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
+      await ask();
+
+      // A late frame from the stopped run ("msg-1") arrives in transit — must be dropped.
+      deliver(summaryWidget("Stale Trace A reply"), { messageId: "msg-1" });
+      expect(
+        screen.queryByText("Stale Trace A reply"),
+      ).not.toBeInTheDocument();
+
+      // The new run's own reply ("msg-2") renders on Trace B.
+      deliver(summaryWidget("Fresh Trace B reply"), { messageId: "msg-2" });
+      expect(screen.getByText("Fresh Trace B reply")).toBeInTheDocument();
+    });
+
+    it("offers a Save view action in the unsaved analysis prompt", async () => {
+      const view = render(tab());
+      await ask();
+      deliver(summaryWidget("Trace A has no errors."));
+      finish();
+
+      // Move to another trace so the unsaved dynamic widget asks to save.
+      view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_1 }));
+      expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
+
+      const saveBtn = screen.getByRole("button", { name: "Save view" });
+      fireEvent.click(saveBtn);
+
+      // Popover opens with the view name input.
+      expect(screen.getByPlaceholderText("View name")).toBeInTheDocument();
     });
 
     it("saves without folding another view's chat into its prompts", () => {

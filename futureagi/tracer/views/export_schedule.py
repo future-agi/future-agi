@@ -2,6 +2,7 @@ import uuid
 
 import structlog
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -16,6 +17,7 @@ from accounts.utils import get_request_organization
 from integrations.permissions import INTEGRATION_ADMIN_MESSAGE, can_manage_integrations
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.serializers.export_schedule import (
     ExportConnectionResultSerializer,
@@ -35,8 +37,15 @@ ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer
 
 
 def _scoped_schedules(request):
+    """The schedules the caller may read, each with its newest attempt."""
+    attempts = BulkExportJob.objects.filter(schedule=OuterRef("pk")).order_by(
+        "-created_at"
+    )
     return ExportSchedule.objects.filter(
         project__in=project_queryset_for_request(request)
+    ).annotate(
+        last_status=Subquery(attempts.values("status")[:1]),
+        last_error=Subquery(attempts.values("error")[:1]),
     )
 
 
@@ -173,11 +182,17 @@ class ExportScheduleDetailView(APIView):
             schedule = get_object_or_404(
                 _scoped_schedules(request).select_for_update(), pk=schedule_id
             )
-            serializer = ExportScheduleWriteSerializer(
-                schedule, data=request.validated_data, partial=True
-            )
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
+            if dict(request.validated_data) == {"enabled": False}:
+                # Switching off checks no stored setting: a schedule whose view
+                # or columns changed since must still be possible to stop.
+                schedule.enabled = False
+                schedule.save(update_fields=["enabled", "updated_at"])
+            else:
+                serializer = ExportScheduleWriteSerializer(
+                    schedule, data=request.validated_data, partial=True
+                )
+                serializer.is_valid(raise_exception=True)
+                serializer.save()
             _audit_change(
                 request,
                 schedule,

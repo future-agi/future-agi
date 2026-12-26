@@ -238,21 +238,214 @@ def test_picker_nominates_only_requested_context_or_failed_name(
     assert read_runtime_statement(runtime_session, statement, max_rows=101) == []
 
 
-def test_unpaged_picker_maps_real_replay_overflow(picker, runtime_session):
-    # Now every other-version key is actually a possible winner. A LIMIT on
-    # the output cannot make the embedded source exact: return the typed 503.
+def test_unpaged_picker_sql_still_maps_real_replay_overflow(picker, runtime_session):
+    # Every other-version key is now a possible winner. The embedded one-batch
+    # SQL (sent first by the session) still refuses rather than undercount;
+    # the session then pages (next test).
+    sql, binds = picker.build_filter_values(
+        field="skill.version_id",
+        verified_identities=[(evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)],
+    )
     with pytest.raises(SkillsHubError) as denial:
-        read_runtime_statement(
-            runtime_session,
-            picker.build_filter_values(
-                field="skill.version_id",
-                verified_identities=[
-                    (evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)
-                ],
-            ),
-            max_rows=101,
-        )
+        read_runtime_statement(runtime_session, (sql, dict(binds)), max_rows=101)
     assert (denial.value.code, denial.value.status) == ("runtime_read_too_large", 503)
+
+
+@pytest.mark.parametrize(
+    "field,value,padding",
+    [
+        ("skill.version_id", evidence.OTHER_VERSION, 0),
+        ("skill.agent", "A", 0),
+        # A full 1000-version catalogue rides on every key page and replay;
+        # _NativeReads checks each statement stays under the 256 KiB SQL limit.
+        ("skill.agent", "A", 999),
+    ],
+)
+def test_runtime_picker_pages_past_one_replay_batch(
+    picker, runtime_session, field, value, padding
+):
+    # 1025 matching loads used to return 503 runtime_read_too_large.
+    identities = [(evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)]
+    identities += [
+        (str(uuid4()), str(uuid4()), "sha256:" + uuid4().hex * 2)
+        for _ in range(padding)
+    ]
+    rows = read_runtime_statement(
+        runtime_session,
+        picker.build_filter_values(field=field, verified_identities=identities),
+        max_rows=101,
+    )
+    assert rows == [{"value": value}]
+    replayed = [
+        len(call["skill_replay_keys"])
+        for call in runtime_session.service.calls
+        if "skill_replay_keys" in call
+    ]
+    if field == "skill.agent":
+        # Not an identity field: every key page is read, none is skipped.
+        assert sum(replayed) == 1025
+    else:
+        # The version is decided by its first replay; no further key page.
+        assert 0 < sum(replayed) <= 1024
+
+
+@pytest.mark.parametrize(
+    "failed", [False, True], ids=["context-full-catalogues", "failed-resource-name"]
+)
+def test_context_and_failed_name_pickers_page_past_one_replay_batch(
+    skill_query_client, runtime_session, failed
+):
+    # 1025 matching loads used to return 503 runtime_read_too_large. The
+    # context case binds 1000 contexts inline next to a 1000-version
+    # catalogue, the largest key-page statement; _NativeReads checks that
+    # every statement stays under the 256 KiB SQL limit.
+    project = str(uuid4())
+    requested = "requested's name" if failed else str(uuid4())
+    attr = "fi.skill.name" if failed else "fi.context.id"
+
+    def load(label):
+        row = evidence.span_row(project, label)
+        if failed:
+            row.update(
+                status="ERROR",
+                span_attributes={attr: requested, "error.type": "not_found"},
+            )
+        else:
+            row["span_attributes"][attr] = requested
+        return row
+
+    evidence.insert_rows(skill_query_client, [load(f"match-{i}") for i in range(1025)])
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    identities, contexts = [], []
+    if not failed:
+        identities = [(evidence.SKILL, evidence.VERSION, evidence.DIGEST)]
+        identities += [
+            (str(uuid4()), str(uuid4()), "sha256:" + uuid4().hex * 2)
+            for _ in range(999)
+        ]
+        contexts = [requested, *(str(uuid4()) for _ in range(999))]
+    statement = builder.build_filter_values(
+        field="skill.name" if failed else "skill.context_id",
+        failed=failed,
+        skill_name=requested if failed else None,
+        context_ids=contexts,
+        verified_identities=identities,
+    )
+    assert read_runtime_statement(runtime_session, statement, max_rows=101) == [
+        {"value": requested}
+    ]
+    replayed = [
+        len(call["skill_replay_keys"])
+        for call in runtime_session.service.calls
+        if "skill_replay_keys" in call
+    ]
+    # Neither field is an identity field: every key page is read once.
+    assert sum(replayed) == 1025
+
+
+def test_observed_files_page_past_one_replay_batch(skill_query_client, runtime_session):
+    project = str(uuid4())
+    rows = []
+    for i in range(1025):
+        row = evidence.span_row(project, f"files-{i}")
+        row["span_attributes"]["fi.skill.files_read.ordinal"] = [i % 3]
+        rows.append(row)
+    evidence.insert_rows(skill_query_client, rows)
+    builder = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    identities = [(evidence.SKILL, evidence.VERSION, evidence.DIGEST)]
+    pairs = read_runtime_statement(
+        runtime_session,
+        builder.build_observed_files(verified_identities=identities, limit=10),
+        max_rows=11,
+    )
+    # Every key page repeats these pairs; each is returned once.
+    assert sorted((r["value"], r["ordinal"]) for r in pairs) == [
+        (evidence.VERSION, ordinal) for ordinal in range(3)
+    ]
+    # Two distinct pairs are the sentinel for limit=1, not 1025 repeated rows.
+    assert (
+        len(
+            read_runtime_statement(
+                runtime_session,
+                builder.build_observed_files(verified_identities=identities, limit=1),
+                max_rows=2,
+            )
+        )
+        == 2
+    )
+
+
+def _latest_skill_load(project):
+    return SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    ).build_latest_load(
+        resource_id=evidence.SKILL, kind="skill", version_ids=[evidence.VERSION]
+    )
+
+
+def test_latest_load_ignores_1025_loads_of_other_skills(
+    skill_query_client, runtime_session
+):
+    project = str(uuid4())
+    other = evidence.span_row(project, "other")
+    other["span_attributes"]["fi.skill.id"] = str(uuid4())
+    selected = evidence.span_row(project, "selected")
+    evidence.insert_rows(
+        skill_query_client,
+        [*({**other, "id": f"{i:016x}"} for i in range(1025)), selected],
+    )
+    statement = _latest_skill_load(project)
+    rows = read_runtime_statement(runtime_session, statement, max_rows=1)
+    assert [row["span_id"] for row in rows] == [selected["id"]]
+    # The one-batch statement answered; no key page was read.
+    assert len(runtime_session.service.calls) == 1
+
+    # The old revision still nominates this key, but the load now belongs to
+    # the other skill, so it is no load of this one.
+    evidence.insert_rows(
+        skill_query_client,
+        [
+            {
+                **selected,
+                "span_attributes": other["span_attributes"],
+                "observation_type": "corrected",
+                "created_at": evidence.END,
+            }
+        ],
+    )
+    assert read_runtime_statement(runtime_session, statement, max_rows=1) == []
+
+
+@pytest.mark.parametrize("newest", [0, 1024], ids=["first-key-page", "last-key-page"])
+def test_latest_load_pages_past_one_replay_batch(
+    skill_query_client, runtime_session, newest
+):
+    project = str(uuid4())
+    # One trace, so the key pages follow the span ids, not the load times.
+    rows = [
+        evidence.span_row(
+            project,
+            "busy",
+            id=f"{i:016x}",
+            start_time=evidence.START + timedelta(minutes=1 if i == newest else 0),
+        )
+        for i in range(1025)
+    ]
+    evidence.insert_rows(skill_query_client, rows)
+    latest = read_runtime_statement(
+        runtime_session, _latest_skill_load(project), max_rows=1
+    )
+    assert [row["span_id"] for row in latest] == [rows[newest]["id"]]
+    replayed = [
+        len(call["skill_replay_keys"])
+        for call in runtime_session.service.calls
+        if "skill_replay_keys" in call
+    ]
+    assert sum(replayed) == 1025
 
 
 @pytest.mark.parametrize("mode", ["verified", "mismatch", "failed"])

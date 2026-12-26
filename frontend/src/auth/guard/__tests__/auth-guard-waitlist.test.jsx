@@ -65,6 +65,8 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
+  // dev's guard reads the deployment mode for the self-hosted return paths.
+  useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
   usePostLoginPath: () => "/dashboard/falcon-ai",
 }));
 vi.mock("src/components/loading-screen", () => ({

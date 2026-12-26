@@ -4,11 +4,13 @@ import jwt
 import pytest
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, RunTest
+from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_definition import (
     MASKED_VALUE,
     mask_websocket_url,
     merge_websocket_secrets,
+    moves_endpoint,
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
@@ -21,6 +23,9 @@ VALIDATE = "/simulate/api/livekit/validate-credentials/"
 HEADERS = {"Authorization": "Bearer ws-secret-token", "X-Team": "support"}
 SOCKET_URL = "https://agent.example.com/socket?token=url-secret&region=us"
 STORED_LIVEKIT_URL = "wss://stored.livekit.example"
+CHAT_URL = "https://agent.example.com/v1/chat"
+MOVED_CHAT_URL = "https://someone-else.example/v1/chat"
+CHAT_KEY = "stored-chat-key"
 
 
 @pytest.fixture
@@ -73,6 +78,30 @@ def livekit_agent(organization, workspace):
     return agent
 
 
+@pytest.fixture
+def chat_agent(organization, workspace):
+    """A chat endpoint agent whose key is on its version's provider row."""
+    agent = AgentDefinition.objects.create(
+        agent_name="Chat agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        provider="others",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+        websocket_url=CHAT_URL,
+    )
+    version = agent.create_version(
+        description="v1",
+        commit_message="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    ProviderCredentials.objects.create(
+        agent_version=version, provider_type="vapi", api_key=CHAT_KEY
+    )
+    return agent
+
+
 def _leaks(body):
     text = str(body)
     return "ws-secret-token" in text or "url-secret" in text
@@ -92,6 +121,51 @@ def test_agent_reads_name_the_headers_without_their_values(
     assert not _leaks(listed.json())
     assert not _leaks(detail.json())
     assert "Authorization" in str(detail.json())
+
+
+@pytest.mark.parametrize("client_for", [_viewer_client, _member_client])
+def test_version_reads_mask_the_secrets_in_the_url(
+    organization, workspace, socket_agent, client_for
+):
+    first = AgentVersion.objects.get(agent_definition=socket_agent)
+    socket_agent.websocket_url = "https://user:url-secret@agent.example.com/socket"
+    socket_agent.save(update_fields=["websocket_url"])
+    second = socket_agent.create_version(
+        description="v2",
+        commit_message="v2",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    run_test = RunTest.objects.create(
+        name="Socket test",
+        agent_definition=socket_agent,
+        agent_version=first,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = client_for(organization, workspace)
+    versions = f"{AGENTS}{socket_agent.id}/versions/"
+    detail = f"{versions}{first.id}/"
+    diff = f"{versions}diff/?base_version_id={first.id}&target_version_id={second.id}"
+
+    shown = {}
+    for path in (
+        versions,
+        detail,
+        f"{versions}{second.id}/",
+        diff,
+        f"{versions}changelog/",
+        f"/simulate/run-tests/{run_test.id}/",
+    ):
+        response = client.get(path)
+        assert response.status_code == 200, (path, response.content)
+        assert not _leaks(response.json()), path
+        shown[path] = str(response.json())
+
+    masked = mask_websocket_url(SOCKET_URL)
+    assert masked in shown[detail]
+    assert masked in shown[diff]
+    first.refresh_from_db()
+    assert first.configuration_snapshot["websocket_url"] == SOCKET_URL
 
 
 def test_saving_the_masked_values_back_keeps_the_stored_ones(
@@ -255,6 +329,29 @@ def test_repeated_masked_url_values_each_keep_their_own_stored_value(
     )
 
 
+@pytest.mark.parametrize(
+    "query",
+    ["url-secret", "dXJsLXNlY3JldA==", "region=us&url-secret", "region=us&note="],
+)
+def test_a_query_with_a_nameless_value_is_masked_whole_and_kept_on_save(
+    organization, workspace, socket_agent, query
+):
+    stored = f"https://agent.example.com/socket?{query}"
+    AgentDefinition.objects.filter(id=socket_agent.id).update(websocket_url=stored)
+    client = _member_client(organization, workspace)
+    masked = mask_websocket_url(stored)
+
+    assert masked == f"https://agent.example.com/socket?{MASKED_VALUE}"
+    for sent, kept in (
+        (masked, stored),
+        (f"{masked}&team=support", f"{stored}&team=support"),
+    ):
+        response = _edit(client, socket_agent, websocket_url=sent)
+        assert response.status_code == 200, response.content
+        socket_agent.refresh_from_db()
+        assert socket_agent.websocket_url == kept
+
+
 def test_a_new_host_needs_the_saved_headers_sent_again_or_cleared(
     organization, workspace, socket_agent
 ):
@@ -285,6 +382,137 @@ def test_a_new_host_needs_the_saved_headers_sent_again_or_cleared(
         "https://someone-else.example/ws",
         {},
     )
+
+
+def _chat_state(agent):
+    stored = AgentDefinition.objects.get(pk=agent.pk)
+    return stored.websocket_url, stored.active_version.credentials.get_api_key()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        MOVED_CHAT_URL,
+        "http://agent.example.com/v1/chat",
+        "https://agent.example.com:8443/v1/chat",
+    ],
+    ids=["host", "scheme", "port"],
+)
+@pytest.mark.parametrize(
+    "resent",
+    [{}, {"api_key": MASKED_VALUE}, {"api_key": ""}],
+    ids=["omitted", "masked", "blank"],
+)
+def test_a_moved_chat_endpoint_needs_its_key_again(
+    organization, workspace, chat_agent, url, resent
+):
+    response = _edit(
+        _member_client(organization, workspace),
+        chat_agent,
+        websocket_url=url,
+        **resent,
+    )
+
+    assert response.status_code == 400, response.content
+    assert "Enter the API key again" in str(response.data)
+    assert _chat_state(chat_agent) == (CHAT_URL, CHAT_KEY)
+
+
+def test_the_operations_endpoint_asks_for_a_moved_chat_key_too(
+    organization, workspace, chat_agent
+):
+    response = _member_client(organization, workspace).patch(
+        f"/simulate/api/agent-definition-operations/{chat_agent.id}/",
+        {"websocket_url": MOVED_CHAT_URL},
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert "Enter the API key again" in response.content.decode()
+    assert _chat_state(chat_agent) == (CHAT_URL, CHAT_KEY)
+
+
+def test_a_chat_key_on_the_agent_itself_is_asked_for_again_too(
+    organization, workspace, chat_agent
+):
+    ProviderCredentials.objects.filter(
+        agent_version__agent_definition=chat_agent
+    ).update(api_key="")
+    AgentDefinition.objects.filter(pk=chat_agent.pk).update(api_key=CHAT_KEY)
+
+    response = _edit(
+        _member_client(organization, workspace),
+        chat_agent,
+        websocket_url=MOVED_CHAT_URL,
+    )
+
+    assert response.status_code == 400, response.content
+    assert _chat_state(chat_agent)[0] == CHAT_URL
+
+
+def test_clearing_the_chat_url_first_does_not_carry_its_key_to_a_new_one(
+    organization, workspace, chat_agent
+):
+    client = _member_client(organization, workspace)
+
+    cleared = _edit(client, chat_agent, websocket_url="")
+    moved = _edit(client, chat_agent, websocket_url=MOVED_CHAT_URL)
+
+    assert cleared.status_code == 200, cleared.content
+    assert moved.status_code == 400, moved.content
+    assert _chat_state(chat_agent) == ("", CHAT_KEY)
+
+
+@pytest.mark.parametrize("enforced", [False, True])
+def test_a_chat_endpoint_moves_with_a_key_typed_in_the_same_save(
+    organization, workspace, chat_agent, settings, enforced
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = enforced
+
+    response = _edit(
+        _member_client(organization, workspace),
+        chat_agent,
+        websocket_url=MOVED_CHAT_URL,
+        api_key="new-chat-key",
+    )
+
+    assert response.status_code == 200, response.content
+    assert _chat_state(chat_agent) == (MOVED_CHAT_URL, "new-chat-key")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://agent.example.com/v2/chat?team=support",
+        "https://agent.example.com:443/v1/chat",
+    ],
+    ids=["path_and_query", "default_port_written_out"],
+)
+def test_the_same_host_keeps_the_chat_key(organization, workspace, chat_agent, url):
+    response = _edit(
+        _member_client(organization, workspace), chat_agent, websocket_url=url
+    )
+
+    assert response.status_code == 200, response.content
+    assert _chat_state(chat_agent) == (url, CHAT_KEY)
+
+
+def test_a_voice_agent_sets_its_url_without_its_provider_key(
+    organization, workspace, livekit_agent
+):
+    # Its key goes to its own server, never to this URL.
+    response = _edit(
+        _member_client(organization, workspace),
+        livekit_agent,
+        websocket_url=MOVED_CHAT_URL,
+    )
+
+    assert response.status_code == 200, response.content
+    assert _chat_state(livekit_agent) == (MOVED_CHAT_URL, "APIstoredkey123")
+
+
+def test_a_url_clients_read_differently_counts_as_a_move():
+    assert moves_endpoint(CHAT_URL, r"https://someone-else.example\@agent.example.com/")
 
 
 def test_a_stored_url_with_an_invalid_port_still_takes_back_its_masked_value():

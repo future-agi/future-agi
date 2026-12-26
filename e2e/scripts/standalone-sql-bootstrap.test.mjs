@@ -71,6 +71,8 @@ let kind;
 if (args.some(arg => arg.includes('/health/'))) kind = 'backend';
 else if (args.some(arg => arg.includes('FROM spans'))) kind = 'spans';
 else if (args.some(arg => arg.includes('observed_attribute_keys'))) kind = 'indexes';
+// The in-app gateway's readiness: ready, with no start-up budget hold.
+else if (args.includes('http://localhost:28090/readyz')) { kind = 'gateway'; console.log('{"status":"ready"}'); }
 else if (args.includes('http://localhost:3100/')) kind = 'frontend';
 else { record({ kind: 'unexpected-curl', args }); process.exit(99); }
 record({ kind, args });
@@ -90,7 +92,7 @@ if (process.env.FAIL_AT === kind) process.exit(44);
 test('standalone up streams the guarded bootstrap once, after health/schema and before ready', async t => {
   const result = await runUp(t);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls.map(call => call.kind), ['up', 'backend', 'spans', 'indexes', 'sql', 'metrics', 'frontend']);
+  assert.deepEqual(result.calls.map(call => call.kind), ['up', 'backend', 'spans', 'indexes', 'sql', 'metrics', 'gateway', 'frontend']);
   const up = result.calls[0];
   assert.deepEqual(up.args.slice(up.args.indexOf('up')), ['up', '-d', '--wait', '--wait-timeout', '1200',
     'app', 'postgres', 'clickhouse', 'mock-llm', 'mock-google', 'code-executor', 'link-canary', 'link-worker-canary']);

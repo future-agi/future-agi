@@ -3,7 +3,7 @@
 // `useCall` hook by its call id (a grid output may be a cut JSON string).
 // Up to 4 lanes (the lens maximum), so the hook count stays fixed.
 import { useMemo } from "react";
-import { useCall } from "src/api/develop/r4";
+import { callReadServed, useCall } from "src/api/develop/r4";
 import { callOf } from "src/sections/common/Media/mediaRef";
 
 export const MAX_LANES = 4;
@@ -49,7 +49,8 @@ export default function useLaneCalls(lanes) {
     [key, dataKey],
   );
   const loading = ids.some((id, i) => id && qs[i].isLoading);
-  const error = ids.some((id, i) => id && qs[i].isError);
+  // A cut call that no route can read whole is an error, never still loading.
+  const error = ids.some((id, i) => id && (!callReadServed() || qs[i].isError));
   return {
     calls,
     loading,

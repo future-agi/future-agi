@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "xai-grok"
-version: "1.0.0"
+version: "1.0.1"
 name: "xAI Grok"
 description: "Run Grok language models, Responses API, and image generation via the xAI REST API v1."
 vendor:
@@ -17,7 +17,8 @@ tags:
 docsUrl: "https://docs.x.ai/docs/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.x.ai/docs/api-reference"

@@ -7,6 +7,8 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.utils.base_model import BaseModel
+from tfc.utils.ssrf_guard import SsrfBlocked
+from tracer.utils.external_eval_destination import validate_langfuse_host
 
 
 class PlatformChoices(models.TextChoices):
@@ -173,10 +175,27 @@ class ExternalEvalConfig(BaseModel):
                             "credentials": f"Values for these credentials cannot be null or empty for {self.platform} platform: {', '.join(invalid_value_keys)}"
                         }
                     )
+            if self.platform == PlatformChoices.LANGFUSE:
+                host = self.credentials.get("langfuse_host")
+                try:
+                    validate_langfuse_host(host, allow_unresolvable=True)
+                except SsrfBlocked as exc:
+                    raise ValidationError({"credentials": str(exc)}) from None
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        if isinstance(self.credentials, dict) and self.credentials:
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+            kwargs["update_fields"] = update_fields
+        if update_fields is None or any(
+            field in update_fields for field in ("platform", "credentials")
+        ):
+            self.full_clean()
+        if (
+            (update_fields is None or "credentials" in update_fields)
+            and isinstance(self.credentials, dict)
+            and self.credentials
+        ):
             self.credentials = self.encrypt_credentials(self.credentials)
         super().save(*args, **kwargs)
 

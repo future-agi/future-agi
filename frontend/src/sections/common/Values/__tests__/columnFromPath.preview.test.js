@@ -29,6 +29,19 @@ describe("Column from path preview", () => {
     ).toEqual([]);
   });
 
+  it("sends field names as the server reads them: split on dots, no quotes", () => {
+    expect(extractBody("c1", "payload", "payload.customer.tier")).toEqual({
+      column_id: "c1",
+      json_key: "customer.tier",
+    });
+    expect(extractBody("c1", "payload", "payload.order-id").json_key).toBe(
+      "order-id",
+    );
+    expect(extractBody("c1", "payload", "payload.items[0].name").json_key).toBe(
+      "items[0].name",
+    );
+  });
+
   it("summarises dev's answer (first rows, null = not found)", () => {
     const s = previewSummary({
       message: "Preview completed successfully",

@@ -231,7 +231,7 @@ def test_support_not_locked_other_org_and_trainer_refused(
     assert body["held_out"]["available"] is False
     assert body["held_out"]["reason_code"] == "setting_off"
 
-    # Unlocking -> support returns locked=False, others return 409 not_locked.
+    # Unlocking -> support returns locked=False; the run's tabs stay readable.
     HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
         unlocked_at=timezone.now()
     )
@@ -240,17 +240,98 @@ def test_support_not_locked_other_org_and_trainer_refused(
     assert unlocked_res.json()["locked"] is False
     assert unlocked_res.json()["lock"] is None
     missing_id = uuid.uuid4()
-    for subpath in (
-        "scenarios/",
-        "pass-rules/",
-        "attempts/",
-        f"attempts/s_{missing_id}/",
-        f"attempts/s_{missing_id}/log/",
-        "runs/untagged/logs/",
-    ):
+    for subpath in ("scenarios/", "pass-rules/", "attempts/", "runs/untagged/logs/"):
         r = client.get(f"{base}/{subpath}")
-        assert r.status_code == 409
-        assert r.json()["error"] == "not_locked"
+        assert r.status_code == 200
+        assert r.json()["results"] == []
+    for subpath in (f"attempts/s_{missing_id}/", f"attempts/s_{missing_id}/log/"):
+        r = client.get(f"{base}/{subpath}")
+        assert r.status_code == 404
+        assert r.json()["error"] == "attempt_not_found"
+
+
+def test_a_run_stays_readable_after_unlock_and_reads_the_roster_once(
+    lock, user, workspace
+):
+    """The RL training page lists the runs of an unlocked environment, so each run's tabs
+    open too: train attempts only, by the split their own lock gave them, and without
+    reading that lock again for every attempt."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    splits = locked_version_splits(lock.id).splits
+    train_key = next(k for k, v in splits.items() if v == TaskSplit.TRAIN)
+    test_key = next(k for k, v in splits.items() if v == TaskSplit.TEST)
+    HostedHarnessScenario.no_workspace_objects.filter(
+        job=lock.environment, scenario_key=train_key
+    ).update(name="Rebook a delayed flight")
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{lock.environment_id}"
+
+    def _make_session(task: str) -> RlSession:
+        now = timezone.now()
+        return RlSession.no_workspace_objects.create(
+            organization=workspace.organization,
+            workspace=workspace,
+            locked_version=lock,
+            sandbox_token=f"tok-{uuid.uuid4()}",
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task=task,
+            split=TaskSplit.TRAIN,
+            finished_at=now,
+            reward=1.0,
+            grading={
+                "graded": True,
+                "passed": True,
+                "observations": {"sub_goals": {"rebooked": True}},
+            },
+            log_key=f"rl-logs/{workspace.organization_id}/{uuid.uuid4()}.jsonl",
+            log_error_count=0,
+        )
+
+    first = _make_session(train_key)
+    hidden = _make_session(test_key)
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+    tabs = (
+        "scenarios/?run=untagged",
+        "pass-rules/?run=untagged",
+        "attempts/?run=untagged",
+        "runs/untagged/logs/",
+    )
+
+    def _queries(path: str) -> int:
+        with CaptureQueriesContext(connection) as queries:
+            assert client.get(f"{base}/{path}").status_code == 200
+        return len(queries)
+
+    bodies = {path: client.get(f"{base}/{path}").json()["results"] for path in tabs}
+    (scenario,) = bodies["scenarios/?run=untagged"]
+    assert (scenario["scenario"], scenario["passed"]) == (train_key, 1)
+    (rule,) = bodies["pass-rules/?run=untagged"]
+    assert (rule["rule"], rule["passed"]) == ("rebooked", 1)
+    (attempt,) = bodies["attempts/?run=untagged"]
+    assert attempt["attempt_ref"] == f"s_{first.id}"
+    assert attempt["title"] == "Rebook a delayed flight"
+    (log,) = bodies["runs/untagged/logs/"]
+    assert log["attempt_ref"] == f"s_{first.id}"
+    # The Logs tab names the scenario as the other tabs do, not by its key.
+    assert log["scenario"] == "Rebook a delayed flight"
+    detail = client.get(f"{base}/attempts/s_{first.id}/")
+    assert detail.status_code == 200
+    assert detail.json()["result"] == "passed"
+    assert client.get(f"{base}/attempts/s_{hidden.id}/").status_code == 404
+
+    with_one = {path: _queries(path) for path in tabs}
+    for _ in range(4):
+        _make_session(train_key)
+    assert {path: _queries(path) for path in tabs} == with_one
 
 
 def test_support_unserved_scenarios_known_and_bundle_change(
@@ -1065,6 +1146,17 @@ def test_empty_locked_environment_all_endpoints(lock, user, workspace):
         "outside_agent",
         "hosted_agent",
         "held_out",
+        "world_runtime",
+        "unserved",
+        "license_spdx",
+        "license_label",
+        "commercial_use",
+        "backed_task_count",
+        "upstream_total_tasks",
+        "evaluation_only",
+        "domain",
+        "module",
+        "attribution",
     }
     assert set(sup_body["lock"].keys()) == {"label", "train_tasks", "test_tasks"}
     assert set(sup_body["outside_agent"].keys()) == {
@@ -1333,6 +1425,8 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "result",
             "reward",
             "reward_version",
+            "weighted_reward",
+            "weighted_reward_definition",
             "credits",
             "round",
             "checkpoint",
@@ -1341,6 +1435,7 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "replay",
             "not_scored_reason",
             "has_log",
+            "harness",
         }
         assert det_body["has_log"] is False
 
@@ -1370,12 +1465,15 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "title",
             "result",
             "reward",
+            "weighted_reward",
+            "weighted_reward_definition",
             "status",
             "not_scored_reason",
             "steps",
             "credits",
             "opened_at",
             "finished_at",
+            "harness",
         }
         assert row["attempt_ref"] != f"s_{eval_train_leak.id}"
 
@@ -2082,6 +2180,93 @@ def test_pathb_attempt_log_reports_truncated_when_the_reader_cuts_lines(
     assert res.status_code == 200
     assert len(res.json()["lines"]) == 2
     assert res.json()["truncated"] is True
+
+
+def _entry_messages(logs: dict) -> list[str]:
+    return [str(e.get("message") or "") for s in logs["steps"] for e in s["entries"]]
+
+
+def test_pathb_live_job_log_default_window_reports_the_whole_run(lock):
+    from simulate.services.sandbox_logs import (
+        SandboxLogFilters,
+        build_job_sandbox_logs,
+    )
+
+    run, execs, attempt = _two_trial_pathb_run(lock)
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
+    run.refresh_from_db()
+    key = execs[0].execution_key
+    _pathb_event(
+        attempt, 1, {"message": "early boom", "level": "error", "trial_key": key}
+    )
+    for seq in range(2, 7):
+        _pathb_event(
+            attempt, seq, {"message": f"line {seq}", "level": "info", "trial_key": key}
+        )
+
+    logs = build_job_sandbox_logs(run, filters=SandboxLogFilters(limit=2))
+
+    assert logs["live"] is True
+    assert logs["returned_entries"] == 2
+    assert logs["total_entries"] >= 6
+    assert logs["truncated"] is True
+    assert logs["next_cursor"] == 2
+    assert logs["error_count"] >= 1
+
+    tail = build_job_sandbox_logs(run, filters=SandboxLogFilters(limit=2, tail=True))
+
+    assert "line 6" in " ".join(_entry_messages(tail))
+    assert tail["returned_entries"] == 2
+    assert tail["truncated"] is True
+
+
+def test_pathb_trial_log_keeps_target_trial_when_a_sibling_floods_newer_events(lock):
+    from simulate.services.sandbox_logs import (
+        SandboxLogFilters,
+        build_trial_sandbox_logs,
+    )
+
+    _run, execs, attempt = _two_trial_pathb_run(lock)
+    target, sibling = execs
+    for seq in range(1, 4):
+        _pathb_event(
+            attempt,
+            seq,
+            {
+                "message": f"target {seq}",
+                "level": "info",
+                "trial_key": target.execution_key,
+            },
+        )
+    for seq in range(4, 10):
+        _pathb_event(
+            attempt,
+            seq,
+            {
+                "message": f"sibling {seq}",
+                "level": "info",
+                "trial_key": sibling.execution_key,
+            },
+        )
+    call = CallExecution.objects.get(id=target.call_execution_id)
+
+    tail = build_trial_sandbox_logs(call, filters=SandboxLogFilters(limit=2, tail=True))
+    tail_text = " ".join(_entry_messages(tail))
+    assert tail["available"] is True
+    assert "target 3" in tail_text
+    assert "sibling" not in tail_text
+    assert tail["truncated"] is True
+
+    forward = build_trial_sandbox_logs(
+        call, filters=SandboxLogFilters(limit=2, after_sequence=0)
+    )
+    forward_text = " ".join(_entry_messages(forward))
+    assert forward["available"] is True
+    assert "target 1" in forward_text
+    assert "sibling" not in forward_text
+    assert forward["truncated"] is True
 
 
 def test_pathb_call_error_alone_gives_has_log_and_one_error_line(lock, user, workspace):

@@ -300,16 +300,25 @@ const BY_ID = Object.fromEntries(
   [...FRAMEWORKS, ...HARNESSES, ...ENDPOINTS, ...RUNNING].map((e) => [e.id, e]),
 );
 
-// The Agent harness card has its own entries; the Already running gate does
-// not hide them.
+// The Agent harness card has its own entries; its own gate hides them, not
+// the Already running one.
 const HARNESS_IDS = new Set(HARNESSES.map((e) => e.id));
 
 /** Every offered entry, in catalog order. */
 export const allEntries = () => ALL;
 
+/**
+ * Whether picking this entry opens Your code with the harness's agent.py: the
+ * server never starts a harness, so it runs from the customer's machine. Only
+ * the prototype keeps the setup that adds one as a run of the experiment.
+ */
+export const opensHarnessDoor = (id) =>
+  HARNESS_IDS.has(id) && !isSurfaceShown("shell.protoOnly");
+
 /** Picker visibility follows the card gate; the server's report gates picks. */
 export const isOffered = (id) =>
-  ALL.some((e) => e.id === id) && (HARNESS_IDS.has(id) || runningShown());
+  allEntries().some((e) => e.id === id) &&
+  (HARNESS_IDS.has(id) || runningShown());
 
 /** One entry by id, or null. */
 export const catalogEntry = (id) => (id ? BY_ID[id] ?? null : null);
@@ -371,7 +380,7 @@ export const moreCount = (card, shown) =>
   Math.max(0, Number(card?.total ?? 0) - Number(shown ?? 0));
 
 /** Every visible catalog entry, including unavailable source cards. */
-export const catalogCount = () => ALL.length;
+export const catalogCount = () => allEntries().length;
 
 const fill = (text, values) =>
   text.replace(/\{(\w+)\}/g, (_, k) => String(values[k] ?? ""));
@@ -383,7 +392,7 @@ export const RUN_SOURCE_CARDS = Object.freeze(
       id: "prompt",
       kind: "prompt",
       title: "Prompt",
-      icon: "mdi:text-box-outline",
+      icon: "solar:document-text-linear",
       line: "A prompt version and a model, with tools.",
       tip: "Runs a saved prompt version on every row, in Future AGI.",
     },
@@ -391,7 +400,7 @@ export const RUN_SOURCE_CARDS = Object.freeze(
       id: "agent",
       kind: "agent",
       title: "Agent",
-      icon: "mdi:graph-outline",
+      icon: "solar:graph-linear",
       line: "A graph you built in Agent Playground.",
       tip: "Runs an Agent Playground graph on every row, in Future AGI.",
     },
@@ -399,7 +408,7 @@ export const RUN_SOURCE_CARDS = Object.freeze(
       id: "harness",
       kind: "harness",
       title: "Agent harness",
-      icon: "mdi:console",
+      icon: "solar:programming-linear",
       line: "Claude Code, Codex CLI and more, with your tools.",
       tip: "Run a coding-agent CLI on every row, in your own environment.",
     },
@@ -407,7 +416,7 @@ export const RUN_SOURCE_CARDS = Object.freeze(
       id: "running",
       kind: "http",
       title: "Already running",
-      icon: "mdi:play-network-outline",
+      icon: "solar:play-circle-linear",
       line: "An endpoint, an A2A agent, or an MCP tool.",
       tip: "Call an HTTP endpoint, an A2A agent or an MCP server tool per row.",
       // The kinds the server's report covers behind this card (one list).
@@ -417,7 +426,7 @@ export const RUN_SOURCE_CARDS = Object.freeze(
       id: "voice",
       kind: "voice",
       title: "Voice agent",
-      icon: "mdi:phone-in-talk",
+      icon: "solar:phone-calling-linear",
       line: "Simulated callers talk to your agent.",
       tip: "Places one simulated call per row from a scenario to your voice agent.",
     },
@@ -491,7 +500,7 @@ export const HELD_SOURCE_CARDS = Object.freeze(
       kind: "code",
       door: "code",
       title: "Your code (SDK / CLI)",
-      icon: "mdi:code-braces",
+      icon: "solar:braces-linear",
       line: "Your Python or TypeScript agent, any framework.",
     },
   ].map((card) => {
@@ -671,7 +680,7 @@ const pickableCards = (availability) =>
  */
 export const stepWayCount = (availability) =>
   pickableCards(availability).length +
-  (runningShown() ? runnable(ALL, availability).length : 0) +
+  (runningShown() ? runnable(allEntries(), availability).length : 0) +
   doorCardsShown().length;
 
 // Words that name a step-1 card (its title, what it is made of).
@@ -771,7 +780,9 @@ export function searchStepCards(
  */
 export const stepWayNames = (availability) => [
   ...pickableCards(availability).map((c) => c.title),
-  ...(runningShown() ? runnable(ALL, availability).map((e) => e.name) : []),
+  ...(runningShown()
+    ? runnable(allEntries(), availability).map((e) => e.name)
+    : []),
   ...doorCardsShown().map((c) => c.title),
 ];
 
@@ -898,7 +909,7 @@ export function matcherOf(q) {
 export function searchCatalog(q, availability) {
   // L6: no Already running entries where the launch hides them.
   if (!runningShown()) return [];
-  const entries = runnable(ALL, availability);
+  const entries = runnable(allEntries(), availability);
   const query = norm(q);
   if (!query) return entries;
   const has = matcherOf(q);

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -14,6 +15,7 @@ import { paths } from "src/routes/paths";
 import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EventTime from "../../components/EventTime";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { formatLatency } from "../../utils/formatters";
 import {
   useMCPPrompts,
@@ -25,10 +27,11 @@ import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
 
@@ -197,6 +200,7 @@ export default function ServerDrawer({
   toolsError = false,
 }) {
   const navigate = useNavigate();
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const { explorer } = useMCPToolCallFeatures(gatewayId);
   const features = useMCPReleaseFeatures(gatewayId);
   // Shown unless the vault switch is off, which disables it with the line.
@@ -336,7 +340,7 @@ export default function ServerDrawer({
 
           {runtimeOff ? (
             <RuntimeNotice />
-          ) : canEdit ? (
+          ) : isGatewayControlHidden("mcpServedTools") ? null : canEdit ? (
             <ServedToolsPanel
               key={serverId}
               gatewayId={gatewayId}
@@ -388,8 +392,11 @@ export default function ServerDrawer({
             <Section
               title="Recent tool calls"
               actions={
-                <Button
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  typography="s2"
                   onClick={() =>
                     navigate(
                       `${mcpUrl}?tab=calls&server=${encodeURIComponent(row.id)}`,
@@ -397,14 +404,16 @@ export default function ServerDrawer({
                   }
                 >
                   View all
-                </Button>
+                </Link>
               }
             >
               {callsLoading ? (
                 <Skeleton variant="rounded" height={80} />
               ) : calls.length === 0 ? (
                 <Typography typography="s2" color="text.secondary">
-                  No tool calls recorded for this server.
+                  {readsAllCalls
+                    ? "No tool calls recorded for this server."
+                    : `You made no tool call on this server. ${OWN_CALLS_ONLY}`}
                 </Typography>
               ) : (
                 <Rows>
@@ -436,16 +445,22 @@ export default function ServerDrawer({
 
           {!runtimeOff && (credentialVault || credentialVaultOff) && (
             <Box>
-              <Button
-                variant="text"
+              <Link
+                component="button"
+                type="button"
+                underline="always"
+                typography="s2"
                 disabled={credentialVaultOff}
                 aria-describedby={
                   credentialVaultOff ? "mcp-manage-credentials-off" : undefined
                 }
                 onClick={() => navigate(`${mcpUrl}?tab=credentials`)}
+                sx={{
+                  "&:disabled": { color: "text.disabled", cursor: "default" },
+                }}
               >
                 Manage credentials
-              </Button>
+              </Link>
               {credentialVaultOff && (
                 <Typography
                   id="mcp-manage-credentials-off"

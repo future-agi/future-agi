@@ -41,7 +41,7 @@ class TestEntitlementsUnit:
         with (
             patch("ee.usage.services.entitlements.get_redis") as mock_redis,
             patch(
-                "ee.usage.services.entitlements._get_cached_plan", return_value="free"
+                "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
         ):
             mock_r = MagicMock()
@@ -63,7 +63,7 @@ class TestEntitlementsUnit:
         with (
             patch("ee.usage.services.entitlements.get_redis") as mock_redis,
             patch(
-                "ee.usage.services.entitlements._get_cached_plan", return_value="boost"
+                "ee.usage.services.entitlements.get_cached_plan", return_value="boost"
             ),
         ):
             mock_r = MagicMock()
@@ -188,7 +188,7 @@ class TestEntitlementsUnit:
         with (
             patch("ee.usage.services.entitlements.get_redis") as mock_redis,
             patch(
-                "ee.usage.services.entitlements._get_cached_plan", return_value="free"
+                "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
         ):
             mock_r = MagicMock()
@@ -210,7 +210,7 @@ class TestEntitlementsUnit:
         with (
             patch("ee.usage.services.entitlements.get_redis") as mock_redis,
             patch(
-                "ee.usage.services.entitlements._get_cached_plan", return_value="free"
+                "ee.usage.services.entitlements.get_cached_plan", return_value="free"
             ),
         ):
             mock_r = MagicMock()
@@ -227,7 +227,7 @@ class TestEntitlementsUnit:
                 assert E.has_feature("org-1", "has_voice_sim") is True
 
     def test_cached_plan_falls_back_to_db_when_redis_is_unavailable(self):
-        from ee.usage.services.metering import _get_cached_plan
+        from ee.usage.services.metering import get_cached_plan
 
         with patch("ee.usage.services.metering.get_redis") as mock_redis:
             mock_r = MagicMock()
@@ -239,7 +239,7 @@ class TestEntitlementsUnit:
             ) as mock_qs:
                 mock_qs.filter.return_value.values_list.return_value.first.return_value = "boost"
 
-                assert _get_cached_plan("org-1") == "boost"
+                assert get_cached_plan("org-1") == "boost"
 
     def test_cloud_plan_resolver_maps_capability_ids(self):
         from ee.usage.services.entitlements import Entitlements, get_cloud_plan_resolver
@@ -313,7 +313,7 @@ class TestUpgradeCTA:
         from ee.usage.services.entitlements import _find_upgrade_cta
 
         with patch(
-            "ee.usage.services.entitlements._get_cached_plan", return_value="free"
+            "ee.usage.services.entitlements.get_cached_plan", return_value="free"
         ):
             cta = _find_upgrade_cta("org-1", "has_knowledge_base")
             # KB is not on free or payg, available on boost
@@ -324,7 +324,7 @@ class TestUpgradeCTA:
         from ee.usage.services.entitlements import _find_upgrade_cta
 
         with patch(
-            "ee.usage.services.entitlements._get_cached_plan", return_value="boost"
+            "ee.usage.services.entitlements.get_cached_plan", return_value="boost"
         ):
             cta = _find_upgrade_cta("org-1", "monitors")
             # Boost has 15, Scale has unlimited

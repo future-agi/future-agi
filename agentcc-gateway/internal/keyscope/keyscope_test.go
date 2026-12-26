@@ -45,7 +45,7 @@ func TestScopeAllows(t *testing.T) {
 	both := Parse(map[string]string{MetaScopes: "mcp,models"})
 	allowed := [][2]string{
 		{"POST", "/v1/chat/completions"}, {"POST", "//v1/chat/completions"}, {"POST", "/v1/embeddings"},
-		{"POST", "/v1/responses"}, {"POST", "/mcp"}, {"GET", "/mcp"}, {"DELETE", "/mcp/v/vs_x"}, {"POST", "/x/../mcp/v/a"},
+		{"POST", "/v1/responses"}, {"POST", "/v1/messages"}, {"POST", "/v1/messages/count_tokens"}, {"POST", "/mcp"}, {"GET", "/mcp"}, {"DELETE", "/mcp/v/vs_x"}, {"POST", "/x/../mcp/v/a"},
 	}
 	for _, a := range allowed {
 		if !both.Allows(a[0], a[1], "/mcp") {
@@ -54,7 +54,7 @@ func TestScopeAllows(t *testing.T) {
 	}
 	refused := [][2]string{
 		{"GET", "/v1/chat/completions"}, {"POST", "/v1/completions"}, {"GET", "/v1/models"},
-		{"GET", "/v1/responses/r1"}, {"POST", "/v1/messages"}, {"POST", "/mcpx"}, {"GET", "/-/keys"},
+		{"GET", "/v1/responses/r1"}, {"GET", "/v1/messages"}, {"POST", "/mcpx"}, {"GET", "/-/keys"},
 		{"POST", "/v1beta/models/gemini:generateContent"}, {"POST", "/a2a"}, {"GET", "/healthz"},
 	}
 	for _, r := range refused {

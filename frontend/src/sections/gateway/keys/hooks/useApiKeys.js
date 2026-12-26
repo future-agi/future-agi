@@ -35,6 +35,21 @@ export function normalizeApiKey(key) {
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
     expiresAt,
+    // Secret rotation (TH-14033): the API key serializers send these in
+    // snake_case, like the fields above.
+    previousKeyPrefix: key.previousKeyPrefix ?? key.previous_key_prefix ?? "",
+    previousKeyExpiresAt:
+      key.previousKeyExpiresAt ?? key.previous_key_expires_at ?? null,
+    previousSecretActive:
+      key.previousSecretActive ?? key.previous_secret_active ?? false,
+    secretRotatedAt: key.secretRotatedAt ?? key.secret_rotated_at ?? null,
+    previousSecretLastUsedAt:
+      key.previousSecretLastUsedAt ?? key.previous_secret_last_used_at ?? null,
+    // null when the count is unknown (request log storage is off), never 0.
+    previousSecretRequestCount:
+      key.previousSecretRequestCount ??
+      key.previous_secret_request_count ??
+      null,
   };
 }
 
@@ -104,7 +119,6 @@ export function useUpdateApiKey() {
       );
       return normalizeApiKey(data.result);
     },
-    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },
@@ -186,4 +200,54 @@ export function useRotateApiKey() {
       mutation.reset();
     },
   };
+}
+
+// Rotate a key's secret in place (TH-14033). The reply holds the new secret
+// once: the mutation keeps no cache entry for it (gcTime 0), and the dialog
+// that shows it drops it when it closes.
+export function useRotateApiKeySecret() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    gcTime: 0,
+    meta: { errorHandled: true },
+    mutationFn: async ({ keyId, gracePeriod }) => {
+      const { data } = await axios.post(
+        endpoints.gateway.rotateApiKeySecret(keyId),
+        { grace_period: gracePeriod },
+      );
+      const result = data?.result || {};
+      return {
+        key: normalizeApiKey(result),
+        secret: result.key,
+        gracePeriod: result.grace_period ?? gracePeriod,
+        warning: result.warning || null,
+      };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
+    },
+  });
+}
+
+// End a rotated key's grace period now: its previous secret stops working.
+export function useEndApiKeyGracePeriod() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (keyId) => {
+      const { data } = await axios.post(
+        endpoints.gateway.endApiKeyGracePeriod(keyId),
+        {},
+      );
+      return {
+        key: normalizeApiKey(data?.result),
+        warning: data?.result?.warning || null,
+      };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
+    },
+  });
 }

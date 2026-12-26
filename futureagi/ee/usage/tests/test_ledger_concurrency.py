@@ -12,6 +12,7 @@ import pytest
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
 from ee.usage.models.billing_ledger import StripeEventLog
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
@@ -25,10 +26,6 @@ from ee.usage.tests.ledger_support import (
     run_concurrently,
     spend_record,
 )
-
-AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
-    "agentcc.auto_reload_terms"
-).AUTO_RELOAD_CONSENT_VERSION
 
 Kind = ManagedCreditEntry.Kind
 
@@ -152,7 +149,6 @@ def test_two_drain_workers_settle_and_credit_without_a_lost_update(schema_curren
 
 @pytest.mark.django_db(transaction=True)
 def test_two_workers_claim_auto_topup_once(schema_current):
-    pytest.importorskip("agentcc.services.auto_reload_consent")
     org = Organization.objects.create(name="Two auto top-up workers")
     from tfc.constants.roles import OrganizationRoles
 

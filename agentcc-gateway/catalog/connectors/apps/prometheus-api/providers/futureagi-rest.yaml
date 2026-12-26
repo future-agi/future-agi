@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "prometheus-api"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.4"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -54,7 +55,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "upstream.spec"
     url: "https://prometheus.io/docs/prometheus/latest/querying/api/"

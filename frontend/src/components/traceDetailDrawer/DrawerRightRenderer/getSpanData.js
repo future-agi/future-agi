@@ -1,5 +1,6 @@
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import { groupFlattenedMessageAttrs } from "./flattenedMessageAttrs";
+import { parseNativeGenAIMessages } from "./nativeGenAIMessages";
 import { normalizeMessageRole } from "src/utils/message-role";
 import { serializeMessageValue } from "src/utils/message-text";
 
@@ -88,7 +89,16 @@ export function getLlmData(flatResponse = {}, type = "input") {
   const attributes = getSpanAttributes(flatResponse);
   const data = flatResponse[type] || null;
 
-  const message = extractMessages(attributes, type);
+  // A present column is authoritative, even when empty or redacted. The
+  // unindexed native attribute is only read when the column is absent.
+  const nativeMessages = parseNativeGenAIMessages(
+    flatResponse[type] !== undefined
+      ? flatResponse[type]
+      : attributes[`gen_ai.${type}.messages`],
+  );
+  const message = nativeMessages.length
+    ? nativeMessages
+    : extractMessages(attributes, type);
 
   return type === "input"
     ? { inputMessage: message, input: data }
@@ -104,9 +114,27 @@ export const isJson = (v) => {
   }
 };
 
-// One part of a multi-part message: `message.contents.N.message_content.<key>`
-// (or bare `contents.N.<key>`), where <key> is e.g. type, text or image.url.
-const CONTENT_PART_PROPERTY = /^(?:message\.)?contents?\.(\d+)(?:\.(.+))?$/;
+// One structured part of a message, by whole path segments:
+// `(message.)content(s).<part>[.<field>]`. The `message_content` wrapper
+// (`messageContent` in camelCased responses) is one whole segment, so a field
+// is never cut out of the middle of another segment's name.
+const CONTENT_PART_PATH = /^(?:message\.)?contents?\.(\d+)(?:\.(.+))?$/;
+const CONTENT_PART_WRAPPER = /^(?:message_content|messageContent)(?:\.(.+))?$/;
+
+/**
+ * Where a content property goes: `{ part, field }` for a structured part, or
+ * `null` for flat content. `field` is the rest of the path kept whole, so
+ * `image.url` stays `image.url` and an unknown field stays visible; it is `""`
+ * when the value is the whole part.
+ */
+function parseContentProperty(property) {
+  const match = CONTENT_PART_PATH.exec(property);
+  if (!match) return null;
+  const rest = match[2] ?? "";
+  const wrapper = CONTENT_PART_WRAPPER.exec(rest);
+  return { part: Number(match[1]), field: wrapper ? wrapper[1] ?? "" : rest };
+}
+
 // One tool call of a message: `message.tool_calls.N.tool_call.<field>`.
 const TOOL_CALL_PROPERTY =
   /^(?:message\.)?tool_calls\.(\d+)\.(?:tool_call\.)?(.+)$/;
@@ -175,44 +203,42 @@ function extractMessages(evalAttributes = {}, type = "input") {
           }
 
           // property already excludes the message index (no `.splice(1)` needed).
-          // Anchored match: the `content.` inside `message_content.` must not be
-          // stripped, or every text part loses its keys and shows as {}.
-          const part = property.match(CONTENT_PART_PROPERTY);
-          const parsedIndex = part?.[1];
-          const isMultipleContent = Boolean(part);
+          const target = parseContentProperty(property);
 
-          const contentProperty = (part?.[2] || "").replace(
-            /^message_content\./,
-            "",
-          );
-
+          // Slots by part number, ordered numerically once the message is read.
           if (!tempMessages[index].content) {
-            tempMessages[index].content = [];
+            tempMessages[index].content = new Map();
           }
+          const slots = tempMessages[index].content;
 
-          if (isMultipleContent) {
+          if (target) {
             // Some SDKs emit BOTH a flat `message.content` summary string and the
             // structured `message.contents.N.*` parts for the same message — e.g.
             // when an oversized image is masked to a "[image: …]" placeholder. If a
             // flat string already occupies this slot, keep it: attaching structured
             // sub-properties onto a string throws ("Cannot create property
             // 'image.url' on string") and crashes the whole trace view.
-            const slot = tempMessages[index].content[parsedIndex];
-            if (typeof slot !== "string") {
-              if (!slot) {
-                tempMessages[index].content[parsedIndex] = {};
-              }
-              if (contentProperty.length) {
-                tempMessages[index].content[parsedIndex][contentProperty] =
-                  content;
-              }
+            const slot = slots.get(target.part);
+            if (!target.field) {
+              // The value is the whole part; never clobber one already built.
+              if (slot == null) slots.set(target.part, content);
+            } else if (slot == null || typeof slot === "object") {
+              const part = slot ?? {};
+              // An own data property, even for a field such as `__proto__`.
+              Object.defineProperty(part, target.field, {
+                value: content,
+                enumerable: true,
+                configurable: true,
+                writable: true,
+              });
+              slots.set(target.part, part);
             }
-          } else if (
-            typeof tempMessages[index].content[0] !== "object" ||
-            tempMessages[index].content[0] === null
-          ) {
-            // Don't clobber already-built structured content with a flat summary.
-            tempMessages[index].content[0] = content;
+          } else {
+            const slot = slots.get(0);
+            if (typeof slot !== "object" || slot === null) {
+              // Don't clobber already-built structured content with a flat summary.
+              slots.set(0, content);
+            }
           }
         }
       });
@@ -231,7 +257,11 @@ function extractMessages(evalAttributes = {}, type = "input") {
       if (role && (content || tool_calls.length)) {
         messageObj.push({
           role,
-          content: content || [],
+          content: content
+            ? [...content.entries()]
+                .sort(([a], [b]) => a - b)
+                .map(([, part]) => part)
+            : [],
           ...(tool_calls.length ? { tool_calls } : {}),
           ...(tool_call_id != null ? { tool_call_id } : {}),
           ...(name != null ? { name } : {}),

@@ -1,167 +1,160 @@
-// Audited connector hosts verified unreachable (NXDOMAIN / NODATA) or
-// demo/placeholder origins during the qa-1210 DNS census.
+// Audited connector hosts verified unreachable (NXDOMAIN / NODATA / HTTP 404)
+// derived from agentcc-gateway/catalog/connectors/dead-hosts.json.
 // Providers pointing at these hosts are never presented as available or
 // verified in the connector marketplace.
 
 export const UNREACHABLE_HOST_REASON = "endpoint_unreachable";
 
+// BEGIN GENERATED UNREACHABLE_CONNECTOR_HOSTS
 export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "admin.cloud-ara.tyk.io",
-  "api.acryldata.io",
-  "api.acumatica.com",
-  "api.ada.cx",
-  "api.agiloft.com",
-  "api.alation.com",
-  "api.anaqua.com",
-  "api.anomalo.com",
-  "api.appdynamics.com",
-  "api.asknicely.com",
-  "api.auditboard.com",
-  "api.bardeen.ai",
-  "api.benchling.com",
-  "api.beyondtrustcloud.com",
-  "api.blackline.com",
-  "api.bluenotary.us",
-  "api.blueprismcloud.com",
-  "api.cakeequity.com",
-  "api.camunda.io",
-  "api.canopyservicing.com",
-  "api.canvasmedical.com",
-  "api.celerdata.com",
-  "api.checkmk.com",
-  "api.chronosphere.io",
-  "api.clarifai.com",
-  "api.cloud.risingwave.com",
-  "api.collibra.com",
-  "api.coupahost.com",
-  "api.cyberark.com",
-  "api.data-1.use1.tembo.io",
-  "api.dataiku.com",
-  "api.decodable.co",
-  "api.delighted.com",
-  "api.diligent.com",
-  "api.docebo.com",
-  "api.dotmatics.com",
-  "api.ehs.com",
-  "api.emotive.io",
-  "api.epicor.com",
-  "api.eqvista.com",
-  "api.flipt.io",
-  "api.fusionauth.io",
-  "api.gainsightcloud.com",
-  "api.getbenepass.com",
-  "api.gladly.com",
-  "api.glassbox.com",
-  "api.glean.com",
-  "api.gooddata.com",
-  "api.goskope.com",
-  "api.gr4vy.app",
-  "api.grasshopper.com",
-  "api.grouparoo.com",
-  "api.highlight.io",
-  "api.humanloop.com",
-  "api.hunters.security",
-  "api.icertis.com",
-  "api.ifs.cloud",
-  "api.immuta.com",
-  "api.instana.io",
-  "api.integrately.com",
-  "api.intelex.com",
-  "api.jedox.com",
-  "api.jirav.com",
-  "api.jitterbit.com",
-  "api.june.so",
-  "api.kastle.com",
-  "api.khoros.com",
-  "api.kubecost.com",
-  "api.kyriba.com",
-  "api.lakefs.cloud",
-  "api.later.com",
-  "api.ledgy.com",
-  "api.lepton.ai",
-  "api.liveagent.com",
-  "api.localyze.com",
-  "api.logicgate.com",
-  "api.loom.com",
-  "api.lottiefiles.com",
-  "api.magento.com",
-  "api.malbek.io",
-  "api.manh.com",
-  "api.marketintelligence.spglobal.com",
-  "api.marketo.com",
-  "api.matillion.com",
-  "api.mirakl.net",
-  "api.nooks.ai",
-  "api.nuix.com",
-  "api.open-metadata.org",
-  "api.origamirisk.com",
-  "api.orum.com",
-  "api.pandium.com",
-  "api.persuit.com",
-  "api.planful.com",
-  "api.play.ht",
-  "api.prophecy.io",
-  "api.qlikcloud.com",
-  "api.rancher.io",
-  "api.relay.app",
-  "api.relevanceai.com",
-  "api.remotion.dev",
-  "api.rows.com",
-  "api.runpanther.io",
-  "api.runway.com",
-  "api.salt.security",
-  "api.saltoks.com",
-  "api.selectstar.com",
-  "api.shareworks.com",
-  "api.showpad.com",
-  "api.signoz.io",
-  "api.sirion.ai",
-  "api.sketch.com",
-  "api.sonatype.com",
-  "api.spacelift.io",
-  "api.sprinto.com",
-  "api.stampli.com",
-  "api.starburst.io",
-  "api.strapi.io",
-  "api.striim.com",
-  "api.surescripts.com",
-  "api.swiftlane.com",
-  "api.swymrelay.com",
-  "api.teamcity.jetbrains.com",
-  "api.tecton.ai",
-  "api.tesorio.com",
-  "api.tigrisdata.cloud",
-  "api.tines.com",
-  "api.tractionguest.com",
-  "api.ujet.co",
-  "api.vanillaforums.com",
-  "api.vault.thoughtmachine.net",
-  "api.vespa-cloud.com",
-  "api.volusion.com",
-  "api.xdr.us.paloaltonetworks.com",
-  "api.yardi.com",
-  "api.zabbix.com",
+  "api.acryldata.io", // gitleaks:allow
+  "api.acumatica.com", // gitleaks:allow
+  "api.ada.cx", // gitleaks:allow
+  "api.agiloft.com", // gitleaks:allow
+  "api.alation.com", // gitleaks:allow
+  "api.anaqua.com", // gitleaks:allow
+  "api.anomalo.com", // gitleaks:allow
+  "api.appdynamics.com", // gitleaks:allow
+  "api.asknicely.com", // gitleaks:allow
+  "api.auditboard.com", // gitleaks:allow
+  "api.bardeen.ai", // gitleaks:allow
+  "api.benchling.com", // gitleaks:allow
+  "api.beyondtrustcloud.com", // gitleaks:allow
+  "api.blackline.com", // gitleaks:allow
+  "api.bluenotary.us", // gitleaks:allow
+  "api.blueprismcloud.com", // gitleaks:allow
+  "api.cakeequity.com", // gitleaks:allow
+  "api.camunda.io", // gitleaks:allow
+  "api.canopyservicing.com", // gitleaks:allow
+  "api.canvasmedical.com", // gitleaks:allow
+  "api.celerdata.com", // gitleaks:allow
+  "api.checkmk.com", // gitleaks:allow
+  "api.chronosphere.io", // gitleaks:allow
+  "api.clarifai.com", // gitleaks:allow
+  "api.cloud.risingwave.com", // gitleaks:allow
+  "api.collibra.com", // gitleaks:allow
+  "api.coupahost.com", // gitleaks:allow
+  "api.cyberark.com", // gitleaks:allow
+  "api.data-1.use1.tembo.io", // gitleaks:allow
+  "api.dataiku.com", // gitleaks:allow
+  "api.decodable.co", // gitleaks:allow
+  "api.delighted.com", // gitleaks:allow
+  "api.diligent.com", // gitleaks:allow
+  "api.docebo.com", // gitleaks:allow
+  "api.dotmatics.com", // gitleaks:allow
+  "api.ehs.com", // gitleaks:allow
+  "api.emotive.io", // gitleaks:allow
+  "api.epicor.com", // gitleaks:allow
+  "api.eqvista.com", // gitleaks:allow
+  "api.flipt.io", // gitleaks:allow
+  "api.fusionauth.io", // gitleaks:allow
+  "api.gainsightcloud.com", // gitleaks:allow
+  "api.getbenepass.com", // gitleaks:allow
+  "api.gladly.com", // gitleaks:allow
+  "api.glassbox.com", // gitleaks:allow
+  "api.glean.com", // gitleaks:allow
+  "api.gooddata.com", // gitleaks:allow
+  "api.gr4vy.app", // gitleaks:allow
+  "api.grasshopper.com", // gitleaks:allow
+  "api.grouparoo.com", // gitleaks:allow
+  "api.highlight.io", // gitleaks:allow
+  "api.humanloop.com", // gitleaks:allow
+  "api.hunters.security", // gitleaks:allow
+  "api.icertis.com", // gitleaks:allow
+  "api.ifs.cloud", // gitleaks:allow
+  "api.immuta.com", // gitleaks:allow
+  "api.instana.io", // gitleaks:allow
+  "api.integrately.com", // gitleaks:allow
+  "api.intelex.com", // gitleaks:allow
+  "api.jedox.com", // gitleaks:allow
+  "api.jirav.com", // gitleaks:allow
+  "api.jitterbit.com", // gitleaks:allow
+  "api.june.so", // gitleaks:allow
+  "api.kastle.com", // gitleaks:allow
+  "api.khoros.com", // gitleaks:allow
+  "api.kubecost.com", // gitleaks:allow
+  "api.kyriba.com", // gitleaks:allow
+  "api.lakefs.cloud", // gitleaks:allow
+  "api.later.com", // gitleaks:allow
+  "api.ledgy.com", // gitleaks:allow
+  "api.lepton.ai", // gitleaks:allow
+  "api.liveagent.com", // gitleaks:allow
+  "api.localyze.com", // gitleaks:allow
+  "api.logicgate.com", // gitleaks:allow
+  "api.loom.com", // gitleaks:allow
+  "api.lottiefiles.com", // gitleaks:allow
+  "api.magento.com", // gitleaks:allow
+  "api.malbek.io", // gitleaks:allow
+  "api.manh.com", // gitleaks:allow
+  "api.marketintelligence.spglobal.com", // gitleaks:allow
+  "api.marketo.com", // gitleaks:allow
+  "api.matillion.com", // gitleaks:allow
+  "api.mirakl.net", // gitleaks:allow
+  "api.nooks.ai", // gitleaks:allow
+  "api.nuix.com", // gitleaks:allow
+  "api.open-metadata.org", // gitleaks:allow
+  "api.origamirisk.com", // gitleaks:allow
+  "api.orum.com", // gitleaks:allow
+  "api.pandium.com", // gitleaks:allow
+  "api.persuit.com", // gitleaks:allow
+  "api.planful.com", // gitleaks:allow
+  "api.play.ht", // gitleaks:allow
+  "api.prophecy.io", // gitleaks:allow
+  "api.qlikcloud.com", // gitleaks:allow
+  "api.rancher.io", // gitleaks:allow
+  "api.relay.app", // gitleaks:allow
+  "api.relevanceai.com", // gitleaks:allow
+  "api.remotion.dev", // gitleaks:allow
+  "api.rows.com", // gitleaks:allow
+  "api.runpanther.io", // gitleaks:allow
+  "api.runway.com", // gitleaks:allow
+  "api.salt.security", // gitleaks:allow
+  "api.saltoks.com", // gitleaks:allow
+  "api.selectstar.com", // gitleaks:allow
+  "api.shareworks.com", // gitleaks:allow
+  "api.showpad.com", // gitleaks:allow
+  "api.signoz.io", // gitleaks:allow
+  "api.sirion.ai", // gitleaks:allow
+  "api.sketch.com", // gitleaks:allow
+  "api.sonatype.com", // gitleaks:allow
+  "api.spacelift.io", // gitleaks:allow
+  "api.sprinto.com", // gitleaks:allow
+  "api.stampli.com", // gitleaks:allow
+  "api.starburst.io", // gitleaks:allow
+  "api.strapi.io", // gitleaks:allow
+  "api.striim.com", // gitleaks:allow
+  "api.surescripts.com", // gitleaks:allow
+  "api.swiftlane.com", // gitleaks:allow
+  "api.swymrelay.com", // gitleaks:allow
+  "api.teamcity.jetbrains.com", // gitleaks:allow
+  "api.tecton.ai", // gitleaks:allow
+  "api.tesorio.com", // gitleaks:allow
+  "api.tigrisdata.cloud", // gitleaks:allow
+  "api.tines.com", // gitleaks:allow
+  "api.tractionguest.com", // gitleaks:allow
+  "api.ujet.co", // gitleaks:allow
+  "api.vanillaforums.com", // gitleaks:allow
+  "api.vault.thoughtmachine.net", // gitleaks:allow
+  "api.vespa-cloud.com", // gitleaks:allow
+  "api.volusion.com", // gitleaks:allow
+  "api.xdr.us.paloaltonetworks.com", // gitleaks:allow
+  "api.yardi.com", // gitleaks:allow
+  "api.zabbix.com", // gitleaks:allow
   "app.hatchet.run",
   "app.redash.io",
-  "argocd.argoproj.io",
   "b1.sap.com",
-  "cc-api.adobe.io",
+  "cc-api.adobe.io", // gitleaks:allow
   "cloud.dgraph.io",
   "cloud.questdb.io",
-  "connectors.futureagi.com",
   "console.min.io",
   "coreapps.congacloud.com",
-  "demo.akeneo.com",
-  "demo.backstage.io",
-  "demo.goharbor.io",
-  "demo.orthanc-server.com",
-  "demo.promlabs.com",
-  "developer-api.bringg.com",
+  "developer-api.bringg.com", // gitleaks:allow
   "erp.operations.dynamics.com",
   "fa.oraclecloud.com",
-  "finix.sandbox-payments-api.com",
   "gate.spinnaker.io",
   "live.dynatrace.com",
+  "mcp.15five.com",
   "mcp.abtasty.com",
   "mcp.acast.com",
   "mcp.accurate.com",
@@ -174,18 +167,20 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.allbound.com",
   "mcp.alphafold.ebi.ac.uk",
   "mcp.altana.ai",
-  "mcp.analyticsapi.zoho.com",
+  "mcp.analyticsapi.zoho.com", // gitleaks:allow
   "mcp.anaqua.com",
+  "mcp.ankorstore.com",
   "mcp.apexfintechsolutions.com",
-  "mcp.api.eia.gov",
-  "mcp.api.usaspending.gov",
-  "mcp.api.weather.gov",
+  "mcp.api.eia.gov", // gitleaks:allow
+  "mcp.api.usaspending.gov", // gitleaks:allow
+  "mcp.api.weather.gov", // gitleaks:allow
   "mcp.app.hopsworks.ai",
   "mcp.appian.com",
   "mcp.arxiv.org",
   "mcp.astra.datastax.com",
   "mcp.au10tix.com",
   "mcp.avidxchange.com",
+  "mcp.azure.com",
   "mcp.balto.ai",
   "mcp.basistheory.com",
   "mcp.basware.com",
@@ -198,9 +193,11 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.bizagi.com",
   "mcp.bizzabo.com",
   "mcp.bugcrowd.com",
+  "mcp.buymeacoffee.com",
   "mcp.capacities.io",
   "mcp.captivateiq.com",
   "mcp.cargoai.co",
+  "mcp.caspio.com",
   "mcp.castellum.ai",
   "mcp.catalog.data.gov",
   "mcp.catalyst.io",
@@ -208,12 +205,15 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.cds.climate.copernicus.eu",
   "mcp.censys.io",
   "mcp.chainguard.dev",
+  "mcp.checkhq.com",
   "mcp.checklyhq.com",
   "mcp.chronosphere.io",
   "mcp.churnzero.com",
   "mcp.clarivate.com",
   "mcp.cleanlab.ai",
   "mcp.clearscope.io",
+  "mcp.clickfunnels.com",
+  "mcp.clientsuccess.com",
   "mcp.clover.com",
   "mcp.cma-cgm.com",
   "mcp.cobalt.io",
@@ -221,17 +221,23 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.codacy.com",
   "mcp.codecov.io",
   "mcp.cognos.ibm.com",
+  "mcp.conductor.com",
   "mcp.conductorone.com",
   "mcp.conekta.com",
+  "mcp.confident-ai.com",
+  "mcp.consensus.app",
   "mcp.corelogic.com",
   "mcp.coschedule.com",
   "mcp.costar.com",
   "mcp.couchbase.com",
   "mcp.count.co",
+  "mcp.crazyegg.com",
   "mcp.cresta.com",
   "mcp.cronitor.io",
+  "mcp.csdisco.com",
   "mcp.csod.com",
   "mcp.cybersource.com",
+  "mcp.cycode.com",
   "mcp.darktrace.com",
   "mcp.dash0.com",
   "mcp.dashlane.com",
@@ -254,15 +260,22 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.ebi.ac.uk",
   "mcp.ec.europa.eu",
   "mcp.ecovadis.com",
+  "mcp.egnyte.com",
+  "mcp.eightfold.ai",
   "mcp.elasticpath.com",
+  "mcp.electroneek.com",
   "mcp.elicit.com",
   "mcp.elliptic.co",
   "mcp.emburse.com",
+  "mcp.encord.com",
   "mcp.enphaseenergy.com",
+  "mcp.eodhd.com",
+  "mcp.epidemicsound.com",
   "mcp.eqs.com",
   "mcp.equals.com",
   "mcp.equifax.com",
   "mcp.europepmc.org",
+  "mcp.everstage.com",
   "mcp.everstream.ai",
   "mcp.expeditors.com",
   "mcp.fabric.inc",
@@ -274,12 +287,15 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.fitchsolutions.com",
   "mcp.flowable.com",
   "mcp.flowroute.com",
+  "mcp.fly.io",
   "mcp.forwardemail.net",
-  "mcp.fr24api.flightradar24.com",
+  "mcp.fr24api.flightradar24.com", // gitleaks:allow
   "mcp.fragomen.com",
   "mcp.frends.com",
   "mcp.funnel.io",
+  "mcp.getfeedback.com",
   "mcp.getmaxim.ai",
+  "mcp.getport.io",
   "mcp.getshogun.com",
   "mcp.getunleash.io",
   "mcp.getyourguide.com",
@@ -291,23 +307,28 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.hcm.oraclecloud.com",
   "mcp.hebbia.ai",
   "mcp.hirevue.com",
+  "mcp.hive.com",
   "mcp.hotelbeds.com",
   "mcp.hoxhunt.com",
   "mcp.hpo.jax.org",
   "mcp.hub.knime.com",
   "mcp.hyperwallet.com",
+  "mcp.impartner.com",
   "mcp.importyeti.com",
   "mcp.inflection.ai",
   "mcp.informatica.com",
   "mcp.inngest.com",
   "mcp.insperity.com",
   "mcp.invoca.com",
+  "mcp.ion.cesium.com",
   "mcp.ivalua.com",
   "mcp.iyzico.com",
   "mcp.jaggaer.com",
   "mcp.jumio.com",
   "mcp.junip.co",
+  "mcp.kameleoon.com",
   "mcp.kantata.com",
+  "mcp.kapwing.com",
   "mcp.kashflow.com",
   "mcp.keepersecurity.com",
   "mcp.kegg.jp",
@@ -326,28 +347,35 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.litify.com",
   "mcp.loinc.org",
   "mcp.loomly.com",
+  "mcp.loops.so",
   "mcp.loox.io",
   "mcp.loris.ai",
-  "mcp.ltl-api.xpo.com",
+  "mcp.lseg.com",
+  "mcp.ltl-api.xpo.com", // gitleaks:allow
   "mcp.magicbell.com",
   "mcp.magnolia-cms.com",
   "mcp.mail.zoho.com",
   "mcp.mangopay.com",
   "mcp.marketmuse.com",
+  "mcp.measured.com",
   "mcp.medius.com",
   "mcp.megaphone.fm",
   "mcp.meliopayments.com",
+  "mcp.mem.ai",
   "mcp.mendix.com",
   "mcp.microstrategy.com",
   "mcp.mineraltree.com",
   "mcp.moodysanalytics.com",
   "mcp.msc.com",
   "mcp.mural.co",
+  "mcp.neo4j.io",
   "mcp.netatmo.com",
+  "mcp.niftypm.com",
   "mcp.nintex.com",
   "mcp.nosto.com",
   "mcp.novita.ai",
   "mcp.npiregistry.cms.hhs.gov",
+  "mcp.nuvei.com",
   "mcp.nx.app",
   "mcp.observe.ai",
   "mcp.octopus.com",
@@ -361,6 +389,7 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.opn.ooo",
   "mcp.opslevel.com",
   "mcp.orbit.bostondynamics.com",
+  "mcp.order.co",
   "mcp.outsystems.com",
   "mcp.ox.security",
   "mcp.panjiva.com",
@@ -371,16 +400,20 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.paymoapp.com",
   "mcp.paymongo.com",
   "mcp.payplug.com",
+  "mcp.pega.com",
   "mcp.penpot.app",
   "mcp.pexels.com",
   "mcp.phenom.com",
   "mcp.phind.com",
+  "mcp.placetel.de",
   "mcp.planetscale.com",
   "mcp.planhat.com",
+  "mcp.podia.com",
   "mcp.prelude.so",
   "mcp.profitwell.com",
   "mcp.pulumi.com",
   "mcp.purpleair.com",
+  "mcp.quickbase.com",
   "mcp.rcsb.org",
   "mcp.redfin.com",
   "mcp.reflect.app",
@@ -388,15 +421,18 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.reveal.co",
   "mcp.rillet.com",
   "mcp.ringover.com",
+  "mcp.roamresearch.com",
   "mcp.rome2rio.com",
   "mcp.routable.com",
   "mcp.run.adp.com",
   "mcp.rxnav.nlm.nih.gov",
   "mcp.saia.com",
+  "mcp.samcart.com",
   "mcp.sapanalytics.cloud",
   "mcp.sardine.ai",
   "mcp.satismeter.com",
   "mcp.saviyntcloud.com",
+  "mcp.scoro.com",
   "mcp.sdmx.oecd.org",
   "mcp.securityscorecard.io",
   "mcp.sellfy.com",
@@ -404,10 +440,10 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.sendtrumpet.com",
   "mcp.shareworks.com",
   "mcp.shuftipro.com",
+  "mcp.sierra.ai",
   "mcp.signifyd.com",
   "mcp.simplelegal.com",
   "mcp.sipgate.io",
-  "mcp.sleeknote.com",
   "mcp.smokeball.com",
   "mcp.snomedtools.org",
   "mcp.solaredge.com",
@@ -421,16 +457,20 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.stadiamaps.com",
   "mcp.statsig.com",
   "mcp.staxpayments.com",
+  "mcp.steep.app",
   "mcp.strongdm.com",
   "mcp.studio.nebius.ai",
   "mcp.subscript.com",
   "mcp.suno.com",
+  "mcp.superannotate.com",
+  "mcp.supermetrics.com",
   "mcp.switch-bot.com",
   "mcp.synctera.com",
   "mcp.tailscale.com",
   "mcp.talend.com",
   "mcp.tana.inc",
   "mcp.telesign.com",
+  "mcp.testrail.io",
   "mcp.tiingo.com",
   "mcp.tobikodata.com",
   "mcp.tremendous.com",
@@ -448,16 +488,22 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.unqork.com",
   "mcp.uptodate.com",
   "mcp.useplunk.com",
+  "mcp.userlist.com",
   "mcp.v7labs.com",
   "mcp.vellum.ai",
   "mcp.veza.com",
   "mcp.viator.com",
+  "mcp.vitally.io",
+  "mcp.vlex.com",
   "mcp.walkscore.com",
   "mcp.webmethods.io",
   "mcp.westlaw.com",
+  "mcp.windsor.ai",
+  "mcp.wisepops.com",
   "mcp.withmartian.com",
   "mcp.wolframalpha.com",
   "mcp.wootric.com",
+  "mcp.workfront.adobe.com",
   "mcp.workfusion.com",
   "mcp.workiva.com",
   "mcp.xata.io",
@@ -465,20 +511,16 @@ export const UNREACHABLE_CONNECTOR_HOSTS = new Set([
   "mcp.yokoy.io",
   "mcp.zonos.com",
   "my.s4hana.cloud.sap",
-  "oneroster-api.classlink.com",
+  "oneroster-api.classlink.com", // gitleaks:allow
   "open.shopline.com",
   "openam.forgerock.com",
-  "portal-api.platform.quix.io",
+  "portal-api.platform.quix.io", // gitleaks:allow
   "portal.bynder.com",
-  "sandbox-api.marqeta.com",
-  "sandbox.moodledemo.net",
   "search.patentsview.org",
-  "suitetalk.api.netsuite.com",
-  "test.salesforce.com",
+  "suitetalk.api.netsuite.com", // gitleaks:allow
   "vault.veevavault.com",
-  "your-cluster.es.io",
-  "your-store.woocommerce.com",
 ]);
+// END GENERATED UNREACHABLE_CONNECTOR_HOSTS
 
 export function extractProviderHost(urlTemplate) {
   if (typeof urlTemplate !== "string") return null;

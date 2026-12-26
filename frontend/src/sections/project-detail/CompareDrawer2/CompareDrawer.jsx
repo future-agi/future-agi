@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Drawer, Box, Tabs, Tab } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { Box, Tabs, Tab } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import CompareDrawerSkeleton from "src/sections/project-detail/CompareDrawer/Skeletons/CompareDrawerSkeleton";
 import { useQuery } from "@tanstack/react-query";
@@ -413,12 +413,15 @@ CompareRunsDrawerChild.propTypes = {
 };
 
 const CompareRunsDrawer = ({ open, onClose, selectedRows, projectDetail }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
-      sx={coveredDrawerSx(covered)}
+      PaperProps={{
+        sx: {
+          width: "100vw",
+        },
+      }}
       ModalProps={{
         BackdropProps: {
           style: { backgroundColor: "transparent" },
@@ -431,7 +434,7 @@ const CompareRunsDrawer = ({ open, onClose, selectedRows, projectDetail }) => {
         selectedRows={selectedRows}
         projectDetail={projectDetail}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

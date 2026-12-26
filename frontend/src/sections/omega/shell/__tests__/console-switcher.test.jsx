@@ -36,6 +36,7 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     wsLevel: levels.ws,
     currentWorkspaceId: levels.workspace,
+    currentWorkspaceRole: levels.role,
   }),
 }));
 
@@ -71,7 +72,7 @@ const openMenu = async () => {
 beforeEach(() => {
   ensureWebStorage();
   window.localStorage.removeItem(NOTIFY_PREFERENCE_KEY);
-  Object.assign(levels, { org: 15, ws: 8, workspace: "ws-a" });
+  Object.assign(levels, { org: 15, ws: 8, workspace: "ws-a", role: null });
   FakeNotification.permission = "default";
   FakeNotification.next = "granted";
   FakeNotification.shown = [];
@@ -89,7 +90,7 @@ afterEach(() => {
 
 describe("product switcher: viewer (CP P10)", () => {
   it("tells a viewer to ask an admin, and offers no count or notifications", async () => {
-    Object.assign(levels, { org: 3, ws: 1 });
+    Object.assign(levels, { org: 1, ws: 1, role: "workspace_viewer" });
     act(() => reportConsoleInbox(4));
     renderSwitcher();
     const menu = await openMenu();
@@ -101,6 +102,23 @@ describe("product switcher: viewer (CP P10)", () => {
     expect(screen.queryByTestId("omega-console-inbox-dot")).toBeNull();
   });
 
+  // user-info sends ws_level as the higher of the organization and seat levels;
+  // the exchange still refuses the Viewer seat.
+  it.each([
+    [2, 2],
+    [3, 3],
+  ])(
+    "tells organization level %i with a Viewer seat to ask an admin",
+    async (org, ws) => {
+      Object.assign(levels, { org, ws, role: "workspace_viewer" });
+      renderSwitcher();
+      const menu = await openMenu();
+      expect(
+        within(menu).getByTestId("omega-product-detail-omega-console"),
+      ).toHaveTextContent("Ask an admin for access");
+    },
+  );
+
   it("shows the same line after the exchange refused a viewer whose levels looked fine", async () => {
     renderSwitcher();
     act(() => rememberViewerRefusal("ws-a"));
@@ -110,11 +128,12 @@ describe("product switcher: viewer (CP P10)", () => {
     ).toHaveTextContent("Ask an admin for access");
   });
 
-  it("keeps the usual line for owners, admins and members", async () => {
+  it("keeps the usual line for owners, admins, members and operators", async () => {
     for (const [org, ws] of [
       [15, null],
       [8, 1],
       [3, 3],
+      [2, 2],
     ]) {
       Object.assign(levels, { org, ws });
       const view = renderSwitcher();

@@ -25,7 +25,8 @@ COMPOSE=(docker compose --env-file "$ENV_FILE"
 SERVICES=(frontend backend worker worker-reading worker-exact-aggregation worker-sql-workbench code-executor link-canary link-worker-canary
   postgres clickhouse redis minio
   temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona mock-google skills-fakes
-  peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio)
+  peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio
+  attachments-s3 attachments-origin)
 # E2E_STACK=standalone: the same suite against the Standalone setup
 # (docker-compose.yml: one `app` container plus Postgres and ClickHouse) on the
 # same host ports. See e2e/stack/docker-compose.standalone-e2e.yml.
@@ -52,6 +53,11 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
     --project-directory "${TH8613_BIND_ROOT:-$ROOT}"
     -f "$ROOT/docker-compose.distributed.yml" -f "$ROOT/e2e/stack/docker-compose.e2e.yml"
     -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
+  # Attachments are off in this profile (docker-compose.error-feed-e2e.yml), and
+  # its standard backend image has no attachment fixtures: no S3 double or origin.
+  for i in "${!SERVICES[@]}"; do
+    case ${SERVICES[i]} in attachments-s3|attachments-origin) unset 'SERVICES[i]' ;; esac
+  done
 fi
 
 # Telemetry registration from an E2E stack always goes to loopback, whatever
@@ -199,6 +205,17 @@ wait_ready() {
         --ch-http-port="$CH_HTTP_PORT" --ch-user="$CH_USERNAME" --ch-database="$CH25_DATABASE" --files "$@"' \
       metrics-schema "${METRICS_SCHEMA_FILES[@]}"
     phase metrics-schema
+    # The in-app gateway starts before the API it syncs from. Until its first
+    # control plane sync and spend seed succeed it answers model calls with
+    # 503, so a flow that registers a custom model right away fails.
+    echo "Waiting for the in-app gateway ..."
+    local gateway_ready body
+    gateway_ready="http://localhost:$(grep '^AGENTCC_GATEWAY_PORT=' "$ENV_FILE" | cut -d= -f2)/readyz"
+    until body=$(curl -fsS "$gateway_ready" 2>/dev/null) && [[ $body != *'"budgets"'* ]]; do
+      ((SECONDS < deadline)) || { echo "in-app gateway not ready in 600s"; exit 1; }
+      sleep 2
+    done
+    phase gateway-ready
   fi
   echo "Waiting for frontend ..."
   until curl -fsS "http://localhost:$(frontend_port)/" >/dev/null 2>&1; do
@@ -212,9 +229,11 @@ wait_ready() {
 build_target() {
   case "$1" in
     backend)   docker build -t futureagi/future-agi:e2e-base -f "$ROOT/futureagi/Dockerfile.oss" "$ROOT/futureagi"
+               docker run --rm --network none --entrypoint python futureagi/future-agi:e2e-base -c 'from importlib.util import find_spec; import sys; sys.exit(int(any(find_spec(n) is not None for n in ("e2e_attachment_storage", "tfc.settings.e2e"))))'
+               docker build --target attachments-s3 -t futureagi-e2e-attachments-s3:e2e-local -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
                docker build -t futureagi/future-agi:e2e-local --build-arg BASE_TAG=e2e-base -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
                echo "built. run with: FUTURE_AGI_VERSION=e2e-local bin/e2e up" ;;
-    frontend)  docker build --build-arg VITE_SKILL_TRACES=on --build-arg VITE_INSIGHTS_HUB=on -t futureagi/frontend:e2e-local "$ROOT/frontend"
+    frontend)  docker build --build-arg VITE_SKILL_TRACES=on --build-arg VITE_INSIGHTS_HUB=on --build-arg VITE_TOPICS_TAB=on --build-arg VITE_TOPICS_EXPLORE=on --build-arg VITE_WHY_EXPLAINER=on -t futureagi/frontend:e2e-local "$ROOT/frontend"
                docker build --build-arg BASE_TAG=e2e-local -t futureagi/frontend:e2e-local -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
                echo "built. run with: FRONTEND_VERSION=e2e-local bin/e2e up" ;;
     collector) docker build -t futureagi/fi-collector:e2e-local "$ROOT/fi-collector"
@@ -234,7 +253,7 @@ build_target() {
       local tag; tag=$(standalone_tag)
       docker build -t "futureagi/future-agi:$tag" --build-arg IMAGE_VARIANT=slim -f "$ROOT/futureagi/Dockerfile.oss" "$ROOT/futureagi"
       docker build --build-arg BASE_TAG="$tag" -t "futureagi/future-agi:$tag" -f "$ROOT/e2e/stack/backend/Dockerfile" "$ROOT"
-      docker build --build-arg VITE_SKILL_TRACES=on --build-arg VITE_INSIGHTS_HUB=on -t "futureagi/frontend:$tag" "$ROOT/frontend"
+      docker build --build-arg VITE_SKILL_TRACES=on --build-arg VITE_INSIGHTS_HUB=on --build-arg VITE_TOPICS_TAB=on --build-arg VITE_TOPICS_EXPLORE=on --build-arg VITE_WHY_EXPLAINER=on -t "futureagi/frontend:$tag" "$ROOT/frontend"
       docker build --build-arg BASE_TAG="$tag" -t "futureagi/frontend:$tag" -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
       docker build -t "futureagi/fi-collector:$tag" "$ROOT/fi-collector"
       docker build -t "futureagi/agentcc-gateway:$tag" "$ROOT/agentcc-gateway"
@@ -341,6 +360,24 @@ boot_failed() {
 }
 
 cmd="${1:-}"; shift || true
+
+ensure_code_executor_apparmor() {
+  [[ "$(uname -s 2>/dev/null || true)" == Linux ]] || return 0
+  [[ -d /sys/kernel/security/apparmor/policy/profiles ]] || return 0
+  local profile="${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}"
+  [[ "$profile" != unconfined ]] || return 0
+  local entry
+  for entry in /sys/kernel/security/apparmor/policy/profiles/*/name; do
+    if [[ -r "$entry" && "$(cat -- "$entry" 2>/dev/null)" == "$profile" ]]; then
+      return 0
+    fi
+  done
+  if [[ "$profile" == fa-code-executor ]] && sudo -n true >/dev/null 2>&1; then
+    (cd "$ROOT" && sudo -n bash "$ROOT/bin/lib/sandbox-profile.sh" -y >/dev/null 2>&1) || true
+  fi
+}
+
+if [[ "$cmd" == "up" ]]; then ensure_code_executor_apparmor; fi
 case "$cmd" in
   up|test|ui) prepare_host_update_status ;;
   compose)

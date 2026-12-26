@@ -8,6 +8,7 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import asyncio
+import gc
 import json
 import os
 
@@ -59,6 +60,7 @@ from django.conf import settings  # noqa: E402
 # Import necessary modules AFTER setting up Django
 from django.core.asgi import get_asgi_application  # noqa: E402
 
+from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402
 from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
 from omega_hub.body_limit import HubBodyLimit  # noqa: E402
 from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
@@ -67,6 +69,7 @@ from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: 
 from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
 from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
+from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402
 
 # Django ASGI app for standard HTTP requests
 _django_app = HubBodyLimit(
@@ -79,6 +82,11 @@ _django_app = HubBodyLimit(
 warm_http_urlconf()
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
+if not getattr(settings, "TESTING", False) and hasattr(gc, "freeze"):
+    # Exclude immortalized Django/URLconf startup objects from future cyclic GC
+    # sweeps so generation-2 collections do not stall the GIL under load.
+    gc.collect()
+    gc.freeze()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None
@@ -115,6 +123,15 @@ def _get_mcp_starlette_app():
     return _mcp_starlette_app
 
 
+# Exact RFC 8414 / OIDC discovery paths owned by agentcc's MCP OAuth AS.
+# Handed to Django (agentcc.urls_mcp_wellknown); all other /.well-known/oauth-*
+# paths stay with the platform's own MCP server.
+_AGENTCC_MCP_OAUTH_WELLKNOWN_PATHS = {
+    "/.well-known/oauth-authorization-server/agentcc/mcp-oauth",
+    "/.well-known/openid-configuration/agentcc/mcp-oauth",
+}
+
+
 # OAuth paths that the MCP SDK client expects at the server root
 _OAUTH_PATHS = {
     "/.well-known/oauth-authorization-server",
@@ -139,6 +156,9 @@ def _get_oauth_app():
 
             logging.getLogger(__name__).warning("MCP OAuth routes not available")
             _oauth_app = _django_app  # Fallback to Django
+        # GHSA-82w8-qh3p-5jfq: these root paths are unauthenticated, so a body over
+        # MCP_OAUTH_MAX_BODY_BYTES gets 413 before Starlette parses it.
+        _oauth_app = OAuthBodyLimit(_oauth_app)
     return _oauth_app
 
 
@@ -174,6 +194,42 @@ async def _send_unhealthy_embedded_worker(send) -> bool:
     return True
 
 
+def _forwarded_proto(headers) -> str:
+    """Return the rightmost non-empty X-Forwarded-Proto header value, lowercased."""
+    proto = ""
+    for raw_name, raw_value in headers or ():
+        name = (
+            raw_name.decode("latin-1").lower()
+            if isinstance(raw_name, (bytes, bytearray))
+            else str(raw_name).lower()
+        )
+        if name != "x-forwarded-proto":
+            continue
+        value = (
+            raw_value.decode("latin-1")
+            if isinstance(raw_value, (bytes, bytearray))
+            else str(raw_value)
+        )
+        for part in value.split(","):
+            token = part.strip().lower()
+            if token:
+                proto = token
+    return proto
+
+
+def _apply_trusted_proxy_scheme(scope):
+    """Upgrade HTTP scope scheme to https when a trusted proxy sends X-Forwarded-Proto: https."""
+    if scope.get("type") != "http" or scope.get("scheme") == "https":
+        return scope
+    client = scope.get("client")
+    peer_host = client[0] if isinstance(client, (list, tuple)) and client else None
+    if not is_trusted_proxy_peer(peer_host):
+        return scope
+    if _forwarded_proto(scope.get("headers")) == "https":
+        return {**scope, "scheme": "https"}
+    return scope
+
+
 async def http_router(scope, receive, send):
     """Route HTTP requests to the appropriate ASGI app.
 
@@ -182,12 +238,17 @@ async def http_router(scope, receive, send):
     - /health/ -> 503 while the embedded Temporal worker is down, else Django
     - Everything else -> Django ASGI app
     """
+    scope = _apply_trusted_proxy_scheme(scope)
     path = scope.get("path", "")
     # Some clients may request endpoints with a trailing slash.
     # Normalize for exact-path comparisons only (keep original for prefix checks).
     normalized_path = path.rstrip("/") or "/"
 
     if normalized_path == "/health" and await _send_unhealthy_embedded_worker(send):
+        return
+
+    if normalized_path in _AGENTCC_MCP_OAUTH_WELLKNOWN_PATHS:
+        await _django_app(scope, receive, send)
         return
 
     # OAuth routes -> MCP OAuth Starlette app
@@ -222,10 +283,18 @@ async def http_router(scope, receive, send):
         await _django_app(scope, receive, send)
 
 
+async def _startup_async_clients() -> None:
+    from tfc.utils.litellm_session import register_litellm_asgi_loop
+
+    register_litellm_asgi_loop()
+
+
 async def _shutdown_async_clients() -> None:
     from simulate.services.agent_fix_models import close_async_clients
+    from tfc.utils.litellm_session import close_litellm_async_clients
 
     await close_async_clients()
+    await close_litellm_async_clients()
 
 
 async def lifespan_handler(scope, receive, send):
@@ -241,7 +310,9 @@ async def lifespan_handler(scope, receive, send):
     """
 
     async def _closing_send(message):
-        if message["type"] == "lifespan.shutdown.complete":
+        if message["type"] == "lifespan.startup.complete":
+            await _startup_async_clients()
+        elif message["type"] == "lifespan.shutdown.complete":
             await _shutdown_async_clients()
         await send(message)
 

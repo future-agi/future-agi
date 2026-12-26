@@ -10,6 +10,7 @@ from ee.licensing.activation_client import (
     call_managed_service,
     dispatch_managed_request,
     dispatch_managed_stream,
+    join_gateway_path,
     stream_managed_service,
 )
 
@@ -52,6 +53,7 @@ def _cloud_chat_completion(
     *,
     path: str,
     timeout: float,
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any]:
     """Managed completion on cloud.
 
@@ -75,16 +77,20 @@ def _cloud_chat_completion(
         )
 
     return dispatch_managed_request(
-        url=base_url.rstrip("/") + path,
+        url=join_gateway_path(base_url, path),
         api_key=api_key,
         json_body=payload,
         timeout=timeout,
         on_unauthorized=_on_unauthorized,
+        deadline_monotonic=deadline_monotonic,
     )
 
 
 def chat_completion(
-    payload: dict[str, Any], *, timeout: float | None = None
+    payload: dict[str, Any],
+    *,
+    timeout: float | None = None,
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any]:
     """``timeout`` overrides the transport's own default for callers that
     know how long their completions run."""
@@ -103,10 +109,12 @@ def chat_completion(
             # 30s default, so use the same generous ceiling rather than let a
             # slow-but-valid completion trip a transport timeout.
             timeout=300.0 if timeout is None else timeout,
+            deadline_monotonic=deadline_monotonic,
         )
     return call_managed_service(
         path="/v1/chat/completions",
         json_body=payload,
+        deadline_monotonic=deadline_monotonic,
         **({} if timeout is None else {"timeout": timeout}),
     )
 
@@ -136,7 +144,7 @@ async def stream_chat_completion(
 
     async with aclosing(
         dispatch_managed_stream(
-            url=base_url.rstrip("/") + "/v1/chat/completions",
+            url=join_gateway_path(base_url, "/v1/chat/completions"),
             api_key=api_key,
             json_body=payload,
             timeout=MANAGED_STREAM_TIMEOUT_SECONDS,

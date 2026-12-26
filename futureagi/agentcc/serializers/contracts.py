@@ -47,6 +47,10 @@ class GatewaySummaryResultSerializer(serializers.Serializer):
     )
     provider_count = serializers.IntegerField(required=False)
     model_count = serializers.IntegerField(required=False)
+    delegated_batch_available = serializers.BooleanField(
+        required=False,
+        help_text="Whether this console can submit a batch job through the gateway.",
+    )
 
 
 class GatewayDetailResponseSerializer(serializers.Serializer):
@@ -128,6 +132,12 @@ class GatewayHealthErrorResponseSerializer(AgentccErrorResponseSerializer):
         }
 
 
+class GatewayConfigProviderKeyHintSerializer(serializers.Serializer):
+    fragment = serializers.CharField(allow_null=True)
+    added_by_role = serializers.CharField(allow_null=True, required=False)
+    added_at = serializers.DateTimeField(allow_null=True, required=False)
+
+
 class GatewayConfigProviderSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -146,10 +156,26 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
     default_timeout = serializers.IntegerField(allow_null=True)
     max_concurrent = serializers.IntegerField(allow_null=True)
     conn_pool_size = serializers.IntegerField(allow_null=True)
+    has_api_key = serializers.BooleanField(required=False)
+    key_hint = GatewayConfigProviderKeyHintSerializer(required=False, allow_null=True)
 
 
 class GatewayStatusSerializer(serializers.Serializer):
     status = serializers.CharField()
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
+    )
+    mcp_enabled = serializers.BooleanField(required=False)
+    tools_enabled = serializers.BooleanField(required=False)
+    triggers_enabled = serializers.BooleanField(required=False)
+
+
+class GatewayConfigLoggingSerializer(serializers.Serializer):
+    request_logging = serializers.BooleanField()
+    storage_mode = serializers.CharField()
+    level = serializers.CharField(required=False, allow_blank=True)
+    include_bodies = serializers.BooleanField(required=False)
+    content_mode = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayConfigResultSerializer(serializers.Serializer):
@@ -179,6 +205,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField(required=False)
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
+    logging = GatewayConfigLoggingSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -251,11 +278,34 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
 
 class GatewayProvidersResultSerializer(serializers.Serializer):
     providers = GatewayProviderStatusSerializer(many=True)
+    gateway_models = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
 
 
 class GatewayProvidersResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = GatewayProvidersResultSerializer()
+
+
+class GatewayMCPFeaturesSerializer(serializers.Serializer):
+    approvals = serializers.BooleanField(required=False)
+    virtual_servers = serializers.BooleanField(
+        help_text=(
+            "Whether this deployment saves and serves Virtual MCP servers "
+            "(the switch the virtual-bundle save checks)."
+        )
+    )
+    catalog = serializers.BooleanField(required=False)
+    credential_vault = serializers.BooleanField(required=False)
+    client_oauth = serializers.BooleanField(required=False)
+    upstream_oauth = serializers.BooleanField(required=False)
+    connector_oauth_callback_v2 = serializers.BooleanField(required=False)
+    k2_apps = serializers.BooleanField(required=False)
+    client_installs = serializers.BooleanField(required=False)
+    tool_call_explorer = serializers.BooleanField(required=False)
+    tool_call_download = serializers.BooleanField(required=False)
+    siem_export = serializers.BooleanField(required=False)
 
 
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
@@ -273,6 +323,14 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
             "A configured server has not been connected by saving it."
         ),
     )
+    reason = serializers.CharField(required=False)
+    deployment_profile = serializers.ChoiceField(
+        choices=["hosted", "self-hosted"], required=False
+    )
+    gateway_mcp_enabled = serializers.BooleanField(required=False)
+    gateway_tools_enabled = serializers.BooleanField(required=False)
+    gateway_triggers_enabled = serializers.BooleanField(required=False)
+    features = GatewayMCPFeaturesSerializer(required=False)
 
 
 class GatewayMCPStatusResponseSerializer(serializers.Serializer):
@@ -299,11 +357,44 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
     )
     error = serializers.CharField(required=False, allow_blank=True)
     server = serializers.CharField(required=False, allow_blank=True)
+    server_id = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
+    rule = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPToolTestResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = GatewayMCPToolTestResultSerializer()
+
+
+class GatewayMCPServedToolsQuerySerializer(serializers.Serializer):
+    """Optional narrowing of the served-tools read; blank means none."""
+
+    vs = serializers.CharField(required=False, allow_blank=True, max_length=256)
+    key_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
+    server_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
+
+
+class GatewayMCPServedToolIdentitySerializer(serializers.Serializer):
+    platform = serializers.ChoiceField(choices=("composio", "pipedream", "other"))
+    toolkit_slug = serializers.CharField(allow_blank=True)
+    toolkit_name = serializers.CharField(allow_blank=True)
+    # Serializer.source is a base attribute; here it is the identity's field.
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+
+
+class GatewayMCPServedToolSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    server_id = serializers.CharField()
+    upstream_name = serializers.CharField()
+    revision = serializers.CharField(required=False, allow_blank=True)
+    quarantined = serializers.BooleanField()
+    identity = GatewayMCPServedToolIdentitySerializer()
+
+
+class GatewayMCPServedToolsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPServedToolSerializer(many=True)
 
 
 class GatewayPlaygroundTestResultSerializer(serializers.Serializer):
@@ -391,6 +482,12 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     model_map = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    managed_models = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    change_description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
@@ -456,6 +553,52 @@ class GatewayNameRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class GatewayAlertChannelFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    type = serializers.ChoiceField(choices=("webhook", "slack", "log"))
+    url = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    headers = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, trim_whitespace=False),
+        required=False,
+    )
+
+
+class GatewayAlertChannelUpdateRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        help_text="The channel's current name, as rules refer to it."
+    )
+    channel = GatewayAlertChannelFieldsSerializer(
+        help_text=(
+            "The channel's new fields. A URL or header value sent back as a "
+            "read shows it keeps the stored value while the type and URL stay "
+            "as stored."
+        )
+    )
+
+
+class GatewayAlertChannelTestRequestSerializer(serializers.Serializer):
+    name = serializers.CharField()
+
+
+class GatewayAlertChannelTestResultSerializer(serializers.Serializer):
+    channel = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    delivered = serializers.BooleanField()
+    status_code = serializers.IntegerField(
+        help_text="HTTP status the destination answered; 0 when none came."
+    )
+    refused = serializers.BooleanField(
+        help_text="The gateway's egress guard refused the destination's address."
+    )
+    error = serializers.CharField(allow_blank=True)
+    response_body = serializers.CharField(allow_blank=True)
+
+
+class GatewayAlertChannelTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayAlertChannelTestResultSerializer()
+
+
 class GatewayToggleGuardrailRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     enabled = serializers.BooleanField()
@@ -470,6 +613,9 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
+    max_tokens = serializers.IntegerField(required=False, min_value=1)
+    top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,
@@ -517,6 +663,54 @@ class GatewayMCPToolTestRequestSerializer(serializers.Serializer):
     arguments = serializers.DictField(
         child=JsonValueField(), required=False, default=dict
     )
+
+
+class GatewayMCPResourceReadRequestSerializer(serializers.Serializer):
+    uri = serializers.CharField(max_length=2048)
+
+
+class GatewayMCPResourceContentSerializer(serializers.Serializer):
+    """One MCP resources/read content item: text or a base64 blob."""
+
+    uri = serializers.CharField()
+    mimeType = serializers.CharField(required=False, allow_blank=True)
+    text = serializers.CharField(required=False, allow_blank=True)
+    blob = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPResourceReadResultSerializer(serializers.Serializer):
+    contents = GatewayMCPResourceContentSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPResourceReadResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPResourceReadResultSerializer()
+
+
+class GatewayMCPPromptGetRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=512)
+    arguments = serializers.DictField(
+        child=serializers.CharField(allow_blank=True), required=False, default=dict
+    )
+
+
+class GatewayMCPPromptMessageSerializer(serializers.Serializer):
+    """One rendered MCP prompt message; content is an MCP content block."""
+
+    role = serializers.CharField()
+    content = serializers.DictField(child=JsonValueField())
+
+
+class GatewayMCPPromptGetResultSerializer(serializers.Serializer):
+    description = serializers.CharField(required=False, allow_blank=True)
+    messages = GatewayMCPPromptMessageSerializer(many=True, required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class GatewayMCPPromptGetResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPPromptGetResultSerializer()
 
 
 class PIIEntitySerializer(serializers.Serializer):
@@ -595,6 +789,7 @@ class WebhookIngestResponseSerializer(serializers.Serializer):
 
 
 class APIKeyBulkItemSerializer(serializers.Serializer):
+    key_type = serializers.ChoiceField(choices=["byok", "internal"], required=False)
     id = serializers.CharField()
     name = serializers.CharField()
     owner = serializers.CharField(allow_blank=True)
@@ -606,7 +801,11 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
     )
+    created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
+    # Secret rotation (TH-14033): present once the key was rotated.
+    previous_key_hash = serializers.CharField(required=False)
+    previous_key_expires_at = serializers.DateTimeField(required=False)
 
 
 class APIKeyBulkResponseSerializer(serializers.Serializer):
@@ -622,6 +821,13 @@ class APIKeyBulkResponseSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         help_text="Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    )
+    versions = serializers.DictField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        help_text="The sync_version of each key in result, by its id. The version "
+        "rises with every change to what the gateway loads of the key; the gateway "
+        "keeps a key it holds at a higher version rather than load an older row.",
     )
 
 
@@ -676,3 +882,29 @@ class SpendSummaryResultSerializer(serializers.Serializer):
 class SpendSummaryResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = SpendSummaryResultSerializer()
+
+
+class AgentccDecisionModelPricingSerializer(serializers.Serializer):
+    input_per_mtok = serializers.FloatField()
+    output_per_mtok = serializers.FloatField()
+
+
+class AgentccDecisionModelSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    object = serializers.CharField()
+    provider = serializers.CharField(help_text=PROVIDER_KEY_HELP_TEXT)
+    format = serializers.CharField()
+    pricing = AgentccDecisionModelPricingSerializer(
+        required=False,
+        help_text="Absent when the gateway has no price for the model.",
+    )
+
+
+class AgentccDecisionModelListSerializer(serializers.Serializer):
+    object = serializers.CharField()
+    data = AgentccDecisionModelSerializer(many=True)  # type: ignore[assignment]
+
+
+class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccDecisionModelListSerializer()

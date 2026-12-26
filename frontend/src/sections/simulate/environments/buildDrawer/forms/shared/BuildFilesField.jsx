@@ -79,7 +79,7 @@ export default function BuildFilesField({
       >
         <Iconify
           icon="solar:cloud-upload-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -111,7 +111,7 @@ export default function BuildFilesField({
           onClick={() => input.current?.click()}
           disabled={disabled}
           startIcon={
-            <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+            <Iconify icon="solar:upload-minimalistic-linear" width={13} />
           }
           sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
         >

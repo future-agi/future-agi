@@ -97,7 +97,7 @@ const useColumns = () =>
                       ? "solar:dislike-bold"
                       : "solar:chat-round-line-linear"
                 }
-                width={14}
+                width={13}
                 sx={{
                   color: isPassed
                     ? "status.success.fg"
@@ -109,7 +109,7 @@ const useColumns = () =>
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: isPassed
                     ? "status.success.fg"
                     : isFailed
@@ -135,7 +135,7 @@ const useColumns = () =>
             variant="body2"
             noWrap
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.secondary",
               fontStyle: "italic",
             }}
@@ -157,7 +157,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.tertiary" }}
+              sx={{ fontSize: "11px", color: "text.tertiary" }}
             >
               {v === "retune"
                 ? "Re-tune"
@@ -187,7 +187,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.tertiary" }}
+              sx={{ fontSize: "11px", color: "text.tertiary" }}
             >
               {label}
             </Typography>
@@ -204,7 +204,7 @@ const useColumns = () =>
           <Typography
             variant="body2"
             noWrap
-            sx={{ fontSize: "12px", color: "text.secondary" }}
+            sx={{ fontSize: "11px", color: "text.secondary" }}
           >
             {getValue() || "—"}
           </Typography>
@@ -224,7 +224,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.disabled" }}
+              sx={{ fontSize: "11px", color: "text.disabled" }}
             >
               {d.toLocaleDateString(undefined, {
                 month: "short",
@@ -390,7 +390,7 @@ const EvalFeedbackTab = ({ templateId }) => {
               noPageMatches ? (
                 <EmptyState
                   compact
-                  icon="mdi:magnify"
+                  icon="solar:magnifer-linear"
                   title={`No feedback on this page matches "${activeSearch}"`}
                   body="Search looks at this page only. Clear the search or go to another page."
                   actions={[
@@ -461,7 +461,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                       setDetailIndex((i) => Math.max(0, (i ?? 0) - 1))
                     }
                   >
-                    <Iconify icon="solar:arrow-up-linear" width={16} />
+                    <Iconify icon="solar:arrow-up-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -476,7 +476,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                       )
                     }
                   >
-                    <Iconify icon="solar:arrow-down-linear" width={16} />
+                    <Iconify icon="solar:arrow-down-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -495,7 +495,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -510,7 +510,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -527,7 +527,7 @@ const EvalFeedbackTab = ({ templateId }) => {
               aria-label="Close feedback details"
               onClick={() => setDetailIndex(null)}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Box>
 
@@ -618,7 +618,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                       <Typography
                         variant="body2"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.secondary",
                           lineHeight: 1.6,
                           whiteSpace: "pre-wrap",
@@ -693,7 +693,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                         </Typography>
                         <Typography
                           variant="caption"
-                          sx={{ fontFamily: "monospace", fontSize: "12px" }}
+                          sx={{ fontFamily: "monospace", fontSize: "11px" }}
                         >
                           {detailRow.source_id}
                         </Typography>
@@ -715,7 +715,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                   >
                     <Iconify
                       icon="solar:pen-linear"
-                      width={14}
+                      width={13}
                       sx={{
                         color: editBlockedReason
                           ? "text.disabled"
@@ -762,7 +762,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                         options={{
                           readOnly: true,
                           minimap: { enabled: false },
-                          fontSize: 12,
+                          fontSize: 11,
                           fontFamily: "'Fira Code', Menlo, monospace",
                           lineNumbers: "off",
                           scrollBeyondLastLine: false,

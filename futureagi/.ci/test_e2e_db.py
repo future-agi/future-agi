@@ -1344,6 +1344,10 @@ class OutsideTest(unittest.TestCase):
         "model_hub/migrations/0117_backfill_queueitem_project.py": "nothing",
         # Clears cached Redis keys, and a new stack's Redis is empty.
         "ee/usage/migrations/0023_unlock_features_free_tier.py": "nothing",
+        "ee/usage/migrations/0044_grandfather_existing_org_security_and_retention.py": (
+            "nothing"
+        ),
+        "ee/usage/migrations/0045_epoch_monthly_spend_to_usd_credits.py": "nothing",
     }
     OUTSIDE = re.compile(
         r"^\s*(?:from|import)\s+[\w.]*\b(?:temporalio|temporal|clickhouse|redis|"

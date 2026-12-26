@@ -1,9 +1,10 @@
 package manifest
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 	"testing/fstest"
 )
@@ -52,8 +53,18 @@ func TestSchemaFileListsStatusTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"lifecycleStatus": { "enum": ["active", "deprecated", "sunset", "test"] }`) {
-		t.Fatal("schema/connector-manifest.v1.json lifecycleStatus does not list test")
+	var schema struct {
+		Defs struct {
+			LifecycleStatus struct {
+				Enum []string `json:"enum"`
+			} `json:"lifecycleStatus"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatalf("parse connector-manifest.v1.json: %v", err)
+	}
+	if !slices.Contains(schema.Defs.LifecycleStatus.Enum, "test") {
+		t.Fatalf("schema/connector-manifest.v1.json lifecycleStatus enum %v does not list test", schema.Defs.LifecycleStatus.Enum)
 	}
 }
 

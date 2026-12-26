@@ -48,6 +48,7 @@ func initKeyScope(d *wiringDeps) error {
 	d.plugins = append(d.plugins, plugin)
 	d.afterServer(func() error {
 		plugin.SetReporter(d.server.KeyScopeReporter())
+		d.server.SetKeyScopeSpend(spend)
 		return nil
 	})
 	return nil

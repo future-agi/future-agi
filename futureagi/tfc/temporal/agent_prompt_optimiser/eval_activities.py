@@ -15,6 +15,7 @@ from django.db import close_old_connections
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
 from tfc.temporal.common.client import get_workflow_result_sync
@@ -245,14 +246,30 @@ def evaluate_scenario_task(
                 "reason": "No evaluation results",
                 "transcript": "",
                 "component_evals": {},
+                "measured": False,
+                "not_measured_code": MODEL_CALL_FAILED,
             }
 
         result = results[0]
         if not result.measured:
+            not_measured = result.metadata.get("not_measured") or []
+            if result.metadata.get("not_measured_code") == MODEL_CALL_FAILED:
+                unmeasured = {
+                    "call_execution_id": scenario.get("call_execution_id", ""),
+                    "agent_prompt": agent_prompt,
+                    "score": 0.0,
+                    "reason": result.reason,
+                    "transcript": result.metadata.get("output", ""),
+                    "component_evals": result.metadata.get("component_evals", {}),
+                    "measured": False,
+                    "not_measured_code": MODEL_CALL_FAILED,
+                }
+                if not_measured:
+                    unmeasured["not_measured"] = not_measured
+                return unmeasured
             # Every eval of the scenario was refused before anything was sent:
             # sent back as refused, so the parent keeps it unmeasured rather
             # than reading its placeholder score.
-            not_measured = result.metadata.get("not_measured") or []
             return {
                 "call_execution_id": scenario.get("call_execution_id", ""),
                 "agent_prompt": agent_prompt,
@@ -303,6 +320,8 @@ def evaluate_scenario_task(
             "reason": neutral_provider_error_reason(e, default="evaluation failed"),
             "transcript": "",
             "component_evals": {},
+            "measured": False,
+            "not_measured_code": MODEL_CALL_FAILED,
         }
 
 
@@ -440,6 +459,8 @@ def evaluate_scenarios_parallel(
                         ),
                         "transcript": "",
                         "component_evals": {},
+                        "measured": False,
+                        "not_measured_code": MODEL_CALL_FAILED,
                     }
                 )
     finally:

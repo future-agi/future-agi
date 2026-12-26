@@ -20,6 +20,7 @@ describe("workspace tab constants", () => {
       "evals",
       "runs",
       "improvements",
+      "rl-training",
       "versions",
       "settings",
     ]);
@@ -55,8 +56,10 @@ describe("workspace tab constants", () => {
     expect(WORKSPACE_TAB_GROUPS.find((g) => g.id === "runs").children).toEqual([
       "runs",
       "improvements",
+      "rl-training",
     ]);
     expect(WORKSPACE_SUB_TAB_LABEL.runs).toBe("Simulations");
+    expect(WORKSPACE_SUB_TAB_LABEL["rl-training"]).toBe("Training runs");
   });
 
   it("puts every view in one group, except Settings", () => {
@@ -74,6 +77,7 @@ describe("workspace tab constants", () => {
       "evals",
       "runs",
       "improvements",
+      "rlRuns",
     ]);
   });
 });

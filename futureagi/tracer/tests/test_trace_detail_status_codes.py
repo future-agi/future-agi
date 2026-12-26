@@ -1,4 +1,4 @@
-"""HTTP status code semantics for ``GET /tracer/trace/{id}/``."""
+"""HTTP status code semantics for trace and span detail endpoints."""
 
 import uuid
 
@@ -15,6 +15,7 @@ from tracer.services.clickhouse.v2.query_builders.trace_detail import (
 from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadUnavailable,
 )
+from tracer.views.observation_span import ObservationSpanView
 
 
 def _raise(exc: Exception):
@@ -125,3 +126,59 @@ def test_trace_detail_keeps_400_for_invalid_query_and_scope_limit_and_503_for_re
     unavailable = auth_client.get(f"/tracer/trace/{trace_id}/")
     assert unavailable.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert unavailable.json()["code"] == "service_unavailable"
+    assert (
+        unavailable.json()["detail"]
+        == "Trace details are temporarily unavailable. Please retry."
+    )
+
+
+@pytest.mark.django_db
+def test_trace_detail_span_limit_keeps_503_and_says_retry_cannot_help(
+    auth_client, monkeypatch
+):
+    # The 1,000-span cap is fixed: status and code are kept for clients keyed
+    # on them, but the message names the limit instead of asking for a retry.
+    trace_id = str(uuid.uuid4())
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(TraceDetailReadUnavailable("span_limit_exceeded")),
+    )
+
+    response = auth_client.get(f"/tracer/trace/{trace_id}/")
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    body = response.json()
+    assert body["code"] == "service_unavailable"
+    assert "1,000 spans" in body["detail"]
+    assert "retry" not in body["detail"].lower()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("code", ["span_limit_exceeded", "read_budget_exceeded"])
+def test_span_and_voice_detail_name_the_span_limit(
+    auth_client, observe_project, monkeypatch, code
+):
+    """The span and voice details of a trace over the fixed limit say so; any
+    other bounded read that fails still asks for a retry."""
+    refused = _raise(TraceDetailReadUnavailable(code))
+    monkeypatch.setattr(ObservationSpanView, "_retrieve_clickhouse", refused)
+    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr("tracer.views.trace.read_trace_detail", refused)
+
+    responses = [
+        auth_client.get(f"/tracer/observation-span/{uuid.uuid4()}/"),
+        auth_client.get(
+            "/tracer/trace/voice_call_detail/", {"trace_id": str(uuid.uuid4())}
+        ),
+    ]
+
+    for response in responses:
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        body = response.json()
+        assert body["code"] == "service_unavailable"
+        over_limit = code == "span_limit_exceeded"
+        assert ("1,000 spans" in body["detail"]) is over_limit
+        assert ("retry" in body["detail"].lower()) is not over_limit

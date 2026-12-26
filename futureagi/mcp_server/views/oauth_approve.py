@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from accounts.waitlist.gate import Waitlisted, org_is_gated
-from mcp_server.constants import TOOL_GROUPS
+from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.models.connection import MCPConnection
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
@@ -120,16 +120,7 @@ class MCPOAuthApproveInfoView(APIView):
 
         # Build available tool groups with checked status
         requested_scopes = data.get("scopes", [])
-        available_groups = []
-        for slug, meta in TOOL_GROUPS.items():
-            available_groups.append(
-                {
-                    "slug": slug,
-                    "name": meta["name"],
-                    "description": meta["description"],
-                    "checked": slug in requested_scopes if requested_scopes else True,
-                }
-            )
+        available_groups = build_oauth_consent_groups(requested_scopes)
 
         return Response(
             {
@@ -154,6 +145,9 @@ class MCPOAuthApproveView(APIView):
     Requires JWT auth (authenticated user).
     """
 
+    # Consent issues a code for the signed-in user rather than mutating
+    # workspace resources; individual MCP tool calls still enforce write roles.
+    workspace_write_exempt = True
     permission_classes = [
         IsAuthenticated,
         RequiresIndependentAuth,

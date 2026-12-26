@@ -5,8 +5,18 @@ from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
+from rest_framework import renderers
 from rest_framework.exceptions import ParseError
-from rest_framework.parsers import BaseParser, JSONParser
+from rest_framework.parsers import BaseParser
+from rest_framework.settings import api_settings
+
+from tfc.utils.drf_hardening import (
+    SafeJSONParser as JSONParser,
+)
+from tfc.utils.drf_hardening import (
+    _max_json_body_bytes,
+    parse_safe_json_stream,
+)
 
 
 def deserialize_trace_payload(
@@ -65,3 +75,53 @@ class NestingSafeJSONParser(JSONParser):
             return super().parse(stream, media_type, parser_context)
         except RecursionError as exc:
             raise ParseError("JSON parse error - nesting is too deep") from exc
+
+
+# Match DEV_API_PROXY_OTLP_MAX_BODY_SIZE (16m default) and fi-collector
+# FI_OTLP_MAX_BODY_MIB (16 MiB default) so 10-16 MiB trace batches are not
+# rejected with non-retryable 400s.
+INGEST_MAX_JSON_BODY_BYTES = 16 * 1024 * 1024  # 16 MiB
+
+
+class IngestSafeJSONParser(BaseParser):
+    """Nesting- and charset-hardened JSON parser sized for trace ingestion.
+
+    Inherits directly from ``BaseParser`` rather than DRF's ``JSONParser`` so
+    DRF 3.18+ streams the raw body directly instead of loading ``request.body``
+    (which enforces Django's 10 MiB ``DATA_UPLOAD_MAX_MEMORY_SIZE`` before the
+    parser runs). Enforces strict UTF-8/ASCII charsets, strict JSON constants,
+    deep-nesting protection, and a hard read cap of at least
+    ``INGEST_MAX_JSON_BODY_BYTES`` (16 MiB) or ``DATA_UPLOAD_MAX_MEMORY_SIZE``
+    when configured higher.
+    """
+
+    media_type = "application/json"
+    renderer_class = renderers.JSONRenderer
+    strict = api_settings.STRICT_JSON
+
+    def get_max_body_bytes(self) -> int:
+        return max(INGEST_MAX_JSON_BODY_BYTES, _max_json_body_bytes())
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        try:
+            return parse_safe_json_stream(
+                stream,
+                media_type=media_type,
+                max_bytes=self.get_max_body_bytes(),
+                strict=bool(self.strict),
+            )
+        except RecursionError as exc:
+            raise ParseError("JSON parse error - nesting is too deep") from exc
+
+
+# Evaluation inputs may carry audio, images and documents inline as base64. A
+# document read from a URL may be 100 MiB (tfc.utils.storage), which is 134 MiB in
+# base64; the same document sent inline fits too.
+EVAL_MAX_JSON_BODY_BYTES = 150 * 1024 * 1024  # 150 MiB
+
+
+class EvalSafeJSONParser(IngestSafeJSONParser):
+    """``IngestSafeJSONParser`` sized for SDK evaluation requests."""
+
+    def get_max_body_bytes(self) -> int:
+        return max(EVAL_MAX_JSON_BODY_BYTES, _max_json_body_bytes())

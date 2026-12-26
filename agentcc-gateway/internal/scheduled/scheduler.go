@@ -70,6 +70,11 @@ type Scheduler struct {
 	// client posts job outcomes to the job's webhook_url, which the API
 	// caller chose.
 	client atomic.Pointer[http.Client]
+
+	// secretProvider optionally returns request-scoped secrets for a job so
+	// failure logs, stored job errors, and webhook delivery failure logs
+	// redact org credentials that have no recognised key shape.
+	secretProvider atomic.Pointer[func(*ScheduledJob) []string]
 }
 
 // NewScheduler creates and starts a scheduler. Job webhooks go through
@@ -366,6 +371,7 @@ func (s *Scheduler) runExecution(job *ScheduledJob) {
 	responseJSON, err := s.executeAs(job)
 	job.Attempts++
 	job.UpdatedAt = time.Now()
+	secrets := s.jobSecrets(job)
 
 	if err == nil {
 		job.Status = StatusCompleted
@@ -385,16 +391,16 @@ func (s *Scheduler) runExecution(job *ScheduledJob) {
 		job.Status = StatusPending
 		job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
 		slog.Warn("scheduler: job failed, will retry",
-			append([]any{"job_id", job.ID, "attempt", job.Attempts}, failureAttrs(err)...)...)
+			append([]any{"job_id", job.ID, "attempt", job.Attempts}, failureAttrs(err, secrets...)...)...)
 		return
 	}
 	job.Status = StatusFailed
 	// The error is stored, served to the job's owner and posted to the
 	// job's webhook, so it carries no credential an upstream quoted.
-	job.Error = models.RedactSecrets(err.Error())
+	job.Error = models.RedactSecrets(err.Error(), secrets...)
 	job.ExpiresAt = time.Now().Add(s.resultTTL)
 	slog.Error("scheduler: job failed permanently",
-		append([]any{"job_id", job.ID, "attempts", job.Attempts}, failureAttrs(err)...)...)
+		append([]any{"job_id", job.ID, "attempts", job.Attempts}, failureAttrs(err, secrets...)...)...)
 }
 
 // isToolRefusal reports a 400 the gateway raised itself before any upstream
@@ -413,12 +419,33 @@ func isMetadataRefusal(err error) bool {
 // error is recorded as its code and status; the pipeline's own failure line
 // already records its text with credentials removed. Any other error is
 // recorded with credentials removed.
-func failureAttrs(err error) []any {
+func failureAttrs(err error, secrets ...string) []any {
 	var apiErr *models.APIError
 	if errors.As(err, &apiErr) {
 		return []any{"code", apiErr.Code, "status", apiErr.Status}
 	}
-	return []any{"error", models.RedactSecrets(err.Error())}
+	return []any{"error", models.RedactSecrets(err.Error(), secrets...)}
+}
+
+// SetSecretProvider configures a callback that returns request-scoped secrets
+// for a scheduled job (such as the submitting org's provider credentials).
+func (s *Scheduler) SetSecretProvider(fn func(*ScheduledJob) []string) {
+	if fn == nil {
+		s.secretProvider.Store(nil)
+		return
+	}
+	s.secretProvider.Store(&fn)
+}
+
+func (s *Scheduler) jobSecrets(job *ScheduledJob) []string {
+	if s == nil || job == nil {
+		return nil
+	}
+	fnPtr := s.secretProvider.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		return nil
+	}
+	return (*fnPtr)(job)
 }
 
 func (s *Scheduler) fireWebhook(job *ScheduledJob) {
@@ -442,7 +469,7 @@ func (s *Scheduler) fireWebhook(job *ScheduledJob) {
 	if err != nil {
 		slog.Warn("scheduler: webhook delivery failed",
 			"job_id", job.ID, "url", models.RedactCredentials(job.WebhookURL),
-			"error", models.RedactSecrets(err.Error()))
+			"error", models.RedactSecrets(err.Error(), s.jobSecrets(job)...))
 		return
 	}
 	resp.Body.Close()

@@ -39,7 +39,7 @@ export default function VersionLabel({ number, digest, label = 'version', suffix
   };
   const trigger = compact
     ? <IconButton size="small" aria-label={name} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => setAnchor(event.currentTarget)} sx={{ color: 'text.secondary', ...sx }}>
-      <Iconify icon="solar:info-circle-linear" width={16} />
+      <Iconify icon="solar:info-circle-linear" width={14} />
     </IconButton>
     : <ButtonBase
       aria-label={name} aria-haspopup="dialog" aria-expanded={open}
@@ -64,7 +64,7 @@ export default function VersionLabel({ number, digest, label = 'version', suffix
         <Stack direction="row" spacing={0.5} alignItems="flex-start">
           <Typography component="code" variant="s3" tabIndex={0} sx={{ flex: 1, minWidth: 0, fontFamily: 'monospace', overflowWrap: 'anywhere', userSelect: 'all' }}>{digest}</Typography>
           {/* Focus lands here when the popover opens, so Enter copies at once. */}
-          <IconButton size="small" autoFocus aria-label="Copy full digest" onClick={copy}><Iconify icon="solar:copy-linear" width={16} /></IconButton>
+          <IconButton size="small" autoFocus aria-label="Copy full digest" onClick={copy}><Iconify icon="solar:copy-linear" width={14} /></IconButton>
         </Stack>
         {failed && <Box role="status"><Typography variant="s3">Couldn&apos;t copy. Select the full value above.</Typography></Box>}
       </Stack>

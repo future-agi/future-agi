@@ -75,6 +75,8 @@ def _run_batch(n_results: int, cluster_raises: bool = False) -> EvalClusteringSu
         patch("tracer.utils.eval_clustering.find_nearest_centroid", return_value=None),
         patch("tracer.utils.eval_clustering.create_cluster", create),
         patch("tracer.tasks.eval_clustering.cluster_eval_results_task", task),
+        # Rendering 500 logged tracebacks was most of this test's time.
+        patch("tracer.utils.eval_clustering.logger"),
     ):
         summary = cluster_eval_results("proj-1")
     task.apply_async.assert_not_called()  # inner batch must never self-continue

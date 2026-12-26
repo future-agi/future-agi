@@ -196,11 +196,17 @@ def _reading_failed(details="absent", code="agent_reading_model_error"):
 
 
 @pytest.mark.parametrize(
-    ("status", "kind"),
-    [(429, "provider_busy"), (503, "provider_busy"), (403, "provider_refused")],
+    ("details", "kind"),
+    [
+        ({"status": 429}, "provider_busy"),
+        ({"status": 503}, "provider_busy"),
+        ({"status": 403}, "gateway_denied"),
+        ({"status": 403, "code": "permission_denied"}, "gateway_denied"),
+        ({"status": 403, "code": "provider_403"}, "provider_refused"),
+    ],
 )
-def test_a_model_error_carries_the_provider_failure_kind(status, kind):
-    failure = check_failure(_reading_failed({"status": status}))
+def test_a_model_error_carries_the_provider_failure_kind(details, kind):
+    failure = check_failure(_reading_failed(details))
 
     assert failure["provider_failure"] == kind
     assert "provider_status" not in failure
@@ -234,4 +240,4 @@ def test_the_helper_gives_nothing_for_a_record_that_is_not_a_model_error(reading
 def test_the_helper_names_the_kind_for_a_model_error_record():
     reading = {"code": "agent_reading_model_error", "details": {"status": 401}}
 
-    assert reading_provider_failure(reading) == {"provider_failure": "provider_refused"}
+    assert reading_provider_failure(reading) == {"provider_failure": "gateway_denied"}

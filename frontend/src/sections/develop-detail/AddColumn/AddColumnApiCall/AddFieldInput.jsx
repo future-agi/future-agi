@@ -8,6 +8,7 @@ import Iconify from "src/components/iconify";
 import SecretSelect from "src/sections/common/SecretSelect/SecretSelect";
 import RequestBody from "./RequestBody";
 import { getRandomId } from "src/utils/utils";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const ValueSelector = ({ control, field, type, allColumns, jsonSchemas }) => {
   if (type === "PlainText") {
@@ -71,7 +72,10 @@ const AddFieldInputRow = ({
   const type = useWatch({ control, name: `${fieldPrefix}.${index}.type` });
 
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+    <Box
+      {...replayBlockProps()}
+      sx={{ display: "flex", alignItems: "center", gap: 1 }}
+    >
       <FormTextFieldV2
         control={control}
         fieldName={`${fieldPrefix}.${index}.name`}

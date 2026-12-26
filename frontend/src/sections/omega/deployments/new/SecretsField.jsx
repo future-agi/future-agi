@@ -37,7 +37,7 @@ function SecretRow({ secret, checked, onToggle }) {
             flexWrap: "wrap",
           }}
         >
-          <Box component="span" sx={{ fontFamily: "monospace", fontSize: 13 }}>
+          <Box component="span" sx={{ fontFamily: "monospace", fontSize: 12 }}>
             {secret.name}
           </Box>
           {secret.reason && (

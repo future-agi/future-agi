@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from conftest import _open_ch_test_native_client
 from tracer.services.clickhouse.exact_graph_reads import (
     _session_aggregate_source_sql,
 )
@@ -16,31 +17,12 @@ from tracer.services.clickhouse.v2.query_builders.trace_list import (
 
 
 def _local_ch25_client():
-    """Return an explicitly local native client or skip the live proof."""
+    """A native client on the test sidecar from the root conftest guard, or skip."""
 
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("RMT identity proof is restricted to local ClickHouse")
-    try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=host,
-            port=int(
-                os.environ.get("CH25_NATIVE_PORT")
-                or os.environ.get("CH25_TCP_PORT")
-                or "19000"
-            ),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=int(os.environ.get("CH25_CONNECT_TIMEOUT", "2")),
-            send_receive_timeout=int(os.environ.get("CH25_READ_TIMEOUT", "10")),
-        )
-        client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable for RMT proof: {exc!r}")
-    return client
+    pytest.importorskip("clickhouse_driver")
+    return _open_ch_test_native_client(
+        send_receive_timeout=int(os.environ.get("CH25_READ_TIMEOUT", "10")),
+    )
 
 
 def _time_filter(start: datetime, end: datetime) -> dict:

@@ -69,7 +69,12 @@ const TraceBookmarkButton = ({
 
   const label = current ? "Remove bookmark" : "Bookmark trace";
   return (
-    <Tooltip title={label} arrow placement="bottom">
+    // `disabled` is set only for a role that can't write.
+    <Tooltip
+      title={disabled ? "Viewers can't bookmark traces." : label}
+      arrow
+      placement="bottom"
+    >
       <span style={{ display: "inline-flex" }}>
         <IconButton
           type="button"

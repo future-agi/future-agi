@@ -3,6 +3,7 @@ who makes it (`--actor`: active user holding operate_rollout, with an organizati
 reason, and is audited like a change made through the API.
 
     manage.py omega_rollout status
+    manage.py omega_rollout resolve-org --email owner@example.com
     manage.py omega_rollout stage console S1 --actor ops@example.com --reason "partners signed"
     manage.py omega_rollout percentage hub 25 --actor ... --reason ...
     manage.py omega_rollout allow console --org <uuid> [--workspace <uuid>] [--cohort partner] --actor ... --reason ...
@@ -36,6 +37,7 @@ ACTIONS = (
     "restore",
     "grant-operator",
     "revoke-operator",
+    "resolve-org",
     "seed-selfhost",
 )
 
@@ -66,6 +68,8 @@ class Command(BaseCommand):
         action = options["action"]
         if action == "status":
             return self._status()
+        if action == "resolve-org":
+            return self._resolve_org(options["email"])
         if action == "seed-selfhost":
             from omega_rollout.service import seed_selfhost_defaults
 
@@ -213,6 +217,67 @@ class Command(BaseCommand):
                     actor=actor,
                     reason=reason,
                 )
+
+    def _resolve_org(self, email):
+        from accounts.models import User
+        from accounts.models.organization_membership import OrganizationMembership
+
+        if not email:
+            raise CommandError("--email <user email> is required for resolve-org.")
+        person = self._operator_identity(
+            User.objects.select_related("organization"), email
+        )
+        if person is None or not person.is_active:
+            raise CommandError("--email must name an existing active person.")
+
+        memberships = list(
+            OrganizationMembership.objects.filter(
+                user=person,
+                organization__isnull=False,
+                is_active=True,
+            )
+            .select_related("organization")
+            .order_by("created_at")
+        )
+        orgs = []
+        seen = set()
+        for membership in memberships:
+            org = membership.organization
+            if getattr(org, "deleted", False):
+                continue
+            org_id = str(org.pk)
+            if org_id in seen:
+                continue
+            seen.add(org_id)
+            orgs.append(
+                {
+                    "id": org_id,
+                    "name": org.name,
+                    "role": getattr(membership, "role", None),
+                }
+            )
+        if (
+            not orgs
+            and person.organization is not None
+            and not getattr(person.organization, "deleted", False)
+        ):
+            orgs.append(
+                {
+                    "id": str(person.organization.pk),
+                    "name": person.organization.name,
+                    "role": getattr(person, "role", None),
+                }
+            )
+        if not orgs:
+            raise CommandError("The user has no active organization membership.")
+
+        payload = {
+            "email": person.email,
+            "organization_id": orgs[0]["id"],
+            "organizations": orgs,
+        }
+        self.stdout.write(json.dumps(payload, indent=2, sort_keys=True))
+        return None
 
     def _status(self):
         from omega_rollout.models import ProductAccess, ProductRollout, RolloutEpoch

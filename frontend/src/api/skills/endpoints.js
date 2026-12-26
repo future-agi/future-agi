@@ -1,5 +1,20 @@
 import { apiPath, isContractedApiPath } from 'src/api/contracts/api-surface';
 
+// Preview and send a rollback of one label move. Like the runtime reads below,
+// the template is used only once the generated contract has it; callers check
+// labelRollbackAvailable() first, and until then the move card keeps its older
+// behaviour (open the Versions tab).
+const LABEL_ROLLBACK_ROUTE = '/model-hub/skills/{skill_id}/labels/{label}/rollback/';
+// Read-only status of one keyed rollback send, by its operation key.
+const LABEL_ROLLBACK_RECEIPT_ROUTE = '/model-hub/skills/{skill_id}/labels/{label}/rollback/receipts/{operation_key}/';
+
+const fillRollbackRoute = (template, params) =>
+  template.replace(/\{([^}]+)\}/g, (_, key) => {
+    const value = params[key];
+    if (value === undefined || value === null || value === '') throw new Error(`Missing rollback path param "${key}"`);
+    return encodeURIComponent(String(value));
+  });
+
 // Kept inside this feature's ownership boundary. Like utils/axios endpoints,
 // every path is checked against the generated backend contract, lazily at use.
 export const endpoints = {
@@ -51,6 +66,30 @@ export const endpoints = {
   labelProtectionHistory: (skill_id) => apiPath('/model-hub/skills/{skill_id}/label-protection/history/', { skill_id }),
   adoption: (skill_id) => apiPath('/model-hub/skills/{skill_id}/adoption/', { skill_id }),
 };
+
+export const labelRollbackAvailable = () => isContractedApiPath(LABEL_ROLLBACK_ROUTE);
+
+/** The rollback route for one label. Throws until the route is contracted. */
+export function labelRollbackEndpoint(skillId, label) {
+  if (!labelRollbackAvailable()) {
+    const error = new Error('Label rollback is not available on this server yet.');
+    error.code = 'label_rollback_pending';
+    throw error;
+  }
+  return fillRollbackRoute(LABEL_ROLLBACK_ROUTE, { skill_id: skillId, label });
+}
+
+export const labelRollbackReceiptAvailable = () => isContractedApiPath(LABEL_ROLLBACK_RECEIPT_ROUTE);
+
+/** The status read for one keyed rollback send. Throws until the route is contracted. */
+export function labelRollbackReceiptEndpoint(skillId, label, operationKey) {
+  if (!labelRollbackReceiptAvailable()) {
+    const error = new Error('Rollback status checks are not available on this server yet.');
+    error.code = 'label_rollback_pending';
+    throw error;
+  }
+  return fillRollbackRoute(LABEL_ROLLBACK_RECEIPT_ROUTE, { skill_id: skillId, label, operation_key: operationKey });
+}
 
 // Skill-trace runtime reads (SKILL-TRACES §6.6 endpoints 1–5 and 8–10, lane
 // ST10). The load projection is mounted at the shared /loads/ resource.

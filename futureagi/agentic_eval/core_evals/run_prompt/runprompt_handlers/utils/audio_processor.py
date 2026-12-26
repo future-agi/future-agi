@@ -369,6 +369,8 @@ class AudioProcessor:
     @staticmethod
     def normalize_audio_for_stt(
         audio_input: Union[str, bytes, Dict],
+        *,
+        organization_id: str | None = None,
     ) -> Tuple[bytes, str]:
         """
         Normalize audio input for STT API compatibility.
@@ -379,12 +381,16 @@ class AudioProcessor:
 
         Args:
             audio_input: URL, base64 string, or dict with audio data
+            organization_id: the reader's organization; platform-storage
+                audio whose key names another organization is not read
 
         Returns:
             Tuple of (audio_bytes, file_extension)
         """
         # Get raw bytes
-        audio_bytes = audio_bytes_from_url_or_base64(audio_input)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_input, organization_id=organization_id
+        )
 
         logger.info(f"[STT] Normalized bytes length={len(audio_bytes)}")
 

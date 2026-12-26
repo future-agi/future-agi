@@ -221,8 +221,8 @@ describe("Providers page", () => {
     expect(screen.getByRole("button", { name: "Edit provider openai" })).toBeEnabled();
     const row = screen.getAllByTestId("ag-row")[0];
     expect(within(row).getByText("Unknown")).toBeInTheDocument();
-    // Requests, latency, error rate and recent failures: no figure.
-    expect(within(row).getAllByText("—")).toHaveLength(4);
+    // Requests, latency and error rate: no figure.
+    expect(within(row).getAllByText("—")).toHaveLength(3);
     expect(within(row).queryByText("391")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledOnce();
@@ -238,8 +238,8 @@ describe("Providers page", () => {
     state.healthQuery = { isPending: true };
     const { unmount } = renderPage();
     expect(screen.getByText("Loading provider statistics…")).toBeInTheDocument();
-    // Requests, latency, error rate and recent failures: no figure.
-    expect(within(screen.getAllByTestId("ag-row")[0]).getAllByText("—")).toHaveLength(4);
+    // Requests, latency and error rate: no figure.
+    expect(within(screen.getAllByTestId("ag-row")[0]).getAllByText("—")).toHaveLength(3);
     unmount();
     state.healthQuery = {};
     state.health = { providers: [{ id: "openai", request_count: 0, status: "healthy" }] };
@@ -277,7 +277,10 @@ describe("Providers page", () => {
 
   it.each([
     { cache: { enabled: false } },
-    { cache: { enabled: false }, org_sections_enforced: ["cache"] },
+    {
+      cache: { enabled: true },
+      gateway: { status: "healthy", cache_enabled: false, org_sections_enforced: [] },
+    },
     {
       org_sections_enforced: ["cache"],
       org_sections_not_enforced: { cache: "disabled by node" },
@@ -300,6 +303,27 @@ describe("Providers page", () => {
       expect(screen.queryByRole("button", { name: "Enable cache" })).toBeNull();
     },
   );
+
+  // Django's config: the org's own cache (off by default) at the top level,
+  // the gateway's report under `gateway`. An operator who turned the gateway
+  // cache on is never told the gateway runs no cache.
+  it("shows the cache as running when the gateway reports it on and the org cache is off", () => {
+    state.config = {
+      ...CONFIG,
+      cache: { enabled: false },
+      gateway: { status: "healthy", cache_enabled: true, org_sections_enforced: ["cache"] },
+    };
+    renderPage("/dashboard/gateway/providers/cache");
+    expect(
+      screen.queryByRole("heading", { name: "Response caching is off" }),
+    ).toBeNull();
+    expect(screen.queryByText(/does not run a response cache/)).toBeNull();
+    expect(screen.queryByText(/off on this gateway/)).toBeNull();
+    expect(screen.queryByTestId("gateway-cache-setup-notice")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Configure cache" }),
+    ).toBeInTheDocument();
+  });
 
   it("offers Cache when the node reports it enforced", () => {
     state.config = { ...CONFIG, org_sections_enforced: ["cache"] };

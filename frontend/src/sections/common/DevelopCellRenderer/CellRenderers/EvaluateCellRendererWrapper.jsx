@@ -35,8 +35,8 @@ const PartialInputWarningBadge = ({ warnings }) => {
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width="14px"
-          height="14px"
+          width="13px"
+          height="13px"
         />
       </Box>
     </CustomTooltip>

@@ -130,6 +130,43 @@ def read_file_chunk(
     return read_version_file_chunk(version, path, offset, max_bytes)
 
 
+def read_files_by_hash(version: HubSkillVersion, hashes: list[str]) -> dict:
+    """Read the files of one immutable version by content hash, kind-checked.
+
+    A hash is looked up in this version only, never in other versions or skills.
+    Each present hash returns its content once with every path that holds it;
+    the rest are listed as missing. The response is bounded by the version's own
+    size limits, and an ineligible (for example quarantined) version is refused
+    as a file read refuses it.
+    """
+    from model_hub.services.skills_hub.v12.resolution_leases import (
+        require_distribution_eligibility,
+    )
+
+    scoped_skill(version.skill)
+    require_distribution_eligibility(version)
+    found: dict[str, dict] = {}
+    rows = version.files.filter(sha256__in=hashes).select_related("blob")
+    for row in rows.order_by("path"):
+        entry = found.setdefault(
+            row.sha256,
+            {
+                "sha256": row.sha256,
+                "size_bytes": row.size_bytes,
+                "paths": [],
+                "content": row.blob.content,
+            },
+        )
+        entry["paths"].append(row.path)
+    return {
+        "skill_id": version.skill_id,
+        "version": version.number,
+        "digest": version.digest,
+        "files": [found[sha256] for sha256 in hashes if sha256 in found],
+        "missing": [sha256 for sha256 in hashes if sha256 not in found],
+    }
+
+
 def read_version_file_chunk(
     version: HubSkillVersion,
     path: str,

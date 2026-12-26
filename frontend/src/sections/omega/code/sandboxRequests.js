@@ -29,13 +29,13 @@ export const sandboxRequest = {
     path: sandboxRoutes.list(),
   }),
   /** The create body exactly as the drawer sends it (buildCreatePayload). */
-  create: (form) => ({
+  create: (form, caps) => ({
     id: "sandboxes.create",
     title: "Create a sandbox",
     route: "POST /workspace/sandboxes",
     method: "POST",
     path: sandboxRoutes.list(),
-    json: buildCreatePayload(form),
+    json: buildCreatePayload(form, caps),
     idempotent: "sandbox",
   }),
   get: (id) => ({
@@ -122,7 +122,7 @@ export const sandboxRequest = {
 export function sandboxCreateRequest(form, caps) {
   if (!form || !caps || caps.createRefusal) return null;
   if (Object.keys(validateForm(form, caps)).length > 0) return null;
-  return sandboxRequest.create(form);
+  return sandboxRequest.create(form, caps);
 }
 
 /** Whether a new sandbox may start now (the list page's New button). */

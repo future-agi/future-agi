@@ -29,6 +29,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextQuarantine,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events import outbox
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.r3.human_review import evidence_reference
 from model_hub.services.skills_hub.types import Actor
@@ -514,13 +515,16 @@ def submit_release_request(
         request.revision += 1
         request.status = "pending"
         request.save(update_fields=["revision", "status", "updated_at"])
-    HubSkillReleasePacket.objects.create(
+    created_packet = HubSkillReleasePacket.objects.create(
         **_scope(principal),
         request=request,
         revision=request.revision,
         fingerprint=_review_digest(actual),
         candidate_id=packet["candidate_version_id"],
         packet=actual,
+    )
+    outbox.enqueue_release_event(
+        packet=created_packet, event_type=outbox.RELEASE_SUBMITTED
     )
     request.hub_skill_recipients.exclude(recipient_id__in=recipient_ids).delete()
     for user_id in recipient_ids:
@@ -586,6 +590,9 @@ def _supersede_stale_requests(
                 continue
             other.status = "superseded"
             other.save(update_fields=["status", "updated_at"])
+            outbox.enqueue_release_event(
+                packet=packet, event_type=outbox.RELEASE_SUPERSEDED
+            )
 
 
 def _request_packet(
@@ -651,18 +658,43 @@ def get_release_receipt(*, principal: SkillPrincipal, request_id: UUID) -> dict:
     return result
 
 
+def _closed_request_detail(request: HubSkillReleaseRequest, subject_kind: str) -> dict:
+    return {
+        "request_id": str(request.pk),
+        "revision": request.revision,
+        "status": request.status,
+        "subject_id": str(request.skill_id),
+        "subject_kind": subject_kind,
+        "name": request.skill.name,
+        "author_id": str(request.author_id),
+    }
+
+
 def get_release_request(
     *, principal: SkillPrincipal, request_id: UUID
 ) -> tuple[HubSkillReleaseRequest, HubSkillReleasePacket]:
     request, packet = _request_packet(principal=principal, request_id=request_id)
     # Do not let retained packet JSON leak evidence after sharing is revoked.
-    for ref in packet.packet["evidence"]:
-        evidence_reference(
-            principal=principal,
-            source=ref["source"],
-            source_id=ref["source_id"],
-            shared=True,
-        )
+    try:
+        for ref in packet.packet["evidence"]:
+            evidence_reference(
+                principal=principal,
+                source=ref["source"],
+                source_id=ref["source_id"],
+                shared=True,
+            )
+    except SkillsHubError as exc:
+        if request.status not in _RENEWABLE_STATUSES:
+            raise SkillsHubError(
+                exc.code,
+                exc.message,
+                status=exc.status,
+                detail={
+                    **exc.detail,
+                    **_closed_request_detail(request, packet.packet["subject_kind"]),
+                },
+            ) from exc
+        raise
     return request, packet
 
 
@@ -737,6 +769,9 @@ def decide_release_request(
         else "approved"
     )
     request.save(update_fields=["status", "updated_at"])
+    outbox.enqueue_release_event(
+        packet=packet, event_type=outbox.RELEASE_DECIDED, decision=row
+    )
     return _receipt(
         lookup,
         digest,
@@ -873,6 +908,7 @@ def execute_release_request(
     # the actual executor and event, including no-op releases with no fabricated event.
     request.status = "released"
     request.save(update_fields=["status", "updated_at"])
+    outbox.enqueue_release_event(packet=packet, event_type=outbox.RELEASE_EXECUTED)
     executor = User.objects.get(pk=principal.user_id)
     return _receipt(
         lookup,
@@ -926,11 +962,18 @@ def _renewal_actor(principal: SkillPrincipal, request: HubSkillReleaseRequest) -
             403,
         )
     if request.status == "released":
-        raise _error("review_conflict", "This request was already executed.")
+        raise SkillsHubError(
+            "review_conflict",
+            "This request was already executed.",
+            status=409,
+            detail=_closed_request_detail(request, request.skill.kind),
+        )
     if request.status not in _RENEWABLE_STATUSES:
-        raise _error(
+        raise SkillsHubError(
             "review_conflict",
             "Only pending or approved release requests can be renewed.",
+            status=409,
+            detail=_closed_request_detail(request, request.skill.kind),
         )
 
 
@@ -1242,13 +1285,16 @@ def renew_release_request(
     request.revision += 1
     request.status = "pending"
     request.save(update_fields=["revision", "status", "updated_at"])
-    HubSkillReleasePacket.objects.create(
+    created_packet = HubSkillReleasePacket.objects.create(
         **_scope(principal),
         request=request,
         revision=request.revision,
         fingerprint=fingerprint,
         candidate_id=renewed["candidate_version_id"],
         packet=renewed,
+    )
+    outbox.enqueue_release_event(
+        packet=created_packet, event_type=outbox.RELEASE_RENEWED
     )
     # The renewing reviewer has inspected this exact revision; other assigned
     # reviewers still see it as unread.

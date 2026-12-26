@@ -11,6 +11,7 @@ from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.workspace import Workspace
+from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from tracer.models.project import Project
 from tracer.services import trace_skills
 from tracer.tests._ch_seed import seed_ch_spans
@@ -178,6 +179,71 @@ def test_page_detail_authoritative_identity_and_whole_trace_coverage(http, seede
     assert detail["coverage"]["rate"] == 0.25
 
 
+@pytest.mark.usefixtures("http")
+def test_a_signed_in_viewer_reads_the_skills_of_a_trace(
+    organization, workspace, project, seeded
+):
+    viewer = _viewer_client(organization, workspace)
+    scope = {"project_id": str(project.pk)}
+
+    page = viewer.post(
+        URL, {**scope, "projection": "page", "trace_ids": [seeded.trace]}, format="json"
+    )
+    detail = viewer.post(
+        URL, {**scope, "projection": "detail", "trace_id": seeded.trace}, format="json"
+    )
+    cohort = viewer.post(
+        URL,
+        {
+            **scope,
+            "projection": "cohort",
+            "filters": [skill("version_id", str(seeded.version.pk))],
+            "from": START.isoformat(),
+            "to": (START + timedelta(hours=1)).isoformat(),
+        },
+        format="json",
+    )
+
+    assert page.status_code == 200, page.content
+    [row] = page.json()["result"]["traces"][seeded.trace]["skills"]
+    assert row["name"] == seeded.skill.name
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["result"]["skills"] == [row]
+    assert cohort.status_code == 200, cohort.content
+    assert cohort.json()["result"]["summary"]["traces"] == 1
+
+    refused = viewer.post("/model-hub/skills/", {"name": "mine"}, format="json")
+    assert refused.status_code == 403
+    assert "Write access denied to this workspace" in refused.content.decode()
+
+
+@pytest.mark.usefixtures("http")
+def test_a_member_of_another_workspace_reads_no_skills_of_the_trace(
+    organization, workspace, project, seeded, user
+):
+    other = Workspace.objects.create(
+        name="Second team", organization=organization, is_active=True, created_by=user
+    )
+    outsider = _member_client(organization, other)
+    body = {
+        "project_id": str(project.pk),
+        "projection": "detail",
+        "trace_id": seeded.trace,
+    }
+
+    own = outsider.post(URL, body, format="json")
+    # The same person names the workspace they have no seat in.
+    outsider.defaults["HTTP_X_WORKSPACE_ID"] = str(workspace.pk)
+    outsider._credentials.pop("HTTP_X_WORKSPACE_ID")
+    foreign = outsider.post(URL, body, format="json")
+
+    assert own.status_code == 403, own.content
+    assert own.json()["code"] == "project_not_readable"
+    assert foreign.status_code == 403, foreign.content
+    assert foreign.json()["code"] != "project_not_readable"
+    assert seeded.skill.name not in own.content.decode() + foreign.content.decode()
+
+
 def test_cohort_uses_canonical_root_and_whole_trace_cost(http, seeded):
     response = http(
         projection="cohort",
@@ -343,21 +409,59 @@ def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
             seeded.span(
                 "load2",
                 name="skill.load",
-                span_attributes={**seeded.attrs, "gen_ai.agent.name": "second"},
-            )
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "second",
+                    "fi.skill.load.evidence": "agent_read",
+                },
+            ),
+            seeded.span(
+                "load3",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "another",
+                    "fi.skill.load.root_file": True,
+                    "fi.skill.files_read.ordinal": [0],
+                },
+            ),
+            seeded.span(
+                "count-only",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.files_read.unmanaged_count": 1,
+                    "fi.skill.load.evidence": "declared",
+                },
+            ),
         ],
         client=ch,
         version_from_created_at=True,
     )
-    first = http(projection="detail", trace_id=seeded.trace, limit=1).data["result"]
-    assert len(first["skills"]) == 1 and first["next_cursor"]
+    first = http(projection="detail", trace_id=seeded.trace, limit=2).data["result"]
+    assert len(first["skills"]) == 2 and first["next_cursor"]
     second = http(
-        projection="detail", trace_id=seeded.trace, limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=seeded.trace, limit=2, cursor=first["next_cursor"]
     ).data["result"]
     assert len(second["skills"]) == 1 and second["next_cursor"] is None
     assert second["skills"][0]["agent"] != first["skills"][0]["agent"]
+    page = http(projection="page", trace_ids=[seeded.trace]).data["result"]
+    rows = page["traces"][seeded.trace]["skills"]
+    assert rows == first["skills"] + second["skills"]
+    # Two agents loading the same version with the same evidence keep one row
+    # each, with their own agent link and load count.
+    assert [row["agent"] for row in rows] == ["worker", "second", "another"]
+    assert [
+        (row["evidence"], row["span_ids"], row["root_file"], row["loads"])
+        for row in rows
+    ] == [
+        ("delivered", ["load"], False, 1),
+        ("agent_read", ["load2"], False, 1),
+        ("delivered", ["load3"], True, 1),
+    ]
+    assert rows[0]["agent_key"] != rows[2]["agent_key"]
     changed = http(
-        projection="detail", trace_id=str(uuid4()), limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=str(uuid4()), limit=2, cursor=first["next_cursor"]
     )
     assert (
         changed.status_code == 400 and changed.data["code"] == "invalid_runtime_query"

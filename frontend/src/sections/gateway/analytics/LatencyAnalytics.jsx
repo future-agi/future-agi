@@ -6,6 +6,7 @@ import Chart from "react-apexcharts";
 import { useAnalyticsLatency } from "./hooks/useAnalyticsLatency";
 import { formatMs } from "../logs/logStatus";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
+import { unstoredLatencyNote } from "./unstoredNote";
 import { isWholeTick } from "./axisLabels";
 import { EMPTY } from "../utils/formatters";
 import {
@@ -63,12 +64,12 @@ function buildLatencyChartOptions(theme, time) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         // Whole milliseconds only (axisLabels.js); the tooltip shows each
         // point's own value.
         formatter: (val) =>
@@ -80,7 +81,7 @@ function buildLatencyChartOptions(theme, time) {
         text: "Latency (ms)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },
@@ -155,6 +156,14 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
   const timeseries = data?.timeseries;
 
   const chartSeries = useMemo(() => buildSeries(timeseries), [timeseries]);
+  const hasRequests = timeseries?.some(
+    (point) => Number(point.request_count) > 0,
+  );
+  const hasPercentiles = chartSeries.some(({ data: points }) =>
+    points.some(({ y }) => y != null),
+  );
+  const note =
+    isLoading || isPlaceholderData ? null : unstoredLatencyNote(summary);
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const chartOptions = useMemo(
@@ -215,12 +224,22 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
           </Box>
         ))}
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <ChartPanel
         title="Latency percentiles over time"
         caption={utc ? UTC_DAYS_NOTE : undefined}
         loading={isLoading || isPlaceholderData}
         height={320}
-        empty={!timeseries?.some((point) => Number(point.request_count) > 0)}
+        empty={!hasPercentiles}
+        emptyText={
+          hasRequests
+            ? "No log is stored for the requests in this range."
+            : undefined
+        }
       >
         <Chart
           type="line"

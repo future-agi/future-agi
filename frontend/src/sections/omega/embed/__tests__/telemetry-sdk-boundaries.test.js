@@ -93,7 +93,13 @@ describe("non-value and encoding boundaries", () => {
     expect(data[url]).toBe(points);
   });
 
-  it.each(["#ACCESS_TOKEN=", ";refresh_token=", "?sso_token="])(
+  it.each([
+    "#ACCESS_TOKEN=",
+    ";refresh_token=",
+    "?sso_token=",
+    "#challenge_token=",
+    "?challenge_token=",
+  ])(
     "scrubs %s including triple encoding and case-insensitive replay patterns",
     (separator) => {
       const raw = `/callback${separator}${secret};keep=1`;

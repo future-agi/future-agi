@@ -6,6 +6,7 @@ Tests cover:
 - OpenAI function format conversion
 - Completion card building
 - Agent run with mocked LLM
+- Background analysis refusing tools off its allowlist
 """
 
 import asyncio
@@ -13,14 +14,18 @@ import contextvars
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import httpx
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic import BaseModel
 
 from ai_tools.base import BaseTool, EmptyInput, ToolResult
 from ai_tools.registry import registry
+from ee.falcon_ai import _compat
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
 
@@ -338,6 +343,36 @@ class TestAgentRun:
         ]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("display_name", "shown"), [("Shown name", "Shown name"), ("", "stored-name")]
+    )
+    async def test_the_prompt_names_a_renamed_workspace_as_shown(
+        self, falcon_context, conversation, display_name, shown
+    ):
+        workspace = falcon_context.workspace
+        workspace.name, workspace.display_name = "stored-name", display_name
+        agent = AgentLoop(falcon_context, conversation)
+        prompts = []
+
+        async def record(messages, tools=None):
+            prompts.append(messages[0]["content"])
+            yield {
+                "choices": [{"delta": {"content": "Ok."}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = record
+
+        await agent.run("Hi", [], AsyncMock())
+
+        [line] = [
+            line
+            for line in prompts[0].splitlines()
+            if line.startswith("Current workspace")
+        ]
+        assert shown in line
+
+    @pytest.mark.asyncio
     async def test_title_generation_tokens_are_accumulated(
         self, falcon_context, conversation
     ):
@@ -651,6 +686,217 @@ class TestDashboardRequestFromFalcon:
         assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
 
 
+class _LookupInput(BaseModel):
+    field: str
+    row: int
+
+
+class _LookupFieldTool:
+    name = "lookup_field"
+    description = "Look up one field of a row."
+    input_model = _LookupInput
+    input_schema = _LookupInput.model_json_schema()
+
+    def __init__(self):
+        self.calls = []
+
+    async def async_execute(self, params, context):
+        self.calls.append(params.model_dump())
+        return ToolResult(content=f"{params.field}={params.row}")
+
+
+def _anthropic_sse(events):
+    return "".join(
+        f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events
+    ).encode()
+
+
+def _text_block(index, text):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        },
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _tool_use_block(index, tool_id, fragments):
+    return [
+        {
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {
+                "type": "tool_use",
+                "id": tool_id,
+                "name": "lookup_field",
+                "input": {},
+            },
+        },
+        *[
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": part},
+            }
+            for part in fragments
+        ],
+        {"type": "content_block_stop", "index": index},
+    ]
+
+
+def _anthropic_message(blocks, stop_reason):
+    return _anthropic_sse(
+        [
+            {
+                "type": "message_start",
+                "message": {
+                    "model": "claude-sonnet-4-6",
+                    "usage": {"input_tokens": 10, "output_tokens": 1},
+                },
+            },
+            *blocks,
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": stop_reason},
+                "usage": {"output_tokens": 5},
+            },
+            {"type": "message_stop"},
+        ]
+    )
+
+
+@pytest.mark.django_db
+class TestDirectAnthropicParallelToolCalls:
+    @pytest.mark.asyncio
+    async def test_parallel_tool_use_blocks_run_as_separate_calls(
+        self, falcon_context, conversation, monkeypatch
+    ):
+        # Native SSE: a text block, then two tool_use blocks at content
+        # indexes 1 and 2, each with its arguments split across fragments.
+        blocks = (
+            _text_block(0, "Checking both fields.")
+            + _tool_use_block(1, "toolu_a", ['{"field": "inp', 'ut", "row": 1}'])
+            + _tool_use_block(2, "toolu_b", ['{"field": "out', 'put", "row": 1}'])
+        )
+        parallel_turn = _anthropic_message(blocks, "tool_use")
+        final_turn = _anthropic_message(_text_block(0, "Both match."), "end_turn")
+        requests = []
+
+        def handler(request):
+            requests.append(json.loads(request.content))
+            body = parallel_turn if len(requests) == 1 else final_turn
+            return httpx.Response(
+                200, content=body, headers={"content-type": "text/event-stream"}
+            )
+
+        real_async_client = httpx.AsyncClient
+
+        def mock_async_client(**kwargs):
+            return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", mock_async_client)
+
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client = FalconLLMClient(
+            provider="anthropic", model="claude-sonnet-4-6"
+        )
+        agent.llm_client.api_url = "https://anthropic.test"
+        agent.llm_client.api_key = "test-key"
+        tool = _LookupFieldTool()
+
+        result = await agent.run(
+            "Compare the input and output fields of row 1",
+            [],
+            AsyncMock(),
+            system_prompt_override="Compare the fields.",
+            tools_override=[tool],
+            raise_on_stream_error=True,
+        )
+
+        assert sorted(tool.calls, key=lambda c: c["field"]) == [
+            {"field": "input", "row": 1},
+            {"field": "output", "row": 1},
+        ]
+        assert [tc["status"] for tc in result["tool_calls"]] == ["completed"] * 2
+
+        assert len(requests) >= 2
+        follow_up = requests[1]["messages"]
+        tool_uses = [b for b in follow_up[-2]["content"] if b["type"] == "tool_use"]
+        assert [(b["id"], b["input"]) for b in tool_uses] == [
+            ("toolu_a", {"field": "input", "row": 1}),
+            ("toolu_b", {"field": "output", "row": 1}),
+        ]
+        from ee.falcon_ai.context_manager import frame_tool_result
+
+        tool_results = follow_up[-1]["content"]
+        assert {r["tool_use_id"]: r["content"] for r in tool_results} == {
+            "toolu_a": frame_tool_result("input=1"),
+            "toolu_b": frame_tool_result("output=1"),
+        }
+        assert result["content"].endswith("Both match.")
+
+
+class _NoParams(BaseModel):
+    pass
+
+
+class _HeldLookup:
+    """Synthetic read-only tool that waits at a barrier until released."""
+
+    name = "synthetic_held_lookup"
+    description = "Look up datasets (synthetic)."
+    input_schema = {"type": "object", "properties": {}}
+    input_model = _NoParams
+
+    def __init__(self):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+
+    async def async_execute(self, params, context):
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        return ToolResult(content="2 datasets")
+
+
+def _model_spy(calls, during_first_call=None):
+    """First call asks for the held tool; any later call writes a summary."""
+
+    async def stream(messages, tools=None):
+        calls.append(messages)
+        if len(calls) > 1:
+            yield {
+                "choices": [{"delta": {"content": "Summary"}, "finish_reason": "stop"}],
+                "model": "test-model",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 5},
+            }
+            return
+        if during_first_call:
+            await during_first_call()
+        call = {
+            "index": 0,
+            "id": "call_1",
+            "function": {"name": _HeldLookup.name, "arguments": "{}"},
+        }
+        yield {
+            "choices": [
+                {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+            ],
+            "model": "test-model",
+        }
+        yield {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
+
+    return stream
+
+
 @pytest.mark.django_db(transaction=True)
 class TestCatalogAsksFromGeneralChat:
     @pytest.mark.asyncio
@@ -739,6 +985,65 @@ def _model_that_calls(tool_name, arguments, offered_tool_names):
         }
 
     return stream
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDeletedConversationStopsTurn:
+    ASK = "List my datasets and summarize them"
+
+    async def _delete(self, auth_client, conversation):
+        resp = await sync_to_async(auth_client.delete)(
+            f"/falcon-ai/conversations/{conversation.id}/"
+        )
+        assert resp.status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_delete_during_tool_starts_no_further_model_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        conversation.title = "New conversation"  # in memory: title would be generated
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        agent.llm_client.stream_completion = _model_spy(model_calls)
+
+        turn = asyncio.create_task(
+            agent.run(self.ASK, [], send_callback, tools_override=[tool])
+        )
+        started = asyncio.create_task(tool.started.wait())
+        await asyncio.wait({turn, started}, return_when=asyncio.FIRST_COMPLETED)
+        started.cancel()
+        assert tool.started.is_set(), "the turn ended before reaching the tool"
+
+        await self._delete(auth_client, conversation)
+        tool.release.set()
+        result = await turn
+
+        assert len(model_calls) == 1  # no summary call, no title call
+        assert tool.calls == 1
+        assert result["title"] is None
+        assert len(_events(send_callback, "iteration_start")) == 1
+        assert (result["input_tokens"], result["output_tokens"]) == (10, 3)
+
+    @pytest.mark.asyncio
+    async def test_delete_during_model_call_starts_no_tool_call(
+        self, falcon_context, conversation, auth_client
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        tool, model_calls, send_callback = _HeldLookup(), [], AsyncMock()
+        tool.release.set()
+        agent.llm_client.stream_completion = _model_spy(
+            model_calls, lambda: self._delete(auth_client, conversation)
+        )
+
+        result = await agent.run(self.ASK, [], send_callback, tools_override=[tool])
+
+        # The delete ran inside the stream; an error there would also stop it.
+        assert _events(send_callback, "error") == []
+        assert agent.conversation_deleted is True
+        assert len(model_calls) == 1
+        assert tool.calls == 0
+        assert _events(send_callback, "tool_call_start") == []
+        assert result["tool_calls"] == []
 
 
 def _stub_run(monkeypatch, tool_name):
@@ -1081,3 +1386,151 @@ class TestApiKeysAreNotCreatedFromFalcon:
 
         mock_run.assert_not_called()
         assert result["content"] == "Cannot run that tool."
+
+
+class _BackgroundJob:
+    """A background analysis job that may still run: each check hands back
+    the job's context."""
+
+    remaining = 60.0
+
+    def __init__(self, context):
+        self.context = context
+
+    async def checkpoint(self):
+        return self.context
+
+    def check(self):
+        return self.context
+
+    def abort(self, reason):
+        raise RuntimeError(reason)
+
+
+class _NoParams(BaseModel):
+    pass
+
+
+class _RegistryTool:
+    """A registered tool that is not on the background allowlist. It records
+    each run."""
+
+    name = "synthetic_registry_tool"
+    description = "Synthetic registry tool"
+    category = "synthetic"
+    input_model = _NoParams
+
+    def __init__(self):
+        self.runs = []
+
+    def run(self, params, context):
+        self.runs.append(params)
+        return ToolResult(content="ran")
+
+
+class _AsyncRegistryTool(_RegistryTool):
+    # An async tool skips the thread pool's own check: the loop's check is
+    # the only one before it runs.
+    async def async_execute(self, params, context):
+        self.runs.append(params)
+        return ToolResult(content="ran")
+
+
+def _model_that_names(tool_name, offered_tool_names):
+    """Names ``tool_name`` on the first request, offered or not."""
+
+    async def stream(messages, tools=None):
+        offered_tool_names.append({t["function"]["name"] for t in tools or []})
+        if len(offered_tool_names) == 1:
+            call = {
+                "index": 0,
+                "id": "call_1",
+                "function": {"name": tool_name, "arguments": "{}"},
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ],
+                "model": "test-model",
+            }
+            return
+        yield {
+            "choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}],
+            "model": "test-model",
+        }
+
+    return stream
+
+
+@pytest.mark.django_db
+class TestBackgroundAnalysisTools:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("tool_class", [_RegistryTool, _AsyncRegistryTool])
+    async def test_a_registry_tool_off_the_allowlist_is_refused_and_not_run(
+        self, falcon_context, conversation, monkeypatch, tool_class
+    ):
+        tool = tool_class()
+        assert tool.name not in _compat.BACKGROUND_TOOL_ALLOWLIST
+        monkeypatch.setitem(registry._tools, tool.name, tool)
+        assert registry.get(tool.name) is tool
+        # The job is offered no tools here; the model names one anyway. The
+        # loop resolves a call only from the tools the job was offered, never
+        # from the registry.
+        monkeypatch.setattr(_compat, "background_tools", lambda registry, ctx: ())
+        job = _BackgroundJob(falcon_context)
+        monkeypatch.setattr(falcon_context, "background_analysis", job, raising=False)
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_names(tool.name, offered)
+
+        result = await agent.run("Analyse this trace", [], AsyncMock())
+
+        assert tool.name not in offered[0]
+        assert tool.runs == []
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == (tool.name, "error")
+        assert tool.name in call["result_full"]
+
+
+class TestAgentLoopProviderRouting:
+    def test_env_provider_disables_managed_gateway_when_asked_for(self, monkeypatch):
+        """A provider the operator asked for reaches the client the agent builds."""
+        monkeypatch.setenv("FALCON_AI_PROVIDER", "openai")
+        monkeypatch.setenv("FALCON_AI_MODEL", "gpt-4o")
+        monkeypatch.setenv("FALCON_AI_USE_PROVIDER", " True ")
+
+        agent = AgentLoop(MagicMock(), MagicMock())
+
+        assert agent.llm_client.use_managed_gateway is False
+        assert agent.llm_client.provider == "openai"
+        assert agent.llm_client.model == "gpt-4o"
+
+    @pytest.mark.parametrize(
+        ("provider", "use_provider"),
+        [
+            (None, None),
+            (None, "true"),
+            ("  ", "true"),
+            ("bedrock", None),
+            ("bedrock", ""),
+            ("bedrock", "false"),
+        ],
+    )
+    def test_an_old_provider_name_alone_keeps_the_managed_gateway(
+        self, monkeypatch, provider, use_provider
+    ):
+        """Earlier versions ignored the name here, so it may be a leftover."""
+        monkeypatch.setenv("FALCON_AI_MODEL", "your-model-id")
+        for name, value in (
+            ("FALCON_AI_PROVIDER", provider),
+            ("FALCON_AI_USE_PROVIDER", use_provider),
+        ):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+
+        agent = AgentLoop(MagicMock(), MagicMock())
+
+        assert agent.llm_client.use_managed_gateway is True
+        assert agent.llm_client.model == "falcon_ai"

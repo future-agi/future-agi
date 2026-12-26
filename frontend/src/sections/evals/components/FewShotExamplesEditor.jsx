@@ -11,54 +11,60 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 
+const filled = (value) => value != null && String(value).trim() !== "";
+
 /**
- * Identify whether an item in `config.few_shot_examples` is a structured
- * inline example (vs. a legacy dataset ID / dataset ref object).
+ * Whether an entry of `config.few_shot_examples` says how to judge: its
+ * verdict, expected answer or rationale. The judge reads those as text
+ * (agentic_eval judged_examples.is_judged_example); a plain `{input, output}`
+ * example is a sample turn, and a dataset entry names its rows.
  */
 export function isStructuredFewShotExample(item) {
   if (!item || typeof item !== "object") return false;
+  const judged = ["expected_output", "verdict", "rationale"].some((key) =>
+    filled(item[key]),
+  );
   return (
-    "input" in item ||
-    "output" in item ||
-    "expected_output" in item ||
-    "verdict" in item ||
-    "rationale" in item
+    judged || (("input" in item || "output" in item) && filled(item.label))
   );
 }
 
+/** An example that holds its own text, not a reference to a dataset. */
+export const isLiteralFewShotExample = (item) =>
+  isStructuredFewShotExample(item) ||
+  Boolean(
+    item && typeof item === "object" && ("input" in item || "output" in item),
+  );
+
 /**
- * Partition mixed `config.few_shot_examples` entries into dataset references
- * and structured inline examples so legacy dataset selections are never lost.
+ * The entries without and with a judgement, each exactly as stored: a save
+ * returns what it was given unless the user changes an example.
  */
 export function partitionFewShotItems(items = []) {
-  const datasets = [];
-  const inlineExamples = [];
-  for (const item of Array.isArray(items) ? items : []) {
-    if (isStructuredFewShotExample(item)) {
-      const label =
-        item.label === "negative" || item.verdict === "fail"
-          ? "negative"
-          : "positive";
-      inlineExamples.push({
-        id: item.id || `ex-${inlineExamples.length + 1}`,
-        input: item.input ?? "",
-        output: item.output ?? "",
-        expected_output: item.expected_output ?? "",
-        verdict: item.verdict || (label === "negative" ? "fail" : "pass"),
-        score:
-          item.score != null && Number.isFinite(Number(item.score))
-            ? Number(item.score)
-            : label === "negative"
-              ? 0
-              : 1,
-        label,
-        rationale: item.rationale ?? "",
-      });
-    } else if (item) {
-      datasets.push(item);
+  const list = (Array.isArray(items) ? items : []).filter(Boolean);
+  return {
+    datasets: list.filter((item) => !isStructuredFewShotExample(item)),
+    inlineExamples: list.filter(isStructuredFewShotExample),
+  };
+}
+
+// The key of an example added here and not saved yet; it never reaches a save.
+const NEW_EXAMPLE_ID = /^few-shot-\d+-\d+$/;
+const isNewExample = (item) =>
+  isStructuredFewShotExample(item) && NEW_EXAMPLE_ID.test(item.id ?? "");
+const hasText = (ex) =>
+  filled(ex.input) || filled(ex.output) || filled(ex.expected_output);
+
+/** Why an added example cannot be saved yet, or null. An empty one is left out. */
+export function fewShotExamplesError(items = []) {
+  const { inlineExamples } = partitionFewShotItems(items);
+  for (const [index, example] of inlineExamples.entries()) {
+    if (isNewExample(example) && hasText(example)) {
+      const [message] = Object.values(validateFewShotExample(example));
+      if (message) return `Few-shot example ${index + 1}: ${message}`;
     }
   }
-  return { datasets, inlineExamples };
+  return null;
 }
 
 /**
@@ -85,18 +91,14 @@ export function validateFewShotExample(example = {}) {
 }
 
 /**
- * Serialize inline few-shot examples into the evaluator config payload format.
+ * `config.few_shot_examples` for a save: examples added here in the stored
+ * shape, without the empty ones; every other entry as it is.
  */
 export function serializeFewShotExamples(examples = []) {
   return (Array.isArray(examples) ? examples : [])
-    .filter(
-      (ex) =>
-        ex &&
-        (String(ex.input || "").trim() ||
-          String(ex.output || "").trim() ||
-          String(ex.expected_output || "").trim()),
-    )
+    .filter((ex) => ex && (!isNewExample(ex) || hasText(ex)))
     .map((ex) => {
+      if (!isNewExample(ex)) return ex;
       const label =
         ex.label === "negative" || ex.verdict === "fail"
           ? "negative"
@@ -229,7 +231,9 @@ const FewShotExamplesEditor = ({
             )}
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Author positive and negative calibration examples directly in the evaluator config.
+            Show the judge what passes and what fails. It reads each
+            example&apos;s input, output, expected answer, verdict, score and
+            rationale with its instructions.
           </Typography>
         </Box>
 
@@ -238,7 +242,7 @@ const FewShotExamplesEditor = ({
           variant="outlined"
           disabled={disabled || list.length >= maxExamples}
           onClick={handleAdd}
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
         >
           Add example
         </Button>
@@ -303,7 +307,7 @@ const FewShotExamplesEditor = ({
                       aria-label={`Mark example ${num} positive`}
                       color={isPositive ? "success" : "default"}
                       variant={isPositive ? "filled" : "outlined"}
-                      icon={<Iconify icon="solar:check-circle-bold" width={14} />}
+                      icon={<Iconify icon="solar:check-circle-bold" width={13} />}
                       label="Positive (Pass)"
                       onClick={() => !disabled && handleToggleLabel(idx, "positive")}
                     />
@@ -315,7 +319,7 @@ const FewShotExamplesEditor = ({
                       aria-label={`Mark example ${num} negative`}
                       color={!isPositive ? "error" : "default"}
                       variant={!isPositive ? "filled" : "outlined"}
-                      icon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+                      icon={<Iconify icon="solar:danger-circle-linear" width={13} />}
                       label="Negative (Fail)"
                       onClick={() => !disabled && handleToggleLabel(idx, "negative")}
                     />
@@ -354,7 +358,7 @@ const FewShotExamplesEditor = ({
                       disabled={disabled}
                       onClick={() => handleRemove(idx)}
                     >
-                      <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                      <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                     </IconButton>
                   </Stack>
                 </Stack>

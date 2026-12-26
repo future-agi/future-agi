@@ -28,7 +28,7 @@ vi.mock("../CompareDatasetSummaryIcon", () => ({
 import PromptCard from "../PromptCard";
 import DatasetComparePromptSummary from "../DatasetComparePromptSummary";
 
-describe("Prompt summary null avgTime handling (OME-1517)", () => {
+describe("Prompt summary null avgTime handling", () => {
   beforeEach(() => {
     getMock.mockReset();
     postMock.mockReset();
@@ -86,10 +86,19 @@ describe("Prompt summary null avgTime handling (OME-1517)", () => {
       data: {
         result: {
           "ds-1": {
-            avgTokens: 10,
-            avgCost: 0.001,
-            avgTime: null,
-            prompts: [{ name: "P1", inputToken: 4, outputToken: 6, totalToken: 10 }],
+            // functions.py get_prompt_stats, through compare-stats.
+            avg_tokens: 10,
+            avg_cost: 0.001,
+            avg_time: null,
+            prompts: [
+              {
+                id: "rp-1",
+                name: "P1",
+                input_token: 4,
+                output_token: 6,
+                total_token: 10,
+              },
+            ],
           },
         },
       },

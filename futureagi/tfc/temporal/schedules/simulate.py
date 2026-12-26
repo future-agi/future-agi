@@ -163,11 +163,32 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Discard environment versions built by Validate that nobody saved within a week",
     ),
     ScheduleConfig(
+        schedule_id="tick-suite-schedules",
+        activity_name="tick_suite_schedules",
+        interval_seconds=300,
+        queue="default",
+        description="Launch due scheduled suite runs and record the results of finished ones",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-orphan-remote-browser-sessions",
         activity_name="sweep_orphan_remote_browser_sessions",
         interval_seconds=300,
         queue="default",
         description="Close orphaned remote cloud browser sessions for terminal or expired hosted jobs",
         workflow_class=_remote_browser_sweeper_workflow(),
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-expired-sandbox-gateway-keys",
+        activity_name="sweep_expired_sandbox_gateway_keys",
+        interval_seconds=300,
+        queue="default",
+        description="Retire expired sandbox gateway keys and retry unconfirmed revokes",
+    ),
+    ScheduleConfig(
+        schedule_id="cleanup-unused-uploaded-bundles",
+        activity_name="cleanup_unused_uploaded_bundles",
+        interval_seconds=3600,
+        queue="default",
+        description="Delete expired, unreferenced hosted harness bundle uploads from object storage",
     ),
 ]

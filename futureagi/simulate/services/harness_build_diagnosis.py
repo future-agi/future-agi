@@ -6,6 +6,11 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.services.hosted_harness_diagnostics import (
     cached_attempt_redaction_values,
     redact_log_text,
@@ -21,6 +26,22 @@ _SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"generated_runtime_secret_material_detected:.*"),
         "A hardcoded secret or key-like string was detected in your agent repository.",
     ),
+    (
+        re.compile(r"bundle_secret_material_detected:.*"),
+        "A hardcoded secret or key-like string was detected in your agent repository while sealing the environment.",
+    ),
+    (
+        re.compile(r"bundle_secret_file_forbidden:.*"),
+        "A restricted secret file (such as .env or a private key) was found in your agent repository while sealing the environment.",
+    ),
+)
+
+_SECRET_MATERIAL_CODES = frozenset(
+    {
+        "bundle_secret_material_detected",
+        "bundle_secret_file_forbidden",
+        "generated_runtime_secret_material_detected",
+    }
 )
 
 _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -91,6 +112,189 @@ _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "Your agent server failed to bind and start cleanly.",
     ),
+)
+
+# Mirrors simulate.services.harness_failure_attribution._BUILD_FAILED_PROCESS_RE
+_BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+_HARNESS_OWNED_BUILD_PROCESSES = frozenset({"tool-proxy", "world-door", "mcp-toolbox"})
+
+_INSTALL_FAILURE_CODES = frozenset(
+    {
+        "dependency_install_failed",
+        "source_build_failed",
+        "build_failed",
+    }
+)
+
+_LOOPBACK_HOST_RE = re.compile(
+    r"(?:^|[\s:/@\[\(])(?:127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0)(?:$|[\s:/\]\),;])",
+    re.IGNORECASE,
+)
+
+_TRANSIENT_INSTALL_RETRY_RE = re.compile(
+    r"(?:\bWARNING:\s*Retrying\b|\bRetrying\s*\(Retry\()",
+    re.IGNORECASE,
+)
+
+_NON_FATAL_NPM_WARN_RE = re.compile(
+    r"^\s*(?:npm\s+warn\b|warning\b|WARN\b.*\bWill retry\b)",
+    re.IGNORECASE,
+)
+
+_PIP_INSTALL_FAILED_RE = re.compile(
+    r"(?:ERROR:\s*Could not find a version that satisfies the requirement|"
+    r"ERROR:\s*No matching distribution found\b)",
+    re.IGNORECASE,
+)
+
+_INSTALL_SUCCESS_BOUNDARY_RE = re.compile(
+    r"(?:"
+    r"\bSuccessfully installed\b"
+    r"|\badded\s+\d+\s+packages?\b"
+    r"|\bDone in\s+\d+(?:\.\d+)?\s*(?:ms|s)\b"
+    r"|\bInstalled\s+\d+\s+packages?\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_NON_BOUNDARY_AGENT_CODE_MESSAGES = frozenset(
+    {
+        "Installing your agent's dependencies failed.",
+        "Your agent command crashed, timed out, or exited before becoming ready during validation.",
+    }
+)
+_AGENT_CODE_BOUNDARY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    pattern
+    for pattern, message in _AGENT_CODE_ERROR_PATTERNS
+    if message not in _NON_BOUNDARY_AGENT_CODE_MESSAGES
+)
+
+_PIP_FROM_VERSIONS_RE = re.compile(r"\(from versions:\s*([^)]+)\)", re.IGNORECASE)
+_PIP_FAILED_REQ_RE = re.compile(
+    r"(?:satisfies the requirement|No matching distribution found for)\s+([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+_PIP_SIMPLE_PKG_RE = re.compile(r"/simple/([A-Za-z0-9._-]+)/", re.IGNORECASE)
+
+
+def _normalize_pip_pkg_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).strip().lower()
+
+
+_UV_REQUEST_ERROR_RE = re.compile(
+    r"(?:error sending request for url\s*\([^)]+\)|Failed to fetch:\s*`?https?://)",
+    re.IGNORECASE,
+)
+
+_UV_CAUSED_BY_NETWORK_RE = re.compile(
+    r"Caused by:.*(?:dns error|failed to lookup|connection refused|connection reset|"
+    r"timed out|proxy|tls|error trying to connect|temporary failure in name resolution|"
+    r"name or service not known)",
+    re.IGNORECASE,
+)
+
+_PUBLIC_PACKAGE_REGISTRY_RE = re.compile(
+    r"\b(?:"
+    r"registry\.npmjs\.org"
+    r"|registry\.yarnpkg\.com"
+    r"|pypi\.org"
+    r"|files\.pythonhosted\.org"
+    r"|registry\.pypi\.org"
+    r"|crates\.io"
+    r"|static\.crates\.io"
+    r"|index\.crates\.io"
+    r"|rubygems\.org"
+    r"|proxy\.golang\.org"
+    r"|sum\.golang\.org"
+    r"|repo\.maven\.apache\.org"
+    r"|deb\.debian\.org"
+    r"|archive\.ubuntu\.com"
+    r"|security\.ubuntu\.com"
+    r"|dl-cdn\.alpinelinux\.org"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_EGRESS_REFUSAL_RE = re.compile(
+    r"(?:"
+    r"\begress_blocked\b"
+    r"|blocked by egress"
+    r"|egress policy"
+    r"|not in allowed egress"
+    r"|disallowed host"
+    r"|Tunneling socket could not be established"
+    r"|Tunnel connection failed"
+    r"|\bProxyError\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_HTTP_403_RE = re.compile(
+    r"(?:"
+    r"\bERR_PNPM_FETCH_403\b"
+    r"|npm (?:ERR!|error) code E403\b"
+    r"|403\s+Forbidden"
+    r"|403\s+Client\s+Error"
+    r"|HTTP\s+403\b"
+    r"|status\s+code\s+403\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_REGISTRY_AUTH_ERROR_RE = re.compile(
+    r"(?:"
+    r"unable to authenticate"
+    r"|authentication\s+(?:failed|required|token)"
+    r"|invalid\s+(?:auth\s+)?token"
+    r"|bad\s+credentials"
+    r"|not\s+authorized"
+    r"|\bneed\s+auth\b"
+    r"|\bnpm_token\b"
+    r"|private\s+registry"
+    r"|permission\s+denied\s+to\s+package"
+    r")",
+    re.IGNORECASE,
+)
+
+_PRIVATE_REGISTRY_HOST_RE = re.compile(
+    r"\b(?:"
+    r"npm\.pkg\.github\.com"
+    r"|pkgs\.dev\.azure\.com"
+    r"|[^\s/]+\.jfrog\.io"
+    r"|[^\s/]+\.pkg\.dev"
+    r"|[^\s/]+\.d\.codeartifact\.[^\s/]+\.amazonaws\.com"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_INSTALL_NETWORK_REFUSAL_RE = re.compile(
+    r"(?:"
+    r"\begress_blocked\b"
+    r"|blocked by egress"
+    r"|egress policy"
+    r"|not in allowed egress"
+    r"|disallowed host"
+    r"|\bENOTFOUND\b"
+    r"|\bEAI_AGAIN\b"
+    r"|\bECONNREFUSED\b"
+    r"|\bEHOSTUNREACH\b"
+    r"|\bENETUNREACH\b"
+    r"|\bERR_PNPM_FETCH_403\b"
+    r"|\bERR_PNPM_META_FETCH_FAIL\b"
+    r"|npm (?:ERR!|error) code (?:E403|FETCH_ERROR)\b"
+    r"|403\s+Forbidden"
+    r"|403\s+Client\s+Error"
+    r"|HTTP\s+403\b"
+    r"|status\s+code\s+403\b"
+    r"|Tunneling socket could not be established"
+    r"|Tunnel connection failed"
+    r"|\bProxyError\b"
+    r"|\bNameResolutionError\b"
+    r"|\bNewConnectionError\b"
+    r"|Temporary failure in name resolution"
+    r"|Failed to establish a new connection"
+    r")",
+    re.IGNORECASE,
 )
 
 _HARNESS_INTERNAL_ERROR_RE = re.compile(
@@ -164,6 +368,7 @@ _CODE_OWNER_CODES = frozenset(
         "seed_failed",
         "depends_on_timeout",
         "bundle_secret_material_detected",
+        "bundle_secret_file_forbidden",
         "generated_runtime_secret_material_detected",
         "runtime_node_package_manager_missing",
         "runtime_node_lock_required",
@@ -176,10 +381,18 @@ _CODE_OWNER_CODES = frozenset(
     }
 )
 
+_UNSUPPORTED_RUNTIME_CODES = frozenset(
+    {
+        "runtime_bun_toolchain_missing",
+        "runtime_unsupported",
+    }
+)
+
 _CONFIG_OWNER_CODES = frozenset(
     {
         "credential_unavailable",
         "provider_credentials_invalid",
+        "provider_endpoint_invalid",
         "livekit_agent_name_missing",
         "phone_number_invalid",
         "agent_prompt_missing",
@@ -204,6 +417,259 @@ def _sanitize_excerpt(text: str, secret_values: Iterable[str] = ()) -> str:
     cleaned = _INTERNAL_PATH_RE.sub("[harness]", text)
     cleaned = _SOURCE_PREFIX_RE.sub("", cleaned)
     return redact_log_text(cleaned, secret_values).strip()
+
+
+def _matches_blocked_host(text: str, blocked_hosts: tuple[str, ...]) -> bool:
+    lowered = text.lower()
+    for host in blocked_hosts:
+        candidate = host.strip().lower()
+        if not candidate:
+            continue
+        pattern = (
+            r"(?:^|[\s:/@\[\(\'\"`])"
+            + re.escape(candidate)
+            + r"(?:$|[\s:/\]\),;\'\"`])"
+        )
+        if re.search(pattern, lowered):
+            return True
+    return False
+
+
+def _is_customer_install_step(code: str, primary_failure_text: str) -> bool:
+    if code in _INSTALL_FAILURE_CODES:
+        return True
+    match = _BUILD_FAILED_PROCESS_RE.search(primary_failure_text)
+    if match is None:
+        return False
+    process = match.group(1).strip()
+    return bool(process) and process not in _HARNESS_OWNED_BUILD_PROCESSES
+
+
+def _extract_egress_refusal_line(
+    raw_sources: list[str],
+    *,
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Return a sanitized refusal line for an explicit egress_blocked failure."""
+    for text in raw_sources:
+        if not text:
+            continue
+        for raw_line in reversed(text.splitlines()):
+            line = raw_line.strip()
+            if not line or _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+            if not is_explicit and _LOOPBACK_HOST_RE.search(line):
+                continue
+            if _TRANSIENT_INSTALL_RETRY_RE.search(line) and not is_explicit:
+                continue
+            if _INSTALL_NETWORK_REFUSAL_RE.search(line):
+                return _sanitize_excerpt(line, secret_values)[:400]
+    return None
+
+
+def _extract_uv_multiline_refusal(
+    lines: list[str],
+    *,
+    blocked_hosts: tuple[str, ...],
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Match multi-line uv request errors where URL and Caused by: dns/network error span lines."""
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if not _UV_REQUEST_ERROR_RE.search(line):
+            continue
+        block_lines = [line]
+        for nxt in lines[idx + 1 : idx + 6]:
+            if nxt.lower().startswith("caused by:"):
+                block_lines.append(nxt)
+            else:
+                break
+        block = " | ".join(block_lines)
+        has_network_cause = any(
+            _UV_CAUSED_BY_NETWORK_RE.search(part)
+            or _INSTALL_NETWORK_REFUSAL_RE.search(part)
+            for part in block_lines[1:]
+        )
+        if not has_network_cause:
+            continue
+        is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(block))
+        if not is_explicit and _LOOPBACK_HOST_RE.search(block):
+            continue
+        if (
+            is_explicit
+            or _PUBLIC_PACKAGE_REGISTRY_RE.search(block)
+            or _matches_blocked_host(block, blocked_hosts)
+        ):
+            return _sanitize_excerpt(block, secret_values)[:400]
+    return None
+
+
+def _extract_pip_multiline_refusal(
+    lines: list[str],
+    *,
+    blocked_hosts: tuple[str, ...],
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Match pip WARNING: Retrying lines when pip subsequently fails to resolve/install."""
+    failed_idx = -1
+    for idx in range(len(lines) - 1, -1, -1):
+        if _PIP_INSTALL_FAILED_RE.search(lines[idx]):
+            failed_idx = idx
+            break
+    if failed_idx < 0:
+        return None
+
+    # If pip reported available versions other than 'none' on a "Could not find a
+    # version" line for this failure, the index was reachable and the failure is a
+    # genuine version-pin mismatch rather than an egress/network refusal.
+    for check_idx in range(failed_idx, max(failed_idx - 3, -1), -1):
+        check_line = lines[check_idx]
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(check_line):
+            break
+        versions_match = _PIP_FROM_VERSIONS_RE.search(check_line)
+        if (
+            versions_match is not None
+            and versions_match.group(1).strip().lower() != "none"
+        ):
+            return None
+
+    failed_req_match = _PIP_FAILED_REQ_RE.search(lines[failed_idx])
+    failed_pkg = (
+        _normalize_pip_pkg_name(failed_req_match.group(1))
+        if failed_req_match is not None
+        else None
+    )
+
+    for idx in range(failed_idx - 1, -1, -1):
+        line = lines[idx]
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(line):
+            return None
+        if not _TRANSIENT_INSTALL_RETRY_RE.search(line):
+            continue
+        if not _INSTALL_NETWORK_REFUSAL_RE.search(line):
+            continue
+        is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+        if not is_explicit and _LOOPBACK_HOST_RE.search(line):
+            continue
+        simple_match = _PIP_SIMPLE_PKG_RE.search(line)
+        if (
+            failed_pkg is not None
+            and simple_match is not None
+            and _normalize_pip_pkg_name(simple_match.group(1)) != failed_pkg
+        ):
+            continue
+        is_pip_index = "/simple/" in line.lower() or bool(
+            _PUBLIC_PACKAGE_REGISTRY_RE.search(line)
+        )
+        if is_explicit or is_pip_index or _matches_blocked_host(line, blocked_hosts):
+            excerpt_text = f"{line} | {lines[failed_idx]}"
+            return _sanitize_excerpt(excerpt_text, secret_values)[:400]
+    return None
+
+
+def _is_agent_code_boundary(line: str) -> bool:
+    if (
+        _INSTALL_NETWORK_REFUSAL_RE.search(line)
+        or _UV_REQUEST_ERROR_RE.search(line)
+        or _UV_CAUSED_BY_NETWORK_RE.search(line)
+    ):
+        return False
+    return any(pattern.search(line) for pattern in _AGENT_CODE_BOUNDARY_PATTERNS)
+
+
+def _active_install_tail(lines: list[str]) -> list[str]:
+    """Return only lines after the latest install-success or agent-code boundary.
+
+    A tolerated network warning or refusal that precedes a successful install
+    or a later agent-code failure must never override the final failure block.
+    """
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(line) or _is_agent_code_boundary(line):
+            return lines[idx + 1 :]
+    return lines
+
+
+def _extract_install_network_failure(
+    raw_sources: list[str],
+    *,
+    code: str,
+    primary_failure_text: str,
+    blocked_hosts: Iterable[str] = (),
+    secret_values: Iterable[str] = (),
+) -> tuple[str, str] | None:
+    """Return (kind, sanitized_excerpt) for an install-step network or private-registry failure."""
+    if not _is_customer_install_step(code, primary_failure_text):
+        return None
+
+    normalized_hosts = tuple(
+        h for h in blocked_hosts if isinstance(h, str) and h.strip()
+    )
+    has_blocked_hosts = bool(normalized_hosts)
+    combined = "\n".join(text for text in raw_sources if text)
+    if not combined:
+        return None
+    combined_has_auth_error = bool(_REGISTRY_AUTH_ERROR_RE.search(combined))
+
+    for text in raw_sources:
+        if not text:
+            continue
+        lines = [raw_line.strip() for raw_line in text.splitlines() if raw_line.strip()]
+        lines = _active_install_tail(lines)
+        if not lines:
+            continue
+
+        for line in reversed(lines):
+            if _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            if _TRANSIENT_INSTALL_RETRY_RE.search(line):
+                continue
+            if not _INSTALL_NETWORK_REFUSAL_RE.search(line):
+                continue
+
+            is_explicit_egress = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+            if not is_explicit_egress and _LOOPBACK_HOST_RE.search(line):
+                continue
+
+            is_public_registry = bool(_PUBLIC_PACKAGE_REGISTRY_RE.search(line))
+            is_private_registry = bool(_PRIVATE_REGISTRY_HOST_RE.search(line))
+            is_403 = bool(_HTTP_403_RE.search(line))
+            matches_blocked = _matches_blocked_host(line, normalized_hosts)
+
+            if is_403 and not is_explicit_egress:
+                if _REGISTRY_AUTH_ERROR_RE.search(line) or (
+                    not has_blocked_hosts
+                    and (
+                        is_private_registry
+                        or (combined_has_auth_error and not is_public_registry)
+                    )
+                ):
+                    return (
+                        "private_registry_auth",
+                        _sanitize_excerpt(line, secret_values)[:400],
+                    )
+
+            if is_explicit_egress or is_public_registry or matches_blocked:
+                return ("egress", _sanitize_excerpt(line, secret_values)[:400])
+
+        uv_excerpt = _extract_uv_multiline_refusal(
+            lines,
+            blocked_hosts=normalized_hosts,
+            secret_values=secret_values,
+        )
+        if uv_excerpt is not None:
+            return ("egress", uv_excerpt)
+
+        pip_excerpt = _extract_pip_multiline_refusal(
+            lines,
+            blocked_hosts=normalized_hosts,
+            secret_values=secret_values,
+        )
+        if pip_excerpt is not None:
+            return ("egress", pip_excerpt)
+
+    return None
 
 
 def _extract_code_evidence(
@@ -258,14 +724,39 @@ def diagnose_build_failure(
         cached_attempt_redaction_values(attempt_id) if attempt_id is not None else None
     )
     secrets = (*secret_values, *(cached or ()))
+
+    from simulate.services.harness_failure_attribution import harness_owned_failure
+
+    if harness_owned_failure(failure):
+        return {
+            "owner": "infrastructure",
+            "title": "Temporary build infrastructure issue",
+            "message": _sanitize_excerpt(
+                raw_message
+                or "The build sandbox encountered a temporary infrastructure error.",
+                secrets,
+            )[:500],
+            "action_hint": "Try again to resume from the last completed step.",
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or "infrastructure_error",
+        }
+
     raw_details = failure.get("details")
     details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
     raw_harness = details.get("harness_failure")
     harness_failure: Mapping[str, Any] = (
         raw_harness if isinstance(raw_harness, Mapping) else {}
     )
+    raw_process_logs = details.get("process_logs")
+    if isinstance(raw_process_logs, Mapping):
+        process_logs_text = "\n".join(
+            v for v in raw_process_logs.values() if isinstance(v, str) and v
+        )
+    else:
+        process_logs_text = str(raw_process_logs or "")
     raw_sources = [
-        str(details.get("process_logs") or ""),
+        process_logs_text,
         str(harness_failure.get("message") or ""),
         str(harness_failure.get("detail") or ""),
         raw_message,
@@ -288,18 +779,82 @@ def diagnose_build_failure(
         if harness_internal
         else _extract_code_evidence(raw_sources, _SECRET_MATERIAL_PATTERNS, secrets)
     )
-    if secret_msg is not None:
+    if secret_msg is not None or code in _SECRET_MATERIAL_CODES:
+        if code in _SECRET_MATERIAL_CODES:
+            secret_code = code
+        elif secret_excerpt and "bundle_secret_file_forbidden:" in secret_excerpt:
+            secret_code = "bundle_secret_file_forbidden"
+        elif secret_excerpt and "bundle_secret_material_detected:" in secret_excerpt:
+            secret_code = "bundle_secret_material_detected"
+        else:
+            secret_code = "generated_runtime_secret_material_detected"
+
+        if secret_code == "bundle_secret_file_forbidden":
+            secret_title = "Restricted secret file in your agent code"
+            default_secret_msg = (
+                "A restricted secret file (such as .env or a private key) was found "
+                "in your agent repository while sealing the environment."
+            )
+            secret_hint = (
+                "Remove the secret file from the repository or archive, supply runtime "
+                "credentials under Environment values instead, then rebuild. Hosted "
+                "builds cannot allowlist committed secret files via a repository setting."
+            )
+        else:
+            secret_title = "Hardcoded secret in your agent code"
+            default_secret_msg = (
+                "A hardcoded secret or key-like string was detected in your agent "
+                "repository while sealing the environment."
+                if secret_code == "bundle_secret_material_detected"
+                else "A hardcoded secret or key-like string was detected in your agent repository."
+            )
+            secret_hint = (
+                "Remove the hardcoded key from the listed file (or replace example or "
+                "fixture keys matching secret patterns with a non-matching placeholder), "
+                "supply real credentials under Environment values, then rebuild. Hosted "
+                "builds cannot approve key-like strings via a repository setting."
+            )
+
         return {
             "owner": "agent_code",
-            "title": "Hardcoded secret in your agent code",
-            "message": secret_msg,
-            "action_hint": (
-                "Remove the hardcoded key or key-like string from the listed file, "
-                "load it from an environment variable instead, then rebuild."
-            ),
+            "title": secret_title,
+            "message": secret_msg or default_secret_msg,
+            "action_hint": secret_hint,
             "evidence_excerpt": secret_excerpt,
             "cause": cause or None,
-            "code": "generated_runtime_secret_material_detected",
+            "code": secret_code,
+        }
+
+    if code in _UNSUPPORTED_RUNTIME_CODES or cause in _UNSUPPORTED_RUNTIME_CODES:
+        is_bun = (
+            code == "runtime_bun_toolchain_missing"
+            or cause == "runtime_bun_toolchain_missing"
+        )
+        return {
+            "owner": "environment",
+            "title": (
+                "Bun runtime is not supported in hosted sandboxes"
+                if is_bun
+                else "Unsupported agent runtime"
+            ),
+            "message": _sanitize_excerpt(
+                raw_message
+                or (
+                    "Hosted build sandboxes currently ship Python and Node.js only; "
+                    "the Bun runtime is not available."
+                    if is_bun
+                    else "This repository requires a runtime that is not supported in hosted build sandboxes."
+                ),
+                secrets,
+            )[:500],
+            "action_hint": (
+                "Use a Python or Node.js runtime (with npm, pnpm, or yarn) and rebuild."
+                if is_bun
+                else "Use a supported Python or Node.js runtime and rebuild."
+            ),
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or cause,
         }
 
     if code == "agent_type_unsupported":
@@ -316,6 +871,24 @@ def diagnose_build_failure(
             "code": code,
         }
 
+    if code == EGRESS_BLOCKED or cause == EGRESS_BLOCKED:
+        hosts = blocked_hosts_from(failure)
+        refusal_excerpt = _extract_egress_refusal_line(
+            raw_sources, secret_values=secrets
+        )
+        return {
+            "owner": "environment",
+            "title": "Network access blocked by sandbox egress policy",
+            "message": _sanitize_excerpt(egress_blocked_message(hosts), secrets)[:500],
+            "action_hint": (
+                "Allow the required host in Additional egress domains "
+                "(security.allowed_egress_domains) and rebuild."
+            ),
+            "evidence_excerpt": refusal_excerpt,
+            "cause": cause or None,
+            "code": EGRESS_BLOCKED,
+        }
+
     if cause in _CAUSE_DIAGNOSES:
         owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
         message = friendly_code_msg or default_msg
@@ -327,6 +900,93 @@ def diagnose_build_failure(
             "evidence_excerpt": excerpt,
             "cause": cause,
             "code": code or cause,
+        }
+
+    from simulate.services.harness_failure_attribution import (
+        render_code_sentence,
+        seed_decision,
+    )
+
+    stored_public_code = str(failure.get("public_code") or "").strip()
+    seed_fields = (
+        None
+        if stored_public_code and stored_public_code != "world_seed_failed"
+        else seed_decision(failure)
+    )
+    if seed_fields is not None:
+        return {
+            "owner": "environment",
+            "title": "The world's starting data couldn't be loaded",
+            "message": render_code_sentence("world_seed_failed", seed_fields),
+            "action_hint": (
+                "Update the starting data for this environment so all values match "
+                "the expected column types, then rebuild."
+            ),
+            "evidence_excerpt": None,
+            "cause": "world_seed_failed",
+            "code": "world_seed_failed",
+        }
+
+    combined_raw_lower = "\n".join(raw_sources).lower()
+    is_build_timeout = (
+        "the harness did not finish the build in time" in combined_raw_lower
+        or "capabilities_expired" in combined_raw_lower
+    )
+
+    install_network_failure = (
+        None
+        if (harness_internal or domain == "infrastructure" or is_build_timeout)
+        else _extract_install_network_failure(
+            raw_sources,
+            code=code,
+            primary_failure_text=primary_failure_text,
+            blocked_hosts=blocked_hosts_from(failure),
+            secret_values=secrets,
+        )
+    )
+    if install_network_failure is not None:
+        failure_kind, install_refusal_excerpt = install_network_failure
+        if failure_kind == "private_registry_auth":
+            return {
+                "owner": "agent_config",
+                "title": "Private package registry authentication failed",
+                "message": _sanitize_excerpt(
+                    "Installing dependencies failed with HTTP 403 because the private "
+                    "package registry rejected the configured credentials.",
+                    secrets,
+                )[:500],
+                "action_hint": (
+                    "Check your private registry token or credentials under Environment "
+                    "values and rebuild."
+                ),
+                "evidence_excerpt": install_refusal_excerpt,
+                "cause": cause or None,
+                "code": code or "private_registry_auth_failed",
+            }
+        hosts = blocked_hosts_from(failure)
+        return {
+            "owner": "environment",
+            "title": "Package download blocked by sandbox network policy",
+            "message": _sanitize_excerpt(
+                egress_blocked_message(hosts)
+                if hosts
+                else (
+                    "Installing dependencies failed because the hosted sandbox refused "
+                    "or blocked a network request to a package registry."
+                ),
+                secrets,
+            )[:500],
+            "action_hint": (
+                "Add the required package registry domain to Additional egress domains "
+                "(security.allowed_egress_domains) or retry if the registry was temporarily unreachable."
+            ),
+            "evidence_excerpt": install_refusal_excerpt,
+            "cause": cause or None,
+            "code": (
+                EGRESS_BLOCKED
+                if hosts
+                else (code or "dependency_install_network_refused")
+            ),
         }
 
     if (

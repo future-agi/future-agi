@@ -309,8 +309,8 @@ export function LinkBtn({
   );
 }
 
-export function Or() {
-  return <div className="sg-or">or</div>;
+export function Or({ label = "or" }) {
+  return <div className="sg-or">{label}</div>;
 }
 
 export function Dots({ n, at }) {
@@ -377,6 +377,7 @@ export function Provider({
   icon,
   label,
   last,
+  lastLabel = "Last used",
   onClick,
   busy,
   disabled,
@@ -389,11 +390,11 @@ export function Provider({
       onClick={onClick}
       disabled={busy || disabled}
       aria-busy={busy || undefined}
-      aria-label={`${ariaLabel || label}${last ? " (last used)" : ""}`}
+      aria-label={`${ariaLabel || label}${last ? ` (${lastLabel.toLowerCase()})` : ""}`}
     >
       {busy ? <span className="sg-mini" /> : icon}
       {label}
-      {last && <span className="sg-last">Last used</span>}
+      {last && <span className="sg-last">{lastLabel}</span>}
     </button>
   );
 }
@@ -406,6 +407,8 @@ export function Field({
   invalid = false,
   help,
   eye = false,
+  showPasswordLabel = "Show password",
+  hidePasswordLabel = "Hide password",
   readOnly = false,
   dim = false,
   type = "text",
@@ -453,7 +456,7 @@ export function Field({
             type="button"
             className="sg-eye"
             onClick={() => setShown((v) => !v)}
-            aria-label={shown ? "Hide password" : "Show password"}
+            aria-label={shown ? hidePasswordLabel : showPasswordLabel}
           >
             {shown ? Ic.eyeOff(16) : Ic.eye(16)}
           </button>

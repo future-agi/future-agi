@@ -32,8 +32,13 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../DatasetTestMode", async () => ({
   default: (await import("react")).forwardRef(function DatasetPreview({
     model,
+    isSystemEval,
   }) {
-    return <output data-testid="source-model">{model || "No model"}</output>;
+    return (
+      <output data-testid="source-model" data-built-in={String(isSystemEval)}>
+        {model || "No model"}
+      </output>
+    );
   }),
 }));
 vi.mock("../TracingTestMode", async () => ({
@@ -53,6 +58,8 @@ vi.mock("../SimulationTestMode", async () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The page keeps the chosen tab in the address; start each test on Custom.
+  window.history.replaceState(null, "", "/");
   axios.post.mockResolvedValue({
     data: { status: true, result: { output: 1 } },
   });
@@ -165,6 +172,27 @@ describe("Code playground model suppression", () => {
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     expect(axios.post.mock.calls[0][1].model).toBe("turing_large");
   });
+});
+
+describe("Dataset testing of a built-in evaluator", () => {
+  // The Dataset tab offers no ranked run for a built-in evaluator.
+  it.each([true, false])(
+    "tells the Dataset tab whether the evaluator is built-in: %s",
+    async (isSystemEval) => {
+      render(
+        <TestPlayground
+          templateId="code"
+          evalType="code"
+          isSystemEval={isSystemEval}
+        />,
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Dataset" }));
+      expect(screen.getByTestId("source-model")).toHaveAttribute(
+        "data-built-in",
+        String(isSystemEval),
+      );
+    },
+  );
 });
 
 describe("Test Evaluation refused by the rate limit", () => {

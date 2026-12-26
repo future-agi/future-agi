@@ -22,7 +22,7 @@ func drainStream(t *testing.T, chunks []models.StreamChunk) []string {
 	close(ch)
 
 	tr := translator()
-	outCh, errCh := tr.StreamEventsFromCanonical(context.Background(), ch)
+	outCh, errCh := tr.StreamEventsFromCanonical(context.Background(), nil, ch)
 
 	var events []string
 	for b := range outCh {
@@ -295,4 +295,21 @@ func getFinishReason(cand interface{}) string {
 	cm := cand.(map[string]interface{})
 	r, _ := cm["finishReason"].(string)
 	return r
+}
+
+// A chunk with nothing to show, such as reasoning or usage alone, omits its
+// lists: Google clients iterate over them and fail on null.
+func TestStreamEventsFromCanonical_NoNullLists(t *testing.T) {
+	events := drainStream(t, []models.StreamChunk{
+		{Choices: []models.StreamChoice{{Delta: models.Delta{ReasoningContent: strPtr("thinking")}}}},
+		{Usage: &models.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8}},
+	})
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want 2: %q", len(events), events)
+	}
+	for _, ev := range events {
+		if strings.Contains(ev, "null") {
+			t.Errorf("event has a null field: %s", ev)
+		}
+	}
 }

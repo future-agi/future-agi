@@ -4,7 +4,6 @@ from typing import Any
 
 import structlog
 from django.db import InterfaceError, OperationalError
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -27,6 +26,7 @@ from tracer.utils.langfuse_upsert import (
     upsert_langfuse_trace,
 )
 from tracer.utils.otel import get_or_create_project
+from tracer.utils.parsers import IngestSafeJSONParser
 from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
@@ -135,7 +135,7 @@ class LangfuseIngestionView(APIView):
 
     # Use plain JSONParser — the Langfuse SDK sends camelCase keys (traceId,
     # startTime, etc.) and we must NOT convert them to snake_case.
-    parser_classes = [JSONParser]
+    parser_classes = [IngestSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
 

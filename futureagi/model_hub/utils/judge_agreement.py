@@ -6,6 +6,7 @@ import math
 from collections import Counter, defaultdict
 from typing import TypedDict
 
+from model_hub.utils import agreement
 from model_hub.utils.annotation_queue_helpers import _normalize_value
 from model_hub.utils.scoring import determine_pass_fail, extract_eval_value
 
@@ -105,16 +106,14 @@ def confusion(pairs, categories=None, detail=True) -> _ConfusionResult:
     }
     if not total:
         return out
-    hits = sum(1 for judge, human in pairs if judge == human)
-    out["accuracy"] = round(hits / total, 4)
+    rate = agreement.agreement_rate(pairs)
+    out["accuracy"] = None if rate is None else round(rate, 4)
     if not detail:
         return out
-    judge_counts = Counter(judge for judge, _ in pairs)
-    human_counts = Counter(human for _, human in pairs)
-    labels = list(categories or sorted(set(judge_counts) | set(human_counts)))
-    expected = sum(judge_counts[c] * human_counts[c] for c in labels) / total**2
-    if expected < 1:
-        out["cohens_kappa"] = round((hits / total - expected) / (1 - expected), 4)
+    labels = list(categories or sorted({label for pair in pairs for label in pair}))
+    kappa = agreement.cohens_kappa(pairs, labels)
+    if kappa is not None:
+        out["cohens_kappa"] = round(kappa, 4)
     grid = Counter(pairs)
     out["categories"] = labels
     out["confusion"] = [[grid[(row, col)] for col in labels] for row in labels]

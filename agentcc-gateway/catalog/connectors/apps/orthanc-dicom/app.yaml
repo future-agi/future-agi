@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "orthanc-dicom"
-version: "1.0.0"
+version: "1.0.3"
 name: "Orthanc DICOM"
 description: "Query, anonymize, route, and render CT/MRI DICOM studies and PACS archives via Orthanc Server."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.orthanc-server.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "vendor.domains"
     url: "https://api.orthanc-server.com/"

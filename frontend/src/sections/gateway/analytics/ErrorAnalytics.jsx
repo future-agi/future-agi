@@ -12,6 +12,7 @@ import useCardLayout from "../components/useCardLayout";
 import EventTime from "../components/EventTime";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredGroupNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 import GroupByToggle from "./GroupByToggle";
 import { EMPTY } from "../utils/formatters";
@@ -174,19 +175,19 @@ function buildErrorTrendOptions(theme, time) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => `${Number(val)?.toFixed(1) ?? 0}%`,
       },
       title: {
         text: "Error Rate (%)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },
@@ -238,7 +239,7 @@ function buildBreakdownBarOptions(theme, categories) {
     xaxis: {
       categories,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => {
           if (val >= 1000) return `${(val / 1000).toFixed(1)}K`;
           return val?.toString() ?? "0";
@@ -247,7 +248,7 @@ function buildBreakdownBarOptions(theme, categories) {
     },
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.primary, fontSize: "12px" },
+        style: { colors: theme.palette.text.primary, fontSize: "11px" },
         // Wide enough for the longest category name, "Rate limited by your
         // gateway", so no axis label ends in an ellipsis.
         maxWidth: 220,
@@ -407,6 +408,18 @@ const ErrorAnalytics = ({
       setGroupBy(newValue);
     }
   };
+  const note =
+    isLoading || isPlaceholderData
+      ? null
+      : unstoredGroupNote({
+          count: data?.unstored_errors,
+          noun: "error",
+          groupBy,
+          // Only the groups with the most errors are listed.
+          groupName: breakdown.some((item) => item.name === API_UNKNOWN_GROUP)
+            ? groupLabel(groupBy, API_UNKNOWN_GROUP)
+            : null,
+        });
 
   return (
     <AnalyticsQueryState
@@ -448,6 +461,12 @@ const ErrorAnalytics = ({
           />
         </Box>
       </Box>
+
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
 
       <Box
         sx={{

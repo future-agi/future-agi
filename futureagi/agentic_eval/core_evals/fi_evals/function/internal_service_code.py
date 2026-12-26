@@ -1,12 +1,14 @@
 """Code evals cannot reach the platform's internal services.
 
-The code executor's egress guard denies private and cluster addresses, so a
-code eval that calls model serving never gets an answer. The built-in
-Embedding Similarity and Semantic List Contains evals were such code until
-they moved into the backend (SYSTEM_EVALS_VERSION 29), and a user's copy of
-either still is: it caught the connection error and scored 0.0, which reads
-as a real result. Such code is refused before it runs, with an error that
-names the built-in eval to use instead. The user's eval is left as it is.
+A sandbox run has no network by default, and the executor's egress policy
+refuses private and cluster addresses when it has one, so a code eval that
+calls model serving there never gets an answer. The stored code of the built-in
+Embedding Similarity and Semantic List Contains evals is such code, which is
+why the backend scores those two itself (``embedding_evals``). A user's changed
+copy of either has to run as written: it would catch the connection error and
+score 0.0, which reads as a real result. Such code is refused before it runs,
+with an error that names the built-in eval to use instead. The user's eval is
+left as it is.
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ INTERNAL_SERVICE_MESSAGE = (
     "use the built-in {name} eval"
 )
 
-# The keyword the engine handed only to those two built-ins, and the serving
-# host their code fell back to.
+# The keyword the engine hands only to those two built-ins, and the serving
+# host their code falls back to.
 _SERVING_REFERENCES = (
     re.compile(r"\b_model_serving_url\b"),
     re.compile(r"https?://serving(?=[:/'\"\s]|$)"),
@@ -49,9 +51,27 @@ def builtin_for_internal_service_code(code: object) -> str | None:
     return "embedding_similarity"
 
 
+def _serving_is_private() -> bool:
+    """Whether model serving is known to be where the sandbox may not connect."""
+    from agentic_eval.core.embeddings.serving_client import serving_base_url
+    from tfc.utils.ssrf_guard import (
+        HostNotResolved,
+        SsrfBlocked,
+        assert_url_host_public,
+    )
+
+    try:
+        assert_url_host_public(serving_base_url())
+    except HostNotResolved:
+        return False  # Not known to be private: the run reports what it finds.
+    except SsrfBlocked:
+        return True
+    return False
+
+
 def refuse_internal_service_code(code: object) -> None:
     """Raise ``CodeEvalInternalServiceError`` for code that calls an internal
-    service; return for any other code."""
+    service the sandbox may not connect to; return for any other code."""
     name = builtin_for_internal_service_code(code)
-    if name is not None:
+    if name is not None and _serving_is_private():
         raise CodeEvalInternalServiceError(INTERNAL_SERVICE_MESSAGE.format(name=name))

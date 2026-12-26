@@ -15,7 +15,7 @@ def test_eval_name_picker_sanitizes_clickhouse_failure():
     from tracer.views.trace import TraceView
 
     view = TraceView()
-    request = SimpleNamespace(query_params={"project_id": "project-1"})
+    request = SimpleNamespace(validated_query_data={"project_id": "project-1"})
     view.request = request
 
     project_scope = MagicMock()
@@ -31,7 +31,7 @@ def test_eval_name_picker_sanitizes_clickhouse_failure():
 
     with (
         patch(
-            "tracer.views.trace._project_queryset_for_request",
+            "tracer.views.trace._eval_catalog_projects",
             return_value=project_scope,
         ),
         patch("tracer.views.trace.CustomEvalConfig.objects", config_manager),

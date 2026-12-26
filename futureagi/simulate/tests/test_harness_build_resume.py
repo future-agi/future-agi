@@ -82,6 +82,7 @@ def _stub_job(
         environment_id=environment_id,
         agent_version_id=agent_version_id,
         agent_version=agent_version,
+        schema_version="futureagi.harness-job.v1",
         state=state,
         current_stage=stage,
         current_attempt_number=1,
@@ -2625,10 +2626,12 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             "build_still_stopping",
             409,
         )
+        assert resume_err.value.retryable is True
         assert (retry_err.value.code, retry_err.value.status_code) == (
             "build_still_stopping",
             409,
         )
+        assert retry_err.value.retryable is True
         mock_start.assert_not_called()
 
         # Case 2: Temporal describe unreachable -> 503 scheduler_unavailable.
@@ -2684,6 +2687,7 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
             "build_still_stopping",
             409,
         )
+        assert cleanup_err.value.retryable is True
 
     def test_409_when_already_running_run_job_or_rounds_exceeded(self, user, workspace):
         running = _create_parked_db_job(
@@ -2730,10 +2734,10 @@ class TestAtomicResumeTransactionsConflictsAndReverts:
     def test_503_revert_preserves_old_checkpoint_on_start_over_and_cleans_up_on_success(
         self, user, workspace
     ):
-        cp_key = "harness-build-checkpoints/org/job/keep-me.tar.gz"
-        job = _create_parked_db_job(
-            user, workspace, checkpoint_key=cp_key, resume_stage="scenarios"
-        )
+        job = _create_parked_db_job(user, workspace, resume_stage="scenarios")
+        cp_key = f"harness-build-checkpoints/{job.organization_id}/{job.id}/kept.tar.gz"
+        job.payload["metadata"][BUILD_CHECKPOINT_KEY]["object_key"] = cp_key
+        job.save(update_fields=["payload"])
 
         # 503 on start_over MUST NOT delete the old checkpoint object before launch succeeds!
         with (

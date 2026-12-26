@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -32,6 +33,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services.money_freeze import freeze_reason_for
+from tfc.settings.stripe_billing import stripe_key_mode
 
 OUTCOMES = ("succeeded", "failed", "requires_action")
 AUTO_TOPUP_CATEGORY = "auto_topup"
@@ -122,12 +124,11 @@ def configure_auto_topup(
 
 def _require_current_consent(version: str, actor: User | None) -> None:
     """Refuse, before any write, an outdated version or a missing actor."""
-    from agentcc.services.auto_reload_consent import require_consent_actor
-
     from agentcc.auto_reload_terms import (
         AutoReloadConsentError,
         require_current_consent_version,
     )
+    from agentcc.services.auto_reload_consent import require_consent_actor
 
     try:
         require_current_consent_version(version)
@@ -141,10 +142,23 @@ def _today_start(now: datetime) -> datetime:
     return day.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def _is_stripe_live_configured() -> bool:
+    """Return True when live Stripe mode is configured via STRIPE_LIVE or key prefix."""
+    if getattr(settings, "STRIPE_LIVE", False):
+        return True
+    return stripe_key_mode(getattr(settings, "STRIPE_SECRET_KEY", None)) == "live"
+
+
 def claim_auto_topup(org: Organization):
     from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
+    from ee.usage.services.managed_credits import (
+        AutoTopupClaim,
+        StripeMode,
+        _require_mode_allowed,
+    )
 
-    from ee.usage.services.managed_credits import AutoTopupClaim
+    if _is_stripe_live_configured():
+        _require_mode_allowed(StripeMode.LIVE)
 
     now = timezone.now()
     with transaction.atomic():

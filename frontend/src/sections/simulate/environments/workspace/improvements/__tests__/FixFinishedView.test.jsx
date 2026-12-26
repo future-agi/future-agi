@@ -15,6 +15,7 @@ import { SnackbarProvider } from "notistack";
 
 import {
   fixtureFixRun,
+  mustPassRefused,
   resetFixRunFixtures,
   updateFixtureFixRun,
 } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
@@ -134,8 +135,9 @@ describe("FixVerdict", () => {
   it("says it was proven on the targets only when nothing was held back", () => {
     renderUi(<FixVerdict fix={fixOf("fix-ready-no-held")} />);
     expect(screen.getByText("Proven on the targets only")).toBeInTheDocument();
-    expect(screen.queryByText("Held back")).toBeNull();
-    expect(screen.queryByText("Overfit gap")).toBeNull();
+    expect(screen.queryByTestId("verdict-card-held")).toBeNull();
+    expect(screen.getByTestId("verdict-card-target")).toBeInTheDocument();
+    expect(screen.queryByText(/new cases/)).toBeNull();
     expect(screen.queryByText("Limited validation")).toBeNull();
     expect(listResult(fixOf("fix-ready-no-held")).note).toMatch(
       /^Proven on the targets only · /,
@@ -157,7 +159,7 @@ describe("FixVerdict", () => {
     expect(screen.queryByText("Limited validation")).toBeNull();
   });
 
-  it("shows the server's headline and caveats as written", () => {
+  it("shows the server's headline and caveats as written", async () => {
     const fix = fixOf("fix-ready-archive");
     const winner = fix.candidates.find((c) => c.outcome === "winner");
     winner.wording = {
@@ -169,9 +171,15 @@ describe("FixVerdict", () => {
       ],
     };
     renderUi(<FixVerdict fix={fix} />);
-    expect(
-      screen.getByText("Held-back pass rate 17% → 83%. Said by the server."),
-    ).toBeInTheDocument();
+    // The line says the result plainly; the server's sentence reads on hover.
+    const sentence = screen.getByTestId("verdict-sentence");
+    expect(sentence).toHaveTextContent(
+      "Better on tests it never saw. No must-pass test broke.",
+    );
+    await userEvent.setup().hover(sentence);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Held-back pass rate 17% → 83%. Said by the server.",
+    );
     // Caveats show as a count on the checks line; their text under Show all.
     expect(screen.getByTestId("verdict-caveat-count")).toHaveTextContent(
       "2 notes",
@@ -245,17 +253,24 @@ describe("FixVerdict", () => {
     return fix;
   };
 
-  it("shows the winner's cost and reply time as cards, and none without a ceilings check", () => {
+  it("shows the winner's cost per run and latency as cards, and none without a ceilings check", async () => {
     const { unmount } = renderUi(<FixVerdict fix={withCeilingParts()} />);
     const latency = within(screen.getByTestId("verdict-card-latency"));
-    expect(latency.getByText("Reply time")).toBeInTheDocument();
+    expect(latency.getByText("Latency")).toBeInTheDocument();
     expect(latency.getByText("+10%")).toBeInTheDocument();
+    // Two lines a card; what the number was decided on reads on hover.
     expect(
-      latency.getByText("1.10 s against 1.00 s on the current version"),
-    ).toBeInTheDocument();
+      latency.queryByText("1.10 s against 1.00 s on the current version"),
+    ).toBeNull();
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-latency"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "1.10 s against 1.00 s on the current version",
+    );
     const cost = within(screen.getByTestId("verdict-card-cost"));
-    expect(cost.getByText("Cost / conversation")).toBeInTheDocument();
+    expect(cost.getByText("Cost per run")).toBeInTheDocument();
     expect(cost.getByText("Not measured")).toBeInTheDocument();
+    // The old names are gone.
+    expect(screen.queryByText(/Reply time|Cost \/ conversation/)).toBeNull();
     unmount();
 
     renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
@@ -272,9 +287,15 @@ describe("FixVerdict", () => {
       .click(screen.getByRole("button", { name: "Show all" }));
 
     const checks = within(screen.getByTestId("verdict-checks"));
-    const latency = checks.getByText("Reply time").parentElement;
-    const cost = checks.getByText("Agent's cost").parentElement;
-    expect(within(latency).queryByText("Reply time unknown")).toBeNull();
+    // The footer names them too; the expanded list's rows carry data-check.
+    const rowOf = (label) =>
+      checks
+        .getAllByText(label)
+        .find((el) => el.parentElement.hasAttribute("data-check"))
+        .parentElement;
+    const latency = rowOf("Latency");
+    const cost = rowOf("Cost per run");
+    expect(within(latency).queryByText("Latency unknown")).toBeNull();
     expect(
       within(latency).getByText(
         "Within the limit: 1.10 s against 1.00 s on the current version, allowed up to 1.25 s.",
@@ -316,9 +337,9 @@ describe("FixVerdict", () => {
     ];
     renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
 
-    const latency = screen.getByText("Reply time").parentElement;
-    const cost = screen.getByText("Agent's cost").parentElement;
-    expect(within(latency).queryByText("Reply time unknown")).toBeNull();
+    const latency = screen.getByText("Latency").parentElement;
+    const cost = screen.getByText("Cost per run").parentElement;
+    expect(within(latency).queryByText("Latency unknown")).toBeNull();
     expect(
       within(latency).getByText(
         "Within the limit: 1.10 s against 1.00 s on the current version, allowed up to 1.25 s.",
@@ -333,7 +354,9 @@ describe("FixVerdict", () => {
     const fix = fixOf("fix-ready-archive");
     fix.candidates.forEach((c) => delete c.verdict.tiers);
     const { unmount } = renderUi(<FixVerdict fix={fix} />);
-    expect(screen.getByText(/Held-back pass rate/)).toBeInTheDocument();
+    expect(screen.getByTestId("verdict-sentence")).toHaveTextContent(
+      "Better on tests it never saw.",
+    );
     expect(screen.queryByText(/^Checks ·/)).toBeNull();
     unmount();
     renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
@@ -359,7 +382,7 @@ describe("FixVerdict", () => {
     expect(listResult(fix).note).toMatch(/^Limited validation · /);
   });
 
-  it("shows a positive Verified · N held back badge when ready with enough held-back scenarios", () => {
+  it("shows a positive Verified badge when ready with enough held back, the count on hover", async () => {
     const fix = fixOf("fix-ready-archive", {
       limited_validation: false,
       request: {
@@ -369,7 +392,14 @@ describe("FixVerdict", () => {
     });
     renderUi(<FixVerdict fix={fix} />);
     expect(screen.getByTestId("verified-held-back-badge")).toHaveTextContent(
-      "Verified · 4 held back",
+      /^Verified$/,
+    );
+    // What Verified means, with the count, reads on hover.
+    await userEvent
+      .setup()
+      .hover(screen.getByTestId("verified-held-back-badge"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "run again on the 4 tests it never saw and the must-pass tests",
     );
     expect(screen.queryByText("Limited validation")).toBeNull();
   });
@@ -393,6 +423,7 @@ describe("FixVerdict", () => {
       <FixVerdict
         fix={fixOf("fix-ready-archive", {
           limited_validation: true,
+          held_back_verified_min: 7,
           request: {
             ...fixOf("fix-ready-archive").request,
             held_back_scenario_keys: ["h1", "h2", "h3", "h4"],
@@ -574,7 +605,7 @@ describe("FixFinishedView, no safe improvement", () => {
     // Each trial's result in plain words from its own numbers; the engine's text is never shown.
     expect(
       numbers.getByText(
-        "Candidate 1 · Target scenarios: 0% → 0%, not a clear gain.",
+        "Candidate 1 · Tests it practised on: 0% → 0%, not a clear gain.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -696,7 +727,7 @@ describe("FixDecisionDrawer without a kept trial", () => {
   const checkNames = (trial) =>
     trial
       .getAllByText(
-        /^(Change is valid|Target scenarios|Held-back scenarios|Must-pass scenarios)$/,
+        /^(Change is valid|Tests it practised on|Tests it never saw|Must-pass scenarios)$/,
       )
       .map((el) => el.textContent);
 
@@ -714,7 +745,7 @@ describe("FixDecisionDrawer without a kept trial", () => {
       const trial = within(screen.getByTestId(`rejected-${attempt}`));
       expect(trial.getByText(`Candidate ${attempt}`)).toBeInTheDocument();
       expect(checkNames(trial)).toEqual([
-        "Target scenarios",
+        "Tests it practised on",
         "Change is valid",
         "Must-pass scenarios",
       ]);
@@ -736,7 +767,7 @@ describe("FixDecisionDrawer without a kept trial", () => {
     const row = trial.getByText("Must-pass scenarios").parentElement;
     expect(
       within(row).getByText(
-        "Not run: an earlier check failed (Target scenarios)",
+        "Not run: an earlier check failed (Tests it practised on)",
       ),
     ).toBeInTheDocument();
     expect(row.getAttribute("data-check")).toBe("not-run");
@@ -765,10 +796,12 @@ describe("FixDecisionDrawer without a kept trial", () => {
 
     const trial = within(screen.getByTestId("rejected-1"));
     expect(
-      trial.getByText("Rejected. Target scenarios 0% → 0%."),
+      trial.getByText("Rejected. Tests it practised on 0% → 0%."),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByTestId("rejected-2")).getByText("Target scenarios"),
+      within(screen.getByTestId("rejected-2")).getByText(
+        "Tests it practised on",
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -846,9 +879,7 @@ describe("FixFinishedView", () => {
     });
     const ending = within(screen.getByTestId("epoch-ending"));
     expect(ending.getByText(serverMsg)).toBeInTheDocument();
-    expect(
-      ending.getByTestId("too-few-variations-guidance"),
-    ).toHaveTextContent(
+    expect(ending.getByTestId("too-few-variations-guidance")).toHaveTextContent(
       "Add more failing scenarios to the environment or run again.",
     );
     expect(ending.queryByText(/let the epoch write variations/)).toBeNull();
@@ -1185,18 +1216,49 @@ describe("FixFinishedView, candidates", () => {
     expect(screen.queryByTestId("finished-diagnosis")).toBeNull();
   });
 
-  it("shows the gap's size, its side in words", () => {
+  it("shows each pass rate as a card from live to proposed, in the new words", () => {
+    renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
+    const held = within(screen.getByTestId("verdict-card-held"));
+    expect(held.getByText("Tests it never saw")).toBeInTheDocument();
+    expect(held.getByText("17% → 83%")).toBeInTheDocument();
+    expect(held.getByText("↑ 66 pts")).toBeInTheDocument();
+    const target = within(screen.getByTestId("verdict-card-target"));
+    expect(target.getByText("Tests it practised on")).toBeInTheDocument();
+    expect(target.getByText("33% → 100%")).toBeInTheDocument();
+    // Two lines a card: no note repeating the label or the Verified badge.
+    expect(screen.queryByText(/tuned on|re-run after the pick/)).toBeNull();
+    // None of the old names are left on the strip.
+    expect(screen.queryByText(/Held back|Overfit gap|^Target$/)).toBeNull();
+  });
+
+  it("answers works on new cases, and warns when it may not", async () => {
     const fix = fixOf("fix-ready-archive");
     const winner = fix.candidates.find((c) => c.outcome === "winner");
     winner.verdict.target_pass_rate = [0.3, 0.71];
     winner.verdict.held_back_pass_rate = [0.2, 0.8];
+    const { unmount } = renderUi(<FixVerdict fix={fix} />);
+    const answer = within(screen.getByTestId("verdict-card-new-cases"));
+    expect(answer.getByText("Works on new cases?")).toBeInTheDocument();
+    expect(answer.getByText("Yes")).toBeInTheDocument();
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-new-cases"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Unseen tests did 9 pts better than practised ones.",
+    );
+    unmount();
+
+    // A drop reads down, and practised tests doing better answers No.
+    winner.verdict.target_pass_rate = [0.3, 0.9];
+    winner.verdict.held_back_pass_rate = [0.6, 0.4];
     renderUi(<FixVerdict fix={fix} />);
-    const gap = within(screen.getByTestId("verdict-card-gap"));
-    expect(gap.getByText("9 pts")).toBeInTheDocument();
     expect(
-      gap.getByText("held back did better than target"),
+      within(screen.getByTestId("verdict-card-held")).getByText("↓ 20 pts"),
     ).toBeInTheDocument();
-    expect(gap.queryByText(/-9/)).toBeNull();
+    expect(
+      within(screen.getByTestId("verdict-card-new-cases")).getByText("No"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("verdict-sentence")).toHaveTextContent(
+      "Worse on tests it never saw.",
+    );
   });
 
   it("says nothing about a diagnosis a finished epoch never ran", () => {
@@ -1354,7 +1416,9 @@ describe("Ship", () => {
     expect(shipPosts()).toHaveLength(0);
     await user.click(confirm);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Default" })).toBeDisabled(),
+      expect(
+        screen.getByRole("button", { name: "Candidate 3 is the default" }),
+      ).toBeDisabled(),
     );
     expect(shipPosts()[0][0]).toMatch(/make-default\/$/);
   });
@@ -1471,6 +1535,136 @@ describe("Ship", () => {
       await screen.findByRole("button", { name: "Download patch" }),
     ).toBeInTheDocument();
   });
+});
+
+describe("Ship anyway", () => {
+  // Candidate 2 of the no-improvement fix fixed its targets but broke a
+  // must-pass check on a case nobody protected, so it may ship on a reason.
+  beforeEach(() => {
+    updateFixtureFixRun("fix-no-improvement", (f) => ({
+      ...f,
+      candidates: [
+        f.candidates[0],
+        mustPassRefused("fix-no-improvement", 2, ["on-time-cancel: escalated"]),
+      ],
+    }));
+  });
+
+  it("ships a trial only its must-pass check refused, on a required reason, and says who shipped it", async () => {
+    const user = userEvent.setup();
+    renderPage("fix-no-improvement");
+    expect(
+      await screen.findByText("Broke must-pass: on-time-cancel: escalated"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ship anyway" }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", {
+      name: "Make default",
+    });
+    expect(confirm).toBeDisabled();
+    await user.type(
+      within(dialog).getByLabelText(/Why ship it anyway/),
+      "The escalation copy changed on purpose",
+    );
+    await user.click(confirm);
+    expect(shipPosts()[0]).toEqual([
+      expect.stringMatching(/fix-no-improvement-c2\/make-default\/$/),
+      { override_reason: "The escalation copy changed on purpose" },
+    ]);
+    expect(
+      await screen.findByText(
+        /Shipped anyway by Test User · .*: The escalation copy changed on purpose/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Candidate 2 is the default" }),
+    ).toBeDisabled();
+  });
+
+  it("lets one Ship cover the winner and a trial only must-pass refused", async () => {
+    updateFixtureFixRun("fix-ready-archive", (f) => ({
+      ...f,
+      candidates: f.candidates.map((c) =>
+        c.attempt === 1
+          ? {
+              ...c,
+              override: {
+                ...c.override,
+                allowed: true,
+                regressions: ["late-fee: waived"],
+              },
+            }
+          : c,
+      ),
+    }));
+    const user = userEvent.setup();
+    renderPage("fix-ready-archive");
+    expect(screen.queryByRole("button", { name: "Ship anyway" })).toBeNull();
+    const { dialog, confirm } = await confirmShip(user, "Make default");
+    // The winner leads and ships without a reason.
+    expect(within(dialog).queryByLabelText(/Why ship it anyway/)).toBeNull();
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "Candidate to ship" }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Candidate 1 · Broke must-pass checks",
+      }),
+    );
+    expect(
+      within(dialog).getByText("Must-pass late-fee: waived"),
+    ).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByLabelText(/Why ship it anyway/), "ok");
+    await user.click(confirm);
+    expect(shipPosts()[0]).toEqual([
+      expect.stringMatching(/fix-ready-archive-c1\/make-default\/$/),
+      { override_reason: "ok" },
+    ]);
+  });
+
+  it.each([
+    [
+      "fix_override_reason_required",
+      422,
+      "Give a reason to ship this candidate anyway.",
+    ],
+    [
+      "fix_override_not_needed",
+      422,
+      "This candidate passed every check. Ship it without a reason.",
+    ],
+    [
+      "fix_candidate_not_proven",
+      422,
+      "This candidate can't ship: it failed more than a must-pass check.",
+    ],
+    ["fix_run_active", 409, "Wait for the epoch to finish, then ship."],
+  ])(
+    "says why the platform refused it: %s",
+    async (error, statusCode, copy) => {
+      hooks.ship = {
+        isPending: false,
+        mutateAsync: vi
+          .fn()
+          .mockRejectedValue({ statusCode, error, message: error }),
+      };
+      const user = userEvent.setup();
+      renderPage("fix-no-improvement");
+      await user.click(
+        await screen.findByRole("button", { name: "Ship anyway" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.type(
+        within(dialog).getByLabelText(/Why ship it anyway/),
+        "ok",
+      );
+      await user.click(
+        within(dialog).getByRole("button", { name: "Make default" }),
+      );
+      expect(await screen.findByText(copy)).toBeInTheDocument();
+    },
+  );
 });
 
 describe("Epoch UI polish regressions", () => {

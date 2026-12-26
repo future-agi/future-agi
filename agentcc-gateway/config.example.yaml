@@ -460,6 +460,42 @@ providers:
   #   models:
   #     - MiniMaxAI/MiniMax-M3-MXFP8
 
+  # atlascloud:
+  #   api_key: "${ATLASCLOUD_API_KEY}"
+  #   type: "atlascloud"             # auto-sets base_url, api_format, api_path_prefix
+  #   models:
+  #     - qwen/qwen3.5-flash
+  #     - deepseek-ai/deepseek-v4-pro
+  #   # Pricing: the bundled model database has no Atlas Cloud entries, and
+  #   # lookup strips the vendor prefix, so these ids would be priced at another
+  #   # provider's list price (deepseek-v4-pro) or at $0 (qwen3.5-flash). Set the
+  #   # prices you are actually billed under model_database.overrides (see the
+  #   # "Override model metadata" block below) before relying on budgets/credits.
+
+  # orcarouter:
+  #   api_key: "${ORCAROUTER_API_KEY}"
+  #   type: "orcarouter"
+  #   models:
+  #     - orcarouter/auto
+
+  # nodecode:  # https://nodecode.ai/cyber (https://api.nodecode.ai/v1)
+  #   api_key: "${NODECODE_API_KEY}"
+  #   type: "nodecode"
+  #   models:
+  #     - nodecode-cyber-v1
+
+  # GreenPT (https://docs.greenpt.ai/get-started): EU inference at
+  # https://api.greenpt.ai/v1 by default. For US inference set
+  # base_url: "https://api.us.greenpt.ai" (the /v1 prefix is applied once).
+  # greenpt:
+  #   api_key: "${GREENPT_API_KEY}"
+  #   type: "greenpt"                # auto-sets base_url, api_format, api_path_prefix
+  #   auto_discover: true            # authenticated GET /v1/models
+  #   # Or set auto_discover: false and list the models instead:
+  #   # models:
+  #   #   - glm-5.3
+  #   #   - green-embedding
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
@@ -706,8 +742,8 @@ routing:
 # (a key without org_id), bypasses both tiers with x-agentcc-cache:
 # skip_org_disabled, so with no org configs nothing is cached. Their
 # default_ttl applies to both tiers unless a request overrides it. A semantic
-# backend is configured only by the self-hosted operator; an org's
-# cache.semantic subsection is not applied.
+# backend is configured only by the self-hosted operator, and each org must
+# also switch on its own cache.semantic.enabled (off by default).
 # cache:
 #   enabled: true
 #   default_ttl: 5m                        # Default cache entry TTL
@@ -717,6 +753,12 @@ routing:
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
 #   #   x-agentcc-cache-force-refresh: true  # Skip cache read, refresh entry
 #   #   Cache-Control: no-store            # Skip caching entirely
+#   edge:
+#     enabled: false                       # Also requires per-org cache.enabled: true
+#     default_ttl: 300                     # seconds (Cache-Control: public, max-age)
+#     max_size: 65536                      # bytes
+#     cacheable_models: []                 # empty = all eligible models
+#     require_opt_in: false                # require edge_cache_opt_in: "true" metadata
 
 # rate_limiting:
 #   enabled: true
@@ -908,6 +950,12 @@ guardrails:
 #                                      # privacy.trace_content (default false), full
 #                                      # content mode and permitted retention.
 #   sample_rate: 0.1                   # 10% of requests
+#   refusal_spans_per_second: 10       # default (burst 20). Cap on spans for
+#                                      # requests refused before tracing (key
+#                                      # gate, IP ACL, auth, RBAC), applied
+#                                      # after sampling, so a key-scanning burst
+#                                      # cannot crowd real traffic out of the
+#                                      # export queue. Negative = no cap.
 #   trace_propagation: false           # honour an inbound W3C `traceparent`:
 #                                      # adopt its trace id and nest this span
 #                                      # under the caller's span instead of
@@ -987,8 +1035,11 @@ guardrails:
 # land as agentcc.metadata.<key> on the span and in the request log. The header
 # wins if the same key comes through both, because infrastructure tagging should
 # not be overridable by the payload it forwards. Values are strings; keys under
-# auth_, key_, org_, budget_, ratelimit_, cost, cache_, guardrail_ and credit_
-# are reserved for the gateway's own plugins and are silently dropped. There is
+# auth_, key_, org_, budget_, ratelimit_, cache_, guardrail_, credit_, credits_,
+# rbac_, license_, inspection_, edge_cache, auto_, managed_, agent_, omega_,
+# run_, step, ledger_, route_reason., prompt_cache_, and account_pool_ (as well
+# as exact internal keys such as cost) are reserved for the gateway's own
+# plugins and are silently dropped. There is
 # deliberately no un-prefixed passthrough: a bare key could shadow a gen_ai.*
 # convention the backend reads.
 #
@@ -1125,8 +1176,12 @@ guardrails:
 #   prefix: "agentcc:"
 #   file_ttl: 168h                   # shared Files API retention TTL (default 7d; env: AGENTCC_REDIS_FILE_TTL)
 #   require_durable: false
+#   quota_url: ""                    # the backend's Redis as redis:// or rediss:// URL, when usage pauses and free limits are in another server or database than this one (env: AGENTCC_QUOTA_REDIS_URL)
 
 # Edge / region-aware routing.
+# After upgrading the gateway, regenerate the edge worker script from
+# GET /-/admin/edge/config and redeploy it so requests carry the current
+# x-agentcc-edge-worker-version header for conditional 304 revalidation.
 # edge:
 #   enabled: true
 #   regions:
@@ -1157,8 +1212,15 @@ guardrails:
 # the app's key-create request can take longer. Default 30s.
 # control_plane:
 #   url: "http://localhost:8000"
+#   logs_webhook_url: ""               # optional dedicated request-log backend (env AGENTCC_LOGS_WEBHOOK_URL); empty = url
 #   admin_token: "${CONTROL_PLANE_ADMIN_TOKEN}"
 #   webhook_secret: "${CONTROL_PLANE_WEBHOOK_SECRET}"
+# Hosted authoring keys require auth, Redis, and this authenticated webhook.
+# Their usage outbox is independent of optional request logging and is retained
+# at <redis.prefix>authoring:usage:v1 until the platform accepts it. Use persistent
+# Redis (AOF or snapshots) with noeviction; do not expire or trim this hash.
+# Deploy the platform's authoring-meter migration and compatible ALK runtime
+# before launching authoring with scoped keys. A missing meter refuses requests.
 #   sync_on_startup: true
 #   sync_interval: 60s                 # with a URL: (0,60s]; otherwise clamped to 60s
 #   key_sync_grace: 30s                # 0 = default (30s)

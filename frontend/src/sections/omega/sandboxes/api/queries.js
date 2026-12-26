@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import {
   CancelledError,
   isCancelledError,
@@ -62,7 +64,6 @@ export const sandboxKeys = {
     ...rest,
   ],
   environments: (scope) => ["omega-sandboxes", scope, "environments"],
-  volumes: (scope) => ["omega-sandboxes", scope, "volumes"],
   settings: (scope) => ["omega-sandboxes", scope, "settings"],
 };
 
@@ -85,6 +86,7 @@ export function isTransient(error) {
  * did not answer properly: it may answer next time, and a read changes nothing.
  */
 const retry = (count, error) =>
+  !isRouteRefusedByGateway(error) &&
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
 
@@ -104,6 +106,14 @@ export function newIdempotencyKey() {
   return `fa-sbx-${random}`;
 }
 
+export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
+  return (query) => {
+    if (!enabled) return false;
+    if (isRouteRefusedByGateway(query?.state?.error)) return false;
+    return intervalMs;
+  };
+}
+
 export function useSandboxList({ recovery = false } = {}) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -119,7 +129,7 @@ export function useSandboxList({ recovery = false } = {}) {
     // A recovery owner can only use an answer issued for this visit. Query
     // cache freshness must not defer that first read until the list poll.
     ...(recovery ? { refetchOnMount: "always" } : {}),
-    refetchInterval: LIST_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
   });
 }
 
@@ -136,7 +146,7 @@ export function useSandbox(id, { recovery = false } = {}) {
       recovery,
     ),
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
   });
 }
 
@@ -242,7 +252,7 @@ export function useActivity(id) {
     // EE's account ids and system actor names stay out of the page.
     select: withActorWords,
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
     retry,
   });
 }
@@ -254,7 +264,7 @@ export function useSandboxMetrics(id, enabled = true) {
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
     enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
-    refetchInterval: enabled ? 5_000 : false,
+    refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });
 }
@@ -273,17 +283,6 @@ export function useSandboxServices(id, enabled = true) {
   });
 }
 
-export function useSandboxVolumes(enabled = true) {
-  const api = useSandboxesApi();
-  const scope = useScope();
-  return useQuery({
-    queryKey: sandboxKeys.volumes(scope),
-    queryFn: ({ signal }) => api.volumes({ signal }),
-    enabled: Boolean(enabled) && typeof api.volumes === "function",
-    retry: false,
-  });
-}
-
 export function useSandboxNetworkPolicy(id, enabled = true) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -298,6 +297,8 @@ export function useSandboxNetworkPolicy(id, enabled = true) {
   });
 }
 
+export const DEFAULT_FILE_WATCH_POLL_MS = 5_000;
+
 export function useFileList(id, path, enabled) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -307,6 +308,274 @@ export function useFileList(id, path, enabled) {
     enabled: Boolean(id) && enabled,
     retry,
   });
+}
+
+/**
+ * Subscribe to live sandbox workspace file changes via `api.watchFiles` (SSE),
+ * immediately invalidating the sandbox file list query on every change event.
+ * Automatically falls back to periodic polling (`pollIntervalMs`, default 5s)
+ * when live watch is unsupported or unavailable, and tears down cleanly with
+ * zero leaked streams or timers on unmount or when `enabled` becomes false.
+ */
+const EXPIRED_RECONNECT_DELAYS_MS = [500, 1_500, 3_000];
+
+function getClosedReason(ev) {
+  const raw =
+    typeof ev?.reason === "string"
+      ? ev.reason
+      : typeof ev?.data?.reason === "string"
+        ? ev.data.reason
+        : "";
+  return raw.trim().toLowerCase();
+}
+
+export function useFileWatch(
+  id,
+  path = "",
+  {
+    enabled = true,
+    recursive = true,
+    pollIntervalMs = DEFAULT_FILE_WATCH_POLL_MS,
+    onEvent,
+  } = {},
+) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+
+  const [mode, setMode] = useState("idle");
+  const [connected, setConnected] = useState(false);
+  const [lastEvent, setLastEvent] = useState(null);
+
+  useEffect(() => {
+    if (!enabled || !id) {
+      setMode("idle");
+      setConnected(false);
+      return undefined;
+    }
+
+    let active = true;
+    let serverClosed = false;
+    let fallbackTimer = null;
+    let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    let currentController = null;
+    let currentHandle = null;
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeCurrentStream = () => {
+      const ctrl = currentController;
+      const h = currentHandle;
+      currentController = null;
+      currentHandle = null;
+      ctrl?.abort();
+      h?.close?.();
+    };
+
+    const startFallbackPolling = () => {
+      if (!active || serverClosed || fallbackTimer !== null) return;
+      clearReconnectTimer();
+      setMode("polling");
+      setConnected(false);
+      fallbackTimer = setInterval(() => {
+        if (!active) return;
+        void queryClient.invalidateQueries({
+          queryKey: sandboxKeys.sub(scope, id, "files", path),
+        });
+      }, pollIntervalMs);
+    };
+
+    const scheduleExpiredReconnect = () => {
+      if (!active || serverClosed || reconnectTimer !== null) return;
+      if (reconnectAttempts >= EXPIRED_RECONNECT_DELAYS_MS.length) {
+        startFallbackPolling();
+        return;
+      }
+      const delayMs = EXPIRED_RECONNECT_DELAYS_MS[reconnectAttempts];
+      reconnectAttempts += 1;
+      setConnected(false);
+      setMode("reconnecting");
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!active || serverClosed) return;
+        openStream({ isExpiredReconnect: true });
+      }, delayMs);
+    };
+
+    const openStream = ({ isExpiredReconnect = false } = {}) => {
+      if (!active || serverClosed) return;
+      closeCurrentStream();
+      const controller = new AbortController();
+      currentController = controller;
+      let attemptExpired = false;
+      let opened = false;
+
+      const handleAttemptFailure = () => {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          attemptExpired ||
+          serverClosed
+        ) {
+          return;
+        }
+        if (isExpiredReconnect && !opened) {
+          scheduleExpiredReconnect();
+        } else {
+          startFallbackPolling();
+        }
+      };
+
+      try {
+        const handle = api.watchFiles(id, {
+          path,
+          recursive,
+          signal: controller.signal,
+          onOpen: () => {
+            if (!active || controller.signal.aborted || serverClosed) return;
+            opened = true;
+            reconnectAttempts = 0;
+            clearFallbackTimer();
+            clearReconnectTimer();
+            setMode("live");
+            setConnected(true);
+            if (isExpiredReconnect) {
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
+          },
+          onEvent: (ev) => {
+            if (!active || !ev || controller.signal.aborted || serverClosed) {
+              return;
+            }
+            if (ev.event === "heartbeat") {
+              opened = true;
+              reconnectAttempts = 0;
+              setMode("live");
+              setConnected(true);
+              return;
+            }
+            if (ev.event === "closed") {
+              const reason = getClosedReason(ev);
+              if (reason === "expired") {
+                attemptExpired = true;
+                closeCurrentStream();
+                scheduleExpiredReconnect();
+                return;
+              }
+              serverClosed = true;
+              clearReconnectTimer();
+              clearFallbackTimer();
+              closeCurrentStream();
+              setConnected(false);
+              setMode("idle");
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.one(scope, id),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+              return;
+            }
+            if (
+              ev.event === "change" ||
+              ev.event === "create" ||
+              ev.event === "modify" ||
+              ev.event === "delete" ||
+              ev.event === "rename"
+            ) {
+              const changeEvent = {
+                type: ev.type || ev.event,
+                path: typeof ev.path === "string" ? ev.path : "",
+                ...(typeof ev.previousPath === "string"
+                  ? { previousPath: ev.previousPath }
+                  : {}),
+                isDir: Boolean(ev.isDir),
+                size: ev.size,
+                mtimeMs: ev.mtimeMs,
+                seq: ev.seq,
+                at: ev.at,
+              };
+              opened = true;
+              reconnectAttempts = 0;
+              setMode("live");
+              setConnected(true);
+              setLastEvent(changeEvent);
+              onEventRef.current?.(changeEvent);
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
+          },
+        });
+
+        if (
+          currentController === controller &&
+          !controller.signal.aborted &&
+          !attemptExpired &&
+          !serverClosed
+        ) {
+          currentHandle = handle;
+        } else {
+          handle?.close?.();
+          return;
+        }
+
+        Promise.resolve(handle?.done).then(
+          (result) => {
+            if (
+              !active ||
+              controller.signal.aborted ||
+              attemptExpired ||
+              serverClosed
+            ) {
+              return;
+            }
+            if (result?.closed === true) return;
+            if (result?.ok === false || result?.ended === true) {
+              handleAttemptFailure();
+            }
+          },
+          () => {
+            handleAttemptFailure();
+          },
+        );
+      } catch {
+        handleAttemptFailure();
+      }
+    };
+
+    if (typeof api.watchFiles !== "function") {
+      startFallbackPolling();
+    } else {
+      openStream();
+    }
+
+    return () => {
+      active = false;
+      clearReconnectTimer();
+      clearFallbackTimer();
+      closeCurrentStream();
+    };
+  }, [api, enabled, id, path, pollIntervalMs, queryClient, recursive, scope]);
+
+  return { mode, connected, lastEvent };
 }
 
 export function useFileContent(id, relPath) {

@@ -47,3 +47,65 @@ describe("CostCell drops float noise from summed costs", () => {
     expect(container.textContent).toBe(expected);
   });
 });
+
+// The trace list API reports price availability apart from the amount
+// (cost_status / price_known). Three traces for a model with no catalog price:
+// an explicit $0.037, an explicit 0 (known free) and no cost at all.
+describe("CostCell tells unpriced usage from known free usage", () => {
+  const tokens = {
+    prompt_tokens: 100,
+    completion_tokens: 21,
+    total_tokens: 121,
+  };
+  it.each([
+    [
+      "explicit amount",
+      { ...tokens, cost: 0.037, cost_status: "known", price_known: true },
+      "$0.037",
+    ],
+    [
+      "explicit zero",
+      { ...tokens, cost: 0, cost_status: "known", price_known: true },
+      "$0.00",
+    ],
+    [
+      "no price",
+      { ...tokens, cost: null, cost_status: "unknown", price_known: false },
+      "Unknown",
+    ],
+  ])("renders the %s row", (_name, row, expected) => {
+    const { container } = render(<CostCell value={row.cost} data={row} />);
+    expect(container.textContent).toBe(expected);
+  });
+
+  it("explains the unknown price on hover", () => {
+    render(
+      <CostCell
+        value={null}
+        data={{
+          ...tokens,
+          cost: null,
+          cost_status: "unknown",
+          price_known: false,
+        }}
+      />,
+    );
+    const cell = screen.getByTestId("cost-cell-unknown-price");
+    expect(cell).toHaveAttribute(
+      "aria-label",
+      "Price unknown for this model. This usage is unpriced, not free.",
+    );
+  });
+
+  it("never guesses an unknown price from a zero cost with tokens", () => {
+    const { container } = render(<CostCell value={0} data={{ ...tokens }} />);
+    expect(container.textContent).toBe("$0.00");
+  });
+
+  it("keeps a dash for a missing cost without a price signal", () => {
+    const { container } = render(
+      <CostCell value={null} data={{ ...tokens }} />,
+    );
+    expect(container.textContent).toBe("-");
+  });
+});

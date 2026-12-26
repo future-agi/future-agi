@@ -154,6 +154,11 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		if err := checkDecisionProviderACL(rc); err != nil {
 			return err
 		}
+		// The rules of the org of the key that calls. An internal caller's are
+		// its own key's org's: the provider key it brings names no org.
+		if apiErr := h.orgPolicyRefusal(rc, orgCfg, target.providerID, target.upstreamModel, target.provider); apiErr != nil {
+			return apiErr
+		}
 		// The decision the vendor gets is the one the checks left.
 		if err := rc.DecisionRequest.SetBody(view.Body()); err != nil {
 			slog.Warn("a check's rewrite of a decision could not be sent", "request_id", rc.RequestID, "error", err)
@@ -211,9 +216,6 @@ func errDecisionRewriteUnsent() *models.APIError {
 // checkDecisionProviderACL enforces a key's allowed providers. The auth plugin
 // records them inside the pipeline, so the check runs in the provider call.
 func checkDecisionProviderACL(rc *models.RequestContext) error {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
-	}
 	allowed, ok := rc.Metadata["auth_allowed_providers"]
 	if !ok || slices.Contains(splitCSV(allowed), rc.Provider) {
 		return nil

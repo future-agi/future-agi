@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coalesce-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Coalesce"
 description: "Column-aware visual SQL data transformation platform for cloud warehouses."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.coalesce.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.coalesce.io"

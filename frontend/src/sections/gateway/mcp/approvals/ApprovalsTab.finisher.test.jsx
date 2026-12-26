@@ -187,7 +187,7 @@ describe("arguments too large to store offer Deny only", () => {
     const link = within(card()).getByRole("link", {
       name: "See the full arguments in Tool calls",
     });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=41$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=41$/);
     unmount();
     state.status = features({});
     render(<ApprovalsTab gatewayId="gw" />);

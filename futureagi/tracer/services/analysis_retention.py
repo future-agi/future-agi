@@ -147,6 +147,33 @@ def equivalent_session_ids(session_ids) -> set[str]:
     }
 
 
+def read_session_aliases(session_ids) -> dict[str, str]:
+    """``{id: the id its session is stored under}`` for every session asked and
+    the ids merged with it. A delete reads it before it locks anything, since
+    ClickHouse can be slow. Empty when ClickHouse can't say: ``merged_ids``
+    then names the sessions a retry has to finish."""
+    try:
+        return _session_aliases(session_ids)
+    except Exception:
+        # The source delete still succeeds during a ClickHouse outage.
+        logger.warning("analysis_delete_session_identity_unavailable", exc_info=True)
+        return {}
+
+
+def merged_ids(session_ids, aliases: dict[str, str]) -> tuple[list[str], list[str]]:
+    """``(ids, unchecked)`` of these sessions, from ``read_session_aliases``:
+    every id they are stored under, those given among them, and the sessions
+    whose other ids are not known."""
+    given = [str(value) for value in session_ids]
+    checked = [value for value in _uuids(given) if value in aliases]
+    survivors = {aliases[value] for value in checked}
+    merged = {value for value, survivor in aliases.items() if survivor in survivors}
+    return (
+        list(dict.fromkeys([*given, *sorted(merged | survivors)])),
+        [value for value in _uuids(given) if value not in aliases],
+    )
+
+
 def deleted_source_ids(
     project_id, trace_ids=(), session_ids=(), *, sessions_resolved=False
 ) -> tuple[set[str], set[str]]:
@@ -367,6 +394,7 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             deleted_at=now,
             updated_at=now,
             status=EvalTaskStatus.DELETED,
+            failure_reason=None,
         )
         # Soft delete only: rows and answers stay; every read resolves the
         # task (deleted=False) first.
@@ -446,10 +474,31 @@ def end_instant_runs(task_ids) -> list[str]:
     return paused
 
 
+def _plan_windows_enforced() -> bool:
+    """Whether a window that comes from the billing plan may expire data."""
+    try:
+        from ee.usage.services.retention_policy import plan_windows_enforced
+    except ImportError:
+        return False
+    return plan_windows_enforced()
+
+
 @primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
-    """Use the same source cutoff as trace retention; None preserves unlimited."""
-    counts = {"instant_eval_runs": 0, "insight_runs": 0}
+    """Use the same source cutoff as trace retention; None preserves unlimited.
+
+    Expiring a Topics reading or a change explanation empties its text, which
+    cannot be undone, and a cutoff does not say whether someone chose it or it
+    comes from the billing plan. Both are therefore left as they are unless
+    plan windows are enforced (``_plan_windows_enforced``). Deleting their
+    source still retires them.
+
+    While they are enforced, a change explanation whose example pair quotes
+    runs that arrived before the cutoff, or runs of unknown arrival, is
+    retired as on deletion: it is soft-deleted and its pair's quoted turns are
+    emptied.
+    """
+    counts = {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     if cutoff is None:
         return counts
     cutoff = source_time(cutoff)
@@ -555,16 +604,155 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         counts["insight_runs"] += retire_insight_runs(
             ids, organization_id=organization_id
         )
+    if not _plan_windows_enforced():
+        return counts
+    counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
+    facts_expired = _expire_topic_facts(organization_id, cutoff)
+    logger.info(
+        "analysis_retention_topics_expired",
+        organization_id=str(organization_id),
+        rows=facts_expired,
+    )
     return counts
 
 
+# Where a saved change explanation keeps its example pair; of each of the
+# pair's two runs, its trace id and its quoted turns; and when the earliest
+# span of the two runs arrived.
+_WHY_PAIR = "result__behaviour__summary__example_pair"
+_WHY_SIDES = ("before", "after")
+_WHY_PAIR_TRACES = tuple(f"{_WHY_PAIR}__{side}__trace_id" for side in _WHY_SIDES)
+_WHY_PAIR_TURNS = tuple(f"{_WHY_PAIR}__{side}__turns" for side in _WHY_SIDES)
+_WHY_PAIR_ARRIVAL = f"{_WHY_PAIR}__source_created_at"
+
+
+def _spellings(value) -> set[str]:
+    """An id as stored, and as a UUID with and without dashes when it is
+    one."""
+    text = str(value)
+    found = {text}
+    for valid in _uuids([text]):
+        found.update((valid, UUID(valid).hex))
+    return found
+
+
+def _without_turns(result: object) -> dict:
+    """A saved explanation's ``result`` with its example pair's quoted turns
+    emptied. Each side's label and trace id, and every other part, stay."""
+    result = result if isinstance(result, dict) else {}
+    behaviour = result.get("behaviour")
+    summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
+    pair = summary.get("example_pair") if isinstance(summary, dict) else None
+    if not (
+        isinstance(behaviour, dict)
+        and isinstance(summary, dict)
+        and isinstance(pair, dict)
+    ):
+        return result
+    emptied = {
+        side: {**run, "turns": []} if isinstance(run, dict) else run
+        for side, run in pair.items()
+    }
+    return {
+        **result,
+        "behaviour": {**behaviour, "summary": {**summary, "example_pair": emptied}},
+    }
+
+
+def _retire_why_rows(ids) -> int:
+    """Soft-delete these change explanations and empty their example pairs'
+    quoted turns, as a retired report's own copied payload is cleared; a
+    row already deleted keeps its deletion time. The model's managers
+    refuse any write to a completed explanation's result, so this writes
+    through the plain base manager, under each row's lock. Returns how many
+    rows were written."""
+    from tracer.models.why import WhyExplanation
+
+    rows = WhyExplanation._base_manager.using("default")
+    written = 0
+    for start in range(0, len(ids), BATCH_SIZE):
+        with transaction.atomic(using="default"):
+            batch = list(
+                rows.select_for_update()
+                .filter(id__in=ids[start : start + BATCH_SIZE])
+                .order_by("pk")
+                .values_list("id", "deleted_at", "result")
+            )
+            now = timezone.now()
+            for explanation_id, deleted_at, result in batch:
+                written += rows.filter(id=explanation_id).update(
+                    deleted=True,
+                    deleted_at=deleted_at or now,
+                    updated_at=now,
+                    result=_without_turns(result),
+                )
+    return written
+
+
+def _retire_why_explanations(project_id, trace_ids, *, every_pair: bool) -> int:
+    """Retire (``_retire_why_rows``) the project's change explanations whose
+    saved example pair quotes one of ``trace_ids``, in either spelling, or
+    with ``every_pair`` each one that holds an example pair, whatever its
+    status. Returns how many were retired."""
+    from tracer.models.why import WhyExplanation
+
+    gone = set(trace_ids)
+    rows = WhyExplanation.no_workspace_objects.filter(project_id=project_id)
+    pairs = rows.values_list("id", *_WHY_PAIR_TRACES)
+    quoting = []
+    for explanation_id, *quoted in pairs.iterator(chunk_size=BATCH_SIZE):
+        found = [value for value in quoted if value]
+        if not found:
+            continue
+        if every_pair or any(_spellings(value) & gone for value in found):
+            quoting.append(explanation_id)
+    return _retire_why_rows(quoting)
+
+
+def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
+    """Retire (``_retire_why_rows``) the organization's change explanations
+    whose example pair quotes runs that arrived before ``cutoff``, or runs
+    whose arrival the pair does not record, as Instant eval rows and
+    Insights reports of unknown arrival are retired. A live explanation is
+    taken while it holds a pair; a deleted one only while its pair still
+    holds quoted turns, so an emptied one is not written again. Returns how
+    many were retired."""
+    from tracer.models.why import WhyExplanation
+
+    rows = WhyExplanation._base_manager.using("default").filter(
+        organization_id=organization_id, **{f"{_WHY_PAIR}__isnull": False}
+    )
+    columns = ("pk", "deleted", _WHY_PAIR_ARRIVAL, *_WHY_PAIR_TRACES, *_WHY_PAIR_TURNS)
+    retired = 0
+    cursor = None
+    while True:
+        page = rows if cursor is None else rows.filter(pk__gt=cursor)
+        found = list(page.order_by("pk").values_list(*columns)[:BATCH_SIZE])
+        if not found:
+            break
+        cursor = found[-1][0]
+        expired = []
+        for explanation_id, deleted, arrived, before, after, *turns in found:
+            if not (before or after):
+                continue
+            stamp = source_time(arrived)
+            if stamp is not None and stamp >= cutoff:
+                continue
+            if not deleted or any(turns):
+                expired.append(explanation_id)
+        retired += _retire_why_rows(expired)
+    return retired
+
+
 @primary_required
-def fence_analysis_sources(project: Project) -> int:
+def fence_analysis_sources(project: Project, *, cutoff: datetime | None = None) -> int:
     """Advance the project's source epoch and retire its in-flight Instant runs.
 
     Source deletion calls this once per project before its copy sweeps. A run
     still reading source data has no copy to match yet, so every pending or
-    running Instant run of the project is retired here.
+    running Instant run of the project is retired here, but for one made after
+    ``cutoff`` (as in ``retire_analysis_sources``), which never read what was
+    deleted.
     """
     from tracer.models.project import Project
 
@@ -580,6 +768,8 @@ def fence_analysis_sources(project: Project) -> int:
         cancelled_at__isnull=True,
         eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
     )
+    if cutoff is not None:
+        active = active.filter(eval_task__created_at__lte=cutoff)
     instant_count = 0
     while True:
         task_ids = list(
@@ -596,73 +786,167 @@ def fence_analysis_sources(project: Project) -> int:
 
 @primary_required
 def retire_analysis_sources(
-    *, project_id, trace_ids=(), session_ids=()
+    *, project_id, trace_ids=(), session_ids=(), cutoff: datetime | None = None
 ) -> dict[str, int]:
     """Forget copies after an explicitly deleted trace/session, including CH-only sessions.
+
+    ``session_ids`` are sessions deleted whole, under every id they are stored
+    by (``merged_ids``). The sessions of traces deleted out of them are not:
+    those go to ``retire_session_copies``. Nothing here reads ClickHouse, so
+    a caller may hold the project.
 
     New Insights units carry source identities. Legacy user units cannot prove
     which source contributed, so deleting source data in that project retires
     those unproven user reports rather than retaining possible quotations.
+    Every Ask row names the trace or session it read. Whether one read by
+    trace belongs to a deleted session is not recorded on the oldest rows, so
+    a deleted session retires those too; a deleted trace never does.
+
+    A saved change explanation's example pair records only its two traces,
+    not their sessions:
+    - a trace deleted while its session stays retires only the explanations
+      whose pair quotes that trace;
+    - a session deleted (in Postgres, or as a ClickHouse-only session) retires
+      every explanation in the project that shows an example pair, and keeps
+      those with none.
+    A retired explanation is soft-deleted and its pair's quoted turns are
+    emptied; the pair's trace ids and labels and the explanation's status
+    stay.
+
+    ``cutoff`` is for a caller that may run long after the delete: when the
+    source was already gone for every new read. An Ask run or report made
+    after it read what is left, and is kept. Topics' reading goes whenever it
+    was stored: until the fence here commits, one begun before the delete can
+    still be stored after it.
     """
     from tracer.models.project import Project
 
     project = Project._base_manager.only("organization_id").get(id=project_id)
-    trace_ids = list(dict.fromkeys(str(value) for value in trace_ids))
-    session_ids = list(dict.fromkeys(str(value) for value in session_ids))
     # Source text may carry OTel hex ids while PG/API ids are hyphenated UUIDs.
-    trace_ids = list(
-        dict.fromkeys(
-            [
-                *trace_ids,
-                *(
-                    spelling
-                    for value in _uuids(trace_ids)
-                    for spelling in (value, UUID(value).hex)
-                ),
-            ]
-        )
-    )
-    session_ids = list(
-        dict.fromkeys(
-            [
-                *session_ids,
-                *(
-                    spelling
-                    for value in _uuids(session_ids)
-                    for spelling in (value, UUID(value).hex)
-                ),
-            ]
-        )
-    )
+    trace_ids = _all_spellings(trace_ids)
+    session_ids = _all_spellings(session_ids)
     if not trace_ids and not session_ids:
-        return {"instant_eval_runs": 0, "insight_runs": 0}
-    unproven_sessions = False
+        return {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
+    instant_count = fence_analysis_sources(project, cutoff=cutoff)
+    retired = _retire_copies(
+        project, trace_ids, session_ids, whole=True, unrecorded=True, cutoff=cutoff
+    )
+    # A pair records only its traces. A trace deleted alone leaves its session
+    # live, so only pairs quoting the trace go; once a session is deleted,
+    # every explanation showing a pair goes.
+    every_pair = False
     if session_ids:
-        try:
-            session_ids = list(set(session_ids) | equivalent_session_ids(session_ids))
-        except Exception:
-            # The source delete still succeeds during CH outage. Without the
-            # remap metadata no copied session lineage in this project is proven.
-            unproven_sessions = True
-            logger.warning(
-                "analysis_delete_session_identity_unavailable",
-                project_id=str(project_id),
-                exc_info=True,
-            )
-    instant_count = fence_analysis_sources(project)
+        _, gone_sessions = deleted_source_ids(
+            project_id, session_ids=session_ids, sessions_resolved=True
+        )
+        every_pair = bool(gone_sessions)
+    explanations = _retire_why_explanations(
+        project_id, trace_ids, every_pair=every_pair
+    )
+    return {
+        "instant_eval_runs": instant_count + retired["instant_eval_runs"],
+        "insight_runs": retired["insight_runs"],
+        "why_explanations": explanations,
+    }
+
+
+@primary_required
+def retire_session_copies(
+    *,
+    project_id,
+    session_ids,
+    whole: bool = False,
+    cutoff: datetime | None = None,
+    fenced_at: datetime | None = None,
+) -> dict[str, int]:
+    """Forget what was read from these sessions, under every id they are
+    stored by (``merged_ids``, read before the caller's transaction).
+
+    For sessions some of whose traces were deleted: a session's or a user's
+    copy can quote any of its traces, so the Ask runs, reports and Topics
+    readings made of the session or its user go, even while other traces keep
+    the session live. What was read of one trace goes with that trace
+    (``retire_analysis_sources``), so what was read of the live ones stays.
+    ``whole`` is for a session deleted whole, whose traces' copies go too.
+    ``cutoff`` is as in ``retire_analysis_sources``.
+
+    The delete of the source has fenced the project's reads already; this
+    takes the project first, as every removal does. ``fenced_at`` is a time
+    after that fence committed, for a caller that may run long after it: no
+    reading begun before the fence is stored any more, so Topics' reading made
+    since is of what is left, and is kept.
+    """
+    from tracer.models.project import Project
+
+    session_ids = _all_spellings(session_ids)
+    if not session_ids:
+        return {"instant_eval_runs": 0, "insight_runs": 0}
+    with transaction.atomic(using="default"):
+        project = (
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .only("organization_id")
+            .get(id=project_id)
+        )
+        return _retire_copies(
+            project,
+            [],
+            session_ids,
+            whole=whole,
+            unrecorded=False,
+            cutoff=cutoff,
+            fenced_at=fenced_at,
+        )
+
+
+def _all_spellings(values) -> list[str]:
+    """Each id as given and, for a UUID, with and without dashes."""
+    given = [str(value) for value in values]
+    return list(
+        dict.fromkeys(
+            [
+                *given,
+                *(
+                    spelling
+                    for value in _uuids(given)
+                    for spelling in (value, UUID(value).hex)
+                ),
+            ]
+        )
+    )
+
+
+def _retire_copies(
+    project: Project,
+    trace_ids: list[str],
+    session_ids: list[str],
+    *,
+    whole: bool,
+    unrecorded: bool,
+    cutoff: datetime | None,
+    fenced_at: datetime | None = None,
+) -> dict[str, int]:
+    """Retires the project's Ask runs, reports and Topics readings made of
+    these traces and sessions. Unless the sessions were deleted ``whole``, a
+    copy read by trace is matched by its trace only, never by its session.
+    ``unrecorded`` also takes the copies too old to record what they read:
+    reports by user, and with a session deleted, Ask rows with no sessions."""
+    project_id = project.pk
+    of_sessions = Q(source_session_deleted=True)
+    if not whole:
+        of_sessions &= ~Q(unit__in=("traces", "spans"))
     copied_sources = (
         Q(unit="traces", row_id__in=trace_ids)
         | Q(trace_id__in=trace_ids)
         | Q(unit="sessions", row_id__in=session_ids)
     )
     if session_ids:
-        # Existing legacy rows have no owning-session proof; do not preserve
-        # their excerpts merely because the source was ingested only into CH.
-        copied_sources |= Q(source_session_deleted=True) | Q(
-            source_session_ids__isnull=True
-        )
-    if unproven_sessions:
-        copied_sources = Q()
+        copied_sources |= of_sessions
+        if unrecorded:
+            # Existing legacy rows have no owning-session proof; do not preserve
+            # their excerpts merely because the source was ingested only into CH.
+            copied_sources |= Q(source_session_ids__isnull=True)
+    instant_count = 0
     rows = (
         InstantEvalRow.objects.filter(task__project_id=project_id, task__deleted=False)
         .alias(
@@ -672,6 +956,8 @@ def retire_analysis_sources(
         )
         .filter(copied_sources)
     )
+    if cutoff is not None:
+        rows = rows.filter(task__created_at__lte=cutoff)
     while True:
         task_ids = list(
             rows.order_by("task_id")
@@ -684,26 +970,38 @@ def retire_analysis_sources(
             instant_count += _retire_instant_task(
                 task_id, organization_id=project.organization_id
             )
+    of_sessions = (
+        Q(run__unit="sessions", unit_id__in=session_ids)
+        | Q(session_id__in=session_ids)
+        | Q(source_session_deleted=True)
+    )
+    if not whole:
+        of_sessions &= Q(run__unit__in=("sessions", "users"))
     predicate = (
         Q(run__unit="traces", unit_id__in=trace_ids)
-        | Q(run__unit="sessions", unit_id__in=session_ids)
-        | Q(session_id__in=session_ids)
-        | Q(source_deleted=True)
-        | Q(run__unit="users", metrics__source_trace_ids__isnull=True)
+        | Q(source_trace_deleted=True)
+        | of_sessions
     )
-    if unproven_sessions:
-        predicate = Q()
+    if unrecorded:
+        predicate |= Q(run__unit="users", metrics__source_trace_ids__isnull=True)
     units = (
         InsightUnit.objects.filter(run__project_id=project_id, run__deleted=False)
         .alias(
-            source_deleted=RawSQL(
-                "(metrics -> 'source_trace_ids') ?| %s OR (metrics -> 'source_session_ids') ?| %s",
-                [trace_ids, session_ids],
+            source_trace_deleted=RawSQL(
+                "(metrics -> 'source_trace_ids') ?| %s",
+                [trace_ids],
                 output_field=BooleanField(),
-            )
+            ),
+            source_session_deleted=RawSQL(
+                "(metrics -> 'source_session_ids') ?| %s",
+                [session_ids],
+                output_field=BooleanField(),
+            ),
         )
         .filter(predicate)
     )
+    if cutoff is not None:
+        units = units.filter(run__created_at__lte=cutoff)
     retired = 0
     while True:
         run_ids = list(
@@ -714,4 +1012,131 @@ def retire_analysis_sources(
         if not run_ids:
             break
         retired += retire_insight_runs(run_ids, organization_id=project.organization_id)
+    _retire_topic_units(
+        project_id,
+        [*trace_ids, *session_ids],
+        session_ids if whole else [],
+        fenced_at=fenced_at,
+    )
     return {"instant_eval_runs": instant_count, "insight_runs": retired}
+
+
+# Topics' readings of sessions and traces (facts, their topic assignments and
+# map points) follow their source like every other copy here: a source delete
+# tombstones them, as does retention while plan windows are enforced, and the
+# quotes and root-cause evidence that cite them are dropped. The imports stay
+# inside the functions: ee/agenthub/topics/discover.py imports this module.
+def _topic_store():
+    """Topics' store, or None in a build without it."""
+    try:
+        from tracer.services.topics import store
+    except ImportError:
+        return None
+    return store
+
+
+def _topic_erasure():
+    try:
+        from tracer.services.topics import erasure
+    except ImportError:
+        return None
+    return erasure
+
+
+def _trace_facts_of_sessions(project_id, session_ids) -> set[str]:
+    """Trace-unit facts (voice calls) whose session was deleted: a delete
+    that names only sessions still reaches them through attrs.session_id."""
+    if not session_ids:
+        return set()
+    try:
+        from tracer.models.topics import TopicSessionFact
+    except ImportError:
+        return set()
+    found: set[str] = set()
+    session_ids = list(session_ids)
+    for start in range(0, len(session_ids), BATCH_SIZE):
+        found.update(
+            str(value)
+            for value in TopicSessionFact._base_manager.using("default")
+            .filter(
+                project_id=project_id,
+                unit="traces",
+                deleted=False,
+                attrs__session_id__in=session_ids[start : start + BATCH_SIZE],
+            )
+            .values_list("unit_id", flat=True)
+        )
+    return found
+
+
+def _retire_topic_units(
+    project_id, unit_ids, session_ids, *, fenced_at: datetime | None = None
+) -> int:
+    """Tombstones the Topics rows of deleted traces and sessions and drops
+    the quotes citing them. Raises on failure, so the caller's delete rolls
+    back rather than leave summaries of a deleted source behind.
+
+    A unit read since ``fenced_at`` (as in ``retire_session_copies``, which
+    holds the project) keeps its rows. The quotes citing it go all the same:
+    they do not say which of its readings they came from."""
+    store = _topic_store()
+    if store is None:
+        return 0
+    ids = {str(value) for value in unit_ids if value}
+    ids |= _trace_facts_of_sessions(project_id, session_ids)
+    ordered = sorted(ids)
+    erasure = _topic_erasure()
+    retired = 0
+    for start in range(0, len(ordered), BATCH_SIZE):
+        batch = ordered[start : start + BATCH_SIZE]
+        gone = batch
+        if fenced_at is not None:
+            kept = store.read_since(project_id, batch, fenced_at)
+            gone = [uid for uid in batch if store.canonical_unit_id(uid) not in kept]
+        retired += store.tombstone_units(str(project_id), gone)
+        if erasure is not None:
+            erasure.scrub_quotes(project_id, batch)
+    return retired
+
+
+def _expire_topic_facts(organization_id, cutoff: datetime) -> int:
+    """Tombstones every Topics fact of the organization read from a unit
+    that started before ``cutoff``, oldest first, and drops the quotes
+    citing them."""
+    store = _topic_store()
+    if store is None:
+        return 0
+    from tracer.models.project import Project
+    from tracer.models.topics import TopicConfig
+
+    erasure = _topic_erasure()
+    project_ids = (
+        TopicConfig._base_manager.using("default")
+        .filter(project__organization_id=organization_id)
+        .values_list("project_id", flat=True)
+    )
+    since = datetime(1970, 1, 1, tzinfo=UTC)
+    expired = 0
+    for project in (
+        Project._base_manager.using("default")
+        .filter(id__in=project_ids)
+        .iterator(chunk_size=BATCH_SIZE)
+    ):
+        while True:
+            ids = [
+                str(value)
+                for value in store.facts(project, window=(since, cutoff))
+                .order_by("started_at", "id")
+                .values_list("unit_id", flat=True)[:BATCH_SIZE]
+            ]
+            if not ids:
+                break
+            changed = store.tombstone_units(str(project.id), ids)
+            if erasure is not None:
+                erasure.scrub_quotes(project.id, ids)
+            expired += changed
+            if not changed:
+                # Nothing left to tombstone: never loop on rows the store
+                # keeps returning.
+                break
+    return expired

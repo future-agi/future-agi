@@ -24,7 +24,9 @@ import {
   draftCheck,
   mapEditForSave,
   normalizeGuardrails,
+  RULE_TO_CATALOG,
   ruleBodyForSave,
+  sectionHasChecks,
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
 
@@ -114,11 +116,16 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   // The whole section, edited as a checks map, saved through update-config.
   const saveSection = useCallback(
     (edit, action) => {
-      const normalized = normalizeGuardrails(saved || {});
+      // A rule's switch leaves an empty `checks` beside the rules. With it, a
+      // draft without the last rule equals the stored section and the removal
+      // would send nothing, so an empty `checks` is left out here.
+      const { checks: _noChecks, ...rulesOnly } = saved || {};
+      const base = sectionHasChecks(saved) ? saved : rulesOnly;
+      const normalized = normalizeGuardrails(base);
       const edited = { ...normalized, checks: edit({ ...normalized.checks }) };
-      const toSave = guardrailsForSave(edited, saved || {});
+      const toSave = guardrailsForSave(edited, base);
       const patch = buildConfigPatch(
-        { guardrails: saved || {} },
+        { guardrails: base },
         { guardrails: toSave },
         ["guardrails"],
       );
@@ -216,21 +223,41 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
     hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
-  const isPlainChecksList =
-    hasChecksArray && saved.checks.length > 0 && !isPolicyChecksList;
+  const hasNonEmptyChecksArray = hasChecksArray && saved.checks.length > 0;
   const canRemoveRule = !isPolicyChecksList;
+
+  const isRowPolicyManaged = useCallback(
+    (row) => {
+      if (!hasChecksArray || !row) return false;
+      return saved.checks.some((entry) => {
+        if (!entry?._policy || !entry?.name) return false;
+        const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
+        return (
+          catalogName === row.id ||
+          entry.name === row.ruleName ||
+          entry.name === row.id
+        );
+      });
+    },
+    [hasChecksArray, saved],
+  );
+
+  const canRemoveRow = useCallback(
+    (row) => !isRowPolicyManaged(row),
+    [isRowPolicyManaged],
+  );
 
   const removeRule = useCallback(
     (row) =>
       run(
         () => {
-          if (isPolicyChecksList) {
+          if (isRowPolicyManaged(row)) {
             throw new Error(
               "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
               { cause: "policy_managed_check_removal" },
             );
           }
-          if (isPlainChecksList) {
+          if (hasNonEmptyChecksArray) {
             return axios
               .delete(endpoints.gateway.updateGuardrail(gatewayId), {
                 ...REQUEST_CONFIG,
@@ -251,7 +278,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [gatewayId, isPlainChecksList, isPolicyChecksList, run, saveSection],
+    [gatewayId, hasNonEmptyChecksArray, isRowPolicyManaged, run, saveSection],
   );
 
   const saveTimeout = useCallback(
@@ -274,6 +301,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     toggleRule,
     removeRule,
     canRemoveRule,
+    canRemoveRow,
     saveTimeout,
     isSaving: write.isPending,
   };

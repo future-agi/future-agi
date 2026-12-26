@@ -3,15 +3,25 @@ package alerting
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
+
+// MinWindow is the shortest window a rule can count over. A rule configured
+// with a shorter one does not run.
+const MinWindow = time.Second
 
 // Manager holds alert rules and channels.
 type Manager struct {
@@ -31,6 +41,9 @@ type Rule struct {
 	// Severity is sent with every alert the rule fires (info, warning or
 	// critical). An operator rule from config.yaml has none.
 	Severity string
+	// Filter narrows the requests the rule counts (RecordRequest). nil
+	// counts every request.
+	Filter   *Filter
 	counter  *WindowCounter
 	cooldown *CooldownState
 }
@@ -71,11 +84,47 @@ type Alert struct {
 	Window    string    `json:"window"`
 	FiredAt   time.Time `json:"fired_at"`
 	Service   string    `json:"service"`
+	// Test marks a sample alert sent by a channel test: no rule fired.
+	Test bool `json:"test,omitempty"`
+	// Filters is the rule's filter: which keys, metadata and status classes
+	// it counts, so a receiver can tell whose alert it is.
+	Filters *Filter `json:"filters,omitempty"`
+}
+
+// TestAlert is the sample alert a channel test sends: marked Test, with
+// severity info and a zero value, so a receiver can tell it from a real one.
+func TestAlert(now time.Time) Alert {
+	return Alert{
+		Name:      "Test notification",
+		Severity:  "info",
+		Metric:    "test",
+		Condition: ">=",
+		Window:    "0s",
+		FiredAt:   now,
+		Service:   "agentcc-gateway",
+		Test:      true,
+	}
 }
 
 // Channel is an alert delivery target.
 type Channel interface {
 	Send(alert Alert) error
+}
+
+// NewOrgChannel builds an organization's channel of type kind that sends
+// through client (the guarded egress client). ok is false for an unknown
+// type. The alerting plugin and the channel test build channels with it, so
+// a test sends exactly as an alert would.
+func NewOrgChannel(client *http.Client, kind, url string, headers map[string]string) (ch Channel, ok bool) {
+	switch kind {
+	case "webhook":
+		return NewWebhookChannelWithClient(client, url, headers), true
+	case "slack":
+		return NewSlackChannelWithClient(client, url), true
+	case "log":
+		return &LogChannel{}, true
+	}
+	return nil, false
 }
 
 // NewManager creates a manager from config.
@@ -97,8 +146,13 @@ func NewManager(cfg config.AlertingConfig) *Manager {
 	rules := make([]*Rule, 0, len(cfg.Rules))
 	for _, rc := range cfg.Rules {
 		window := rc.Window
-		if window <= 0 {
+		if window == 0 {
 			window = time.Minute
+		}
+		if window < MinWindow {
+			slog.Warn("alert rule window is too short; the rule does not run",
+				"rule", rc.Name, "window", window.String(), "minimum", MinWindow.String())
+			continue
 		}
 		rules = append(rules, &Rule{
 			Name:      rc.Name,
@@ -158,6 +212,17 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 	return r
 }
 
+// WithFilter makes r count only the requests f matches (RecordRequest) and
+// returns r. An empty filter counts every request.
+func (r *Rule) WithFilter(f *Filter) *Rule {
+	if f.Empty() {
+		r.Filter = nil
+	} else {
+		r.Filter = f
+	}
+	return r
+}
+
 // Record adds a value to a metric across all rules that track it.
 func (m *Manager) Record(metric string, value float64) {
 	for _, r := range m.rules {
@@ -167,15 +232,32 @@ func (m *Manager) Record(metric string, value float64) {
 	}
 }
 
+// RecordRequest adds one request's metric values to the rules that track
+// them and whose filter matches req.
+func (m *Manager) RecordRequest(req Request, metrics map[string]float64) {
+	for _, r := range m.rules {
+		value, ok := metrics[r.Metric]
+		if !ok || !r.Filter.Matches(req) {
+			continue
+		}
+		r.counter.Record(value)
+	}
+}
+
 // averagedMetrics are compared by their mean over the window. Every other
 // metric is a count or a total and is compared by its sum.
 var averagedMetrics = map[string]bool{"latency_avg": true}
 
 // value returns what the rule compares with its threshold. ok is false when
 // an averaged metric has no sample in the window: there is no mean to compare.
+// Rules are checked when a request ends, so a rule that a window without a
+// request meets reads that window once, with the request that ends a pause.
 func (r *Rule) value() (value float64, ok bool) {
 	if averagedMetrics[r.Metric] {
 		return r.counter.Mean()
+	}
+	if r.counter.endedPause() && conditionMet(0, r.Condition, r.Threshold) {
+		return 0, true
 	}
 	return r.counter.Sum(), true
 }
@@ -203,6 +285,7 @@ func (m *Manager) Evaluate() {
 			Window:    r.Window.String(),
 			FiredAt:   now,
 			Service:   "agentcc-gateway",
+			Filters:   r.Filter,
 		}
 
 		for _, chName := range r.Channels {
@@ -242,6 +325,11 @@ func conditionMet(value float64, condition string, threshold float64) bool {
 
 // --- Window Counter ---
 
+// pauseWindows is how many windows without a check make a pause to report. One
+// of several gateways gets only its share of the requests, so a gap of one
+// window is nothing special there.
+const pauseWindows = 2
+
 // WindowCounter is a sliding window counter using a circular buffer.
 type WindowCounter struct {
 	mu       sync.Mutex
@@ -251,9 +339,14 @@ type WindowCounter struct {
 	nBuckets int
 	cursor   int
 	lastTick time.Time
+	now      func() time.Time
+	// paused is set by the value that ends a pause, until endedPause reads it.
+	paused bool
 }
 
-// NewWindowCounter creates a sliding window counter.
+// NewWindowCounter creates a sliding window counter. Its buckets last at
+// least 1ns, so a window shorter than nBuckets nanoseconds never makes advance
+// divide by zero.
 func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	if nBuckets <= 0 {
 		nBuckets = 60
@@ -261,9 +354,10 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 	return &WindowCounter{
 		buckets:  make([]float64, nBuckets),
 		samples:  make([]int, nBuckets),
-		interval: window / time.Duration(nBuckets),
+		interval: max(window/time.Duration(nBuckets), 1),
 		nBuckets: nBuckets,
 		lastTick: time.Now(),
+		now:      time.Now,
 	}
 }
 
@@ -271,9 +365,22 @@ func NewWindowCounter(window time.Duration, nBuckets int) *WindowCounter {
 func (w *WindowCounter) Record(value float64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.now().Sub(w.lastTick)/w.interval >= time.Duration(pauseWindows*w.nBuckets) {
+		w.paused = true
+	}
 	w.advance()
 	w.buckets[w.cursor] += value
 	w.samples[w.cursor]++
+}
+
+// endedPause reports, once for each pause, that a value ended a pause of at
+// least pauseWindows windows.
+func (w *WindowCounter) endedPause() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ended := w.paused
+	w.paused = false
+	return ended
 }
 
 // Sum returns the total across all buckets.
@@ -309,22 +416,18 @@ func (w *WindowCounter) Mean() (mean float64, ok bool) {
 // advance moves the cursor forward, zeroing stale buckets.
 // Snaps lastTick to tick boundary to prevent drift accumulation.
 func (w *WindowCounter) advance() {
-	now := time.Now()
-	elapsed := now.Sub(w.lastTick)
-	ticks := int(elapsed / w.interval)
+	ticks := w.now().Sub(w.lastTick) / w.interval
 	if ticks <= 0 {
 		return
 	}
-	if ticks > w.nBuckets {
-		ticks = w.nBuckets
-	}
-	for i := 0; i < ticks; i++ {
+	// After a pause longer than the window every bucket is stale, once.
+	for range min(ticks, time.Duration(w.nBuckets)) {
 		w.cursor = (w.cursor + 1) % w.nBuckets
 		w.buckets[w.cursor] = 0
 		w.samples[w.cursor] = 0
 	}
 	// Snap to tick boundary instead of using wall clock to prevent drift.
-	w.lastTick = w.lastTick.Add(time.Duration(ticks) * w.interval)
+	w.lastTick = w.lastTick.Add(ticks * w.interval)
 }
 
 // --- Channels ---
@@ -362,13 +465,20 @@ func NewWebhookChannelWithClient(client *http.Client, url string, headers map[st
 }
 
 func (c *WebhookChannel) Send(alert Alert) error {
+	_, err := c.Deliver(alert)
+	return err
+}
+
+// Deliver sends alert and returns the HTTP status the destination answered
+// (0 when no answer came) and, for a failed send, why.
+func (c *WebhookChannel) Deliver(alert Alert) (int, error) {
 	body, err := json.Marshal(alert)
 	if err != nil {
-		return fmt.Errorf("marshal alert: %w", err)
+		return 0, fmt.Errorf("marshal alert: %w", err)
 	}
 	req, err := http.NewRequest("POST", c.url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return 0, fmt.Errorf("create request: %w", withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range c.headers {
@@ -376,13 +486,66 @@ func (c *WebhookChannel) Send(alert Alert) error {
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("send webhook: %w", err)
+		return 0, fmt.Errorf("send webhook: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook returned %d", resp.StatusCode)
+		return resp.StatusCode, &StatusError{Kind: "webhook", Status: resp.StatusCode, Body: readSnippet(resp.Body)}
 	}
-	return nil
+	return resp.StatusCode, nil
+}
+
+// StatusError is a destination that answered with an HTTP error status.
+// Body is the start of its answer, as printable text.
+type StatusError struct {
+	Kind   string
+	Status int
+	Body   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s returned %d", e.Kind, e.Status)
+}
+
+// snippetBytes bounds how much of a destination's error answer is kept.
+const snippetBytes = 300
+
+// readSnippet reads the start of an error answer, with control characters
+// replaced by spaces.
+func readSnippet(body io.Reader) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, snippetBytes))
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, string(raw))
+	return strings.TrimSpace(text)
+}
+
+// withoutURL drops the request URL from a client error: a webhook URL can
+// carry its secret in the path or the query, and the error can reach the
+// people who test the channel.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+// Deliverer is a channel that reports the HTTP status of a delivery.
+type Deliverer interface {
+	Deliver(alert Alert) (int, error)
+}
+
+// Deliver sends alert through ch and returns the HTTP status (0 for a
+// channel with no HTTP answer, such as the log channel) and the error.
+func Deliver(ch Channel, alert Alert) (int, error) {
+	if d, ok := ch.(Deliverer); ok {
+		return d.Deliver(alert)
+	}
+	return 0, ch.Send(alert)
 }
 
 // SlackChannel sends alerts to a Slack webhook.
@@ -420,6 +583,10 @@ var slackEmoji = map[string]string{
 // slackText is the Slack message for alert: its severity (when the rule has
 // one), the metric against the threshold, the window and when it fired.
 func slackText(alert Alert) string {
+	if alert.Test {
+		return fmt.Sprintf(":white_check_mark: *Test notification* from %s\nThis channel is set up. No alert rule fired. | Sent: %s",
+			alert.Service, alert.FiredAt.Format(time.RFC3339))
+	}
 	emoji := ":rotating_light:"
 	severity := ""
 	if alert.Severity != "" {
@@ -428,28 +595,61 @@ func slackText(alert Alert) string {
 		}
 		severity = fmt.Sprintf("\nSeverity: %s", alert.Severity)
 	}
-	return fmt.Sprintf("%s *Alert: %s*%s\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s",
-		emoji, alert.Name, severity, alert.Metric, alert.Value, alert.Condition, alert.Threshold, alert.Window, alert.FiredAt.Format(time.RFC3339))
+	return fmt.Sprintf("%s *Alert: %s*%s\nMetric: `%s` = %.2f (threshold: %s %.2f)\nWindow: %s | Fired: %s%s",
+		emoji, alert.Name, severity, alert.Metric, alert.Value, alert.Condition, alert.Threshold, alert.Window, alert.FiredAt.Format(time.RFC3339), filterText(alert.Filters))
+}
+
+// filterText is the Slack line naming the requests a filtered rule counts,
+// or "" for a rule that counts every request.
+func filterText(f *Filter) string {
+	if f.Empty() {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if len(f.APIKeys) > 0 {
+		parts = append(parts, "keys "+strings.Join(f.APIKeys, ", "))
+	}
+	names := make([]string, 0, len(f.Metadata))
+	for name := range f.Metadata {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if values := f.Metadata[name]; len(values) > 0 {
+			parts = append(parts, name+" "+strings.Join(values, ", "))
+		}
+	}
+	if len(f.StatusClasses) > 0 {
+		parts = append(parts, "status "+strings.Join(f.StatusClasses, ", "))
+	}
+	return "\nFilter: " + strings.Join(parts, " | ")
 }
 
 func (c *SlackChannel) Send(alert Alert) error {
+	_, err := c.Deliver(alert)
+	return err
+}
+
+// Deliver sends alert to Slack and returns the HTTP status Slack answered (0
+// when no answer came) and, for a failed send, why.
+func (c *SlackChannel) Deliver(alert Alert) (int, error) {
 	text := slackText(alert)
 
 	payload := map[string]string{"text": text}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal slack payload: %w", err)
+		return 0, fmt.Errorf("marshal slack payload: %w", err)
 	}
 
 	resp, err := c.client.Post(c.url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("send slack: %w", err)
+		return 0, fmt.Errorf("send slack: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("slack returned %d", resp.StatusCode)
+		return resp.StatusCode, &StatusError{Kind: "slack", Status: resp.StatusCode, Body: readSnippet(resp.Body)}
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // LogChannel writes alerts to structured log output.
@@ -464,6 +664,7 @@ func (c *LogChannel) Send(alert Alert) error {
 		"threshold", alert.Threshold,
 		"condition", alert.Condition,
 		"window", alert.Window,
+		"test", alert.Test,
 	)
 	return nil
 }

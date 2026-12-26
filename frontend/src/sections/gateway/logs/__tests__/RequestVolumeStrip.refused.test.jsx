@@ -18,10 +18,6 @@ const usage = vi.hoisted(() => ({
 }));
 vi.mock("../hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
-  useOldestRequestTime: () => ({
-    isLoading: false,
-    data: "2026-10-20T09:38:06.404Z",
-  }),
   useRequestVolume: () => usage.result,
 }));
 const charts = vi.hoisted(() => ({ props: null }));

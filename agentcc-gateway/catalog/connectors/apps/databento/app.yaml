@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "databento"
-version: "1.0.0"
+version: "1.0.1"
 name: "Databento"
 description: "Institutional market data API serving nanosecond order-book (MBO/MBP), trades, and CME/Nasdaq feeds."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://databento.com/docs/api-reference-historical"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://databento.com/docs/api-reference-historical"

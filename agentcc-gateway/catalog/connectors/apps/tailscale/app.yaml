@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tailscale"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tailscale"
 description: "Manage Tailscale tailnet devices, authorization, ACL policies, and pre-auth keys via Tailscale."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://tailscale.com/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://tailscale.com/api"

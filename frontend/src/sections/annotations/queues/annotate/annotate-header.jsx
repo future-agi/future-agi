@@ -42,7 +42,7 @@ function tooltipChipSx(color) {
         : statusTone(theme, color);
     return {
       height: 22,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       borderColor: tone.border,
       bgcolor: tone.bg,
@@ -203,7 +203,7 @@ export default function AnnotateHeader({
           size="small"
           color="inherit"
           onClick={onBack}
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
           sx={{
             color: "text.primary",
             flexShrink: 0,
@@ -225,7 +225,7 @@ export default function AnnotateHeader({
             <Chip
               size="small"
               variant="outlined"
-              icon={<Iconify icon="solar:check-circle-bold" width={14} />}
+              icon={<Iconify icon="solar:check-circle-bold" width={13} />}
               label={completedByCurrentUser ? "Done by you" : "Done"}
               sx={(theme) => {
                 const tone = statusTone(theme, "success");
@@ -285,7 +285,7 @@ export default function AnnotateHeader({
                 m: 0,
                 color: "text.secondary",
                 "& .MuiFormControlLabel-label": {
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   whiteSpace: "nowrap",
                 },
@@ -366,7 +366,7 @@ export default function AnnotateHeader({
                   onClick={onOpenComments}
                   disabled={commentsDisabled}
                   startIcon={
-                    <Iconify icon="solar:chat-round-dots-bold" width={16} />
+                    <Iconify icon="solar:chat-round-dots-bold" width={14} />
                   }
                   sx={{
                     color: "text.primary",
@@ -444,7 +444,7 @@ export default function AnnotateHeader({
                   isSkipDisabled ||
                   isItemCompleted
                 }
-                startIcon={<Iconify icon="solar:skip-next-linear" width={16} />}
+                startIcon={<Iconify icon="solar:skip-next-linear" width={14} />}
                 sx={{
                   color: "text.primary",
                   borderColor: "border.default",

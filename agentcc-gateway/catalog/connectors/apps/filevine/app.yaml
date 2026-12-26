@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "filevine"
-version: "1.0.0"
+version: "1.0.1"
 name: "Filevine"
 description: "Legal work platform built for high-volume litigation, case timelines, legal documents, and billing."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.filevine.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.filevine.io/"

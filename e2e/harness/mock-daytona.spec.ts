@@ -41,6 +41,8 @@ interface Scan {
   agents: { name: string; entry: string; env_names: string[] }[];
   failure: { code: string; message: string } | null;
 }
+// simulate/models/agent_scan.py: the states a scan ends in other than found.
+const SCAN_ENDED = ['none', 'error', 'failed'];
 
 test('an uploaded folder is read through mock-daytona and its agent is found', async ({ actor, request }, testInfo) => {
   test.setTimeout(120_000);
@@ -55,6 +57,10 @@ test('an uploaded folder is read through mock-daytona and its agent is found', a
   let scan: Scan | undefined;
   await expect.poll(async () => {
     scan = await actor.api.get<Scan>(`/simulate/agents/scan/${started.id}/`);
+    // An ended scan never reaches found: stop at once and name its failure.
+    if (SCAN_ENDED.includes(scan.status)) {
+      throw new Error(`scan ${started.id} ended ${scan.status}: ${scan.failure?.code || 'no failure code'}`);
+    }
     return scan.status;
   }, POLL.ASYNC_JOB).toBe('found');
 

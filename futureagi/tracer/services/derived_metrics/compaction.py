@@ -8,6 +8,7 @@ response is never permission to issue another OPTIMIZE or discard a pin.
 """
 
 from contextlib import contextmanager
+from datetime import timedelta
 from hashlib import sha256
 from time import monotonic
 from uuid import uuid4
@@ -96,10 +97,13 @@ def reconcile_layout(store, group, shard):
 
     for intent in layout_obligations(group, shard).iterator(chunk_size=32):
         payload = intent.store_payload
+        requested_at = getattr(intent, "requested_at", None) or timezone.now()
+        since = (requested_at - timedelta(days=1)).date().isoformat()
         finished = store.execute(
-            "SELECT count() FROM system.query_log WHERE query_id = %(query)s "
+            "SELECT count() FROM system.query_log "
+            "WHERE event_date >= toDate(%(since)s) AND query_id = %(query)s "
             "AND type = 'QueryFinish'",
-            {"query": payload["query_id"]},
+            {"since": since, "query": payload["query_id"]},
         )[0][0]
         running = store.execute(
             "SELECT count() FROM system.processes WHERE query_id = %(query)s",

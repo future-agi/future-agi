@@ -429,7 +429,19 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,
@@ -519,7 +531,19 @@ class PersonaDuplicateView(APIView):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,

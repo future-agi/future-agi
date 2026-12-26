@@ -439,10 +439,28 @@ class TestIntegrationsReencryptLifecycle:
             AgentccAccountPoolOAuthConfig,
             AgentccAccountPoolRecord,
         )
+        from agentcc.models.api_key import AgentccAPIKey
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+        from agentcc.models.mcp_credential import AgentccMCPCredential
+        from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+        from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+        from agentcc.models.mcp_vendor import (
+            AgentccMCPVendorBinding,
+            AgentccMCPVendorCleanup,
+            AgentccMCPVendorConnection,
+        )
+        from agentcc.models.org_config import AgentccOrgConfig
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from agentcc.models.siem import AgentccSIEMDestination
+        from agentcc.models.webhook import AgentccWebhook
+        from model_hub.models.api_key import ApiKey, SecretModel
+        from model_hub.models.custom_models import CustomAIModel
+        from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+        from model_hub.models.version_evaluations import VersionEvaluation
         from simulate.models.agent_definition import ProviderCredentials
+        from simulate.models.harness_authoring_meter import HarnessAuthoringKey
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
             HarnessEnvironmentCredentials,
@@ -456,20 +474,46 @@ class TestIntegrationsReencryptLifecycle:
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
+            (AgentccAPIKey, ("encrypted_raw_key",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
+            (AgentccSIEMDestination, ("encrypted_secret",)),
+            (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+            (AgentccManagedUpstreamKey, ("encrypted_key",)),
+            (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+            (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+            (AgentccMCPConnectState, ("encrypted_verifier",)),
+            (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+            (
+                AgentccMCPVendorConnection,
+                ("encrypted_session", "encrypted_endpoint"),
+            ),
+            (AgentccMCPVendorCleanup, ("encrypted_session",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),
             (HostedHarnessSecret, ("encrypted_value",)),
             (HarnessAgentVersionRuntime, ("credential_blob",)),
             (RlSession, ("sandbox_token",)),
+            (HarnessAuthoringKey, ("encrypted_key",)),
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
+            (ApiKey, ("key",)),
+            (SecretModel, ("key",)),
+            (RemoteEvalConfig, ("encrypted_credentials",)),
+            (RemoteEvalJob, ("encrypted_credentials",)),
+            (VersionEvaluation, ("encrypted_credential",)),
+        )
+        assert reencrypt.ENC_JSON_COLUMNS == (
+            (ApiKey, "config_json"),
+            (CustomAIModel, "key_config"),
+        )
+        assert reencrypt.ORG_CONFIG_SECRET_COLUMNS == (
+            (AgentccOrgConfig, ("cache", "a2a", "audit", "alerting", "mcp")),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
@@ -533,7 +577,10 @@ class TestIntegrationsReencryptLifecycle:
         )
 
         from tracer.models.external_eval_config import ExternalEvalConfig
-        from tracer.models.monitor import EncryptedDeliveryField
+        from tracer.models.monitor import (
+            EncryptedDeliverySecretField,
+            UserAlertMonitor,
+        )
 
         delivery_registered = {
             (model, col) for model, cols in reencrypt.DELIVERY_COLUMNS for col in cols
@@ -543,11 +590,46 @@ class TestIntegrationsReencryptLifecycle:
             if model._meta.abstract or model._meta.proxy:
                 continue
             for field in model._meta.local_fields:
-                if isinstance(field, EncryptedDeliveryField):
+                if isinstance(field, EncryptedDeliverySecretField):
                     if (model, field.name) not in delivery_registered:
                         missing_delivery.append(f"{model._meta.label}.{field.name}")
         assert missing_delivery == [], (
-            f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+            f"EncryptedDeliverySecretField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+        )
+        assert {
+            (UserAlertMonitor, "pagerduty_routing_key"),
+            (UserAlertMonitor, "dynatrace_api_token"),
+        } <= delivery_registered
+
+        from accounts.models.user import OrgApiKey
+        from accounts.services.org_api_key_secret import SealedSecretKeyField
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.models.fields import EncryptedTokenField
+
+        # EncryptedTokenField and SealedSecretKeyField decrypt on ORM read, so
+        # their columns go through the raw SQL TOKEN_COLUMNS path, never COLUMNS.
+        token_registered = {
+            (model, col) for model, cols in reencrypt.TOKEN_COLUMNS for col in cols
+        }
+        token_discovered = {
+            (model, col)
+            for model, cols in reencrypt.discover_token_columns()
+            for col in cols
+        }
+        assert (AgentDefinition, "api_key") in token_registered
+        assert (OrgApiKey, "secret_key") in token_registered
+        missing_token = []
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(field, (EncryptedTokenField, SealedSecretKeyField)):
+                    if (model, field.name) not in token_registered:
+                        missing_token.append(f"{model._meta.label}.{field.name}")
+                    assert (model, field.name) in token_discovered
+                    assert (model, field.name) not in discovered
+        assert missing_token == [], (
+            f"Token/sealed columns missing from reencrypt.TOKEN_COLUMNS: {missing_token}"
         )
 
         json_registered = {
@@ -705,7 +787,10 @@ def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
     from accounts.models.workspace import Workspace
     from agentcc.models.provider_credential import AgentccProviderCredential
     from agentcc.services.credential_manager import decrypt_token, encrypt_token
-    from simulate.models.agent_definition import ProviderCredentials
+    from simulate.models.agent_definition import (
+        AgentDefinition,
+        ProviderCredentials,
+    )
     from simulate.models.harness_environment_credentials import (
         HarnessCredentialFile,
         HarnessEnvironmentCredentials,
@@ -781,8 +866,18 @@ def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
         expires_at=now + timedelta(hours=1),
     )
 
+    agent_def = AgentDefinition.objects.create(
+        agent_name="reencrypt-agent-def",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=False,
+        description="agent key rotation test",
+        organization=org,
+        workspace=ws,
+        api_key="agent-def-db-secret",
+    )
+
     falcon_connector = None
-    expected_migrated = 8
+    expected_migrated = 9
     if apps.is_installed("ee.falcon_ai"):
         MCPConnector = apps.get_model("falcon_ai", "MCPConnector")
         falcon_connector = MCPConnector.objects.create(
@@ -814,7 +909,9 @@ def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
     env_creds.refresh_from_db()
     harness_secret.refresh_from_db()
     rl_session.refresh_from_db()
+    agent_def.refresh_from_db()
 
+    assert agent_def.api_key == "agent-def-db-secret"
     assert CredentialManager.decrypt(conn.encrypted_credentials) == {
         "api_key": "ic-db-secret"
     }
@@ -1017,6 +1114,8 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
         project=proj,
         slack_webhook_url="https://hooks.slack.com/services/T0/B0/ROTATE1",
         webhook_url="https://example.com/webhooks/ROTATE2",
+        pagerduty_routing_key="pd-routing-key-rotate-3",
+        dynatrace_api_token="dt0c01.rotate-token-4",
     )
     ext_cfg = ExternalEvalConfig.objects.create(
         organization=org,
@@ -1040,6 +1139,12 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     assert dry["remaining_by_column"]["tracer_useralertmonitor.slack_webhook_url"] >= 1
     assert dry["remaining_by_column"]["tracer_useralertmonitor.webhook_url"] >= 1
     assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.pagerduty_routing_key"] >= 1
+    )
+    assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.dynatrace_api_token"] >= 1
+    )
+    assert (
         dry["remaining_by_column"][
             "tracer_external_eval_config.credentials.langfuse_secret_key"
         ]
@@ -1047,7 +1152,7 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     )
 
     res = reencrypt.run()
-    assert res["migrated"] >= 3
+    assert res["migrated"] >= 5
     assert res["remaining"] == 0
     assert res["undecryptable"] == 0
 
@@ -1056,8 +1161,524 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     monitor.refresh_from_db()
     assert monitor.slack_webhook_url == "https://hooks.slack.com/services/T0/B0/ROTATE1"
     assert monitor.webhook_url == "https://example.com/webhooks/ROTATE2"
+    assert monitor.pagerduty_routing_key == "pd-routing-key-rotate-3"
+    assert monitor.dynatrace_api_token == "dt0c01.rotate-token-4"
 
     ext_cfg.refresh_from_db()
     decrypted = ext_cfg.get_decrypted_credentials()
     assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
     assert decrypted["langfuse_public_key"] == "pk-rotate-1"
+
+
+class _FakeTokenTableConn:
+    """Minimal SQL connection backing simulate_agent_definition.api_key rotation tests."""
+
+    features = SimpleNamespace(
+        has_select_for_update=True, has_select_for_update_skip_locked=True
+    )
+
+    def __init__(self, rows: list[dict]):
+        self.rows = rows  # list of {"pk": uuid.UUID, "api_key": str | None}
+        self.update_calls = 0
+
+    def cursor(self):
+        return _FakeTokenTableCursor(self)
+
+
+class _FakeTokenTableCursor:
+    def __init__(self, conn: _FakeTokenTableConn):
+        self._conn = conn
+        self._rows: list[tuple] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, query, params=None):
+        sql_text = query.as_string(None)
+        if sql_text.startswith('SELECT "api_key" FROM "simulate_agent_definition"'):
+            self._rows = [
+                (row["api_key"],)
+                for row in self._conn.rows
+                if row["api_key"] is not None
+            ]
+        elif sql_text.startswith(
+            'SELECT "id", "api_key" FROM "simulate_agent_definition"'
+        ):
+            ordered = sorted(self._conn.rows, key=lambda r: r["pk"])
+            if "WHERE " in sql_text:
+                after, limit = params
+                ordered = [r for r in ordered if r["pk"] > after]
+            else:
+                (limit,) = params
+            self._rows = [(r["pk"], r["api_key"]) for r in ordered[:limit]]
+        elif sql_text.startswith('UPDATE "simulate_agent_definition" SET '):
+            new_val, pk = params
+            for row in self._conn.rows:
+                if row["pk"] == pk:
+                    row["api_key"] = new_val
+                    self._conn.update_calls += 1
+                    break
+            self._rows = []
+        else:
+            raise AssertionError(f"Unexpected SQL in test: {sql_text}")
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+@pytest.mark.unit
+class TestEncryptedTokenFieldReencrypt:
+    """Verify EncryptedTokenField (AgentDefinition.api_key) participates fully in key rotation."""
+
+    def test_token_columns_sql_rotation_detects_rotates_and_retires_old_key(
+        self, settings, monkeypatch
+    ):
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.models.fields import EncryptedTokenField
+        from simulate.services.agent_api_key_storage import (
+            decrypt_api_key,
+            encrypt_api_key,
+        )
+
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+
+        _configure_keys(settings, "keys_list", key_a)
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+        tok_a_plain = encrypt_api_key("agent-secret-a")
+        # Include an enc::-prefixed secret to prove token rotation preserves exact plaintext
+        tok_a_prefixed = encrypt_api_key("enc::literal-secret-a")
+        assert tok_a_plain.startswith("enc::")
+        assert tok_a_prefixed.startswith("enc::")
+
+        _configure_keys(settings, "keys_list", key_b, key_a)
+        tok_b = encrypt_api_key("agent-secret-b")
+
+        rows = [
+            {"pk": uuid.uuid4(), "api_key": tok_a_plain},
+            {"pk": uuid.uuid4(), "api_key": tok_a_prefixed},
+            {"pk": uuid.uuid4(), "api_key": tok_b},
+            {"pk": uuid.uuid4(), "api_key": "legacy-plaintext-token"},
+            {"pk": uuid.uuid4(), "api_key": ""},
+            {"pk": uuid.uuid4(), "api_key": None},
+        ]
+        fake_conn = _FakeTokenTableConn(rows)
+
+        monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
+        monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
+        monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ORG_CONFIG_SECRET_COLUMNS", ())
+        monkeypatch.setattr(
+            reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
+        )
+        monkeypatch.setattr(reencrypt, "connections", {"default": fake_conn})
+        monkeypatch.setattr(reencrypt.router, "db_for_read", lambda m: "default")
+        monkeypatch.setattr(reencrypt.router, "db_for_write", lambda m: "default")
+        monkeypatch.setattr(
+            reencrypt.transaction, "atomic", lambda using=None: nullcontext()
+        )
+
+        # Demonstrate why ORM reads alone would mask the old key: from_db_value auto-decrypts tok_a_plain.
+        field = EncryptedTokenField()
+        assert field.from_db_value(tok_a_plain, None, None) == "agent-secret-a"
+
+        # count_status & dry-run detect BOTH old-key rows on simulate_agent_definition.api_key.
+        status = reencrypt.count_status()
+        assert status["remaining"] == {
+            "simulate_agent_definition.api_key": 2,
+            "total": 2,
+        }
+        assert status["undecryptable"] == {
+            "simulate_agent_definition.api_key": 0,
+            "total": 0,
+        }
+
+        dry_buf = StringIO()
+        with pytest.raises(CommandError, match="remain on an older key"):
+            call_command(
+                "integrations_reencrypt", "--dry-run", "--chunk", "2", stdout=dry_buf
+            )
+        assert "migrated 0; remaining 2; undecryptable 0" in dry_buf.getvalue()
+        assert "simulate_agent_definition.api_key" in dry_buf.getvalue()
+        assert fake_conn.update_calls == 0
+
+        # Real run migrates both old-key rows to key_b, leaves key_b/plaintext/empty/None untouched.
+        run_buf = StringIO()
+        call_command("integrations_reencrypt", "--chunk", "2", stdout=run_buf)
+        assert "migrated 2; remaining 0; undecryptable 0" in run_buf.getvalue()
+        assert "agent-secret-a" not in run_buf.getvalue()
+        assert "literal-secret-a" not in run_buf.getvalue()
+        assert key_a not in run_buf.getvalue()
+        assert key_b not in run_buf.getvalue()
+        assert fake_conn.update_calls == 2
+
+        assert rows[2]["api_key"] == tok_b
+        assert rows[3]["api_key"] == "legacy-plaintext-token"
+        assert rows[4]["api_key"] == ""
+        assert rows[5]["api_key"] is None
+
+        # Retire key_a completely: all encrypted AgentDefinition.api_key values still decrypt!
+        _configure_keys(settings, "keys_list", key_b)
+        assert decrypt_api_key(rows[0]["api_key"]) == "agent-secret-a"
+        assert decrypt_api_key(rows[1]["api_key"]) == "enc::literal-secret-a"
+        assert decrypt_api_key(rows[2]["api_key"]) == "agent-secret-b"
+        assert field.from_db_value(rows[0]["api_key"], None, None) == "agent-secret-a"
+        assert (
+            field.from_db_value(rows[1]["api_key"], None, None)
+            == "enc::literal-secret-a"
+        )
+
+    def test_token_columns_undecryptable_fails_closed(self, settings, monkeypatch):
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.agent_api_key_storage import encrypt_api_key
+
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        stray_key = Fernet.generate_key()
+
+        _configure_keys(settings, "keys_list", key_a)
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+        tok_a = encrypt_api_key("agent-secret-a")
+
+        _configure_keys(settings, "keys_list", key_b, key_a)
+        tok_stray = "enc::" + Fernet(stray_key).encrypt(b'{"v":"stray"}').decode(
+            "utf-8"
+        )
+
+        rows = [
+            {"pk": uuid.uuid4(), "api_key": tok_a},
+            {"pk": uuid.uuid4(), "api_key": tok_stray},
+            {"pk": uuid.uuid4(), "api_key": "enc::"},
+        ]
+        fake_conn = _FakeTokenTableConn(rows)
+
+        monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
+        monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
+        monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ORG_CONFIG_SECRET_COLUMNS", ())
+        monkeypatch.setattr(
+            reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
+        )
+        monkeypatch.setattr(reencrypt, "connections", {"default": fake_conn})
+        monkeypatch.setattr(reencrypt.router, "db_for_read", lambda m: "default")
+        monkeypatch.setattr(reencrypt.router, "db_for_write", lambda m: "default")
+        monkeypatch.setattr(
+            reencrypt.transaction, "atomic", lambda using=None: nullcontext()
+        )
+
+        buf = StringIO()
+        with pytest.raises(CommandError, match="cannot be decrypted"):
+            call_command("integrations_reencrypt", stdout=buf)
+        assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
+        assert rows[1]["api_key"] == tok_stray
+        assert rows[2]["api_key"] == "enc::"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(settings):
+    """End-to-end PG rotation for ApiKey, SecretModel, and CustomAIModel (including nested JSON)."""
+    from accounts.models.organization import Organization
+    from accounts.models.workspace import Workspace
+    from model_hub.models.api_key import ApiKey, SecretModel, SecretType
+    from model_hub.models.custom_models import CustomAIModel
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptMH-{uuid.uuid4().hex[:8]}")
+    ws = Workspace.objects.create(
+        name=f"ReencryptMHWS-{uuid.uuid4().hex[:8]}", organization=org
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
+
+    ak_key = ApiKey.objects.create(
+        organization=org, workspace=ws, provider="openai", key="sk-rot-api-key"
+    )
+    ak_cfg = ApiKey.objects.create(
+        organization=org,
+        workspace=ws,
+        provider="azure",
+        config_json={
+            "api_key": "sk-rot-cfg-top",
+            "nested": {
+                "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+                "retries": 2,
+            },
+        },
+    )
+    sec = SecretModel.objects.create(
+        organization=org,
+        workspace=ws,
+        name=f"rot-sec-{uuid.uuid4().hex[:6]}",
+        secret_type=SecretType.TOKEN,
+        key="sec-rot-value",
+    )
+    cm = CustomAIModel.objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id=f"rot-custom-{uuid.uuid4().hex[:6]}",
+        provider="azure",
+        input_token_cost=0.1,
+        output_token_cost=0.2,
+        deleted=True,
+        key_config={
+            "api_key": "sk-rot-cm-top",
+            "deep": [{"token": "sk-rot-cm-list-dict"}],
+            "enabled": True,
+        },
+    )
+
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["model_hub_apikey.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_apikey.config_json"] >= 3
+    assert dry["remaining_by_column"]["secrets.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_customaimodel.key_config"] >= 2
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 7
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Completely retire key_a; every Model Hub secret must still decrypt cleanly.
+    _configure_keys(settings, "keys_list", key_b)
+    ak_key.refresh_from_db()
+    ak_cfg.refresh_from_db()
+    sec.refresh_from_db()
+    cm_reloaded = CustomAIModel._base_manager.get(pk=cm.pk)
+
+    assert ak_key.actual_key == "sk-rot-api-key"
+    assert ak_cfg.actual_json == {
+        "api_key": "sk-rot-cfg-top",
+        "nested": {
+            "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+            "retries": 2,
+        },
+    }
+    assert sec.actual_key == "sec-rot-value"
+    assert cm_reloaded.actual_json == {
+        "api_key": "sk-rot-cm-top",
+        "deep": [{"token": "sk-rot-cm-list-dict"}],
+        "enabled": True,
+    }
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_org_api_key_secret_key(settings):
+    """End-to-end PG rotation for accounts.OrgApiKey.secret_key (enc::) with old key retired."""
+    from accounts.models.organization import Organization
+    from accounts.models.user import OrgApiKey
+    from accounts.services.org_api_key_secret import ENCRYPTED_SECRET_PREFIX
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptOrgKey-{uuid.uuid4().hex[:8]}")
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    api_key = OrgApiKey.no_workspace_objects.create(
+        name="rotate-org-api-key",
+        organization=org,
+        type="system",
+    )
+    plaintext = api_key.secret_key
+    assert plaintext and not plaintext.startswith(ENCRYPTED_SECRET_PREFIX)
+
+    # Rotate with [key_b, key_a]
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["accounts_orgapikey.secret_key"] >= 1
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 1
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Retire key_a completely: secret_key must decrypt cleanly under key_b alone
+    _configure_keys(settings, "keys_list", key_b)
+    api_key.refresh_from_db()
+    assert api_key.secret_key == plaintext
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_agent_definition_api_key(settings):
+    """EncryptedTokenField AgentDefinition.api_key is counted and rotated at the
+    SQL level, so retiring the old key keeps every agent API key readable."""
+    from django.db import connection
+
+    from accounts.models.organization import Organization
+    from simulate.models.agent_definition import AgentDefinition
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+    org = Organization.objects.create(name=f"ReencryptAgent-{uuid.uuid4().hex[:8]}")
+
+    def _agent(api_key):
+        return AgentDefinition.objects.create(
+            agent_name=f"rotate-agent-{uuid.uuid4().hex[:6]}",
+            inbound=True,
+            description="reencrypt test agent",
+            organization=org,
+            api_key=api_key,
+        )
+
+    table = AgentDefinition._meta.db_table
+    column = AgentDefinition._meta.get_field("api_key").column
+    col_key = f"{table}.api_key"
+
+    def _raw(agent):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'SELECT "{column}" FROM "{table}" WHERE "id" = %s', [agent.pk]
+            )
+            return cursor.fetchone()[0]
+
+    def _set_raw(agent, value):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'UPDATE "{table}" SET "{column}" = %s WHERE "id" = %s',
+                [value, agent.pk],
+            )
+
+    encrypted = _agent("vapi-secret-key-1")
+    stored_a = _raw(encrypted)
+    assert stored_a.startswith(reencrypt.ENC_PREFIX)
+    legacy = _agent(None)
+    _set_raw(legacy, "legacy-plaintext-key")
+    empty = _agent(None)
+    broken = _agent(None)
+    _set_raw(broken, reencrypt.ENC_PREFIX + "not-a-fernet-token")
+
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"][col_key] == 1
+    assert dry["undecryptable_by_column"][col_key] == 1
+    assert _raw(encrypted) == stored_a
+
+    res = reencrypt.run()
+    assert res["migrated"] == 1
+    assert res["remaining"] == 0
+    assert res["remaining_by_column"][col_key] == 0
+    assert res["undecryptable_by_column"][col_key] == 1
+
+    stored_b = _raw(encrypted)
+    assert stored_b.startswith(reencrypt.ENC_PREFIX)
+    assert stored_b != stored_a
+    assert CredentialManager.on_newest_key(
+        stored_b[len(reencrypt.ENC_PREFIX) :].encode()
+    )
+    assert _raw(legacy) == "legacy-plaintext-key"
+    assert _raw(empty) is None
+    assert _raw(broken) == reencrypt.ENC_PREFIX + "not-a-fernet-token"
+
+    # Retire key_a: the rotated key still reads back as plaintext.
+    _configure_keys(settings, "keys_list", key_b)
+    encrypted.refresh_from_db()
+    assert encrypted.api_key == "vapi-secret-key-1"
+    again = reencrypt.run(dry_run=True)
+    assert again["remaining_by_column"][col_key] == 0
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_managed_upstream_key(settings):
+    """End-to-end PG rotation for AgentccManagedUpstreamKey.encrypted_key (enc::) across statuses."""
+    from accounts.models.organization import Organization
+    from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+    from agentcc.services import managed_upstream_keys
+    from agentcc.services.credential_manager import decrypt_token, encrypt_token
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+    org = Organization.objects.create(
+        name=f"ReencryptManagedKey-{uuid.uuid4().hex[:8]}"
+    )
+
+    active_secret = "sk-or-managed-active-secret-1"
+    disabled_secret = "sk-or-managed-disabled-secret-2"
+
+    active_row = AgentccManagedUpstreamKey.objects.create(
+        organization=org,
+        provider_id="openrouter",
+        encrypted_key=encrypt_token(active_secret),
+        key_hash=f"kh-active-{uuid.uuid4().hex[:8]}",
+        label="active-managed-key",
+        status=AgentccManagedUpstreamKey.Status.ACTIVE,
+    )
+    disabled_row = AgentccManagedUpstreamKey.objects.create(
+        organization=org,
+        provider_id="openrouter",
+        encrypted_key=encrypt_token(disabled_secret),
+        key_hash=f"kh-disabled-{uuid.uuid4().hex[:8]}",
+        label="disabled-managed-key",
+        status=AgentccManagedUpstreamKey.Status.DISABLED,
+    )
+
+    stored_active_a = active_row.encrypted_key
+    stored_disabled_a = disabled_row.encrypted_key
+    assert stored_active_a.startswith(reencrypt.ENC_PREFIX)
+    assert stored_disabled_a.startswith(reencrypt.ENC_PREFIX)
+    with pytest.raises(InvalidToken):
+        Fernet(key_b.encode()).decrypt(
+            stored_active_a[len(reencrypt.ENC_PREFIX) :].encode("utf-8")
+        )
+
+    col_key = f"{AgentccManagedUpstreamKey._meta.db_table}.encrypted_key"
+
+    # Rotate to [key_b, key_a]: dry-run detects both rows without modifying them.
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"][col_key] == 2
+    assert dry["undecryptable_by_column"][col_key] == 0
+    active_row.refresh_from_db()
+    disabled_row.refresh_from_db()
+    assert active_row.encrypted_key == stored_active_a
+    assert disabled_row.encrypted_key == stored_disabled_a
+
+    # Real run via management command re-encrypts both rows without leaking secrets.
+    buf = StringIO()
+    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    output = buf.getvalue()
+    assert "remaining 0; undecryptable 0" in output
+    for secret in (key_a, key_b, active_secret, disabled_secret):
+        assert secret not in output
+
+    # Retire key_a completely: both rows decrypt under key_b alone, pass model
+    # validation, and assemble cleanly for gateway push.
+    _configure_keys(settings, "keys_list", key_b)
+    active_row.refresh_from_db()
+    disabled_row.refresh_from_db()
+
+    for row, old_cipher, expected_secret in (
+        (active_row, stored_active_a, active_secret),
+        (disabled_row, stored_disabled_a, disabled_secret),
+    ):
+        assert row.encrypted_key.startswith(reencrypt.ENC_PREFIX)
+        assert row.encrypted_key != old_cipher
+        raw_token = row.encrypted_key[len(reencrypt.ENC_PREFIX) :].encode("utf-8")
+        assert CredentialManager.on_newest_key(raw_token) is True
+        with pytest.raises(InvalidToken):
+            Fernet(key_a.encode()).decrypt(raw_token)
+        assert decrypt_token(row.encrypted_key) == expected_secret
+        row.full_clean()
+
+    assembled = managed_upstream_keys.assemble_for_push(org.pk)
+    assert assembled["openrouter"]["api_key"] == active_secret
+
+    again = reencrypt.run(dry_run=True)
+    assert again["remaining_by_column"][col_key] == 0
+    assert again["undecryptable_by_column"][col_key] == 0

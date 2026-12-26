@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   getDateRange,
   resolveGlobalDateRange,
@@ -71,6 +71,29 @@ describe("getDateRange", () => {
     expect(r.end).toBe(NOW.toISOString());
     expect(NOW.getTime() - new Date(r.start).getTime()).toBe(30 * DAY);
   });
+
+  describe.each(["2026-03-08T07:15:00Z", "2026-11-01T06:15:00Z"])(
+    "across the New York daylight saving change at %s",
+    (instant) => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it.each([
+        ["30m", 30 * 60 * 1000],
+        ["6h", 6 * 60 * 60 * 1000],
+        ["7D", 7 * DAY],
+        ["30D", 30 * DAY],
+      ])("keeps the full %s duration", (preset, duration) => {
+        vi.stubEnv("TZ", "America/New_York");
+        const end = new Date(instant);
+        const start = new Date(end.getTime() - duration);
+        expect(start.getTimezoneOffset()).not.toBe(end.getTimezoneOffset());
+        expect(getDateRange(preset, end)).toEqual({
+          start: start.toISOString(),
+          end: end.toISOString(),
+        });
+      });
+    },
+  );
 
   it.each([
     ["3M", 3],

@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import * as epoch from "src/hooks/useEpochSocket";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -32,6 +33,7 @@ const versionsPage = {
   isFetching: false,
   fetchNextPage: vi.fn(),
   refetch: vi.fn(),
+  options: null,
 };
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -45,23 +47,26 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
-  useAgentDefinitionVersions: () => ({
-    data: {
-      pages: [
-        {
-          results: versionsPage.results ?? [
-            ...defaultVersions,
-            ...pickedVersions.current,
-          ],
-        },
-      ],
-    },
-    hasNextPage: versionsPage.hasNextPage,
-    isFetching: versionsPage.isFetching,
-    isFetchingNextPage: false,
-    fetchNextPage: versionsPage.fetchNextPage,
-    refetch: versionsPage.refetch,
-  }),
+  useAgentDefinitionVersions: (options) => {
+    versionsPage.options = options;
+    return {
+      data: {
+        pages: [
+          {
+            results: versionsPage.results ?? [
+              ...defaultVersions,
+              ...pickedVersions.current,
+            ],
+          },
+        ],
+      },
+      hasNextPage: versionsPage.hasNextPage,
+      isFetching: versionsPage.isFetching,
+      isFetchingNextPage: false,
+      fetchNextPage: versionsPage.fetchNextPage,
+      refetch: versionsPage.refetch,
+    };
+  },
 }));
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -215,6 +220,55 @@ describe("BuildEnvironmentDialog", () => {
       screen.queryByRole("button", { name: "Copy as command" }),
     ).toBeNull();
     expect(screen.queryByTestId("build-env-reason")).toBeNull();
+  });
+
+  it("reads the versions again while another environment reads one, with the live socket connected", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      renderDialog();
+      // The update sent when that reading ends names the environment, not this
+      // agent, so none brings the version back here.
+      const every = (reading_environment) =>
+        versionsPage.options.refetchInterval({
+          state: {
+            data: {
+              pages: [
+                {
+                  results: [{ ...defaultVersions[0], reading_environment }],
+                },
+              ],
+            },
+          },
+        });
+      expect(every({ id: "env-1", name: "Checkout read" })).toBe(5000);
+      expect(every(null)).toBe(false);
+    } finally {
+      socket.mockRestore();
+    }
+  });
+
+  it("does not double the environment suffix when the agent name already ends with environment", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    renderDialog(vi.fn(), { ...AGENT, name: "Support environment" });
+
+    expect(screen.getByDisplayValue("Support environment")).toBeInTheDocument();
+    expect(
+      screen.queryByDisplayValue("Support environment environment"),
+    ).toBeNull();
   });
 
   it("shows compact loading preflight card while checking", () => {

@@ -98,7 +98,9 @@ test('SKILLS-E2E-020: preserve unrelated personal work before editing historical
   page.setDefaultTimeout(READY);
   try {
     await page.goto(`${UI}${created.context_id}?version=4`);
-    await expect(page.getByRole('button', { name: 'Edit viewed v4', exact: true })).toBeEnabled();
+    // The first assertion after a navigation waits for the first paint. setDefaultTimeout covers actions only,
+    // so it carries READY itself instead of the config's 10 s expect default.
+    await expect(page.getByRole('button', { name: 'Edit viewed v4', exact: true })).toBeEnabled({ timeout: READY });
     await page.screenshot({ path: testInfo.outputPath('J2-historical-origin.png') });
     await page.getByRole('button', { name: 'Edit viewed v4', exact: true }).click();
     await page.getByRole('button', { name: 'Review draft preservation', exact: true }).click();
@@ -109,7 +111,7 @@ test('SKILLS-E2E-020: preserve unrelated personal work before editing historical
     // Head review is inside the linked settings disclosure; opening it confirms nothing.
     const revealHeadReview = async () => {
       const details = page.getByRole('button', { name: 'Linked skills and settings' });
-      await expect(details).toBeVisible();
+      await expect(details).toBeVisible({ timeout: READY });
       if (await details.getAttribute('aria-expanded') === 'false') await details.click();
     };
     await revealHeadReview();

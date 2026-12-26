@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,7 @@ from simulate.services.harness_build_checkpoint import (
     build_checkpoint_of,
     build_parked,
     normalize_resume_point,
+    own_checkpoint_key,
     parked_build_attempt_stopping,
 )
 from simulate.services.harness_design_review import (
@@ -32,7 +34,20 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_held_builds import ended_at_hold
 from simulate.services.harness_reviewed_builds import sourced
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HOSTED_JOB_SCHEMA_VERSION,
+    HostedHarnessError,
+    next_run_cycle,
+    revoke_prior_attempt_credentials,
+)
+
+_NON_HARNESS_JOB_SCHEMAS = frozenset({"futureagi.skills-native-run.v1"})
+
+
+def _is_harness_build_schema(job: HostedHarnessJob) -> bool:
+    schema = getattr(job, "schema_version", HOSTED_JOB_SCHEMA_VERSION)
+    return schema not in _NON_HARNESS_JOB_SCHEMAS
+
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -42,6 +57,12 @@ if TYPE_CHECKING:
     )
 
 logger = structlog.get_logger(__name__)
+
+_FROZEN_SOURCE_CODES = (
+    "github_repository_invalid",
+    "github_ref_invalid",
+    "github_commit_mismatch",
+)
 
 
 def is_build_parked(job: HostedHarnessJob) -> bool:
@@ -67,9 +88,11 @@ def retryable(job: HostedHarnessJob) -> bool:
     design was approved, or that had no design to approve. A build parked for a
     typed question is resumable, not retryable."""
     return (
-        job.environment_id is None
+        _is_harness_build_schema(job)
+        and job.environment_id is None
         and _stopped(job)
         and not _read_for_good(job)
+        and not _frozen_source_refused(job)
         and not _sources_unaccepted(job)
         and not _design_unapproved(job)
         and not is_build_parked(job)
@@ -107,8 +130,38 @@ def _design_unapproved(job: HostedHarnessJob) -> bool:
     )
 
 
+def _failure_details(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _read_for_good(job: HostedHarnessJob) -> bool:
-    return _reading_failed(job) and (job.failure or {}).get("retryable") is False
+    return (
+        _reading_failed(job) and _failure_details(job.failure).get("retryable") is False
+    )
+
+
+def _frozen_source_refused(job: HostedHarnessJob) -> bool:
+    failure = _failure_details(job.failure)
+    if (
+        job.state != HostedHarnessJob.State.FAILED
+        or failure.get("retryable") is not False
+    ):
+        return False
+    code = failure.get("code")
+    if code != "source_archive_too_large":
+        return code in _FROZEN_SOURCE_CODES
+
+    source = (job.payload or {}).get("source") or {}
+    if source.get("kind") != "github" or source.get("commit_sha"):
+        return True
+    ref_kind = failure.get("source_ref_kind")
+    if ref_kind:
+        return str(ref_kind) != "branch"
+    # Older failures did not keep the resolved kind of a short name.
+    ref = source.get("ref") or "HEAD"
+    if ref.startswith("refs/"):
+        return not ref.startswith("refs/heads/")
+    return re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
 
 
 def _sources_unaccepted(job: HostedHarnessJob) -> bool:
@@ -183,6 +236,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "build_still_stopping",
             "This build is still stopping; try again in a moment",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -213,9 +267,9 @@ def _prepare_resume_metadata(
     orphan_key: str | None = None
     now = timezone.now()
     if start_over:
-        existing_cp = metadata.pop(BUILD_CHECKPOINT_KEY, None)
-        if isinstance(existing_cp, dict) and existing_cp.get("object_key"):
-            orphan_key = str(existing_cp["object_key"])
+        # Only the archive stored for this build is left without an owner here.
+        orphan_key = own_checkpoint_key(locked) or None
+        metadata.pop(BUILD_CHECKPOINT_KEY, None)
         metadata.pop(BUILD_RESUME_KEY, None)
     else:
         metadata[BUILD_RESUME_KEY] = {
@@ -229,7 +283,7 @@ def _prepare_resume_metadata(
                 "input_request": None,
                 "resume_stage": point,
             }
-    metadata["attempt_cycle_start"] = int(locked.current_attempt_number or 0) + 1
+    metadata.update(next_run_cycle(locked))
     payload["metadata"] = metadata
     return payload, orphan_key
 
@@ -240,7 +294,7 @@ def _require_retryable_job(
     for_resume: bool = False,
     start_over: bool = False,
 ) -> None:
-    if job.environment_id is not None:
+    if job.environment_id is not None or not _is_harness_build_schema(job):
         if for_resume:
             raise HostedHarnessError(
                 "build_resume_not_a_build",
@@ -269,6 +323,7 @@ def _require_retryable_job(
             "build_still_stopping",
             "The previous build attempt is still stopping. Try again in a moment.",
             status_code=409,
+            retryable=True,
         )
     if _read_for_good(job):
         raise HostedHarnessError(
@@ -296,6 +351,12 @@ def _require_retryable_job(
             "build_retry_design_not_approved",
             "This build's design was never approved; build again and "
             "approve its design",
+            status_code=409,
+        )
+    if _frozen_source_refused(job):
+        raise HostedHarnessError(
+            "build_retry_not_retryable",
+            "Change the source inputs and start a new build",
             status_code=409,
         )
     checkpoint = build_checkpoint_of(job) or {}
@@ -394,6 +455,7 @@ def _queue_and_start(
         # by no retry or resume, as no new build of it is. Checked inside the
         # same transaction so 409 rolls back any newly created AgentVersion.
         refuse_unready_pin(locked)
+        revoke_prior_attempt_credentials(locked)
 
         previous = {
             "state": locked.state,
@@ -428,6 +490,12 @@ def _queue_and_start(
                     "metadata": updated_meta,
                 }
             locked.payload = updated_payload
+            # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -632,7 +700,10 @@ def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
 
 
 def resume_parked_build(
-    job: HostedHarnessJob, *, base_url: str | None = None
+    job: HostedHarnessJob,
+    *,
+    base_url: str | None = None,
+    from_workflow: bool = False,
 ) -> HostedHarnessJob:
     """Resume a build paused on a typed build question (PLAT-3 §6.4).
 
@@ -641,6 +712,14 @@ def resume_parked_build(
     sandbox cleanup is still in flight, and enqueues the gateway workflow with
     ``resume_point="checks"`` so ``/work/authoring.tar.gz`` and ``build_inputs`` are
     uploaded on relaunch.
+
+    Before anything changes it also asks, as a retry does, whether the previous
+    attempt's gateway workflow is still returning: starting that workflow id again
+    while it is would attach to the exiting run and launch nothing. It refuses then
+    with 409 ``build_still_stopping``, and with a retryable 503
+    ``scheduler_unavailable`` when Temporal can't be asked. ``from_workflow`` is passed
+    only by the gateway's own poll activity, which resumes from inside that workflow
+    and so is never asked.
     """
     from simulate.models import HostedHarnessConversation
     from simulate.services.harness_usage import require_harness_authoring
@@ -649,13 +728,16 @@ def resume_parked_build(
 
     require_harness_authoring(str(job.organization_id))
     resolved_base_url = base_url or _public_base_url(None)
+    if not from_workflow:
+        # Asked before the job turns Queued, so a refusal leaves it parked.
+        _refuse_while_workflow_exits(job)
     previous_blocking: dict[str, Any] | None = None
     previous_conv_state: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
-        if locked.environment_id is not None:
+        if locked.environment_id is not None or not _is_harness_build_schema(locked):
             raise HostedHarnessError(
                 "build_resume_not_a_build",
                 "Only an environment's build can be resumed.",
@@ -683,11 +765,18 @@ def resume_parked_build(
 
         previous_payload = dict(locked.payload or {})
         previous_stage = locked.current_stage
+        revoke_prior_attempt_credentials(locked)
         point: ResumePoint = resume_point(locked)
         metadata.pop("build_parked", None)
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         metadata["resume_point"] = point
         locked.payload = {**previous_payload, "metadata": metadata}
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
         locked.failure = None

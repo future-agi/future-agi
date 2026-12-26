@@ -14,6 +14,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "check",
         # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
         "check_billing_v2_env",
+        # Read-only deployment summary (mode, Stripe key mode, webhook signing
+        # secret status); reads settings and the environment, writes nothing.
+        "deployment_status",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -29,6 +32,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Lists the staff accounts the admin code step would refuse, before
         # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
         "admin_staff_without_authenticator",
+        # Counts gateway connectors in a PostgreSQL read-only transaction.
+        "agentcc_check_catalog_refs",
         "omega_hub_maintainer",
         "generate_swagger",
         "provision_sql_reader",
@@ -39,8 +44,21 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Dedicated single-slot worker for the opt-in Vapi recording backfill
+        # queue; like start_temporal_worker it only polls Temporal.
+        "start_vapi_backfill_worker",
+        # Trajectory store checks (tracer/management/commands). Neither writes
+        # Postgres, ClickHouse or Redis.
+        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
+        # writes only the --snapshot file the operator names.
+        "trajectory_store_preflight",
+        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
+        # writes no file.
+        "trajectory_audit",
     }
 )
 
@@ -51,29 +69,68 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        "migrate_simulate_credit_caps",
+        "sync_billing_config",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # --apply drops or deletes ClickHouse trace partitions; the plan form
+        # (bare or --check) is admitted by _ch_trace_retention_read_only.
+        "ch_trace_retention",
+        # Starts/steers the resumable Vapi recording backfill workflow.
+        "backfill_vapi_minimal",
+        # Re-stamps the project of trace_session queue items left NULL when
+        # ClickHouse was unreachable during 0117; safe to re-run.
+        "rebackfill_queueitem_session_project",
         "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
         "createcachetable",
+        # Explicit unreleased media cutover; command also requires the feature
+        # disabled, quiescence acknowledgement and a fixed legacy cutoff.
+        "cutover_attachment_media_sessions",
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
+        # Encrypts gateway org-config secrets stored in clear (dry run without
+        # --apply). No upgrade step runs it: see the command.
+        "agentcc_encrypt_org_config_secrets",
+        # --fix repairs key metadata; the report form (without it) is admitted
+        # by _agentcc_check_key_org_report_only.
+        "agentcc_check_key_org",
+        # Registers (--add) or revokes the public keys that sign the Console's
+        # model calls; _console_run_signer_keys_read_only admits the list.
+        "agentcc_console_run_signer_keys",
+        # Steps the release notes and guides tell an operator to run by hand.
+        "agentcc_mcp_migrate_secrets",
+        "agentcc_siem_deliver",
+        "encrypt_monitor_webhooks",
+        "prepare_feed_escalation_evidence",
+        "scrub_call_metadata_keys",
         "harness_versions_backfill",
         "integrations_reencrypt",
         "migrate",
+        "seal_org_api_keys",
+        "retire_organization_keys",
+        "hard_erase_member",
+        "hard_erase_organization",
+        "offboard_organization_member",
+        "restart_demo_seeding",
+        "replace_unedited_demo_rows",
+        "seed_demo_workspace",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
         "omega_hub_retention",
         "omega_hub_rules_notify",
         "omega_hub_storage",
+        # Delivers (or with --status reports) the Omega host-events outbox.
+        "drain_omega_host_events",
         "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
@@ -89,6 +146,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "create_stripe_products",
         "generate_invoices",
         "grandfather_autoreload_consent",
+        "ledger_legacy_backfill_repair",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
         "run_contract_invoicing",
@@ -97,10 +155,21 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
+        "seed_rl_catalog",
         "purge_sql_results",
         "erase_metric_data",
+        "topics_erase",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Trajectory store operations on the collectors' Redis: the gate sets or
+        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
+        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        "trajectory_store_gate",
+        "trajectory_seen_reset",
+        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
+        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
+        # and it posts alerts to Slack.
+        "trajectory_canary_report",
         # Launch waitlist: deploy reconcile after migrate, and the operator switch.
         "waitlist",
         "waitlist_reconcile",
@@ -284,6 +353,44 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _agentcc_check_key_org_report_only(options: list[str]) -> bool:
+    """The read-only report: bare or ``--org <uuid>``, never ``--fix``."""
+    return not options or (
+        len(options) == 2 and options[0] == "--org" and _is_uuid(options[1])
+    )
+
+
+def _console_run_signer_keys_read_only(options: list[str]) -> bool:
+    """Permit listing the keys (no option) and the help text.
+
+    Closed forms only: ``--add``, ``--revoke``, their argparse abbreviations and
+    unknown future flags stay blocked unless authorized as an operator mutation.
+    """
+    return options in ([], ["-h"], ["--help"])
+
+
+def _seal_org_api_keys_read_only(options: list[str]) -> bool:
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` / ``--check`` inspections."""
+    read_only_flags = {"--status", "--dry-run", "--check"}
+    if not any(tok in read_only_flags for tok in options):
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in read_only_flags:
+            index += 1
+        elif (
+            token in {"--database", "--batch-size"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def _harness_backfill_check_only(options: list[str]) -> bool:
     """The read-only ``harness_versions_backfill --check`` form, and nothing else.
 
@@ -308,6 +415,74 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
+    """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
+
+    Only exact non-mutating options pass so argparse abbreviations (such as
+    ``--ap`` for ``--apply``) and unknown future flags stay blocked unless
+    explicitly authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--json", "--fail-on-skipped"}:
+            index += 1
+        elif token == "--phase" and following in {
+            "all",
+            "buckets",
+            "payment-intents",
+        }:
+            index += 2
+        elif token in {"--org-id", "--cursor"} and _is_uuid(following):
+            index += 2
+        elif (
+            token
+            in {
+                "--batch-size",
+                "--limit",
+                "--lock-timeout-ms",
+                "--statement-timeout-ms",
+            }
+            and following.isdigit()
+        ):
+            index += 2
+        elif token == "--database" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
+def _ch_trace_retention_read_only(options: list[str]) -> bool:
+    """Permit the ``ch_trace_retention`` plan (bare or ``--check``), never ``--apply``.
+
+    The plan only reads ClickHouse ``system.parts`` and the trace tables (plus
+    Postgres in policy mode). Only exact tokens pass, so argparse abbreviations
+    (such as ``--ap`` for ``--apply``), ``=`` forms and unknown flags stay
+    blocked unless authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--check", "--oldest-first"}:
+            index += 1
+        elif token == "--org" and _is_uuid(following):
+            index += 2
+        elif token in {"--partition", "--max-gb"} and following.isdigit():
+            index += 2
+        elif (
+            token in {"--table", "--cluster"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -317,10 +492,36 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
         return None
+    if command == "agentcc_check_key_org" and _agentcc_check_key_org_report_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "agentcc_console_run_signer_keys"
+        and _console_run_signer_keys_read_only(argv[argv.index(command) + 1 :])
+    ):
+        return None
+    if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
     ):
         return None
+    if (
+        command == "ledger_legacy_backfill_repair"
+        and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
+    ):
+        return None
+    if command == "ch_trace_retention" and _ch_trace_retention_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if command == "replace_unedited_demo_rows":
+        # The bare dry run prints counts only: it locks no row and writes nothing.
+        if argv[argv.index(command) + 1 :] == ["--dry-run"]:
+            return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
         # closed check-only form, not arbitrary options containing --check.
@@ -418,7 +619,10 @@ class ModelHubConfig(AppConfig):
                     f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
                     "For operator account and rollout tasks without a shell, "
                     "use `manage.py create_user --staff --superuser` and "
-                    "`manage.py omega_rollout`."
+                    "`manage.py omega_rollout`. "
+                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
+                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
+                    "ALLOW_OPERATOR_SHELL=true."
                 )
             if command == "migrate":
                 post_migrate.connect(

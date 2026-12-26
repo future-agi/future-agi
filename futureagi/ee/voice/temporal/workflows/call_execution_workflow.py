@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import CancelledError as ActivityCancelledError
 from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 from temporalio.workflow import ActivityCancellationType
 
@@ -81,10 +82,18 @@ with workflow.unsafe.imports_passed_through():
 
 
 _REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
+_LIVEKIT_MAX_DURATION_PATCH = "livekit-max-call-duration"
 # A Vapi call result counts only when the read returned the initiated call id.
 _CALL_RESULT_TRUST_PATCH = "call-result-trust-v1"
+# Extend the verified-result rule to non-Vapi providers (LiveKit, Bland, Retell).
+_ALL_PROVIDER_RESULT_TRUST_PATCH = "call-result-trust-all-providers-v1"
 # A poll the provider refused for good bills the duration the monitor verified.
 _MONITOR_UNREADABLE_BILL_PATCH = "monitor-unreadable-bill-v1"
+# A cancellation during a Vapi result read bills monitored usage and stops cleanly.
+_CANCEL_RESULT_READ_PATCH = "cancel-vapi-result-read-v1"
+# Slack on top of the configured call length so a call that runs to its limit
+# is not cut off by the workflow before the agent reports call_ended.
+_CALL_DURATION_MARGIN_SECONDS = 300
 
 # A Vapi result read makes one GET per attempt; Temporal retries it within a
 # window, so a burst of rate limiting is ridden out and a hung read ends.
@@ -97,6 +106,23 @@ _RESULT_UNAVAILABLE = "Could not fetch or store the call result."
 _RESULT_UNVERIFIED = "The call result could not be verified."
 
 
+def _max_call_seconds(voice_settings) -> int:
+    """Configured max call length in seconds (35 min default)."""
+    return int((voice_settings or {}).get("max_call_duration_in_minutes", 35) * 60)
+
+
+def _livekit_wait_seconds(monitor_cap: int, max_call_seconds: int) -> int:
+    """How long to wait for call_ended, bounded by the crash-safety cap."""
+    return min(monitor_cap, max(2100, max_call_seconds + _CALL_DURATION_MARGIN_SECONDS))
+
+
+def _bridge_timeout(max_call_seconds: int) -> timedelta:
+    """start_to_close for run_bridge: never below 40 min, above the call limit."""
+    return timedelta(
+        seconds=max(2400, max_call_seconds + _CALL_DURATION_MARGIN_SECONDS)
+    )
+
+
 def _is_unavailable_result_read(error: ActivityError) -> bool:
     """A read that timed out or that the read activity could not complete.
 
@@ -105,9 +131,15 @@ def _is_unavailable_result_read(error: ActivityError) -> bool:
     cause = error.cause
     if isinstance(cause, ActivityTimeoutError):
         return True
-    return (
-        isinstance(cause, ApplicationError) and cause.type == "VapiCallDataFetchError"
-    )
+    return isinstance(cause, ApplicationError) and cause.type in {
+        "VapiCallDataFetchError",
+        "CallDataFetchError",
+    }
+
+
+def _is_cancelled_result_read(error: ActivityError | None) -> bool:
+    """A result read stopped by Temporal cancellation of the activity."""
+    return error is not None and isinstance(error.cause, ActivityCancelledError)
 
 
 @workflow.defn
@@ -161,6 +193,7 @@ class CallExecutionWorkflow:
         self._slot_granted = False
         self._slot_granted_event = asyncio.Event()
         self._cancelled = False
+        self._result_read_cancelled = False
 
         # Resource lifecycle tracking
         self._slot_requested = False  # True after request_call_slot activity completes
@@ -475,6 +508,14 @@ class CallExecutionWorkflow:
                 self._result_provider_config = {
                     "api_key": prepare_result.client_api_key
                 }
+            max_call_seconds = _max_call_seconds(prepare_result.voice_settings)
+            # Old histories used a fixed 40 min bridge timeout and 35 min wait.
+            use_call_duration = workflow.patched(_LIVEKIT_MAX_DURATION_PATCH)
+            bridge_timeout = (
+                _bridge_timeout(max_call_seconds)
+                if use_call_duration
+                else timedelta(minutes=40)
+            )
             if bridge_type:
                 # Web bridge (Vapi, Retell, LiveKit bridge): run bridge activity in parallel
                 bridge_task = workflow.start_activity(
@@ -485,12 +526,7 @@ class CallExecutionWorkflow:
                         connection_type=bridge_type,
                         customer_api_key=prepare_result.client_api_key or "",
                         customer_assistant_id=prepare_result.client_assistant_id or "",
-                        max_duration_seconds=int(
-                            (prepare_result.voice_settings or {}).get(
-                                "max_call_duration_in_minutes", 35
-                            )
-                            * 60
-                        ),
+                        max_duration_seconds=max_call_seconds,
                         customer_livekit_url=prepare_result.metadata.get(
                             "customer_livekit_url", ""
                         ),
@@ -501,7 +537,7 @@ class CallExecutionWorkflow:
                             "customer_livekit_api_secret", ""
                         ),
                     ),
-                    start_to_close_timeout=timedelta(minutes=40),
+                    start_to_close_timeout=bridge_timeout,
                     heartbeat_timeout=timedelta(minutes=1),
                     retry_policy=NO_RETRY_POLICY,
                     task_queue=QUEUE_L,
@@ -542,9 +578,14 @@ class CallExecutionWorkflow:
                 ).strip()
                 self._prepare_livekit_monitoring(active_room_sid)
                 # LiveKit: signal-based monitoring (webhook → Temporal signal)
-                # Cap at 35 min — if the agent worker crashes and never sends
-                # call_ended, we don't want to wait for the full VAPI timeout.
-                livekit_timeout = min(monitor_call_max_duration, 2100)
+                # Wait for the configured call length plus a margin; if the
+                # agent worker crashes and never sends call_ended, the cap
+                # bounds the wait.
+                livekit_timeout = (
+                    _livekit_wait_seconds(monitor_call_max_duration, max_call_seconds)
+                    if use_call_duration
+                    else min(monitor_call_max_duration, 2100)
+                )
                 try:
                     await workflow.wait_condition(
                         lambda: self._call_ended or self._cancelled,
@@ -777,20 +818,49 @@ class CallExecutionWorkflow:
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
-            # Only the activity's own failure is captured here; the decision
-            # below sees the result or the failure before any other command.
+            # Only the activity's own failure or cancellation is captured here;
+            # the decision below sees the outcome before any other command.
             fetch_error: ActivityError | None = None
+            fetch_cancelled = False
             try:
                 fetch_persist_result = await fetch_activity
             except ActivityError as exc:
                 fetch_error = exc
                 fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
+            except asyncio.CancelledError:
+                if not vapi_result:
+                    raise
+                fetch_cancelled = True
+                fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
+            # While workers are replaced, a worker of an earlier version may have
+            # stored this result. It checks the call id for Vapi only, so a good
+            # result of another provider comes back without one. That result
+            # keeps the path the earlier version gave it.
+            from_older_worker = (
+                fetch_persist_result.success
+                and fetch_persist_result.verified_provider_call_id is None
+                and not fetch_persist_result.result_id_checked
+            )
             trust = workflow.patched(_CALL_RESULT_TRUST_PATCH)
-            if trust and vapi_result:
-                # A Vapi result counts only when this run's read returned the
+            trust_result = trust and (
+                vapi_result
+                or (
+                    workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+                    and not from_older_worker
+                )
+            )
+            if trust_result:
+                # A call result counts only when this run's read returned the
                 # initiated call id. Anything else is unavailable: billed on the
                 # monitored duration, with nothing derived from it.
+                cancelled = fetch_cancelled or _is_cancelled_result_read(fetch_error)
+                if cancelled and workflow.patched(_CANCEL_RESULT_READ_PATCH):
+                    self._result_read_cancelled = True
+                    await self._deduct_call_cost(input)
+                    raise asyncio.CancelledError() from fetch_error
+                if fetch_cancelled:
+                    raise asyncio.CancelledError()
                 expected_id = self._provider_call_id or ""
                 verified = bool(
                     expected_id
@@ -815,6 +885,8 @@ class CallExecutionWorkflow:
                     )
                 await self._process_verified_result(input, prepare_result, expected_id)
             else:
+                if fetch_cancelled:
+                    raise asyncio.CancelledError()
                 if fetch_error is not None and not (
                     isinstance(fetch_error.cause, ApplicationError)
                     and fetch_error.cause.type == "VapiCallDataFetchError"
@@ -1958,7 +2030,9 @@ class CallExecutionWorkflow:
             ):
                 self._phone_released = True
 
-        if workflow.patched("livekit-cancel-cleanup"):
+        if not self._result_read_cancelled and workflow.patched(
+            "livekit-cancel-cleanup"
+        ):
             # New path: persist status + clean up provider resources (LiveKit room/egress)
             vapi_result = self._result_owner_is_vapi()
             try:
@@ -2002,7 +2076,8 @@ class CallExecutionWorkflow:
                     f"Failed to persist cancelled status for {input.call_id}: {str(e)}"
                 )
         else:
-            # Old path: just update DB status directly
+            # Old path (or a Vapi result read cancelled in flight): update DB
+            # status directly without starting another provider read.
             try:
                 await workflow.execute_activity(
                     "update_call_status",
@@ -2010,6 +2085,9 @@ class CallExecutionWorkflow:
                         call_id=input.call_id,
                         status=CallExecutionModel.CallStatus.CANCELLED,
                         test_execution_id=input.test_execution_id,
+                        result_storage_error=(
+                            "cancelled" if self._result_read_cancelled else None
+                        ),
                     ),
                     start_to_close_timeout=timedelta(seconds=30),
                     retry_policy=DB_RETRY_POLICY,

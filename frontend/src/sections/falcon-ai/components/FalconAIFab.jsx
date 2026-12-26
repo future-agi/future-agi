@@ -1,3 +1,7 @@
+import {
+  isEditableShortcutTarget,
+  registerFalconCommandKOwner,
+} from "src/sections/common/CommandPalette/shortcutOwner";
 import React, { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Fab from "@mui/material/Fab";
@@ -34,7 +38,8 @@ export default function FalconAIFab() {
   const { pathname } = useLocation();
   const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
-  const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const inSkills =
+    pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
   const hasOpenDrawer = useHasOpenDrawer();
   const openFalconAI = useOpenFalconAI();
@@ -44,6 +49,7 @@ export default function FalconAIFab() {
   // Cmd/Ctrl+K free for the command palette instead of routing to an upsell.
   useEffect(() => {
     if (!falconAllowed) return undefined;
+    const unregisterOwner = registerFalconCommandKOwner("falcon-ai-fab");
 
     const handleKeyDown = (e) => {
       if (
@@ -52,6 +58,7 @@ export default function FalconAIFab() {
         !e.altKey &&
         e.key.toLowerCase() === "k"
       ) {
+        if (isEditableShortcutTarget(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();
@@ -59,7 +66,10 @@ export default function FalconAIFab() {
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    return () => {
+      unregisterOwner();
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
   }, [falconAllowed, openFalconAI]);
 
   // Hide FAB when Falcon AI is not licensed for this deployment
@@ -71,9 +81,9 @@ export default function FalconAIFab() {
   // Hide FAB when sidebar or any right-side drawer is open (Cmd+K stays mounted)
   if (isSidebarOpen || hasOpenDrawer) return null;
 
-  // Skills, at every width: no floating button, so nothing ever floats over
-  // body text, tables or footers. The same action sits in the Skills
-  // navigation row (SkillsWorkspaceLayout); Cmd+K above stays mounted.
+  // Skills puts this action in its navigation row so it cannot obscure table
+  // cells. Cmd+K above stays active. Insights shows this button, and its own
+  // inline one only on phones, where this one is hidden.
   if (inSkills) return null;
 
   return (
@@ -107,7 +117,7 @@ export default function FalconAIFab() {
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
         }}
       >
-        <FalconIcon sx={{ fontSize: 20 }} />
+        <FalconIcon sx={{ fontSize: 18 }} />
       </Fab>
     </CustomTooltip>
   );

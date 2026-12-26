@@ -62,7 +62,7 @@ function LineMenu({ actions }) {
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="mdi:dots-horizontal" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -87,7 +87,7 @@ function LineMenu({ actions }) {
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon={a.icon} width={18} />
+                  <Iconify icon={a.icon} width={16} />
                 </ListItemIcon>
                 <ListItemText primaryTypographyProps={{ typography: "s1" }}>
                   {a.label}
@@ -133,7 +133,7 @@ const GapSlices = ({
       }}
     >
       <Stack direction="row" alignItems="center" gap={0.5} sx={{ mb: 0.5 }}>
-        <Iconify icon="mdi:target" width={18} sx={{ color: "primary.main" }} />
+        <Iconify icon="solar:target-linear" width={16} sx={{ color: "primary.main" }} />
         <Typography typography="s1" fontWeight="fontWeightSemiBold">
           {gapTitle(slices, candLabel, baseLabel)}
         </Typography>
@@ -141,7 +141,7 @@ const GapSlices = ({
           <>
             <Button
               size="small"
-              endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
               onClick={(e) => setAnchor(e.currentTarget)}
               sx={{ ml: 0.5, typography: "s2", minWidth: 0 }}
             >
@@ -207,7 +207,7 @@ const GapSlices = ({
               actions={[
                 {
                   label: "Show rows",
-                  icon: "mdi:table-eye",
+                  icon: "solar:eye-linear",
                   onClick: () => onShowRows(s),
                 },
                 // dataset integration FE-0: absent when Test a fix does not apply.
@@ -215,7 +215,7 @@ const GapSlices = ({
                   ? [
                       {
                         label: "Test a fix on this slice…",
-                        icon: "mdi:sync",
+                        icon: "solar:refresh-linear",
                         onClick: () => onIterate(s),
                         // The run it fixes has nothing to count: turned
                         // off, with what Success needs.

@@ -140,11 +140,11 @@ if ttl > 0 then
 end
 return 1
 `)
-	// fileDeleteScript enforces org isolation and removes metadata and content atomically.
+	// fileDeleteScript enforces strict org isolation and removes metadata and content atomically.
 	fileDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
 local stored_org = redis.call('HGET', KEYS[1], 'org_id') or ''
-if stored_org ~= '' and ARGV[1] ~= '' and stored_org ~= ARGV[1] then
+if stored_org ~= ARGV[1] then
   return {0, ''}
 end
 redis.call('DEL', KEYS[1], KEYS[2])
@@ -344,7 +344,7 @@ func (b *redisBackend) get(id, orgID string) (*StoredFile, error) {
 			return nil
 		}
 		storedOrg := fields["org_id"]
-		if storedOrg != "" && orgID != "" && storedOrg != orgID {
+		if storedOrg != orgID {
 			return nil
 		}
 		var meta models.FileObject
@@ -378,33 +378,11 @@ func (b *redisBackend) list(orgID, purpose string) ([]models.FileObject, error) 
 
 	var ids []string
 	if err := b.do("list_ids", func(rdb redis.UniversalClient) error {
-		if orgID == "" {
-			got, err := rdb.ZRevRange(ctx, b.allIndexKey(), 0, -1).Result()
-			if err != nil {
-				return err
-			}
-			ids = got
-			return nil
-		}
-		orgIDs, err := rdb.ZRevRange(ctx, b.orgIndexKey(orgID), 0, -1).Result()
+		got, err := rdb.ZRevRange(ctx, b.orgIndexKey(orgID), 0, -1).Result()
 		if err != nil {
 			return err
 		}
-		unscopedIDs, err := rdb.ZRevRange(ctx, b.orgIndexKey(""), 0, -1).Result()
-		if err != nil {
-			return err
-		}
-		seen := make(map[string]struct{}, len(orgIDs)+len(unscopedIDs))
-		for _, id := range orgIDs {
-			seen[id] = struct{}{}
-			ids = append(ids, id)
-		}
-		for _, id := range unscopedIDs {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				ids = append(ids, id)
-			}
-		}
+		ids = got
 		return nil
 	}); err != nil {
 		return nil, err
@@ -449,7 +427,7 @@ func (b *redisBackend) list(orgID, purpose string) ([]models.FileObject, error) 
 				continue
 			}
 			storedOrg := fields["org_id"]
-			if storedOrg != "" && orgID != "" && storedOrg != orgID {
+			if storedOrg != orgID {
 				continue
 			}
 			var meta models.FileObject
@@ -475,9 +453,6 @@ func (b *redisBackend) list(orgID, purpose string) ([]models.FileObject, error) 
 			pipe := rdb.Pipeline()
 			pipe.ZRem(ctx, b.allIndexKey(), members...)
 			pipe.ZRem(ctx, b.orgIndexKey(orgID), members...)
-			if orgID != "" {
-				pipe.ZRem(ctx, b.orgIndexKey(""), members...)
-			}
 			if len(staleExp) > 0 {
 				pipe.ZRem(ctx, b.expIndexKey(), staleExp...)
 			}

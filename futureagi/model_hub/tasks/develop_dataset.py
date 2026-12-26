@@ -4,11 +4,19 @@ import random
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
+from uuid import UUID
 
 import numpy as np
 import structlog
+from django.db import transaction
 
 from accounts.models.organization import Organization
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    usage_cost,
+)
+from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
@@ -48,8 +56,8 @@ from model_hub.serializers.develop_dataset import ColumnSerializer
 from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
-from tfc.temporal import temporal_activity
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.temporal import temporal_activity
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -146,10 +154,66 @@ def run_generate_new_rows_test(
         logger.error(f"An error occurred: {e}")
 
 
+# The generator asks a model about a tenth of the example rows, all at once.
+MAX_EXAMPLE_ROWS = 200
+
+
 @temporal_activity(time_limit=3600, queue="tasks_xl")
 def generate_new_rows(
     dataset_id, validated_data, gen_columns, new_rows_id, sample_size_reference_data=5
 ):
+    try:
+        _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id)
+    except Exception as exc:
+        from model_hub.tasks.annotation_export import _temporal_will_retry
+
+        # A retry fills the same rows, so only the last try shows a failure.
+        if getattr(exc, "non_retryable", False) or not _temporal_will_retry():
+            _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, exc)
+        raise
+
+
+def _mark_new_rows_failed(dataset_id, gen_columns, new_rows_id, error) -> None:
+    """Show the failure in the new rows only; the other rows keep their values."""
+    try:
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            row_id__in=new_rows_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": synthetic_failure_reason(error)},
+        )
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            name__in=[col["name"] for col in gen_columns],
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.COMPLETED.value)
+    except Exception:
+        logger.exception("synthetic_new_rows_mark_failed", dataset_id=str(dataset_id))
+
+
+def _stored_values(dataset, columns, row_ids) -> dict:
+    """The rows as the generator reads them, in the order of ``row_ids``.
+
+    Every column has one value per row, also where a row has no cell yet: the
+    generator can't read columns of different lengths.
+    """
+    stored = {
+        (row_id, column_id): value
+        for row_id, column_id, value in Cell.objects.filter(
+            dataset=dataset, row_id__in=row_ids, column__in=columns
+        ).values_list("row_id", "column_id", "value")
+    }
+    return {
+        column.name: [stored.get((row_id, column.pk)) for row_id in row_ids]
+        for column in columns
+    }
+
+
+def _write_generated_rows(dataset_id, validated_data, gen_columns, new_rows_id):
     dataset = Dataset.objects.get(id=dataset_id)
     agent = SyntheticDataAgent(
         dataset_id=dataset_id,
@@ -163,15 +227,17 @@ def generate_new_rows(
             SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
         ]
     )
+    fill_columns = list(total_columns)
+    if validated_data.get("append_only"):
+        # The other columns belong to their own jobs: their state is not ours.
+        generated = {col["name"] for col in gen_columns}
+        fill_columns = [col for col in fill_columns if col.name in generated]
     all_rows = Row.objects.filter(dataset=dataset, deleted=False).exclude(
         id__in=new_rows_id
     )
-    # if all_rows.count() > sample_size_reference_data:
-    #     sampled_row_ids = random.sample(
-    #         list(all_rows.values_list("id", flat=True)), sample_size_reference_data
-    #     )
-    # else:
     sampled_row_ids = list(all_rows.values_list("id", flat=True))
+    if len(sampled_row_ids) > MAX_EXAMPLE_ROWS:
+        sampled_row_ids = random.sample(sampled_row_ids, MAX_EXAMPLE_ROWS)
 
     if len(gen_columns) > 0:
         payload = {
@@ -201,34 +267,47 @@ def generate_new_rows(
                         if col.get("values") is not None
                         else {}
                     ),
+                    # The rules set per column in the form, as on creation.
+                    **({"property": col["property"]} if col.get("property") else {}),
                 }
                 for col in gen_columns
             ],
             "schema": {col["name"]: {"type": col["data_type"]} for col in gen_columns},
             "batch_size": validated_data["num_rows"],
-            "reference_data": {
-                col.name: [
-                    cell.value
-                    for cell in Cell.objects.filter(
-                        column__name=col.name,
-                        dataset=dataset,
-                        row__id__in=sampled_row_ids,  # foreign key mapping to get row from sampled row ids
-                    )
-                ]
-                for col in total_columns
-            },
+            **_knowledge_base_payload(
+                _dataset_knowledge_base_id(
+                    validated_data.get("kb_id"), dataset_id, dataset.organization_id
+                ),
+                validated_data["dataset"]["description"],
+                dataset.organization_id,
+            ),
         }
+        # The generator plans from documents or from example rows, never from
+        # both, and it can't plan from examples that hold no value.
+        if "knowledge_base" not in payload:
+            examples = _stored_values(dataset, total_columns, sampled_row_ids)
+            if any(value for values in examples.values() for value in values):
+                payload["reference_data"] = examples
 
-        logger.info(f"payload: {payload}")
-
+        started_at = time.monotonic()
         synthetic_df = agent.generate_and_validate(payload)
+        logger.info(
+            "synthetic_row_generation_completed",
+            dataset_id=str(dataset_id),
+            num_rows=validated_data["num_rows"],
+            gen_columns_count=len(gen_columns),
+            reference_rows_count=len(sampled_row_ids),
+            duration_ms=round((time.monotonic() - started_at) * 1000, 2),
+        )
 
-        for col in total_columns:
+        for col in fill_columns:
             for i in range(validated_data["num_rows"]):
                 try:
                     value = synthetic_df.iloc[i][col.name]
                 except KeyError:
                     value = ""
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False)
 
                 # using get_or_create to avoid having to create cells every time we create rows
                 cell, _ = Cell.objects.get_or_create(
@@ -243,12 +322,12 @@ def generate_new_rows(
                 cell.status = CellStatus.PASS.value
                 cell.save()
 
-            col.status = StatusType.COMPLETED.value
-            col.save()
+            # Status only: the column may have been renamed while this ran.
+            Column.objects.filter(pk=col.pk).update(status=StatusType.COMPLETED.value)
 
     else:
         logger.info("ADDING EMPTY VALUES FOR NEW ROWS")
-        for col in total_columns:
+        for col in fill_columns:
             for i in range(validated_data["num_rows"]):
                 # using get_or_create to avoid having to create cells every time we create rows
                 cell, _ = Cell.objects.get_or_create(
@@ -281,7 +360,8 @@ def generate_new_columns(
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
     )
-    rows = Row.objects.filter(id__in=row_ids)
+    # Read once: the generated values are matched to the rows by position.
+    rows = list(Row.objects.filter(id__in=row_ids))
     new_column_db_models = list(Column.objects.filter(id__in=new_column_db_model_ids))
     total_columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(
         source__in=[
@@ -319,18 +399,11 @@ def generate_new_columns(
         "schema": {
             col["name"]: {"type": col["data_type"]} for col in new_columns_required_info
         },
-        "reference_data": {
-            col.name: [
-                cell.value
-                for cell in Cell.objects.filter(
-                    column__name=col.name,
-                    dataset=dataset,
-                    row__id__in=row_ids,  # foreign key mapping to get row from sampled row ids
-                )
-            ]
-            for col in total_columns
-            if col not in new_column_db_models
-        },
+        "reference_data": _stored_values(
+            dataset,
+            [col for col in total_columns if col not in new_column_db_models],
+            [row.pk for row in rows],
+        ),
         "batch_size": max_order,
     }
 
@@ -354,6 +427,24 @@ def generate_new_columns(
             cell.save()
 
 
+def _knowledge_base_payload(kb_id, description, organization_id) -> dict:
+    """The generator's knowledge base input, or ``{}`` without matching documents."""
+    if not kb_id:
+        return {}
+    doc_ids = KBIndexer().get_subset_kb_id(
+        description, kb_id, organization_id=str(organization_id)
+    )
+    if not doc_ids:
+        return {}
+    return {
+        "knowledge_base": {
+            "table_name": KB_TABLE_NAME,
+            "kb_id": kb_id,
+            "doc_ids": [str(doc_id) for doc_id in doc_ids],
+        }
+    }
+
+
 def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     """Return ``kb_id`` as a string if the dataset's workspace can use it.
 
@@ -367,6 +458,7 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
 
     from model_hub.services.knowledge_base_scope import (
         KnowledgeBaseUnavailable,
+        knowledge_base_has_indexed_content,
         resolve_scoped_knowledge_base,
     )
 
@@ -381,7 +473,76 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
     )
+    if not knowledge_base_has_indexed_content(kb):
+        raise KnowledgeBaseUnavailable()
     return str(kb.pk)
+
+
+class SyntheticDataUsageLimitExceeded(ValueError):
+    """The organization has no synthetic-data usage left."""
+
+
+SYNTHETIC_USAGE_LIMIT_MESSAGE = (
+    "Usage limit reached for synthetic data generation. "
+    "Upgrade your plan or try again later."
+)
+SYNTHETIC_GENERIC_FAILURE_MESSAGE = (
+    "Synthetic data generation failed. Please try again or contact support."
+)
+
+
+def synthetic_failure_reason(error: Exception) -> str:
+    """Fixed, user-facing text for a failed synthetic dataset run.
+
+    Raw exception text can carry provider, agent or database internals, so
+    only known user-actionable failures get a specific message.
+    """
+    if isinstance(error, SyntheticDataUsageLimitExceeded):
+        return SYNTHETIC_USAGE_LIMIT_MESSAGE
+    return SYNTHETIC_GENERIC_FAILURE_MESSAGE
+
+
+def _is_superseded_synthetic_request(
+    dataset_id: UUID | str, request_uuid: str | None
+) -> bool:
+    """Return True when a newer request has replaced ``request_uuid``."""
+    if not request_uuid:
+        return False
+    task_manager = SyntheticTaskManager()
+    if task_manager.is_cancelled(str(dataset_id), request_uuid):
+        return True
+    task_info = task_manager.get_task_info(str(dataset_id))
+    latest_uuid = task_info.get("request_uuid") if isinstance(task_info, dict) else None
+    return bool(latest_uuid and latest_uuid != request_uuid)
+
+
+def clear_synthetic_generation_error(
+    dataset_id: UUID | str, request_uuid: str | None = None
+) -> None:
+    """Clear stale synthetic generation failure state while ``request_uuid`` is current."""
+    with transaction.atomic():
+        dataset = (
+            Dataset.no_workspace_objects.select_for_update(of=("self",))
+            .filter(id=dataset_id)
+            .first()
+        )
+        if dataset is None or _is_superseded_synthetic_request(
+            dataset_id, request_uuid
+        ):
+            return
+        cfg = (
+            dict(dataset.dataset_config)
+            if isinstance(dataset.dataset_config, dict)
+            else {}
+        )
+        changed = False
+        for key in ("synthetic_generation_error", "synthetic_generation_status"):
+            if key in cfg:
+                del cfg[key]
+                changed = True
+        if changed:
+            dataset.dataset_config = cfg
+            dataset.save(update_fields=["dataset_config", "updated_at"])
 
 
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
@@ -404,6 +565,8 @@ def create_synthetic_dataset(
         if not request_uuid:
             request_uuid = task_manager.start_task(str(dataset_id))
 
+        clear_synthetic_generation_error(dataset_id, request_uuid)
+
         from tfc.constants.api_calls import APICallTypeChoices
 
         try:
@@ -420,7 +583,9 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise ValueError(_usage_check.reason or "Usage limit exceeded")
+                raise SyntheticDataUsageLimitExceeded(
+                    _usage_check.reason or "Usage limit exceeded"
+                )
 
         dataset = Dataset.objects.get(id=dataset_id)
         agent = SyntheticDataAgent(
@@ -429,6 +594,7 @@ def create_synthetic_dataset(
             organization_id=organization.id,
             workspace_id=dataset.workspace_id,
         )
+        save_from_job(dataset_id, status=StatusType.RUNNING.value, failure_reason=None)
         payload = {
             "requirements": {
                 "Dataset Name": validated_data["dataset"]["name"],
@@ -463,22 +629,11 @@ def create_synthetic_dataset(
             },
             "batch_size": validated_data["num_rows"],
         }
-        if kb_id:
-            indexer = KBIndexer()
-            doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+        payload.update(
+            _knowledge_base_payload(
+                kb_id, validated_data["dataset"]["description"], organization.id
             )
-            doc_ids = [str(u) for u in doc_ids]
-            if doc_ids:
-                payload.update(
-                    {
-                        "knowledge_base": {
-                            "table_name": KB_TABLE_NAME,
-                            "kb_id": kb_id,
-                            "doc_ids": doc_ids,
-                        }
-                    }
-                )
+        )
 
         logger.info(f"payload: {payload}")
 
@@ -551,16 +706,15 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
-        if not isinstance(dataset.dataset_config, dict):
-            dataset.dataset_config = {}
-        dataset.dataset_config.update(
+        save_from_job(
+            dataset_id,
             {
                 "eval_recommendations": recommend_evals,
                 "synthetic_generation_status": "completed",
                 "synthetic_generation_error": None,
-            }
+            },
+            status=StatusType.COMPLETED.value,
         )
-        dataset.save()
 
         if creating_synthetic_dataset:
             api_call_type = APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value
@@ -607,9 +761,14 @@ def create_synthetic_dataset(
                 except ImportError:
                     llm_usage_properties = lambda obj: {}
 
-                actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
-                if not actual_cost and hasattr(agent, "llm"):
-                    actual_cost = getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                cost = getattr(agent, "cost", None)
+                if (
+                    not (cost or {}).get("total_cost")
+                    and not cost_is_unknown(cost)
+                    and hasattr(agent, "llm")
+                ):
+                    cost = getattr(agent.llm, "cost", None)
+                actual_cost, cost_flag = usage_cost(cost, source="synthetic_dataset")
                 credits = 0
                 if BillingConfig is not None:
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
@@ -624,6 +783,7 @@ def create_synthetic_dataset(
                                 "source": "synthetic_dataset",
                                 "source_id": str(dataset.id),
                                 "raw_cost_usd": str(actual_cost),
+                                **cost_flag,
                                 **llm_usage_properties(agent),
                             },
                         )
@@ -651,26 +811,42 @@ def create_synthetic_dataset(
                     error=str(task_err),
                 )
         try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset.status = StatusType.FAILED.value
-            cfg = (
-                dict(dataset.dataset_config)
-                if isinstance(dataset.dataset_config, dict)
-                else {}
-            )
-            cfg["synthetic_generation_status"] = "failed"
-            cfg["synthetic_generation_error"] = user_error[:1000]
-            dataset.dataset_config = cfg
-            dataset.save()
-            Column.objects.filter(
-                dataset=dataset, status=StatusType.RUNNING.value, deleted=False
-            ).update(status=StatusType.FAILED.value)
-            Cell.objects.filter(
-                dataset=dataset, status=CellStatus.RUNNING.value, deleted=False
-            ).update(
-                status=CellStatus.ERROR.value,
-                value_infos={"reason": user_error[:1000]},
-            )
+            with transaction.atomic():
+                failed_dataset = (
+                    Dataset.no_workspace_objects.select_for_update(of=("self",))
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                is_superseded = not isinstance(
+                    e, KnowledgeBaseUnavailable
+                ) and _is_superseded_synthetic_request(dataset_id, request_uuid)
+                if failed_dataset is not None and not is_superseded:
+                    failed_dataset.status = StatusType.FAILED.value
+                    cfg = (
+                        dict(failed_dataset.dataset_config)
+                        if isinstance(failed_dataset.dataset_config, dict)
+                        else {}
+                    )
+                    cfg["synthetic_generation_status"] = "failed"
+                    cfg["synthetic_generation_error"] = user_error[:1000]
+                    failed_dataset.dataset_config = cfg
+                    # Fixed user-facing text: raw exception text can carry provider,
+                    # agent or database internals.
+                    failed_dataset.failure_reason = synthetic_failure_reason(e)
+                    failed_dataset.save()
+                    Column.no_workspace_objects.filter(
+                        dataset=failed_dataset,
+                        status=StatusType.RUNNING.value,
+                        deleted=False,
+                    ).update(status=StatusType.FAILED.value)
+                    Cell.no_workspace_objects.filter(
+                        dataset=failed_dataset,
+                        status=CellStatus.RUNNING.value,
+                        deleted=False,
+                    ).update(
+                        status=CellStatus.ERROR.value,
+                        value_infos={"reason": user_error[:1000]},
+                    )
         except Exception:
             logger.exception(
                 "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
@@ -797,7 +973,7 @@ def remove_from_kb(deleted_files, kb_file_id, org_id):
                 errors = [item.get("error") for item in result if item.get("error")]
                 kb_file.last_error = errors[-1] if errors else kb_file.last_error
 
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error", "updated_at"])
 
         return result
 
@@ -808,7 +984,7 @@ def remove_from_kb(deleted_files, kb_file_id, org_id):
             kb_file = KnowledgeBaseFile.all_objects.get(id=kb_file_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error", "updated_at"])
         except Exception as inner_e:
             logger.error(f"Error updating KB status: {inner_e}")
 
@@ -832,7 +1008,7 @@ def ingest_files_to_s3(files, kb_id, org):
         latest_error = None
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
         kb_file.status = StatusType.PROCESSING.value
-        kb_file.save()
+        kb_file.save(update_fields=["status", "updated_at"])
 
         with ThreadPoolExecutor(max_workers=5) as executor:
             for file_data, file_path in files.items():
@@ -905,7 +1081,7 @@ def ingest_files_to_s3(files, kb_id, org):
         else:
             kb_file.status = StatusType.COMPLETED.value
 
-        kb_file.save()
+        kb_file.save(update_fields=["status", "last_error", "updated_at"])
 
         return docs
 
@@ -916,10 +1092,153 @@ def ingest_files_to_s3(files, kb_id, org):
             kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error", "updated_at"])
         except Exception as inner_e:
             logger.error(f"Error updating KB status: {inner_e}")
 
+        return None
+
+
+# Rows whose cell text is loaded at once when indexing a dataset into a KB.
+DATASET_KB_ROW_BATCH = 500
+
+
+@temporal_activity(time_limit=3600, queue="tasks_l")
+def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
+    """Index an existing dataset's rows into a Knowledge Base.
+
+    For each row, the values of `column_ids` are concatenated (in the given
+    order) into one document and embedded via KBIndexer.process_content,
+    reusing the same chunk/embed/upsert path as file-based ingestion.
+    """
+    if not column_ids:
+        return None
+
+    if is_kb_deleted_or_cancelled(kb_id):
+        logger.info("kb_dataset_ingest_skipped_kb_deleted", kb_id=str(kb_id))
+        return None
+
+    try:
+        kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+        kb_file.status = StatusType.PROCESSING.value
+        kb_file.save(update_fields=["status", "updated_at"])
+
+        row_ids = list(
+            Row.objects.filter(dataset_id=dataset_id, deleted=False)
+            .order_by("order", "id")
+            .values_list("id", flat=True)
+        )
+
+        indexer = KBIndexer()
+        # A Temporal retry starts again from the first row, so drop what earlier
+        # attempts stored for this dataset. Files can be added to the knowledge
+        # base while this runs; their chunks are left alone.
+        try:
+            indexer.remove_dataset_chunks_from_kb(str(dataset_id), str(kb_id), str(org))
+        except Exception:
+            # Vector-store boundary: a failed clear must not fail the ingest. A
+            # chunk stored again still replaces its earlier copy; only chunks of
+            # rows edited or removed since the earlier attempt can stay.
+            logger.exception("kb_dataset_ingest_clear_failed", kb_id=str(kb_id))
+        indexed_count = 0
+        error_count = 0
+        latest_error = None
+
+        # One worker pool shared across every row, instead of process_content
+        # spinning up its own each call.
+        with ThreadPoolExecutor(max_workers=20) as shared_executor:
+            for start in range(0, len(row_ids), DATASET_KB_ROW_BATCH):
+                # Only one batch of cell text is held in memory at a time.
+                batch = row_ids[start : start + DATASET_KB_ROW_BATCH]
+                cells_by_row: dict[Any, dict[str, Any]] = {}
+                for row_id, column_id, value in (
+                    Cell.objects.filter(
+                        row_id__in=batch, column_id__in=column_ids, deleted=False
+                    )
+                    .exclude(value__isnull=True)
+                    .exclude(value="")
+                    .values_list("row_id", "column_id", "value")
+                ):
+                    cells_by_row.setdefault(row_id, {})[str(column_id)] = value
+
+                for row_id in batch:
+                    if is_kb_deleted_or_cancelled(kb_id):
+                        logger.info(
+                            "kb_dataset_ingest_stopped_kb_deleted", kb_id=str(kb_id)
+                        )
+                        return None
+
+                    row_cells = cells_by_row.get(row_id, {})
+                    row_text = "\n\n".join(
+                        row_cells[col_id]
+                        for col_id in column_ids
+                        if col_id in row_cells
+                    )
+                    if not row_text.strip():
+                        continue
+
+                    try:
+                        indexer.process_content(
+                            row_text,
+                            str(row_id),
+                            str(kb_id),
+                            str(org),
+                            executor=shared_executor,
+                            source_dataset_id=str(dataset_id),
+                        )
+                        indexed_count += 1
+                    except Exception as e:
+                        # Embedding/vector-store boundary: one row's failure is
+                        # recorded on the KB and ingestion continues.
+                        logger.exception(
+                            "kb_dataset_row_index_failed",
+                            row_id=str(row_id),
+                            kb_id=str(kb_id),
+                        )
+                        error_count += 1
+                        latest_error = str(e)
+
+                # The indexer keeps every chunk it embeds; these are stored now.
+                indexer.chunks.clear()
+
+        if is_kb_deleted_or_cancelled(kb_id):
+            logger.info(
+                "kb_dataset_ingest_status_update_skipped_kb_deleted", kb_id=str(kb_id)
+            )
+            return None
+
+        kb_file.refresh_from_db()
+        if error_count:
+            kb_file.status = (
+                StatusType.PARTIAL_COMPLETED.value
+                if indexed_count
+                else StatusType.FAILED.value
+            )
+            kb_file.last_error = (
+                f"{error_count} row(s) failed to index. {latest_error}"[:10000]
+            )
+        elif not indexed_count:
+            kb_file.status = StatusType.FAILED.value
+            kb_file.last_error = "No content found in the selected columns to index."
+        else:
+            kb_file.status = StatusType.COMPLETED.value
+        kb_file.save(update_fields=["status", "last_error", "updated_at"])
+
+        return {"indexed": indexed_count, "errors": error_count}
+
+    except Exception as e:
+        logger.exception(
+            "kb_dataset_ingest_failed", dataset_id=str(dataset_id), kb_id=str(kb_id)
+        )
+        try:
+            kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+            kb_file.status = StatusType.FAILED.value
+            kb_file.last_error = str(e)
+            kb_file.save(update_fields=["status", "last_error", "updated_at"])
+        except Exception:
+            # Activity boundary: the failure is already logged above; a status
+            # write that also fails is logged and the activity still returns.
+            logger.exception("kb_dataset_ingest_status_update_failed", kb_id=str(kb_id))
         return None
 
 
@@ -938,7 +1257,7 @@ def remove_kb_files(files, org, kb_id):
                     id=kb_id, organization_id=org
                 )
                 kb_file.status = StatusType.PROCESSING.value
-                kb_file.save()
+                kb_file.save(update_fields=["status", "updated_at"])
                 kb_files_to_update.append(kb_file)
 
                 result = remove_from_kb(
@@ -949,7 +1268,7 @@ def remove_kb_files(files, org, kb_id):
                 for kb_file in kb_files_to_update:
                     kb_file.status = StatusType.FAILED.value
                     kb_file.last_error = str(e)
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "last_error", "updated_at"])
 
                 Files.objects.filter(id__in=files).update(
                     status=StatusType.FAILED.value
@@ -966,17 +1285,21 @@ def remove_kb_files(files, org, kb_id):
                     deleted_files.update(status=StatusType.DELETING.value)
 
                     kb_file.status = StatusType.PROCESSING.value
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "updated_at"])
                     kb_files_to_update.append(kb_file)
 
                     result = remove_from_kb(
                         deleted_files.values_list("id", flat=True), str(kb_file.id), org
                     )
+                    # The whole KB is going away: also drop chunks that no
+                    # Files row points at (KBs built from dataset rows store
+                    # chunks under row ids and have no files at all).
+                    KBIndexer().remove_all_chunks_from_kb(str(kb_file.id), str(org))
                 except Exception as e:
                     logger.error(f"Error removing files from KB {kb_file.id}: {str(e)}")
                     kb_file.status = StatusType.FAILED.value
                     kb_file.last_error = str(e)
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "last_error", "updated_at"])
 
                     deleted_files.update(status=StatusType.FAILED.value)
                     continue
@@ -1014,7 +1337,7 @@ def remove_kb_files(files, org, kb_id):
                 )
                 kb_file.status = StatusType.FAILED.value
                 kb_file.last_error = str(e)
-                kb_file.save()
+                kb_file.save(update_fields=["status", "last_error", "updated_at"])
             except Exception:
                 pass
 

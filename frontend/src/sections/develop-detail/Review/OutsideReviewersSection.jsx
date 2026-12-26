@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Collapse,
+  Link,
   Stack,
   Switch,
   Typography,
@@ -12,6 +13,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import notify from "src/sections/common/ux/toast";
 import { useAuthContext } from "src/auth/hooks";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useSharingPolicyQuery } from "src/api/develop/dataset-access";
 import { useResultExampleIds } from "src/api/develop/review";
 import {
   approveInvite,
@@ -33,6 +36,8 @@ import {
 
 const errorText = (e, fallback) =>
   (typeof e?.result === "string" && e.result) || fallback;
+
+const VIEWER_ROLES = ["workspace_operator", "workspace_viewer"];
 
 const intro = (org) =>
   `Create review links for people outside ${org}. No email is sent: each person gets their own link, listed in the review summary to copy and share. They need no seat or sign-in, see one item at a time and only the items you sample.`;
@@ -121,7 +126,7 @@ export function OutsideReviewersStart({
   total,
 }) {
   const { role } = useAuthContext();
-  const viewer = role === "workspace_viewer";
+  const viewer = VIEWER_ROLES.includes(role);
   const policyQ = useReviewLinkPolicy({ enabled: !viewer });
   const policy = policyQ.data;
   const filters = useStartFilters({
@@ -185,10 +190,15 @@ OutsideReviewersStart.propTypes = {
 /**
  * Review summary › Outside reviewers (W4-4): who was invited, their status
  * and progress, Copy link and Revoke; admins approve waiting invites;
- * members and admins invite more people. Absent for viewers.
+ * members and admins invite more people. Absent for viewers. While the
+ * workspace's public links are off no link is made or opens: the section says
+ * so, and still lists the links with Revoke.
  */
 export default function OutsideReviewersSection({ queueId }) {
   const queryClient = useQueryClient();
+  const { role } = useAuthContext();
+  const { currentWorkspaceId } = useWorkspace() ?? {};
+  const { data: sharing } = useSharingPolicyQuery(currentWorkspaceId);
   const q = useQueueInvites(queueId);
   const data = q.data;
   const [open, setOpen] = useState(false);
@@ -206,7 +216,8 @@ export default function OutsideReviewersSection({ queueId }) {
   useEffect(() => {
     if (policy && !form) setForm(initialInvite(policy));
   }, [policy, form]);
-  if (!data?.can_invite) return null;
+  const off = sharing?.public_links === false && !VIEWER_ROLES.includes(role);
+  if (!data || !(data.can_invite || off)) return null;
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: inviteKeys.queue(queueId) });
   const pool =
@@ -260,7 +271,7 @@ export default function OutsideReviewersSection({ queueId }) {
   return (
     <Stack spacing={1.25} data-testid="outside-reviewers">
       <Stack direction="row" alignItems="center" gap={1}>
-        <Iconify icon="solar:user-hand-up-linear" width={18} />
+        <Iconify icon="solar:user-hand-up-linear" width={16} />
         <Typography
           typography="s1"
           fontWeight="fontWeightSemiBold"
@@ -268,14 +279,31 @@ export default function OutsideReviewersSection({ queueId }) {
         >
           Outside reviewers
         </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? "Close" : "Create review links"}
-        </Button>
+        {off ? null : (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? "Close" : "Create review links"}
+          </Button>
+        )}
       </Stack>
+      {off ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="outside-reviewers-off"
+        >
+          {`Public links are off for ${sharing.workspace_name}, so no review link can be created or opened. ${sharing.can_edit ? "Turn them on in " : "A workspace admin can turn them on in "}`}
+          <Link
+            href={`/dashboard/settings/workspace/${sharing.workspace_id}/general`}
+            underline="always"
+          >
+            Workspace settings › General
+          </Link>
+        </Typography>
+      ) : null}
       {waiting.length && data.can_approve ? (
         <Alert
           severity="info"
@@ -303,7 +331,7 @@ export default function OutsideReviewersSection({ queueId }) {
           {waiting.length === 1 ? "invite waits" : "invites wait"} for approval
         </Alert>
       ) : null}
-      <Collapse in={open} unmountOnExit>
+      <Collapse in={open && !off} unmountOnExit>
         <Stack
           spacing={1.25}
           sx={{

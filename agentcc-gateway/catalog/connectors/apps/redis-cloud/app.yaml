@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "redis-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Redis Cloud"
 description: "Automate Redis Cloud Pro subscriptions, Active-Active CRDB databases, VPC peerings, and ACL roles."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://docs.redis.com/latest/rc/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.redis.com/latest/rc/api/"

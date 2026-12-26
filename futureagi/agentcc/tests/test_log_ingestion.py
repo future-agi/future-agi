@@ -32,7 +32,7 @@ def test_compute_cost_does_not_charge_for_zero_generated_images(monkeypatch):
     def fake_get_model_info(model):
         return {"mode": "image_generation"}
 
-    def fake_calculate_total_cost(model, usage):
+    def fake_calculate_total_cost(model, usage, at=None):
         captured.update(usage)
         return {"total_cost": 0}
 
@@ -61,7 +61,7 @@ def _price_from_catalogue_at(monkeypatch, price):
     """Stub the catalogue so a re-price is visible and nothing is looked up."""
     calls = []
 
-    def fake_calculate_total_cost(model, usage):
+    def fake_calculate_total_cost(model, usage, at=None):
         calls.append((model, dict(usage)))
         return {"total_cost": price}
 

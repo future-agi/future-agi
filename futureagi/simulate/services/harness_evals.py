@@ -602,11 +602,13 @@ def briefed_eval_names(organization, workspace) -> set[str]:
     )
 
 
-# The flat cost of one eval run, whatever the eval. Nothing is free: every
-# run costs this, and a judged eval — `eval_type` `llm` or `agent` —
+# The flat cost of one eval run, in the $1 credits every Simulate page counts in
+# (billing.yaml `eval_code_checks` and `eval_judge_runs`). Nothing is free: a
+# judged eval — `eval_type` `llm` or `agent` — costs the higher fee and
 # additionally charges the judge's tokens on top of it; `charges_judge_tokens`
 # on the entry says which is which.
-EVAL_RUN_CREDITS = 0.5
+EVAL_RUN_CREDITS = 0.0005
+JUDGED_EVAL_RUN_CREDITS = 0.001
 
 
 def eval_entry(
@@ -619,7 +621,8 @@ def eval_entry(
 
     `required_keys` is the template's stored order; `inputs` is sorted by key.
     The two are deliberately not aligned — pair them by `key`, never by
-    position. `credits_per_run` is always `EVAL_RUN_CREDITS`: nothing is free.
+    position. `credits_per_run` is `EVAL_RUN_CREDITS`, or
+    `JUDGED_EVAL_RUN_CREDITS` for a judged eval: nothing is free.
     `charges_judge_tokens` is derived, not stored: a code eval is judged by
     code the platform runs and asks no model; an `llm` or `agent` eval sends
     the transcript to a judge and is billed for its tokens on top of the flat
@@ -633,6 +636,7 @@ def eval_entry(
     column names it resolved.
     """
     mapping = effective_simulation_mapping(template, mapping)
+    judged = str(template.eval_type or "") in ("llm", "agent")
     return {
         "name": str(template.name or ""),
         "description": str(template.description or "")[:500],
@@ -645,8 +649,8 @@ def eval_entry(
         "required_keys": _required_keys(template),
         "agent_type": agent_kind(modality),
         "modality": modality,
-        "credits_per_run": EVAL_RUN_CREDITS,
-        "charges_judge_tokens": str(template.eval_type or "") in ("llm", "agent"),
+        "credits_per_run": JUDGED_EVAL_RUN_CREDITS if judged else EVAL_RUN_CREDITS,
+        "charges_judge_tokens": judged,
         "inputs": [
             {
                 "key": key,
@@ -774,6 +778,18 @@ def require_recording_if_mapped(
 
 # Agent templates name no model and the default cannot read audio. Overridable per deployment.
 FALLBACK_EVAL_MODEL = "turing_large"
+_AUDIO_UNSUPPORTED_TURING_MODELS = frozenset({"turing_flash", "turing_small"})
+
+
+def resolve_simulation_eval_model(model: str | None, mapping: Any) -> str | None:
+    """Promote audio-unsupported Turing models to ``turing_large`` when an eval reads audio."""
+    if (
+        isinstance(model, str)
+        and model.strip().lower() in _AUDIO_UNSUPPORTED_TURING_MODELS
+        and reads_recording(mapping)
+    ):
+        return FALLBACK_EVAL_MODEL
+    return model
 
 
 def _with_call_context(
@@ -1106,7 +1122,15 @@ def selected_eval_configs(
         .select_related("eval_template")
         .order_by("created_at")
     )
-    return [config for config in configs if config.mapping] if mapping_only else configs
+    if not mapping_only:
+        return configs
+    from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
+
+    return [
+        config
+        for config in configs
+        if not is_harness_managed(config) and has_own_mapping(config)
+    ]
 
 
 def bound_eval_names(run_test: RunTest) -> set[str]:
@@ -1222,7 +1246,21 @@ def add_selected_eval(
                 # report a failure. The template name is matched too, for
                 # the same reason `available` subtracts on both.
                 return config
-        if len([config for config in current if config.mapping]) >= MOST_SELECTED_EVALS:
+        from simulate.services.eval_config_edit import (
+            has_own_mapping,
+            is_harness_managed,
+        )
+
+        if (
+            len(
+                [
+                    config
+                    for config in current
+                    if not is_harness_managed(config) and has_own_mapping(config)
+                ]
+            )
+            >= MOST_SELECTED_EVALS
+        ):
             raise EvalSelectionFull(
                 wanted,
                 f"an environment runs at most {MOST_SELECTED_EVALS} evals; "
@@ -1232,10 +1270,11 @@ def add_selected_eval(
 
 
 def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
-    """Configs the evaluator can run, so the platform bills: a harness result column
-    carries an empty mapping (``{}``, the field's default, or none)."""
+    """Configs the evaluator can run, so the platform bills: user-owned configs
+    with an explicit input mapping (excludes harness-managed columns and
+    unmapped configs)."""
     return SimulateEvalConfig.objects.filter(
-        run_test_id=run_test_id, deleted=False
+        run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
 
 

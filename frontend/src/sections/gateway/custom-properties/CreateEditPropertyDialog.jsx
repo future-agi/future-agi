@@ -269,7 +269,7 @@ const CreateEditPropertyDialog = ({
               severity="info"
               variant="outlined"
               action={
-                <Button
+                <Button variant="outlined"
                   onClick={() =>
                     setForm((f) => ({ ...f, clearStoredDefault: true }))
                   }

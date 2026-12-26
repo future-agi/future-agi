@@ -27,9 +27,11 @@ EE_CLOUD_OPERATOR_COMMANDS = (
 
 EE_CLOUD_STARTUP_SAFE_COMMANDS = ("check_billing_v2_env",)
 
+EE_USAGE_BILLING_OPERATOR_COMMANDS = ("ledger_legacy_backfill_repair",)
+
 
 def test_ee_cloud_operator_commands_are_allowlisted():
-    for cmd in EE_CLOUD_OPERATOR_COMMANDS:
+    for cmd in EE_CLOUD_OPERATOR_COMMANDS + EE_USAGE_BILLING_OPERATOR_COMMANDS:
         assert cmd in OPERATOR_STARTUP_MUTATION_COMMANDS, (
             f"ee.cloud operator command '{cmd}' must be in "
             "OPERATOR_STARTUP_MUTATION_COMMANDS"

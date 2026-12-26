@@ -192,8 +192,16 @@ class ImageTestCase(unittest.TestCase):
         env.update(extra)
         return env
 
+    # The image runs as uid 101 (nginx), which cannot read a key that belongs
+    # to the user running these tests: run as that user, with group 0, which
+    # the image gives config.js and nginx's cache (an arbitrary uid, as
+    # OpenShift assigns). DefaultUser covers the image's own user.
+    as_key_owner = True
+
     def docker_args(self, env, options, tls_dir):
         args = list(options)
+        if self.as_key_owner:
+            args += ["--user", f"{os.getuid()}:0"]
         for name, value in env.items():
             args += ["-e", f"{name}={value}"]
         if tls_dir:
@@ -217,7 +225,7 @@ class ImageTestCase(unittest.TestCase):
 
     def start(self, env=None, options=(), tls_dir=None):
         result = docker(
-            "run", "-d", "-p", "127.0.0.1::80", "-p", "127.0.0.1::8443",
+            "run", "-d", "-p", "127.0.0.1::8080", "-p", "127.0.0.1::8443",
             *self.docker_args(env or {}, options, tls_dir), IMAGE,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -243,7 +251,7 @@ class ImageTestCase(unittest.TestCase):
         self.fail(f"timed out waiting for {what}")
 
     def http_get(self, container, path="/"):
-        url = f"http://127.0.0.1:{self.port(container, 80)}{path}"
+        url = f"http://127.0.0.1:{self.port(container, 8080)}{path}"
         try:
             with urllib.request.urlopen(url, timeout=3) as response:
                 return response.status, response.read().decode()
@@ -274,6 +282,27 @@ class ImageTestCase(unittest.TestCase):
             "inspect", "-f", "{{.State.Running}} {{.RestartCount}}", container
         ).stdout.split()
         self.assertEqual(state, ["true", "0"], self.logs(container))
+
+
+class DefaultUser(ImageTestCase):
+    """The image's own user: nginx (101), master included, on :8080."""
+
+    as_key_owner = False
+
+    def test_nginx_runs_as_101_and_serves_on_8080(self):
+        self.assertEqual(
+            docker("image", "inspect", "-f", "{{.Config.User}}", IMAGE).stdout.strip(), "101:101"
+        )
+        container = self.start({"VITE_HOST_API": "https://api.example.com"})
+        status, _ = self.wait_for(lambda: self.http_get(container), what="HTTP")
+        self.assertEqual(status, 200)
+        status, config = self.http_get(container, "/config.js")
+        self.assertIn('VITE_HOST_API: "https://api.example.com"', config)
+        top = docker("top", container, "-o", "pid,uid,args").stdout.splitlines()[1:]
+        self.assertTrue(top, "docker top listed no process")
+        for line in top:
+            self.assertEqual(line.split()[1], "101", line)
+        self.assert_running(container)
 
 
 class ReadOnlyRoot(ImageTestCase):
@@ -390,15 +419,13 @@ class PrivateKeyMode(ImageTestCase):
     def test_a_missing_or_unreadable_key_still_fails_startup(self):
         cert, key = self.ca.issue("localhost", "491231235959Z")
         tls_dir = self.secret_dir(cert, key, 0o000)
-        # The nginx master runs as root; without CAP_DAC_OVERRIDE a mode 000
-        # key owned by another user is unreadable to it. busybox `test -r` is
-        # true for root whatever the mode, so nginx is what refuses the key.
-        code, logs = self.run_to_exit(
-            self.tls_env(), ["--cap-drop", "DAC_OVERRIDE"], tls_dir
-        )
+        # nginx no longer starts as root, so the entrypoint's own `test -r`
+        # sees that a mode 000 key is unreadable and refuses it before nginx.
+        code, logs = self.run_to_exit(self.tls_env(), tls_dir=tls_dir)
         self.assertEqual(code, 1, logs)
-        self.assertIn('cannot load certificate key "/run/futureagi-tls/tls.key"', logs)
-        self.assertIn("Permission denied", logs)
+        self.assertIn(
+            "[entrypoint] TLS file missing, empty or unreadable: /run/futureagi-tls/tls.key", logs
+        )
         for line in key_body_lines(key):
             self.assertNotIn(line, logs)
         code, logs = self.run_to_exit(
@@ -540,7 +567,8 @@ class ConfigOnly(ImageTestCase):
         self.assertEqual(only, normal)
         self.assertEqual(
             (out / "tmp" / "futureagi-nginx" / "listen.conf").read_text(),
-            "listen 80;\nlisten [::]:80;\n",
+            # Docker lets any uid bind 80, which Compose files up to v1.68 publish.
+            "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n",
         )
 
     def test_a_normal_start_still_checks_tls(self):

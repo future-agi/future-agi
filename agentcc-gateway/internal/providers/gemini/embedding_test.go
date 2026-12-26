@@ -338,6 +338,49 @@ func TestIntegration_CreateEmbedding_EmptyArray(t *testing.T) {
 	}
 }
 
+func TestIntegration_CreateEmbedding_EmptyText(t *testing.T) {
+	testCases := []struct {
+		name  string
+		input json.RawMessage
+	}{
+		{name: "single empty string", input: json.RawMessage(`""`)},
+		{name: "batch containing empty string", input: json.RawMessage(`["a",""]`)},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				t.Error("should not reach the server for empty text input")
+				writer.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			provider := newTestProvider(t, server.URL)
+
+			_, err := provider.CreateEmbedding(context.Background(), &models.EmbeddingRequest{
+				Model: "text-embedding-004",
+				Input: testCase.input,
+			})
+			if err == nil {
+				t.Fatal("expected error for empty text input")
+			}
+			apiErr, ok := err.(*models.APIError)
+			if !ok {
+				t.Fatalf("expected *models.APIError, got %T (%v)", err, err)
+			}
+			if apiErr.Status != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", apiErr.Status, http.StatusBadRequest)
+			}
+			if apiErr.Type != models.ErrTypeInvalidRequest {
+				t.Errorf("type = %q, want %q", apiErr.Type, models.ErrTypeInvalidRequest)
+			}
+			if apiErr.Code != "empty_input" {
+				t.Errorf("code = %q, want %q", apiErr.Code, "empty_input")
+			}
+		})
+	}
+}
+
 func TestIntegration_CreateEmbedding_NilInput(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not reach the server for nil input")

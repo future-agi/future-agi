@@ -66,6 +66,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rc.Model = req.Model
+	rc.UserID = req.User
 	rc.EmbeddingRequest = &req
 	// The checks on the request read its text (rc.PassThrough, in the chat
 	// shape), and a check's rewrite of it goes into the input, which the provider
@@ -94,6 +95,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
+	h.applyOrgRateLimitOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -101,8 +103,14 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -128,11 +136,10 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -191,16 +198,27 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 // usage_estimated, so the cost plugin never prices a paid call at $0; the
 // caller then sees the estimate as the usage.
 func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep providers.EmbeddingProvider) error {
+	hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, ep))
+	if rlErr != nil {
+		h.recordProviderRateLimitRejection(rc, rlErr)
+		return rlErr
+	}
 	req := rc.EmbeddingRequest
-	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc))
+	var selected []providers.Provider
+	if prov, ok := ep.(providers.Provider); ok {
+		selected = append(selected, prov)
+	}
+	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
 	resp, err := ep.CreateEmbedding(attemptCtx, req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")
 	}
 	if err != nil {
+		hold.Rollback()
 		finish(nil, nil, err)
 		return err
 	}
+	hold.Attach(rc)
 	estimated := false
 	if resp.Usage == nil {
 		if est, ok := ep.(embeddingUsageEstimator); ok {

@@ -6760,10 +6760,23 @@ class TestDashboardQueryBuilder:
         assert "ev0.organization_id" not in join
         assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
         assert "usage_ev0_scan.organization_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["workspace_id"] == workspace_id
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
         join, params = _breakdown_join({"organization_id": org_id})
         assert project_and_trace in join
@@ -6771,9 +6784,22 @@ class TestDashboardQueryBuilder:
         assert "ev0.workspace_id" not in join
         assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
         assert "usage_ev0_scan.workspace_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
     def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
         """SQL shape only: the eval side of the join names its project with the
@@ -6812,11 +6838,12 @@ class TestDashboardQueryBuilder:
         # with toUUIDOrZero.
         assert (
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
-            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+            "FROM usage_apicalllog AS usage_ev0_scan PREWHERE "
         ) in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
         assert (
-            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
-            in join
+            "AND usage_ev0_latest.eval_project_id != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in join
         )
         assert (
             " AS ev0 ON ev0.eval_project_id = s.project_id "
@@ -7010,8 +7037,9 @@ class TestDashboardQueryBuilder:
             "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
         )
         assert "ev0.id IS NULL" not in info["expr"]
-        assert "toUInt8(1) AS eval_matched, " in info["join"]
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+        assert "toUInt8(1) AS eval_matched, usage_ev0_latest.* " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in info["join"]
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in info["join"]
 
     @pytest.mark.integration
     def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
@@ -7113,6 +7141,78 @@ class TestDashboardQueryBuilder:
             assert labels["other trace"] == "(not set)", output_type
             assert labels["matched"] != "(not set)", output_type
         assert labels_by_output_type["PASS_FAIL"]["matched"] in {"Passed", "Failed"}
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_keeps_eval_written_after_window_end(
+        self, isolated_eval_usage_analytics
+    ):
+        """An eval written after the span window closes still labels its span.
+
+        For breakdowns the outer query filters spans to the requested window and
+        the eval row only supplies the label. Evals finish after their spans
+        (for example, on the ``yesterday`` preset, past custom ranges, or later
+        eval runs over older traces), so the eval breakdown subquery keeps the
+        ``created_at >= start_date`` lower bound without a ``created_at < end_date``
+        upper bound.
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+
+        ch.ch_client.execute(
+            f"INSERT INTO {ch.usage_table} "
+            "(id, log_id, organization_id, workspace_id, status, config, "
+            "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+            "_peerdb_is_deleted, _peerdb_version) "
+            "SELECT 1, generateUUIDv4(), toUUID(%(organization_id)s), "
+            "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+            "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+            {
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "config": json.dumps(
+                    {
+                        "output": {"output": "Passed"},
+                        "trace_id": trace_id,
+                        "project_id": project_id,
+                    }
+                ),
+                "template_id": template_id,
+            },
+        )
+
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [project_id],
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "granularity": "day",
+                "time_range": {"preset": "yesterday"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "labelled_eval",
+                        "type": "eval_metric",
+                        "config_id": template_id,
+                        "output_type": "PASS_FAIL",
+                    }
+                ],
+            }
+        )
+        params = {}
+        [info] = builder._resolve_all_breakdowns(params)
+        params.update({"span_project_id": project_id, "span_trace_id": trace_id})
+        sql = (
+            f"SELECT {info['expr']} AS label "
+            "FROM (SELECT toUUID(%(span_project_id)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id) AS s "
+            f"{info['join']}"
+        )
+        result = ch.execute_ch_query(sql, params)
+        assert [row["label"] for row in result.data] == ["Passed"]
 
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
@@ -8894,6 +8994,49 @@ class TestDashboardQueryExecution:
         assert response.json()["result"]["values"] == [
             {"value": session_id, "label": "session-alpha"}
         ]
+
+    @pytest.mark.django_db
+    @patch(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        return_value={},
+    )
+    @patch("tracer.views.dashboard.V2AnalyticsQueryService")
+    @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
+    def test_filter_values_session_leaves_out_deleted_sessions(
+        self,
+        _mock_enabled,
+        mock_analytics_cls,
+        _mock_resolve_session_fields,
+        auth_client,
+        observe_project,
+    ):
+        kept, deleted = str(uuid.uuid4()), str(uuid.uuid4())
+        mock_service = MagicMock()
+        mock_service.execute_ch_query.return_value.data = [
+            {"val": deleted},
+            {"val": kept},
+        ]
+        mock_analytics_cls.return_value = mock_service
+
+        with patch(
+            "tracer.services.attachments.session_deletion.deleted_survivor_ids",
+            return_value={deleted},
+        ) as read:
+            response = auth_client.get(
+                "/tracer/dashboard/filter_values/",
+                {
+                    "source": "traces",
+                    "metric_name": "session",
+                    "metric_type": "system_metric",
+                    "project_ids": str(observe_project.id),
+                },
+            )
+
+        assert response.status_code == 200
+        assert response.json()["result"]["values"] == [{"value": kept, "label": kept}]
+        project_ids, session_ids = read.call_args.args
+        assert [str(value) for value in project_ids] == [str(observe_project.id)]
+        assert set(session_ids) == {deleted, kept}
 
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.V2AnalyticsQueryService")
@@ -11402,10 +11545,22 @@ class TestDashboardV2RewriteRouting:
             "AS ev0 ON ev0.eval_project_id = s.project_id "
             "AND ev0.eval_trace_id = s.trace_id "
         ) in sql
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in sql
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in sql
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in sql
+        )
+        assert "usage_ev0_scan.created_at <" not in sql
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in sql
         # The usage table keeps its CDC column names under the v2 rewrite.
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in sql
         assert "usage_ev0_scan.is_deleted" not in sql
+        assert "usage_ev0_latest.is_deleted" not in sql
         assert "ev0.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
@@ -14186,7 +14341,7 @@ class TestDashboardQueryValidation:
                 ],
             ),
             patch(
-                "model_hub.utils.workspace_scope.scoped_dataset_queryset",
+                "model_hub.utils.workspace_scope.scoped_dataset_queryset_for_stored_workspace",
                 side_effect=[
                     scoped_queryset([first_dataset_id, second_dataset_id]),
                     scoped_queryset([first_dataset_id]),
@@ -15509,3 +15664,202 @@ def test_widget_refresh_schedules_exact_snapshot_without_inline_rollup(
     assert refresh.kwargs["refresh"] is True
     assert refresh.kwargs.get("schedule_on_miss", True) is True
     assert result == refresh.kwargs["pending_payload"]
+
+
+# ===========================================================================
+# Dashboard resolve-workspace
+# ===========================================================================
+
+
+@pytest.fixture
+def second_workspace(db, user, organization):
+    """A second (non-default) workspace the test user belongs to."""
+    ws = Workspace.objects.create(
+        name="Second Workspace",
+        display_name="Second WS",
+        description="A second workspace for testing",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_membership = None
+    try:
+        from accounts.models.organization_membership import (
+            OrganizationMembership,
+        )
+
+        org_membership = OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).first()
+    except Exception:
+        pass
+
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=ws,
+        user=user,
+        role="workspace_admin",
+        invited_by=user,
+        organization_membership=org_membership,
+    )
+    return ws
+
+
+@pytest.fixture
+def dashboard_in_second_ws(db, second_workspace, user):
+    """A dashboard that lives in the second workspace."""
+    return Dashboard.objects.create(
+        workspace=second_workspace,
+        name="Dashboard in Second WS",
+        description="Belongs to the second workspace",
+        created_by=user,
+        updated_by=user,
+    )
+
+
+@pytest.fixture
+def member_user_for_dashboard(db, organization, workspace):
+    """A regular member user (non-owner/admin) for access-control tests."""
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+
+    member = User.objects.create_user(
+        email="dashboard-member@futureagi.com",
+        password="testpassword123",
+        name="Dashboard Member",
+        organization=organization,
+        organization_role="member",
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=workspace,
+        user=member,
+        role="workspace_member",
+    )
+    return member
+
+
+@pytest.fixture
+def member_auth_client(api_client, member_user_for_dashboard, workspace):
+    """Authenticated API client for a regular member user."""
+    api_client.force_authenticate(user=member_user_for_dashboard)
+    api_client.set_workspace(workspace)
+    yield api_client
+    api_client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestDashboardResolveWorkspace:
+    """Tests for GET /tracer/dashboard/{id}/resolve-workspace/."""
+
+    def test_resolve_returns_workspace_for_dashboard_in_current_ws(
+        self, auth_client, dashboard
+    ):
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard.id}/resolve-workspace/"
+        )
+        assert response.status_code == 200
+        data = response.json()["result"]
+        assert data["workspace_id"] == str(dashboard.workspace_id)
+        assert data["workspace_name"] == (
+            dashboard.workspace.display_name or dashboard.workspace.name
+        )
+
+    def test_resolve_returns_correct_ws_for_dashboard_in_other_ws(
+        self, auth_client, dashboard_in_second_ws, second_workspace
+    ):
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard_in_second_ws.id}/resolve-workspace/"
+        )
+        assert response.status_code == 200
+        data = response.json()["result"]
+        assert data["workspace_id"] == str(second_workspace.id)
+
+    def test_resolve_returns_404_for_unknown_dashboard(self, auth_client):
+        import uuid as _uuid
+
+        fake_id = str(_uuid.uuid4())
+        response = auth_client.get(f"/tracer/dashboard/{fake_id}/resolve-workspace/")
+        assert response.status_code == 404
+
+    def test_resolve_returns_404_for_deleted_dashboard(self, auth_client, dashboard):
+        dashboard.deleted = True
+        dashboard.save()
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard.id}/resolve-workspace/"
+        )
+        assert response.status_code == 404
+
+    def test_resolve_returns_404_when_user_has_no_access(
+        self,
+        member_auth_client,
+        dashboard_in_second_ws,
+    ):
+        """A regular member in the default workspace should not be able to
+        resolve a dashboard in a second workspace they haven't joined."""
+        response = member_auth_client.get(
+            f"/tracer/dashboard/{dashboard_in_second_ws.id}/resolve-workspace/"
+        )
+        assert response.status_code == 404
+
+    def test_resolve_returns_404_for_dashboard_in_different_org(
+        self, auth_client, dashboard_in_second_ws
+    ):
+        """A dashboard in a different organization must always return 404."""
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(
+            name="Other Org",
+            display_name="Other Organization",
+        )
+        dashboard_in_second_ws.workspace.organization = other_org
+        dashboard_in_second_ws.workspace.save()
+
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard_in_second_ws.id}/resolve-workspace/"
+        )
+        assert response.status_code == 404
+
+    def test_resolve_returns_404_for_inactive_workspace(
+        self, auth_client, dashboard_in_second_ws, second_workspace
+    ):
+        """A dashboard whose workspace was deactivated must not resolve: the
+        user would be switched into a workspace they cannot use."""
+        second_workspace.is_active = False
+        second_workspace.save(update_fields=["is_active"])
+
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard_in_second_ws.id}/resolve-workspace/"
+        )
+        assert response.status_code == 404
+
+    def test_retrieve_returns_404_for_dashboard_in_other_workspace(
+        self, auth_client, dashboard_in_second_ws
+    ):
+        """The detail fetch must answer 404, not 400, when the dashboard lives
+        in another workspace: the frontend's recovery keys off 404."""
+        response = auth_client.get(f"/tracer/dashboard/{dashboard_in_second_ws.id}/")
+        assert response.status_code == 404
+
+    def test_retrieve_returns_404_for_unknown_dashboard(self, auth_client):
+        import uuid as _uuid
+
+        response = auth_client.get(f"/tracer/dashboard/{_uuid.uuid4()}/")
+        assert response.status_code == 404
+
+    def test_resolve_returns_404_for_request_marked_without_workspace_access(
+        self, auth_client, dashboard_in_second_ws, monkeypatch
+    ):
+        """A request authentication marked as having no workspace seat reads
+        no workspace rows, so it must not learn which workspace owns one."""
+        import tracer.views.dashboard as dashboard_views
+
+        monkeypatch.setattr(
+            dashboard_views, "has_no_workspace_access", lambda request: True
+        )
+        response = auth_client.get(
+            f"/tracer/dashboard/{dashboard_in_second_ws.id}/resolve-workspace/"
+        )
+        assert response.status_code == 404
+        assert "workspace_id" not in response.content.decode()

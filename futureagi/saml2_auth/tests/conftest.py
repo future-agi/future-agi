@@ -22,6 +22,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from saml2_auth.models import SAMLMetadataModel
+from saml2_auth.tests.oauth_helpers import CODE_PAGE
 from saml2_auth.tests.saml_fixtures import (
     IdPKeyPair,
     build_idp_metadata,
@@ -235,10 +236,19 @@ def signed_a_response(idp_keypairs: dict[str, IdPKeyPair]):
     return _response
 
 
-def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
-    """Initiate the new browser-bound protocol and return its retained request ID."""
+def bound_attempt(
+    client: APIClient, *, email: str, code_page: bool = True
+) -> BoundAttempt:
+    """Initiate the new browser-bound protocol and return its retained request ID.
 
-    response = client.get("/saml2_auth/idp-login/", {"email": email})
+    ``code_page=False`` starts it as a page loaded before one-time codes does.
+    """
+
+    response = client.get(
+        "/saml2_auth/idp-login/",
+        {"email": email},
+        **(CODE_PAGE if code_page else {}),
+    )
     assert response.status_code == 200, response.content
     url = response.json()["result"]["url"]
     redirect_query = parse_qs(urlparse(url).query)
@@ -248,7 +258,10 @@ def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
     assert len(request_values) == 1, "initiation must emit one AuthnRequest"
     request_xml = zlib.decompress(base64.b64decode(request_values[0]), -zlib.MAX_WBITS)
     request_id = ElementTree.fromstring(request_xml).attrib["ID"]
-    binder_names = [name for name in response.cookies if name.startswith("fai_saml_b_")]
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
+
+    binder_prefix = saml_binder_cookie_prefix()
+    binder_names = [name for name in response.cookies if name.startswith(binder_prefix)]
     assert len(binder_names) == 1, (
         "new SAML initiation must set one browser binder cookie"
     )

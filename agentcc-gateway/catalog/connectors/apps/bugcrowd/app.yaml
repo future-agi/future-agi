@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bugcrowd"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bugcrowd"
 description: "Crowdsourced security platform for bug bounty triage, pentesting, and attack surface management."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.bugcrowd.com/api/getting-started/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.bugcrowd.com/api/getting-started/"

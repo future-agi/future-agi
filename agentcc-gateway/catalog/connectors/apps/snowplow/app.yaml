@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snowplow"
-version: "1.0.0"
+version: "1.0.1"
 name: "Snowplow"
 description: "Behavioral data creation platform managing Iglu schemas, pipelines, and models."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.snowplow.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.snowplow.io"

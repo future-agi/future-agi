@@ -88,8 +88,8 @@ export default function TagPicker({
           sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 1 }}
         >
           <Iconify
-            icon="mdi:magnify"
-            width={16}
+            icon="solar:magnifer-linear"
+            width={14}
             sx={{ color: "text.secondary" }}
           />
           <InputBase
@@ -106,7 +106,7 @@ export default function TagPicker({
             }}
             placeholder="Search or create a tag"
             inputProps={{ "aria-label": "Search tags" }}
-            sx={{ flex: 1, fontSize: 13 }}
+            sx={{ flex: 1, fontSize: 12 }}
           />
         </Box>
         <Divider />
@@ -142,7 +142,7 @@ export default function TagPicker({
                 />
                 <ListItemText
                   primary={t.name}
-                  primaryTypographyProps={{ fontSize: 13, noWrap: true }}
+                  primaryTypographyProps={{ fontSize: 12, noWrap: true }}
                 />
               </ListItemButton>
             );
@@ -154,11 +154,11 @@ export default function TagPicker({
               data-testid="tag-create"
             >
               <ListItemIcon sx={{ minWidth: 30 }}>
-                <Iconify icon="mdi:plus" width={18} />
+                <Iconify icon="solar:add-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={`Create tag “${normaliseTagName(query)}”`}
-                primaryTypographyProps={{ fontSize: 13 }}
+                primaryTypographyProps={{ fontSize: 12 }}
               />
             </ListItemButton>
           ) : null}
@@ -187,7 +187,7 @@ export default function TagPicker({
         <ListItemButton onClick={() => setManage(true)} sx={{ py: 1 }}>
           <ListItemText
             primary="Manage tags…"
-            primaryTypographyProps={{ fontSize: 13 }}
+            primaryTypographyProps={{ fontSize: 12 }}
           />
         </ListItemButton>
       </Popover>

@@ -13,12 +13,32 @@ const ROLE = {
 // Design system banner: status tint fill, matching tint border, icon in the
 // status text colour, 12px message in fg.default, radius.lg. Every variant
 // (standard / outlined / filled) renders the same calm banner.
-export function alert(theme) {
+// Alert sizes per density. "compact" is the app-wide 90% scale; "classic" is
+// the pre-density size that <ClassicDensity> keeps (projects list banner).
+const SIZES = {
+  compact: {
+    padding: "8px 10px",
+    iconGap: 8,
+    icon: 14,
+    font: 11,
+    line: "16px",
+  },
+  classic: {
+    padding: "10px 12px",
+    iconGap: 10,
+    icon: 16,
+    font: 12,
+    line: "18px",
+  },
+};
+
+export function alert(theme, density = "compact") {
+  const sizes = SIZES[density];
   const rootStyles = (ownerState) => {
     const role = ROLE[ownerState.severity] || "info";
     const s = theme.palette.status[role];
     return {
-      padding: "10px 12px",
+      padding: sizes.padding,
       borderRadius: 8,
       alignItems: "flex-start",
       color: theme.palette.text.primary,
@@ -26,17 +46,17 @@ export function alert(theme) {
       border: `1px solid ${s.border}`,
       [`& .${alertClasses.icon}`]: {
         padding: 0,
-        marginRight: 10,
+        marginRight: sizes.iconGap,
         // A 16px icon centred on the message's first 18px line.
         marginTop: 1,
-        fontSize: 16,
+        fontSize: sizes.icon,
         opacity: 1,
         color: s.fg,
       },
       [`& .${alertClasses.message}`]: {
         padding: 0,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: sizes.font,
+        lineHeight: sizes.line,
         fontWeight: 400,
       },
       [`& .${alertClasses.action}`]: {
@@ -60,8 +80,8 @@ export function alert(theme) {
         root: {
           marginTop: 0,
           marginBottom: 2,
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: sizes.font,
+          lineHeight: sizes.line,
           fontWeight: 600,
         },
       },

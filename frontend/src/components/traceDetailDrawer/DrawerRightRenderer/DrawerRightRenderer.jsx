@@ -235,7 +235,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
           }}
           onClick={handleOpenAddToDataset}
         >
-          <Iconify icon="solar:add-linear" color="primary.main" width={20} />
+          <Iconify icon="solar:add-linear" color="primary.main" width={18} />
           Add to Dataset
         </Button> */}
 
@@ -261,7 +261,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
             <Iconify
               icon="solar:chat-square-code-linear"
               color="primary.main"
-              width={20}
+              width={18}
             />
             Prompt Playground
           </Button>
@@ -288,7 +288,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
             <Iconify
               icon="solar:graph-linear"
               color="primary.main"
-              width={20}
+              width={18}
             />
             View Embedding
           </Button>

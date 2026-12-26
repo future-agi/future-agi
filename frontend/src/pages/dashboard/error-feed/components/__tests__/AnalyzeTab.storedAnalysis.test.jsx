@@ -120,4 +120,21 @@ describe("Root cause tab", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Likely cause")).not.toBeInTheDocument();
   });
+
+  it("shows the follow-up compose input on an already-analyzed cached cluster", async () => {
+    hydrateFromCache({
+      clusterId: grouped.cluster_id,
+      rca: {
+        synthesis: "The agent reads only the first line item.",
+        fix: "Loop over every line item in refund_order.",
+        confidence: "H",
+      },
+    });
+
+    render(<AnalyzeTab error={grouped} />);
+
+    expect(
+      await screen.findByPlaceholderText("Ask a follow-up…"),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,11 +1,4 @@
-import React, {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Popper, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { getPopperDimensions } from "src/sections/develop-detail/DataTab/DoubleClickEditCell/editHelper";
@@ -13,10 +6,11 @@ import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router";
-import NotInReleaseChip from "src/components/NotInRelease/NotInReleaseChip";
 
-import { createDraftPayload } from "../constant";
+import { createDraftPayload, PROMPT_START } from "../constant";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const menuItemProps = {
   display: "flex",
@@ -57,10 +51,18 @@ const ShowPromptsComponents = forwardRef(({ open, onClose, id }, ref) => {
     };
   }, [popperRef, open, onClose]);
 
-  const { mutate: createDraft, isPending: isLoadingCreate } = useMutation({
-    mutationFn: (body) =>
-      axios.post(endpoints.develop.runPrompt.createPromptDraft, body),
-    onSuccess: (data) => {
+  const { role } = useAuthContext();
+  const {
+    mutate: createDraft,
+    isPending: isLoadingCreate,
+    variables: startedWith,
+  } = useMutation({
+    mutationFn: () =>
+      axios.post(
+        endpoints.develop.runPrompt.createPromptDraft,
+        createDraftPayload,
+      ),
+    onSuccess: (data, fromOption) => {
       enqueueSnackbar("Prompt created successfully.", {
         variant: "success",
       });
@@ -69,26 +71,20 @@ const ShowPromptsComponents = forwardRef(({ open, onClose, id }, ref) => {
       });
       navigate(
         `/dashboard/workbench/create/${data?.data?.result?.root_template}`,
+        fromOption ? { state: { fromOption } } : undefined,
       );
     },
   });
 
-  const handleWritePrompt = useCallback(() => {
-    createDraft(createDraftPayload);
-  }, [createDraft]);
-
-  // Generate and Improve are not built in this release: they stay in the menu,
-  // greyed and inert with the shared line, and have no click handler at all.
-  const prompts = useMemo(() => {
-    return [
-      {
-        title: isLoadingCreate ? "Creating..." : "Write a prompt from scratch",
-        onClick: handleWritePrompt,
-      },
-      { title: "Generate a prompt", notInRelease: true },
-      { title: "Improve an existing prompt", notInRelease: true },
-    ];
-  }, [isLoadingCreate, handleWritePrompt]);
+  // Every row creates a draft and opens the editor on it; Generate and
+  // Improve also ask the editor to open their window.
+  const disabled =
+    isLoadingCreate || !RolePermission.PROMPTS[PERMISSIONS.CREATE][role];
+  const prompts = [
+    { title: "Write a prompt from scratch", fromOption: undefined },
+    { title: "Generate a prompt", fromOption: PROMPT_START.GENERATE },
+    { title: "Improve an existing prompt", fromOption: PROMPT_START.IMPROVE },
+  ];
 
   return (
     <Popper
@@ -120,28 +116,23 @@ const ShowPromptsComponents = forwardRef(({ open, onClose, id }, ref) => {
               key={index}
               sx={{
                 ...menuItemProps,
-                cursor: item.notInRelease ? "not-allowed" : "pointer",
+                cursor: disabled ? "not-allowed" : "pointer",
+                whiteSpace: "nowrap",
               }}
-              aria-disabled={item.notInRelease || undefined}
-              onClick={item.notInRelease ? undefined : () => item?.onClick?.()}
+              aria-disabled={disabled || undefined}
+              onClick={
+                disabled ? undefined : () => createDraft(item.fromOption)
+              }
             >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  whiteSpace: "nowrap",
-                }}
+              <Typography
+                variant="s2"
+                fontWeight={"fontWeightRegular"}
+                color={disabled ? "text.disabled" : "text.primary"}
               >
-                <Typography
-                  variant="s2"
-                  fontWeight={"fontWeightRegular"}
-                  color={item.notInRelease ? "text.disabled" : "text.primary"}
-                >
-                  {item?.title}
-                </Typography>
-                {item.notInRelease && <NotInReleaseChip />}
-              </Box>
+                {isLoadingCreate && startedWith === item.fromOption
+                  ? "Creating..."
+                  : item.title}
+              </Typography>
             </Box>
           ))}
         </Box>

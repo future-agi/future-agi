@@ -163,7 +163,7 @@ export default function EvalsNodeForm({ nodeId }) {
             startIcon={
               <SvgColor
                 src="/assets/icons/components/ic_add.svg"
-                width="20px"
+                width="18px"
               />
             }
           >

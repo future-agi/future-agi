@@ -22,6 +22,11 @@ from typing import Any, Literal
 from django.conf import settings
 from django.db import models
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.services.harness_source_inspection import (
     SECRET_CONTENT_PATTERNS as SECRET_CONTENT_PATTERNS,
 )
@@ -215,6 +220,49 @@ COPY: Mapping[str, str] = {
     "source_folder_unusable": "The folder you picked doesn't contain an agent we can build.",
     "question_unanswered": "The build waited 7 days for your answer and stopped. Start it again any time.",
     "tool_not_bound": "The test world couldn't bind {count} of your agent's tools: {items}.",
+    "dependency_install_failed": (
+        "Installing your agent's dependencies failed. Check the package versions "
+        "your project pins, then try again."
+    ),
+    "provider_endpoint_invalid": (
+        "Your agent's LLM base URL or model returned 404 (not found). "
+        "Check your *_BASE_URL (for OpenAI-compatible gateways, include /v1) "
+        "and model name, then try again."
+    ),
+    "design_waiting": (
+        "Nobody answered the design's question in time, so it paused. "
+        "Continue it to answer and carry on."
+    ),
+    "design_unfinished": (
+        "The design ran out of time. Continue it from where it stopped."
+    ),
+    "service_schema_change_refused": (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    ),
+    EGRESS_BLOCKED: egress_blocked_message(),
+    "cua_endpoint_unreachable": (
+        "We couldn't get a reply from your CUA endpoint. Check that it's "
+        "running and reachable over public HTTPS, then try again."
+    ),
+    "cua_endpoint_auth_failed": (
+        "Your CUA endpoint rejected the request (HTTP 401/403). Check the "
+        "CUA_ENDPOINT_TOKEN you provided, then try again."
+    ),
+    "cua_endpoint_timeout": "Your CUA endpoint didn't reply within 60 seconds.",
+    "cua_endpoint_protocol_error": (
+        "Your CUA endpoint's reply didn't follow the alk.cua-turn.v1 protocol."
+    ),
+    "surface_mismatch": (
+        "Your agent needs a different surface than this build provides. "
+        "Rebuild it with the Browser or Desktop surface that matches how your "
+        "agent works."
+    ),
+    "world_seed_failed": (
+        "The world's starting data couldn't be loaded. "
+        "Fix the starting data and rebuild."
+    ),
     "internal_error": "",
 }
 
@@ -227,12 +275,33 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "target_agent_stalled": "The agent stopped responding during the trial.",
     "agent_stalled": "The agent stopped responding during the trial.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
+    "vapi_target_id_unavailable": (
+        "This voice environment has no Vapi assistant to call. Build a new environment"
+        " from this agent to fix it."
+    ),
 }
+
+
+def receipt_failure_copy(code: Any) -> str | None:
+    """The customer copy for a per-trial receipt failure code, when there is one."""
+    return _RECEIPT_FAILURE_COPY.get(code) if isinstance(code, str) else None
+
 
 ATTRIBUTION_TITLES: Mapping[Attribution, str] = {
     Attribution.OUTSIDE_SCOPE: "This agent isn't supported yet",
     Attribution.USER_ACTIONABLE: "Your repo needs a change",
     Attribution.PLATFORM_INTERNAL: "Something went wrong on our side",
+}
+
+# Per-code title overrides applied in the USER_ACTIONABLE branch only so remote
+# endpoints and surface mismatches never render "Your repo needs a change".
+_CODE_TITLES: Mapping[str, str] = {
+    "cua_endpoint_unreachable": "Your CUA endpoint needs a change",
+    "cua_endpoint_auth_failed": "Your CUA endpoint needs a change",
+    "cua_endpoint_timeout": "Your CUA endpoint needs a change",
+    "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
+    "surface_mismatch": "Choose a different surface",
+    "world_seed_failed": "The world's starting data couldn't be loaded",
 }
 
 # Truly platform-observed infrastructure failure codes / causes (Precedence 1 -> PI, platform).
@@ -297,6 +366,14 @@ _PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
     "python_extra_missing": (Attribution.USER_ACTIONABLE, "python_extra_missing"),
     "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "dependency_install_failed": (
+        Attribution.USER_ACTIONABLE,
+        "dependency_install_failed",
+    ),
+    "provider_endpoint_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "provider_endpoint_invalid",
+    ),
 }
 
 # Platform FailureCause / platform-set code with a fixed mapping (Precedence 3).
@@ -343,8 +420,21 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 # Guest v1 cause fallback when no v2 reason.code is present (Precedence 4).
@@ -368,8 +458,45 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
+    "cua_endpoint_unreachable": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_unreachable",
+    ),
+    "cua_endpoint_auth_failed": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_auth_failed",
+    ),
+    "cua_endpoint_timeout": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_timeout",
+    ),
+    "cua_endpoint_protocol_error": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_protocol_error",
+    ),
+    "desktop_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
+    "browser_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 
@@ -378,6 +505,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
 AUTHORING_VALIDATION_FAILED = "authoring_runtime_validation_failed"
 _PROVIDER_CONFIG_CODES: Mapping[str, str] = {
     "provider_import_public_capability_ambiguous": "entrypoint_ambiguous",
+    "provider_import_public_capability_invalid": "entrypoint_ambiguous",
     "provider_tool_implementation_missing": "tool_not_bound",
 }
 _CAPABILITY_CANDIDATES_RE = re.compile(r"found \[([^\]]*)\]")
@@ -389,11 +517,554 @@ _PROVIDER_REQUEST_RE = re.compile(
 _REJECTED_STATUS_RE = re.compile(
     r"\b(?:returned HTTP|http error|HTTP) (401|403)\b", re.IGNORECASE
 )
+# Provider API-key rejection wording in LLM SDK errors (matched on text, not "401",
+# because short-value redaction can turn "401" into "40<redacted>").
+_LLM_KEY_REJECTED_RE = re.compile(
+    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key", re.IGNORECASE
+)
+_LLM_MODEL_REFUSED_RE = re.compile(
+    r"model [\"']?[^\s\"']+[\"']? is not available for this API key|"
+    r"does not have access to model",
+    re.IGNORECASE,
+)
+_LLM_ENDPOINT_NOT_FOUND_RE = re.compile(
+    r"Unknown endpoint:[ \t]*/(?:chat/completions|completions|responses|messages)\b|"
+    r"OpenAIModelNotFoundError:[ \t]*Error code:[ \t]*404\b",
+    re.IGNORECASE,
+)
+_RUNTIME_MISSING_ENV_RE = re.compile(
+    r"(?:also set[ \t]+|missing required environment variable[: \t]+|"
+    r"environment variable not set[: \t]+)"
+    r"[\"']?([A-Z][A-Z0-9_]{2,})[\"']?\b"
+)
+_AGENT_IMPORT_ERROR_RE = re.compile(r"\b(?:ImportError|ModuleNotFoundError):[ \t]")
+_SUBMITTED_COMMAND_EXITED_RE = re.compile(r"\bsubmitted command exited \d+: ")
+_GUEST_CAUSE_AGENT_SUFFIX = "; agent: "
+_ESCAPED_OR_REAL_NEWLINE_RE = re.compile(r"\n|\\n")
+_STREAM_BUDGET = 2000
+_STDOUT_PREFIX = "stdout: "
+_STDERR_PREFIX = "stderr: "
+_NO_OUTPUT = "no stdout or stderr"
+_UNTRUSTED_RESPONSE = "<untrusted_response>"
+_BLOCK_END_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ (?:job|voice_run)=|"
+    r"(?:ProcessRuntimeError|RuntimeValidationError): |"
+    r"<untrusted_response>|"
+    r".*/opt/alk-venv/"
+)
+_CHAINED_TRACEBACK_RE = re.compile(
+    r"(?:During handling of the above exception, another exception occurred|"
+    r"The above exception was the direct cause of the following exception):$"
+)
+_JSON_STRING_END_RE = re.compile(r'(?<!\\)(?:\\\\)*"(?=\s*(?:,\s*"|\}))')
+_JSON_ESCAPE_RE = re.compile(r'\\(["\\n])')
+_JSON_STRING_OPEN_RE = re.compile(r'"(?:[A-Za-z]+: )?$')
+
+# Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
+_HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
+    {"tool-proxy", "world-door", "mcp-toolbox"}
+)
+_SPAWN_FAILED_PROCESS_RE = re.compile(r"\bspawn_failed \(([^)]+)\)")
+_PERMISSION_DENIED_RE = re.compile(
+    r"\[Errno 13\] Permission denied|Permission denied \(os error 13\)|\bEACCES\b"
+)
+_HARNESS_MANAGED_PATH_RE = re.compile(
+    r"(?:(?<![\w/])(?:/work/runtime-validation-[^/\s'\"`)\]]+/|/work/authoring/|/opt/alk-venv/)|(?<![A-Za-z0-9_])\.alk-runtime/)"
+)
+_BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+_SANDBOX_NETWORK_ERROR_RE = re.compile(
+    r"NewConnectionError|Max retries exceeded|Temporary failure in name resolution|"
+    r"ConnectTimeout|ProxyError|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bENOTFOUND\b",
+    re.IGNORECASE,
+)
 
 
-def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
+def _has_harness_permission_denied(text: str) -> bool:
+    for line in text.splitlines():
+        if _PERMISSION_DENIED_RE.search(line) and _HARNESS_MANAGED_PATH_RE.search(line):
+            return True
+    return False
+
+
+def harness_owned_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``failure`` shows a harness-owned process failure or a
+    permission error on a harness-managed sandbox path."""
+    if not isinstance(failure, Mapping) or not failure:
+        return False
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    owned_processes = _HARNESS_OWNED_PROCESSES | _OWNED_PROCESSES
+    details_raw = failure.get("details")
+    details: Mapping[str, Any] = details_raw if isinstance(details_raw, Mapping) else {}
+    harness_failure_raw = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = (
+        harness_failure_raw if isinstance(harness_failure_raw, Mapping) else {}
+    )
+    process = str(harness_failure.get("process") or "").strip()
+    if process in _HARNESS_OWNED_PROCESSES:
+        return True
+    if (
+        process in _OWNED_PROCESSES
+        and str(harness_failure.get("code") or "").strip() != "seed_failed"
+    ):
+        return True
+
+    message = str(failure.get("message") or "")
+    if message:
+        for match in _SPAWN_FAILED_PROCESS_RE.finditer(message):
+            if match.group(1).strip() in owned_processes:
+                return True
+
+    texts: list[str] = [message]
+    for key in ("guest_log_tail", "process_logs"):
+        val = details.get(key)
+        if isinstance(val, str) and val:
+            texts.append(val)
+        elif isinstance(val, Mapping):
+            texts.extend(str(item) for item in val.values() if isinstance(item, str))
+    return any(_has_harness_permission_denied(text) for text in texts if text)
+
+
+def agent_build_failure(message: str, log_tail: str | None = None) -> bool:
+    """Return True when ``message`` reports a customer-process dependency install failure
+    without sandbox network/DNS errors in ``message`` or ``log_tail``."""
+    if not message:
+        return False
+    match = _BUILD_FAILED_PROCESS_RE.search(message)
+    if match is None:
+        return False
+    process = match.group(1).strip()
+    if not process or _harness_process(process):
+        return False
+    combined = f"{message}\n{log_tail}" if log_tail else message
+    return _SANDBOX_NETWORK_ERROR_RE.search(combined) is None
+
+
+def _harness_process(name: str) -> bool:
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    return name in _OWNED_PROCESSES or name in _HARNESS_OWNED_PROCESSES
+
+
+_WORLD_SEED_FAILURE_CODES: frozenset[str] = frozenset(
+    {"seed_failed", "generic_world_import_failed"}
+)
+_GENERIC_WORLD_IMPORT_LINE_RE = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*Error:\s*)?generic_world_import_failed:\s*(.*)$"
+)
+_PSQL_ERROR_RE = re.compile(r"psql:.*ERROR:\s+.*")
+_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_SEED_TARGET_AT_RE = re.compile(
+    r"\bat\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?"
+    r"([A-Za-z_][A-Za-z0-9_]{0,63})\.([A-Za-z_][A-Za-z0-9_]{0,63})\b"
+)
+_SEED_TABLE_KV_RE = re.compile(r"\btable[=:]\s*([A-Za-z_][A-Za-z0-9_]{0,63})\b")
+_SEED_COLUMN_KV_RE = re.compile(r"\bcolumn[=:]\s*([A-Za-z_][A-Za-z0-9_]{0,63})\b")
+_SEED_REASON_RE = re.compile(r"\breason=([a-z][a-z0-9_]{0,63})\b")
+_SEED_REASON_PHRASES: Mapping[str, str] = {
+    "timestamp_value_invalid": "has a value that isn't a timestamp",
+    "date_value_invalid": "has a value that isn't a valid date",
+    "integer_value_invalid": "has a value that isn't an integer",
+    "number_value_invalid": "has a value that isn't a number",
+    "boolean_value_invalid": "has a value that isn't a boolean",
+    "json_value_invalid": "has a value that isn't valid JSON",
+    "uuid_value_invalid": "has a value that isn't a valid UUID",
+    "null_not_allowed": "is missing a required value",
+    "foreign_key_missing": "references a row that doesn't exist",
+    "duplicate_key": "has a duplicate value",
+    "value_shape_mismatch": "has a value that doesn't match the expected column type",
+}
+
+
+def _is_valid_sql_identifier(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SQL_IDENTIFIER_RE.match(value))
+
+
+def _flatten_log_value(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, Mapping):
+        return "\n".join(str(v) for v in val.values() if isinstance(v, str) and v)
+    return ""
+
+
+def is_authoring_validation_code(code: str | None) -> bool:
+    return (
+        code == AUTHORING_VALIDATION_FAILED or (code or "") in _WORLD_SEED_FAILURE_CODES
+    )
+
+
+def authoring_validation_log_tail(failure: Mapping[str, Any]) -> str:
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    return "\n".join(
+        part
+        for part in (
+            _flatten_log_value(details.get("process_logs")),
+            _flatten_log_value(details.get("guest_log_tail")),
+        )
+        if part
+    )
+
+
+def failure_seed_texts(failure: Mapping[str, Any]) -> list[str]:
+    """Return the canonical ordered text sources scanned for world seed failures."""
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_hf = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = raw_hf if isinstance(raw_hf, Mapping) else {}
+    return [
+        text
+        for text in (
+            _flatten_log_value(details.get("process_logs")),
+            str(harness_failure.get("message") or ""),
+            str(harness_failure.get("detail") or ""),
+            str(failure.get("message") or ""),
+            _flatten_log_value(details.get("guest_log_tail")),
+        )
+        if text
+    ]
+
+
+def seed_known_causes() -> frozenset[str]:
+    """Return the closed union of causes that preempt world seed classification."""
+    from simulate.services.harness_build_diagnosis import _CAUSE_DIAGNOSES
+
+    return frozenset(
+        set(_CAUSE_DIAGNOSES) | set(_PLATFORM_CAUSE_MAP) | set(_GUEST_V1_CAUSE_MAP)
+    )
+
+
+def seed_preempted_by_cause(
+    cause: str | None = None,
+    guest: GuestFailureRecord | None = None,
+) -> bool:
+    """Return True when a known failure cause or guest reason takes precedence
+    over world seed classification."""
+    known_causes = seed_known_causes()
+    if (cause or "").strip() in known_causes:
+        return True
+    if guest is not None:
+        if guest.reason_code not in (None, "repair_exhausted"):
+            return True
+        if (guest.cause or "").strip() in known_causes:
+            return True
+    return False
+
+
+def _strip_agent_suffixes(line: str) -> tuple[str, bool]:
+    from simulate.services.harness_versioning.validation import _AGENT_OUTPUT
+
+    saw_agent_output = _AGENT_OUTPUT in line
+    cleaned = line.split(_AGENT_OUTPUT, 1)[0]
+    cleaned = cleaned.split(_GUEST_CAUSE_AGENT_SUFFIX, 1)[0]
+    return cleaned.strip(), saw_agent_output
+
+
+def _is_owned_canonical_seed_detail(detail: str) -> bool:
+    from simulate.services.harness_versioning.validation import (
+        _CANONICAL_SEED,
+        _OWNED_SEED_DIAGNOSTICS,
+    )
+
+    cleaned, _ = _strip_agent_suffixes(detail)
+    if not cleaned.startswith(_CANONICAL_SEED):
+        return False
+    diagnostics = set(cleaned.removeprefix(_CANONICAL_SEED).split(", "))
+    return diagnostics <= _OWNED_SEED_DIAGNOSTICS
+
+
+def _match_seed_candidate(candidate: str) -> tuple[str, str | None, bool]:
+    from simulate.services.harness_versioning.validation import (
+        _ENDING_PHASE,
+        _PHASE_LINE,
+        _TYPED,
+    )
+
+    if not candidate:
+        return "none", None, False
+
+    candidates = [candidate]
+    if ": " in candidate:
+        prefix, rest = candidate.split(": ", 1)
+        if "/" not in prefix and not prefix.endswith("Error") and not prefix.isupper():
+            candidates.append(rest.strip())
+
+    for item in candidates:
+        phase = _PHASE_LINE.fullmatch(item)
+        if phase is not None:
+            if phase.group(1) != _ENDING_PHASE:
+                return "non_ending_phase", None, False
+            rest_item = phase.group(2).strip()
+            typed = _TYPED.fullmatch(rest_item)
+            if typed is not None:
+                line_code, _process, detail = typed.groups()
+                if line_code in _WORLD_SEED_FAILURE_CODES:
+                    return "seed", detail.strip(), True
+                return "other_terminal", None, True
+            generic = _GENERIC_WORLD_IMPORT_LINE_RE.fullmatch(rest_item)
+            if generic is not None:
+                return "seed", generic.group(1).strip(), True
+            return "other_terminal", None, True
+
+        typed = _TYPED.fullmatch(item)
+        if typed is not None:
+            line_code, process, detail = typed.groups()
+            if line_code in _WORLD_SEED_FAILURE_CODES:
+                return "seed", detail.strip(), False
+            if item.startswith("ProcessRuntimeError: ") or process is not None:
+                return "other_terminal", None, False
+
+        generic = _GENERIC_WORLD_IMPORT_LINE_RE.fullmatch(item)
+        if generic is not None:
+            return "seed", generic.group(1).strip(), False
+
+    return "none", None, False
+
+
+def _scan_text_for_terminal_seed(text: str) -> tuple[str, str | None]:
+    if not text:
+        return "none", None
+
+    last_status = "none"
+    last_detail: str | None = None
+    for raw_line in text.splitlines():
+        cleaned, saw_agent_output = _strip_agent_suffixes(raw_line)
+        kind, detail, is_ending_phase = _match_seed_candidate(cleaned)
+        if kind == "seed":
+            last_status = "seed"
+            last_detail = detail
+        elif kind == "other_terminal":
+            last_status = "other_terminal"
+            last_detail = None
+        if is_ending_phase or saw_agent_output:
+            break
+    return last_status, last_detail
+
+
+def _pre_agent_output_lines(text: str) -> list[str]:
+    lines: list[str] = []
+    for raw_line in text.splitlines():
+        cleaned, saw_agent_output = _strip_agent_suffixes(raw_line)
+        if cleaned:
+            lines.append(cleaned)
+        if saw_agent_output:
+            break
+    return lines
+
+
+def parse_world_seed_failure(
+    *texts: str,
+    harness_failure: Mapping[str, Any] | None = None,
+    code: str | None = None,
+) -> dict[str, str] | None:
+    """Detect terminal world seed/import failures and extract closed fields."""
+    hf_code = (
+        str(harness_failure.get("code") or "").strip()
+        if isinstance(harness_failure, Mapping)
+        else ""
+    )
+    hf_detail = (
+        str(
+            harness_failure.get("detail") or harness_failure.get("message") or ""
+        ).strip()
+        if isinstance(harness_failure, Mapping)
+        else ""
+    )
+
+    seed_detail: str | None = None
+    saw_other_terminal = False
+    for text in texts:
+        if not text:
+            continue
+        status, detail = _scan_text_for_terminal_seed(text)
+        if status == "other_terminal":
+            saw_other_terminal = True
+        elif status == "seed" and seed_detail is None:
+            seed_detail = detail
+
+    structured_seed = (
+        code or ""
+    ) in _WORLD_SEED_FAILURE_CODES or hf_code in _WORLD_SEED_FAILURE_CODES
+    if saw_other_terminal and not structured_seed:
+        return None
+
+    if seed_detail is None:
+        if not structured_seed:
+            return None
+        if hf_code in _WORLD_SEED_FAILURE_CODES and hf_detail:
+            seed_detail, _ = _strip_agent_suffixes(hf_detail)
+        else:
+            seed_detail = ""
+
+    pre_agent_lines: list[str] = []
+    for text in texts:
+        if text:
+            pre_agent_lines.extend(_pre_agent_output_lines(text))
+    if hf_detail:
+        hf_cleaned, _ = _strip_agent_suffixes(hf_detail)
+        if hf_cleaned:
+            pre_agent_lines.append(hf_cleaned)
+
+    if seed_detail and (
+        _is_owned_canonical_seed_detail(seed_detail)
+        or _PSQL_ERROR_RE.search(seed_detail) is not None
+    ):
+        return None
+    if any(
+        _is_owned_canonical_seed_detail(line) or _PSQL_ERROR_RE.search(line) is not None
+        for line in pre_agent_lines
+    ):
+        return None
+
+    fields: dict[str, str] = {}
+    if seed_detail:
+        target_match = _SEED_TARGET_AT_RE.search(seed_detail)
+        if target_match is not None:
+            table, column = target_match.group(1), target_match.group(2)
+            if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+                fields["table"] = table
+                fields["column"] = column
+        else:
+            table_match = _SEED_TABLE_KV_RE.search(seed_detail)
+            col_match = _SEED_COLUMN_KV_RE.search(seed_detail)
+            if table_match is not None and col_match is not None:
+                table, column = table_match.group(1), col_match.group(1)
+                if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+                    fields["table"] = table
+                    fields["column"] = column
+
+        reason_match = _SEED_REASON_RE.search(seed_detail)
+        if reason_match is not None:
+            reason_token = reason_match.group(1)
+            if reason_token in _SEED_REASON_PHRASES:
+                fields["seed_reason"] = reason_token
+        elif "value_shape_mismatch" in seed_detail:
+            fields["seed_reason"] = "value_shape_mismatch"
+    return fields
+
+
+def _escaped_block(rest: str) -> str:
+    closing = _JSON_STRING_END_RE.search(rest)
+    if closing is not None:
+        rest = rest[: closing.end() - 1]
+    return _JSON_ESCAPE_RE.sub(
+        lambda found: "\n" if found.group(1) == "n" else found.group(1), rest
+    )
+
+
+def _ends_block(line: str) -> bool:
+    return bool(
+        _BLOCK_END_RE.match(line)
+        or _BUILD_FAILED_PROCESS_RE.search(line)
+        or _SUBMITTED_COMMAND_EXITED_RE.search(line)
+    )
+
+
+def _stream_continues(
+    lines: list[str], index: int, stream: str, used: int, previous: str
+) -> bool:
+    following = next((line for line in lines[index:] if line.strip()), "")
+    if _CHAINED_TRACEBACK_RE.match(following) or _CHAINED_TRACEBACK_RE.match(previous):
+        return True
+    if stream != "stdout":
+        return False
+    for line in lines[index:]:
+        if line.startswith(_STDERR_PREFIX):
+            return True
+        used += len(line) + 1
+        if _ends_block(line) or used > _STREAM_BUDGET // 2:
+            return False
+    return False
+
+
+def _raw_block(first: str, lines: list[str], index: int) -> tuple[str, int]:
+    if first == _NO_OUTPUT:
+        return first, index
+    start = index
+    block = [first]
+    last_stream = 0
+    stream = "stderr" if first.startswith(_STDERR_PREFIX) else "stdout"
+    with_stdout = stream == "stdout"
+    used = len(first) - len(_STDOUT_PREFIX) + 1
+    ended = False
+    while index < len(lines):
+        line, suffix, _ = lines[index].partition(_GUEST_CAUSE_AGENT_SUFFIX)
+        if line.startswith(_UNTRUSTED_RESPONSE):
+            ended = True
+            break
+        if _ends_block(line):
+            break
+        if (
+            stream == "stdout"
+            and line.startswith(_STDERR_PREFIX)
+            and used <= _STREAM_BUDGET // 2 + 1
+        ):
+            stream, used = "stderr", len(line) - len(_STDERR_PREFIX) + 1
+            last_stream = len(block)
+        else:
+            previous = next((kept for kept in reversed(block) if kept.strip()), "")
+            if not line.strip() and not _stream_continues(
+                lines, index + 1, stream, used, previous
+            ):
+                ended = True
+                break
+            budget = (
+                _STREAM_BUDGET // 2
+                if stream == "stderr" and with_stdout
+                else _STREAM_BUDGET
+            )
+            if used + len(line) + 1 > budget + 1:
+                break
+            used += len(line) + 1
+        block.append(line)
+        index += 1
+        if suffix:
+            ended = True
+            break
+    if not ended:
+        block = block[: last_stream + 1]
+        index = start + last_stream
+    return "\n".join(block), index
+
+
+def _customer_output(*texts: str) -> tuple[list[str], list[str]]:
+    blocks: list[str] = []
+    builds: list[str] = []
+    for text in texts:
+        lines = text.splitlines()
+        index = 0
+        while index < len(lines):
+            line, suffix, _ = lines[index].partition(_GUEST_CAUSE_AGENT_SUFFIX)
+            index += 1
+            command = _SUBMITTED_COMMAND_EXITED_RE.search(line)
+            if command is not None:
+                rest = line[command.end() :]
+                if "\\n" in rest or _JSON_STRING_OPEN_RE.search(
+                    line[: command.start()]
+                ):
+                    blocks.append(_escaped_block(rest))
+                elif suffix:
+                    blocks.append(rest)
+                else:
+                    block, index = _raw_block(rest, lines, index)
+                    blocks.append(block)
+                continue
+            build = _BUILD_FAILED_PROCESS_RE.search(line)
+            process = build.group(1).strip() if build is not None else ""
+            if build is not None and process and not _harness_process(process):
+                builds.append(line[build.end() :])
+    return blocks, builds
+
+
+def provider_config_failure(
+    message: str, log_tail: str | None = None
+) -> tuple[str, dict[str, Any]] | None:
     """The public code and fields of an ALK provider configuration error in
-    ``message``, or None."""
+    ``message``, or of an LLM, configuration or import error the customer's own
+    process printed in ``message`` or ``log_tail``, or None."""
+    if not message and not log_tail:
+        return None
     for alk_code, public_code in _PROVIDER_CONFIG_CODES.items():
         if f"{alk_code}:" not in message:
             continue
@@ -402,9 +1073,34 @@ def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
+            # No HTTP capability at all: no public code fits, so it stays internal.
+            if not fields["options"]:
+                return None
         return public_code, validate_public_fields(fields)
-    if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
+    if any(
+        _PROVIDER_REQUEST_RE.search(line) and _REJECTED_STATUS_RE.search(line)
+        for line in _ESCAPED_OR_REAL_NEWLINE_RE.split(message)
+    ):
         return "credentials_rejected", {}
+    if _LLM_KEY_REJECTED_RE.search(message):
+        return "credentials_rejected", {}
+    commands, builds = _customer_output(message, log_tail or "")
+    customer = [*commands, *builds]
+    if any(
+        _LLM_KEY_REJECTED_RE.search(part) or _LLM_MODEL_REFUSED_RE.search(part)
+        for part in customer
+    ):
+        return "credentials_rejected", {}
+    if any(_LLM_ENDPOINT_NOT_FOUND_RE.search(part) for part in customer):
+        return "provider_endpoint_invalid", {}
+    for part in customer:
+        env_match = _RUNTIME_MISSING_ENV_RE.search(part)
+        if env_match and _is_valid_env_name(env_match.group(1)):
+            return "env_var_missing", validate_public_fields(
+                {"name": env_match.group(1)}
+            )
+    if any(_AGENT_IMPORT_ERROR_RE.search(part) for part in commands):
+        return "agent_crashed_on_start", {}
     return None
 
 
@@ -605,6 +1301,14 @@ def validate_public_fields(raw: Mapping[str, Any] | None) -> dict[str, Any]:
                 valid_tools.append(_tool_entry_to_dict(entry))
         if valid_tools:
             cleaned["tools"] = valid_tools
+    table = raw.get("table")
+    column = raw.get("column")
+    if _is_valid_sql_identifier(table) and _is_valid_sql_identifier(column):
+        cleaned["table"] = table
+        cleaned["column"] = column
+    seed_reason = raw.get("seed_reason")
+    if isinstance(seed_reason, str) and seed_reason in _SEED_REASON_PHRASES:
+        cleaned["seed_reason"] = seed_reason
     return cleaned
 
 
@@ -815,6 +1519,234 @@ def _language_from_guest(guest: GuestFailureRecord) -> str | None:
     return None
 
 
+def _harness_failure_dict(failure: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if not isinstance(failure, Mapping):
+        return {}
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_hf = details.get("harness_failure")
+    return raw_hf if isinstance(raw_hf, Mapping) else {}
+
+
+_BUNDLE_AUTHOR_ERROR_RE = re.compile(r"^BundleAuthorError:")
+
+
+def _is_bundle_author_error(harness_failure: Mapping[str, Any]) -> bool:
+    """Return True when ``harness_failure`` reports an ALK ``BundleAuthorError``
+    as its own exception prefix with no running process recorded (never matching
+    customer stdout/suffixes; billing remains D3-safe because ``evidence_source``
+    stays ``guest`` and ``charge_waived`` stays ``False``)."""
+    if harness_failure.get("process") is not None:
+        return False
+    for field in ("message", "detail"):
+        raw = str(harness_failure.get(field) or "")
+        if not raw:
+            continue
+        cleaned, _ = _strip_agent_suffixes(raw)
+        cleaned = cleaned.split(_UNTRUSTED_RESPONSE, 1)[0].lstrip()
+        if _BUNDLE_AUTHOR_ERROR_RE.match(cleaned):
+            return True
+    return False
+
+
+def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``details.harness_failure`` explicitly reports
+    ``domain == "agent"`` for an agent-runtime failure (excluding ALK's own
+    ``BundleAuthorError`` authoring errors). Never reads top-level
+    ``failure.domain`` (which platform steps use for e.g.
+    ``agent_reading_crashed``) and never trusts ``domain == "harness"``."""
+    harness_failure = _harness_failure_dict(failure)
+    if str(harness_failure.get("domain") or "").strip() != "agent":
+        return False
+    if _is_bundle_author_error(harness_failure):
+        return False
+    return True
+
+
+# Environment-domain codes that only ever attribute to USER_ACTIONABLE (always
+# charged), so trusting them from details.harness_failure is D3-safe.
+_SURFACE_MISMATCH_ENV_CODES: frozenset[str] = frozenset(
+    {
+        "desktop_environment_required",
+        "browser_environment_required",
+    }
+)
+
+
+def enrich_guest_from_failure_dict(
+    guest: GuestFailureRecord | None,
+    failure: Mapping[str, Any] | None = None,
+) -> GuestFailureRecord | None:
+    """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
+    when ``guest`` has no already-mapped reason or v1 cause. Trusts
+    ``domain == "agent"`` and, for surface-mismatch codes only,
+    ``domain == "environment"`` (never ``domain == "harness"``)."""
+    harness_failure = _harness_failure_dict(failure)
+    hf_domain = str(harness_failure.get("domain") or "").strip()
+    hf_code = str(harness_failure.get("code") or "").strip() or None
+    if not hf_code:
+        return guest
+    if hf_domain != "agent" and not (
+        hf_domain == "environment" and hf_code in _SURFACE_MISMATCH_ENV_CODES
+    ):
+        return guest
+    if guest is not None and (
+        (
+            guest.reason_code
+            and guest.reason_code != "repair_exhausted"
+            and guest.reason_code in REASON_ATTRIBUTION
+        )
+        or (guest.reason_code is None and guest.cause in _GUEST_V1_CAUSE_MAP)
+    ):
+        return guest
+    if hf_code in REASON_ATTRIBUTION:
+        if guest is None:
+            return GuestFailureRecord(cause="unknown", reason_code=hf_code)
+        return GuestFailureRecord(
+            cause=guest.cause,
+            reason_code=hf_code,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    if hf_code in _GUEST_V1_CAUSE_MAP:
+        if guest is None:
+            return GuestFailureRecord(cause=hf_code)
+        return GuestFailureRecord(
+            cause=hf_code,
+            reason_code=None,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    return guest
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def _guest_from_failure_dict(
+    failure: Mapping[str, Any],
+    guest: GuestFailureRecord | None = None,
+) -> GuestFailureRecord | None:
+    """Resolve the effective guest record for ``failure``, honoring persisted
+    ``reason_code``, ``guest_cause``, ``cause``, and ``details.harness_failure``."""
+    raw_cause = str(failure.get("cause") or "").strip() or None
+    raw_guest_cause = str(failure.get("guest_cause") or "").strip() or None
+    effective_cause = (
+        raw_cause if raw_cause and raw_cause != "unknown" else raw_guest_cause
+    )
+    reason_code = str(failure.get("reason_code") or "").strip() or None
+
+    resolved = guest
+    if resolved is None:
+        if reason_code:
+            resolved = GuestFailureRecord(
+                cause=effective_cause or "unknown",
+                reason_code=reason_code,
+            )
+        elif effective_cause:
+            resolved = GuestFailureRecord(cause=effective_cause)
+    else:
+        resolved_cause = (
+            resolved.cause
+            if resolved.cause and resolved.cause != "unknown"
+            else (effective_cause or resolved.cause)
+        )
+        resolved_reason = resolved.reason_code or reason_code
+        if resolved_cause != resolved.cause or resolved_reason != resolved.reason_code:
+            resolved = GuestFailureRecord(
+                cause=resolved_cause,
+                reason_code=resolved_reason,
+                candidates=resolved.candidates,
+                evidence=resolved.evidence,
+                kit_version=resolved.kit_version,
+                kit_sha=resolved.kit_sha,
+                name=resolved.name,
+                language=resolved.language,
+                tools=resolved.tools,
+            )
+    return enrich_guest_from_failure_dict(resolved, failure)
+
+
+def seed_decision(
+    failure: Mapping[str, Any] | None,
+    guest: GuestFailureRecord | None = None,
+    *,
+    platform_cause: str | None = None,
+    preflight_reason: str | None = None,
+    exit_code: int | None = None,
+    harness_owned: bool = False,
+) -> dict[str, str] | None:
+    """Single decision point for world starting-data seed/import classification.
+
+    Applies all gates in one place so attribution, build diagnosis, and the hosted
+    harness gateway always agree: code gate, exit/preflight/platform-infra/harness
+    ownership guards, cause/guest preemption, provider-config precedence, and
+    ordered ``failure_seed_texts`` parsing.
+    """
+    if not isinstance(failure, Mapping) or not failure:
+        return None
+    raw_exit_code = failure.get("exit_code")
+    effective_exit_code = (
+        exit_code
+        if exit_code is not None
+        else (
+            raw_exit_code
+            if isinstance(raw_exit_code, int) and not isinstance(raw_exit_code, bool)
+            else None
+        )
+    )
+    if effective_exit_code == 2:
+        return None
+
+    raw_code = str(failure.get("code") or "").strip() or None
+    if not is_authoring_validation_code(raw_code):
+        return None
+
+    raw_preflight = (
+        preflight_reason
+        if preflight_reason is not None
+        else (str(failure.get("preflight_reason") or "").strip() or None)
+    )
+    if raw_preflight:
+        return None
+    if platform_cause in _PLATFORM_INFRA_CAUSES:
+        return None
+    if harness_owned or harness_owned_failure(failure):
+        return None
+
+    raw_cause = str(failure.get("cause") or "").strip() or None
+    effective_guest = _guest_from_failure_dict(failure, guest)
+    if seed_preempted_by_cause(platform_cause, effective_guest):
+        return None
+    if seed_preempted_by_cause(raw_cause, None):
+        return None
+
+    raw_message = str(failure.get("message") or "")
+    log_tail = authoring_validation_log_tail(failure)
+    if provider_config_failure(raw_message, log_tail) is not None:
+        return None
+
+    return parse_world_seed_failure(
+        *failure_seed_texts(failure),
+        harness_failure=_harness_failure_dict(failure) or None,
+        code=raw_code,
+    )
+
+
 def attribute(
     *,
     exit_code: int | None,
@@ -823,10 +1755,17 @@ def attribute(
     preflight_reason: str | None,
     fields: Mapping[str, Any] | None = None,
     message: str | None = None,
+    log_tail: str | None = None,
+    harness_owned: bool = False,
+    agent_domain: bool = False,
+    code: str | None = None,
+    failure: Mapping[str, Any] | None = None,
+    seed_fields: Mapping[str, Any] | None | _Unset = _UNSET,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
-    ``message`` is an authoring validation failure's text, read for provider
-    configuration errors ALK only reports there."""
+    ``message`` (and optional ``log_tail``) is an authoring validation failure's
+    text, read for provider configuration and dependency install errors ALK only
+    reports there."""
     reason_code = guest.reason_code if guest is not None else None
     kit_version = guest.kit_version if guest is not None else None
     signature = _compute_signature(
@@ -848,6 +1787,56 @@ def attribute(
             signature=signature,
         )
 
+    # Pre-check customer-fixable authoring validation errors (provider config,
+    # world seed failures, or customer dependency install failures) so Step 1b's
+    # bare nonzero-exit guard does not swallow them when ALK exits 78 without a
+    # structured guest record.
+    decided: Mapping[str, Any] | None
+    if isinstance(seed_fields, _Unset):
+        seed_failure: Mapping[str, Any] | None = (
+            failure
+            if failure is not None
+            else (
+                {"code": code, **({"message": message} if message else {})}
+                if code
+                else None
+            )
+        )
+        decided = seed_decision(
+            seed_failure,
+            guest,
+            platform_cause=platform_cause,
+            preflight_reason=preflight_reason,
+            exit_code=exit_code,
+            harness_owned=harness_owned,
+        )
+    else:
+        decided = seed_fields
+    seed_config: tuple[str, dict[str, Any]] | None = (
+        ("world_seed_failed", validate_public_fields(decided))
+        if decided is not None
+        else None
+    )
+    can_check_authoring_text = (
+        exit_code != 2
+        and not harness_owned
+        and bool(message or log_tail)
+        and (guest is None or guest.reason_code in (None, "repair_exhausted"))
+    )
+    authoring_config = (
+        (
+            provider_config_failure(message or "", log_tail)
+            if can_check_authoring_text
+            else None
+        )
+        or seed_config
+        or (
+            ("dependency_install_failed", {})
+            if can_check_authoring_text and agent_build_failure(message or "", log_tail)
+            else None
+        )
+    )
+
     # 1b. Bare guest nonzero exit (including exit 2 or crash with no failure record and
     # no platform-observed infra cause): still PI (D1: never misblame user, log incident
     # + Sentry), but evidence_source="guest" so a user process cannot kill the harness
@@ -858,6 +1847,8 @@ def attribute(
         and guest is None
         and platform_cause is None
         and preflight_reason is None
+        and not agent_domain
+        and authoring_config is None
     ):
         return FailureVerdict(
             attribution=Attribution.PLATFORM_INTERNAL,
@@ -898,22 +1889,40 @@ def attribute(
             signature=signature,
         )
 
-    # 3b. A provider configuration error is the user's to fix. Never waived, so a
-    # guest-written message cannot earn a free build (D3).
-    if message and (guest is None or guest.reason_code in (None, "repair_exhausted")):
-        config = provider_config_failure(message)
-        if config is not None:
-            return FailureVerdict(
-                attribution=Attribution.USER_ACTIONABLE,
-                code=config[0],
-                fields=config[1],
-                evidence_source="guest",
-                signature=signature,
-            )
+    # 3a. Harness-owned process or sandbox-path permission failure -> PI with guest
+    # evidence (D1: never misblame user; D3: still not auto-waived since evidence is guest).
+    if harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
+
+    # 3b. A provider configuration error or customer dependency install failure is
+    # the user's to fix. Never waived, so a guest-written message cannot earn a
+    # free build (D3).
+    if authoring_config is not None:
+        return FailureVerdict(
+            attribution=Attribution.USER_ACTIONABLE,
+            code=authoring_config[0],
+            fields=authoring_config[1],
+            evidence_source="guest",
+            signature=signature,
+        )
 
     # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
     if guest is not None:
-        if guest.reason_code and guest.reason_code in REASON_ATTRIBUTION:
+        if (
+            guest.reason_code
+            and guest.reason_code in REASON_ATTRIBUTION
+            and not (
+                guest.reason_code == "repair_exhausted"
+                and agent_domain
+                and not harness_owned
+            )
+        ):
             return FailureVerdict(
                 attribution=REASON_ATTRIBUTION[guest.reason_code],
                 code=PUBLIC_CODE_FOR_REASON[guest.reason_code],
@@ -932,6 +1941,17 @@ def attribute(
                 signature=signature,
                 language=_language_from_guest(guest),
             )
+
+    # 4b. Guest failure record explicitly reporting domain="agent" (never trusts
+    # domain="harness", and never overrides harness_owned from step 3a).
+    if agent_domain and not harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.USER_ACTIONABLE,
+            code="agent_crashed_on_start",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
 
     # 5. Anything else -> platform_internal (D1).
     # Never waive charges on an unclassified fallback (D3).
@@ -986,7 +2006,7 @@ def render_code_sentence(
         options = safe_fields.get("options")
         if options:
             return COPY[code].format(options=", ".join(options))
-        return "We found more than one way to start your agent."
+        return "We couldn't tell which way to start your agent."
     if code == "tool_not_bound":
         tools = safe_fields.get("tools")
         shape = _expected_shape_for(
@@ -1036,11 +2056,34 @@ def render_code_sentence(
         if path and line is not None:
             return COPY[code].format(path=path, line=line)
         return "A secret-looking value is committed in the repository. Remove it and rotate the key."
+    if code == "world_seed_failed":
+        table = safe_fields.get("table")
+        column = safe_fields.get("column")
+        reason_key = safe_fields.get("seed_reason")
+        reason_phrase = (
+            _SEED_REASON_PHRASES.get(reason_key)
+            if isinstance(reason_key, str)
+            else None
+        )
+        if table and column and reason_phrase:
+            return (
+                f"The world's starting data couldn't be loaded: "
+                f"{table}.{column} {reason_phrase}. "
+                f"Fix the starting data and rebuild."
+            )
+        if table and column:
+            return (
+                f"The world's starting data couldn't be loaded: "
+                f"{table}.{column} has an invalid value. "
+                f"Fix the starting data and rebuild."
+            )
+        return COPY[code]
     return COPY.get(code, "")
 
 
 def _format_public_failure(
     *,
+    failure: Mapping[str, Any] | None = None,
     attribution: Attribution,
     code: str,
     fields: Mapping[str, Any] | None,
@@ -1075,14 +2118,31 @@ def _format_public_failure(
         }
 
     if attribution == Attribution.USER_ACTIONABLE:
-        sentence = render_code_sentence(code, clean_fields, language=language)
+        from simulate.services.harness_designs import CONTINUABLE
+
+        sentence = (
+            egress_blocked_message(blocked_hosts_from(failure))
+            if code == EGRESS_BLOCKED
+            else render_code_sentence(code, clean_fields, language=language)
+        )
         message = sentence or "Check your agent repository and try again."
-        if has_open_question:
-            actions = ["answer"]
-        elif can_retry:
-            actions = ["edit_source", "retry"]
+        if code in CONTINUABLE:
+            title = (
+                "Waiting for your answer"
+                if code == "design_waiting"
+                else "Paused before it finished"
+            )
+            actions = ["continue"]
+            retryable_flag = False
         else:
-            actions = ["edit_source"]
+            title = _CODE_TITLES.get(code, title)
+            if has_open_question:
+                actions = ["answer"]
+            elif can_retry:
+                actions = ["edit_source", "retry"]
+            else:
+                actions = ["edit_source"]
+            retryable_flag = bool(can_retry)
         return {
             "attribution": str(attribution),
             "code": code,
@@ -1092,7 +2152,7 @@ def _format_public_failure(
             "actions": actions,
             "incident_ref": None,
             "charge_waived": False,
-            "retryable": bool(can_retry),
+            "retryable": retryable_flag,
         }
 
     # PLATFORM_INTERNAL
@@ -1102,7 +2162,7 @@ def _format_public_failure(
         else "We've logged this issue."
     ]
     if charge_waived:
-        parts.append("This build won't count toward your usage.")
+        parts.append("This won't count toward your usage.")
     if can_retry:
         parts.append("Retrying usually works.")
     actions = ["retry", "contact_support"] if can_retry else ["contact_support"]
@@ -1126,40 +2186,72 @@ def _verdict_from_failure_dict(
 ) -> FailureVerdict:
     # Strip any untrusted platform-reserved keys before deriving a verdict.
     safe_failure = strip_untrusted_public_keys(failure)
+    raw_exit_code = safe_failure.get("exit_code")
+    effective_exit_code = (
+        exit_code
+        if exit_code is not None
+        else (
+            raw_exit_code
+            if isinstance(raw_exit_code, int) and not isinstance(raw_exit_code, bool)
+            else None
+        )
+    )
     raw_code = str(safe_failure.get("code") or "").strip() or None
     raw_cause = str(safe_failure.get("cause") or "").strip() or None
+    raw_guest_cause = str(safe_failure.get("guest_cause") or "").strip() or None
     raw_preflight = str(safe_failure.get("preflight_reason") or "").strip() or None
     raw_fields = safe_failure.get("fields")
     fields = raw_fields if isinstance(raw_fields, Mapping) else None
+    is_harness_owned = harness_owned_failure(safe_failure)
+    is_agent_domain = agent_domain_failure(safe_failure)
+    is_authoring_validation = is_authoring_validation_code(raw_code)
 
     guest: GuestFailureRecord | None = None
     reason_code = str(safe_failure.get("reason_code") or "").strip() or None
     if reason_code:
+        effective_cause = (
+            raw_cause
+            if raw_cause and raw_cause != "unknown"
+            else (raw_guest_cause or "unknown")
+        )
         guest = GuestFailureRecord(
-            cause=raw_cause or "unknown",
+            cause=effective_cause,
             reason_code=reason_code,
         )
     elif raw_cause and raw_cause != "unknown":
-        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping.
-        if raw_cause in _PLATFORM_CAUSE_MAP:
+        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping,
+        # unless it is a guest-reported cause overridden by a harness-owned failure.
+        if raw_cause in _PLATFORM_CAUSE_MAP and not (
+            is_harness_owned and raw_cause in _GUEST_V1_CAUSE_MAP
+        ):
             return attribute(
-                exit_code=exit_code,
+                exit_code=effective_exit_code,
                 platform_cause=raw_cause,
                 guest=None,
                 preflight_reason=raw_preflight,
                 fields=fields,
             )
         guest = GuestFailureRecord(cause=raw_cause)
+    elif raw_guest_cause and raw_guest_cause != "unknown":
+        guest = GuestFailureRecord(cause=raw_guest_cause)
 
     platform_cause: str | None = None
-    if raw_code in _PLATFORM_INFRA_CAUSES or raw_code in _PLATFORM_CAUSE_MAP:
+    if raw_code in _PLATFORM_INFRA_CAUSES or (
+        raw_code in _PLATFORM_CAUSE_MAP
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         platform_cause = raw_code
     elif raw_code in REASON_ATTRIBUTION and guest is None:
         guest = GuestFailureRecord(cause=raw_cause or "unknown", reason_code=raw_code)
-    elif raw_code in COPY and raw_code != "internal_error":
+    elif (
+        raw_code in COPY
+        and raw_code in _PREFLIGHT_REASON_MAP
+        and raw_code != "internal_error"
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         # Direct PublicFailureCode stored on failure dict (e.g. from preflight or adaptation).
         return attribute(
-            exit_code=exit_code,
+            exit_code=effective_exit_code,
             platform_cause=None,
             guest=None,
             preflight_reason=raw_code,
@@ -1168,17 +2260,25 @@ def _verdict_from_failure_dict(
     elif safe_failure.get("domain") == "infrastructure":
         platform_cause = raw_code if raw_code in _PLATFORM_INFRA_CAUSES else None
 
+    guest = enrich_guest_from_failure_dict(guest, safe_failure)
+
     return attribute(
-        exit_code=exit_code,
+        exit_code=effective_exit_code,
         platform_cause=platform_cause,
         guest=guest,
         preflight_reason=raw_preflight,
         fields=fields,
         message=(
-            str(safe_failure.get("message") or "")
-            if raw_code == AUTHORING_VALIDATION_FAILED
+            str(safe_failure.get("message") or "") if is_authoring_validation else None
+        ),
+        log_tail=(
+            authoring_validation_log_tail(safe_failure)
+            if is_authoring_validation
             else None
         ),
+        harness_owned=is_harness_owned,
+        agent_domain=is_agent_domain,
+        failure=safe_failure,
     )
 
 
@@ -1285,6 +2385,7 @@ def public_failure_for_dict(
             attr == Attribution.PLATFORM_INTERNAL and evidence_source == "platform"
         )
         return _format_public_failure(
+            failure=trusted_terminal,
             attribution=attr,
             code=pub_code,
             fields=raw_fields if isinstance(raw_fields, Mapping) else {},
@@ -1299,6 +2400,7 @@ def public_failure_for_dict(
     # D3: Never claim charge_waived=True unless an attributed attempt explicitly
     # recorded PLATFORM_INTERNAL with platform evidence.
     return _format_public_failure(
+        failure=failure_dict,
         attribution=verdict.attribution,
         code=verdict.code,
         fields=verdict.fields,
@@ -1389,6 +2491,8 @@ def public_sentence_for_receipt_failure(
     if not isinstance(failure, Mapping) or not failure:
         return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
     code = str(failure.get("code") or "").strip() or None
+    if code == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if code is not None and code in _RECEIPT_FAILURE_COPY:
         return _RECEIPT_FAILURE_COPY[code]
     return public_sentence_for_code(code)

@@ -108,3 +108,36 @@ def test_page_uses_one_grouped_query_per_relation_and_supplies_missing_counts():
         (3, 4),
         (7, 0),
     ]
+
+
+def test_a_page_job_whose_every_scenario_was_removed_lists_none():
+    jobs = [
+        cast(
+            "WithAnnotations[HostedHarnessJob, ListAnnotations]",
+            HostedHarnessJob(id=uuid4(), scenario_count=7),
+        )
+        for _ in range(2)
+    ]
+    for job in jobs:
+        job.last_execution_id = None
+        job.epoch_pickable = False
+        job.listed_version_contract = {
+            "one_liner": None,
+            "modality": "chat",
+            "tools": None,
+            "empty": False,
+        }
+        job.row_outputs = []
+
+    def rows(queryset):
+        if queryset.model is not HostedHarnessScenario:
+            return iter(())
+        # Removed rows are grouped too: the first job holds only removed ones.
+        sql, _ = queryset.query.sql_with_params()
+        assert "deleted" not in sql.split(" WHERE ", 1)[1]
+        return iter([(jobs[0].id, 0)])
+
+    with patch.object(QuerySet, "__iter__", rows):
+        result = environment_rows(jobs)
+
+    assert [row["scenario_count"] for row in result] == [0, 7]

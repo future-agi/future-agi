@@ -1,0 +1,39 @@
+# The key mock: the staging connector-mock's /mcp-key, which takes only its
+# fixed synthetic bearer (a wrong key is refused 401). No host variable.
+schema: "connector-manifest/v1#provider"
+app: staging-mock-key
+id: key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: @MOCK_BASE_URL@/mcp-key
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: test }
+sources:
+  - fact: transport.url
+    url: @MOCK_BASE_URL@/mcp-key
+    fetchedAt: 2026-11-24
+  - fact: auth.kind
+    url: @MOCK_BASE_URL@/mcp-key
+    fetchedAt: 2026-11-24
+  - fact: auth.credentialParts
+    url: @MOCK_BASE_URL@/mcp-key
+    fetchedAt: 2026-11-24
+x-omega: { oss: exclude }

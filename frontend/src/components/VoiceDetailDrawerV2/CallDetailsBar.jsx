@@ -12,6 +12,9 @@ import TagInput from "src/components/traceDetail/TagInput";
 import { normalizeTags } from "src/components/traceDetail/tagUtils";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import VoiceActionsDropdown, { VOICE_ACTIONS } from "./VoiceActionsDropdown";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // Action ids that operate strictly on the trace record (and therefore
 // no-op when the call isn't linked to a tracer trace).
@@ -35,9 +38,9 @@ const MetricChip = ({ label, value }) => (
       borderColor: "divider",
       borderRadius: "4px",
       minWidth: 64,
-      fontSize: 12,
+      fontSize: 11,
       color: "text.primary",
-      lineHeight: "16px",
+      lineHeight: "14px",
       whiteSpace: "nowrap",
     }}
   >
@@ -84,6 +87,8 @@ const formatCost = (cost) => {
 const InlineTagsRow = ({ tags = [], traceId }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -110,7 +115,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -119,6 +124,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           name={tag.name}
           color={tag.color}
           size="small"
+          readOnly={isViewer}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -151,15 +157,18 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           />
         </Box>
       ) : (
-        <Button
-          size="small"
-          color="inherit"
-          onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
-          sx={{ color: "text.secondary" }}
-        >
-          tag
-        </Button>
+        <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={isViewer}
+            onClick={() => setIsAdding(true)}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
+            sx={{ color: "text.secondary" }}
+          >
+            tag
+          </Button>
+        </ViewerLock>
       )}
     </Stack>
   );
@@ -339,9 +348,9 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
         <Box
           sx={{
             mt: 0.5,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
-            lineHeight: "16px",
+            lineHeight: "14px",
           }}
         >
           {`${formatProviderLabel(data?.provider || data?.call_metadata?.provider) || "Provider"}: ${providerEndReason}`}

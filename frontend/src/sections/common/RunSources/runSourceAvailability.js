@@ -57,12 +57,8 @@ export const FALLBACK_REASON = "Not available in this workspace.";
 export const UNREPORTED_REASON = "Not available in this deployment";
 
 // A part this release does not build says so in these words (owner rule;
-// a local constant). The picker uses it for its held options (catalog.js)
-// and, while the server has given no reason of its own, for the A2A agent
-// card and the MCP server tool: this release creates neither (the server
-// says "... not built in this release" once it answers).
+// a local constant). The picker uses it for its held options (catalog.js).
 export const NOT_IN_RELEASE_REASON = "Not available in this release";
-const UNBUILT_RUNNING_KINDS = Object.freeze(["a2a", "mcp_tool"]);
 
 const unknown = (status) =>
   Object.freeze({ status, workspaceId: null, sources: Object.freeze({}) });
@@ -129,20 +125,14 @@ export function sourceUnavailableReason(kind, availability) {
 /**
  * Why a source shown in the picker cannot be picked, or null. Already
  * running kinds and the Voice agent are always shown: without the server's
- * yes they carry its reason, or, while there is no report,
- * NOT_IN_RELEASE_REASON (A2A, MCP tool) or UNREPORTED_REASON (HTTP endpoint,
- * Voice agent). Other kinds follow sourceUnavailableReason.
+ * yes they carry its reason, or UNREPORTED_REASON while there is no report.
+ * Other kinds follow sourceUnavailableReason.
  */
 export function pickReason(kind, availability) {
   if (!SERVER_YES_KINDS.includes(kind))
     return sourceUnavailableReason(kind, availability);
   if (sourceAvailable(kind, availability)) return null;
-  return (
-    sourceUnavailableReason(kind, availability) ??
-    (UNBUILT_RUNNING_KINDS.includes(kind)
-      ? NOT_IN_RELEASE_REASON
-      : UNREPORTED_REASON)
-  );
+  return sourceUnavailableReason(kind, availability) ?? UNREPORTED_REASON;
 }
 
 /**

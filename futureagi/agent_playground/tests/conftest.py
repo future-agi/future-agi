@@ -3,6 +3,8 @@ Conftest for agent_playground app tests.
 Provides fixtures specific to agent_playground models and test data.
 """
 
+from typing import Any
+
 import pytest
 from django.conf import settings as django_settings
 from rest_framework.test import APIClient
@@ -31,6 +33,8 @@ from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 # Override root conftest fixtures to avoid setting CURRENT_WORKSPACE,
 # which causes FieldError on models without a workspace field (GraphVersion,
@@ -213,6 +217,29 @@ def workspace(db, organization, user):
     return Workspace.objects.create(
         name="Test Workspace",
         organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=user,
+    )
+
+
+@pytest.fixture
+def home_org_workspace(db, user):
+    """Give the user a different home org (user.organization) than the request's.
+
+    authenticated_client keeps `organization`/`workspace` as the active
+    (request) org, so tests using this prove scoping reads request.organization.
+    Returns the default workspace of the new home org.
+    """
+    home_org = Organization.objects.create(name="Home Organization")
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user, organization=home_org, defaults={"is_active": True}
+    )
+    user.organization = home_org
+    user.save(update_fields=["organization"])
+    return Workspace.objects.create(
+        name="Home Workspace",
+        organization=home_org,
         is_default=True,
         is_active=True,
         created_by=user,
@@ -503,6 +530,104 @@ def extensible_node_template(db):
         output_mode=PortMode.EXTENSIBLE,
         config_schema={},
     )
+
+
+@pytest.fixture
+def required_config_template(db):
+    """STRICT template whose config_schema has required keys (top level and nested)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="required_config_template",
+        display_name="Required Config Template",
+        description="Template with required config keys",
+        categories=["testing"],
+        input_definition=[{"key": "input1", "data_schema": {"type": "string"}}],
+        output_definition=[{"key": "output1", "data_schema": {"type": "string"}}],
+        input_mode=PortMode.STRICT,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["fast", "full"]},
+                "limits": {
+                    "type": "object",
+                    "properties": {"max": {"type": "integer"}},
+                    "required": ["max"],
+                },
+                "required": {"type": "boolean"},
+            },
+            "required": ["mode", "limits"],
+            "additionalProperties": False,
+        },
+    )
+
+
+@pytest.fixture
+def foreign_org_port(db, node_template):
+    """Output port on a node in another organisation's graph."""
+    other_org = Organization.objects.create(name="Foreign Org")
+    other_user = User.objects.create_user(
+        email="foreign-port@example.com",
+        password="testpass",
+        name="Foreign User",
+        organization=other_org,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={"is_active": True},
+    )
+    other_workspace = Workspace.objects.create(
+        name="Foreign Workspace",
+        organization=other_org,
+        is_active=True,
+        created_by=other_user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=other_org,
+        workspace=other_workspace,
+        name="Foreign Graph",
+        created_by=other_user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    other_node = Node.no_workspace_objects.create(
+        graph_version=other_version,
+        node_template=node_template,
+        type=NodeType.ATOMIC,
+        name="Foreign Node",
+        config={},
+    )
+    port = Port(
+        node=other_node,
+        key="output1",
+        display_name="output1",
+        direction=PortDirection.OUTPUT,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port
+
+
+@pytest.fixture
+def other_workspace_port(db, organization, user):
+    """Output port on a node in another workspace of the same organisation."""
+    other_workspace = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_graph = Graph.no_workspace_objects.create(
+        organization=organization,
+        workspace=other_workspace,
+        name="Other Workspace Graph",
+        created_by=user,
+    )
+    other_version = GraphVersion.no_workspace_objects.create(
+        graph=other_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    return _make_ref_port(other_version, PortDirection.OUTPUT, "output1")
 
 
 # =============================================================================
@@ -966,8 +1091,10 @@ def other_prompt_version(db, other_prompt_template):
 
 
 @pytest.fixture
-def prompt_template_node(db, node, prompt_template, prompt_version):
-    """Create a PromptTemplateNode linking node to prompt template/version."""
+def prompt_template_node(db, node, llm_node_template, prompt_template, prompt_version):
+    """Link `node`, re-pointed to the llm_prompt template, to a prompt version."""
+    node.node_template = llm_node_template
+    node.save(skip_validation=True)
     return PromptTemplateNode.no_workspace_objects.create(
         node=node,
         prompt_template=prompt_template,
@@ -1015,6 +1142,25 @@ def llm_node_template(db):
 
 
 @pytest.fixture
+def typed_llm_node_template(db):
+    """llm_prompt template with a typed config_schema (PTN exemption tests)."""
+    return NodeTemplate.no_workspace_objects.create(
+        name="llm_prompt",
+        display_name="LLM",
+        description="d",
+        categories=[],
+        input_definition=[],
+        output_definition=[{"key": "response", "data_schema": {}}],
+        input_mode=PortMode.DYNAMIC,
+        output_mode=PortMode.STRICT,
+        config_schema={
+            "type": "object",
+            "properties": {"model": {"type": "string"}},
+        },
+    )
+
+
+@pytest.fixture
 def draft_prompt_version(db, prompt_template):
     """A draft PromptVersion."""
     from model_hub.models.run_prompt import PromptVersion
@@ -1027,3 +1173,147 @@ def draft_prompt_version(db, prompt_template):
         },
         is_draft=True,
     )
+
+
+def _make_ref_port(graph_version, direction, display_name="port"):
+    """Create a real Port in a graph version so ref_port_id FK is satisfied."""
+    ref_node = Node(
+        graph_version=graph_version,
+        type=NodeType.ATOMIC,
+        name=f"ref_{display_name}",
+        config={},
+        position={},
+    )
+    ref_node.save(skip_validation=True)
+    port = Port(
+        node=ref_node,
+        key="custom",
+        display_name=display_name,
+        direction=direction,
+        data_schema={"type": "string"},
+    )
+    port.save(skip_validation=True)
+    return port
+
+
+# =============================================================================
+# Eval node fixtures
+# =============================================================================
+
+_EVAL_CHECK_CONFIG = {
+    "eval_type_id": "CustomPromptEvaluator",
+    "required_keys": ["input", "output"],
+    "optional_keys": ["context"],
+    "output": "Pass/Fail",
+}
+
+
+def _make_eval_check_template(
+    organization: Any, name: str, workspace: Any = None
+) -> EvalTemplate:
+    """Org-owned Pass/Fail eval declaring input, output and context."""
+    return EvalTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(_EVAL_CHECK_CONFIG),
+        output_type_normalized="pass_fail",
+    )
+
+
+@pytest.fixture
+def eval_node_template(db):
+    """The eval NodeTemplate, built from the registered definition."""
+    from agent_playground.templates.eval_node import EVAL_TEMPLATE
+
+    return NodeTemplate.no_workspace_objects.create(**EVAL_TEMPLATE)
+
+
+@pytest.fixture
+def user_eval_template(db, organization):
+    """Org-owned Pass/Fail eval; versions 1 and 2, 2 is the default."""
+    template = _make_eval_check_template(organization, "ap-node-answer-check")
+    EvalTemplateVersion.objects.create_version(template, organization=organization)
+    EvalTemplateVersion.objects.create_version(template, organization=organization)
+    return template
+
+
+@pytest.fixture
+def system_eval_template(db):
+    """System score eval needing only 'output'; pass_threshold 0.7; no versions."""
+    return EvalTemplate.no_workspace_objects.create(
+        name="ap_node_system_relevance",
+        organization=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "required_keys": ["output"],
+            "output": "score",
+        },
+        output_type_normalized="percentage",
+        pass_threshold=0.7,
+    )
+
+
+@pytest.fixture
+def foreign_eval_template(db):
+    """Pass/Fail eval owned by another organisation."""
+    other_org = Organization.objects.create(name="Eval Foreign Org")
+    return _make_eval_check_template(other_org, "ap-node-foreign-check")
+
+
+@pytest.fixture
+def other_workspace_eval_template(db, organization, user):
+    """Same-organisation eval scoped to a workspace the graph is not in."""
+    other_workspace = Workspace.objects.create(
+        name="Other Eval Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return _make_eval_check_template(
+        organization, "ap-node-other-ws-check", other_workspace
+    )
+
+
+@pytest.fixture
+def params_eval_template(db, organization):
+    """Org-owned score eval with a function params schema ({"k": integer >= 1})."""
+    return EvalTemplate.no_workspace_objects.create(
+        name="ap-node-params-check",
+        organization=organization,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "NdcgAtK",
+            "required_keys": ["output"],
+            "output": "score",
+            "function_params_schema": {
+                "k": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "nullable": True,
+                    "default": None,
+                }
+            },
+        },
+    )
+
+
+def _spec(
+    template: Any,
+    key: str = "quality",
+    mapping: dict[str, Any] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "key": key,
+        "eval_template_id": str(template.id),
+        "mapping": (
+            mapping
+            if mapping is not None
+            else {"input": "question", "output": "LLM.response"}
+        ),
+        **extra,
+    }

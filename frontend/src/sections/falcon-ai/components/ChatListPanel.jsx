@@ -87,7 +87,7 @@ function ConversationItem({ conv, isActive, onSelect, onMenuOpen, theme }) {
         noWrap
         sx={{
           flex: 1,
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: isActive ? 500 : 400,
           color: "text.primary",
           lineHeight: 1.3,
@@ -126,7 +126,7 @@ function ConversationItem({ conv, isActive, onSelect, onMenuOpen, theme }) {
             "&:hover": { color: "text.primary" },
           }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={16} />
+          <Iconify icon="solar:menu-dots-linear" width={14} />
         </IconButton>
       </Box>
     </Box>
@@ -243,6 +243,18 @@ export default function ChatListPanel() {
       useFalconStore.getState().setShowCustomize(false);
       if (isOnFalconPage)
         navigate(`/dashboard/falcon-ai/${id}`, { replace: true });
+      // Ask for the stream status alongside the history, and apply it on its
+      // own: a slow or failed history lookup must not hide a running reply.
+      checkStreamStatus(id)
+        .then((s) => {
+          if (!isCurrent()) return;
+          // Only a reply that is still being generated locks the composer;
+          // "done", "error", "cancelled" and "none" mean the chat is idle.
+          setStreaming(s.result?.stream_status === "running", null);
+        })
+        .catch(() => {
+          /* non-critical: the chat stays idle */
+        });
       try {
         const data = await getConversation(id);
         if (!isCurrent()) return;
@@ -255,15 +267,6 @@ export default function ChatListPanel() {
           created_at: m.created_at,
         }));
         setMessages(msgs);
-        try {
-          const s = await checkStreamStatus(id);
-          if (!isCurrent()) return;
-          // Only a reply that is still being generated locks the composer;
-          // "done", "error", "cancelled" and "none" mean the chat is idle.
-          setStreaming(s.result?.stream_status === "running", null);
-        } catch {
-          /* non-critical */
-        }
       } catch {
         /* failed */
       }
@@ -367,8 +370,8 @@ export default function ChatListPanel() {
             },
           }}
         >
-          <Iconify icon="solar:add-linear" width={16} />
-          <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
+          <Iconify icon="solar:add-linear" width={14} />
+          <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
             New chat
           </Typography>
         </ButtonBase>
@@ -393,8 +396,8 @@ export default function ChatListPanel() {
             },
           }}
         >
-          <Iconify icon="solar:tuning-2-linear" width={16} />
-          <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
+          <Iconify icon="solar:tuning-2-linear" width={14} />
+          <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
             Customize
           </Typography>
         </ButtonBase>
@@ -413,7 +416,7 @@ export default function ChatListPanel() {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -422,7 +425,7 @@ export default function ChatListPanel() {
               endAdornment: (
                 <InputAdornment position="end">
                   <IconButton size="small" onClick={() => setSearch("")}>
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </InputAdornment>
               ),
@@ -430,7 +433,7 @@ export default function ChatListPanel() {
           }}
           sx={{
             "& .MuiInputBase-root": {
-              fontSize: 12,
+              fontSize: 11,
               height: 36,
               borderRadius: "8px",
               bgcolor: "transparent",
@@ -474,7 +477,7 @@ export default function ChatListPanel() {
               <Typography
                 key={`h-${entry.label}`}
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.tertiary",
                   px: 2,
@@ -506,7 +509,7 @@ export default function ChatListPanel() {
               textAlign: "center",
               py: 4,
               color: "text.disabled",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {search ? "No matching chats" : "No conversations yet"}
@@ -539,7 +542,7 @@ export default function ChatListPanel() {
         >
           <Iconify
             icon="solar:pen-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
           Rename
@@ -548,7 +551,7 @@ export default function ChatListPanel() {
           onClick={handleDelete}
           sx={{ py: 0.75, gap: 1.5 }}
         >
-          <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+          <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           Delete
         </MenuItem>
       </Menu>

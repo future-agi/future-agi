@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "stax-payments"
-version: "1.0.0"
+version: "1.0.1"
 name: "Stax Payments"
 description: "Integrated payment platform for SaaS ISVs with merchant enrollment, ACH, and terminals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://staxpayments.com/developers/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://staxpayments.com/developers/"

@@ -25,6 +25,7 @@ import {
   useFrozenSnapshotDetail,
   useFrozenSnapshots,
 } from "src/api/develop/frozen-results";
+import { shownRowOrder } from "./boardEntryLabel";
 
 const STATUS_CHIP_COLOR = {
   improved: "success",
@@ -39,6 +40,8 @@ const STATUS_LABEL = {
   improved: "Improved",
   regressed: "Regressed",
   within_noise: "Within noise",
+  // Moved, and the evaluator does not say which way is better.
+  changed: "Changed",
   unchanged: "Unchanged",
   added: "Added",
   removed: "Removed",
@@ -55,14 +58,19 @@ function formatSignedDelta(delta) {
   return `${sign}${delta.toFixed(2)}`;
 }
 
-function formatScoresInline(scores) {
+/** `+0.09 (Improved)`; without a score on both sides nothing was compared. */
+function formatMove({ delta, status }) {
+  if (delta == null) return "not compared";
+  return `${formatSignedDelta(delta)} (${STATUS_LABEL[status] ?? status})`;
+}
+
+function formatScoresInline(scores, names = {}) {
   const entries = Object.entries(scores ?? {});
   if (!entries.length) return "—";
   return entries
     .map(([key, entry]) => {
-      const val =
-        entry && typeof entry === "object" ? entry.value : entry;
-      return `${key}: ${formatScore(val)}`;
+      const val = entry && typeof entry === "object" ? entry.value : entry;
+      return `${names[key] ?? key}: ${formatScore(val)}`;
     })
     .join(" · ");
 }
@@ -185,6 +193,20 @@ export default function FrozenResultsPanel({
     if (!regressionsOnly) return allRows;
     return allRows.filter((row) => row.regression_status === "regressed");
   }, [diff, regressionsOnly]);
+  const metricNames = Object.fromEntries(
+    (diff?.metric_deltas ?? []).map((m) => [m.metric_key, m.label]),
+  );
+  // The grid's own row numbers; a row outside the grid's view keeps its id.
+  const rowNumbers = useMemo(
+    () =>
+      Object.fromEntries(
+        (liveRows ?? []).map((r) => [
+          r.example_id,
+          shownRowOrder(r.row_order, true),
+        ]),
+      ),
+    [liveRows],
+  );
 
   return (
     <Box
@@ -213,7 +235,7 @@ export default function FrozenResultsPanel({
             aria-label="Close frozen snapshots"
             onClick={onClose}
           >
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         )}
       </Stack>
@@ -256,7 +278,7 @@ export default function FrozenResultsPanel({
             variant="contained"
             size="small"
             disabled={readOnly || freezeMutation.isPending || !experimentId}
-            startIcon={<Iconify icon="mdi:lock-outline" width={16} />}
+            startIcon={<Iconify icon="solar:lock-linear" width={14} />}
             onClick={handleFreeze}
           >
             {freezeMutation.isPending ? "Freezing…" : "Freeze snapshot"}
@@ -292,7 +314,7 @@ export default function FrozenResultsPanel({
                   clickable
                   color={selected ? "primary" : "default"}
                   variant={selected ? "filled" : "outlined"}
-                  icon={<Iconify icon="mdi:lock-outline" width={14} />}
+                  icon={<Iconify icon="solar:lock-linear" width={13} />}
                   label={`${snap.label} (${snap.row_count ?? snap.rows?.length ?? 0} rows)`}
                   onClick={() => setSelectedSnapshotId(snap.snapshot_id)}
                 />
@@ -319,13 +341,16 @@ export default function FrozenResultsPanel({
                     variant="outlined"
                     color="info"
                     data-testid="frozen-immutable-badge"
-                    icon={<Iconify icon="mdi:lock-outline" width={14} />}
+                    icon={<Iconify icon="solar:lock-linear" width={13} />}
                     label={`Frozen · ${shortShaOf(displayedSnapshot)} · ${formatTimestamp(displayedSnapshot.created_at)}`}
                   />
                 </Stack>
                 <Typography variant="caption" color="text.secondary">
-                  Immutable snapshot by {displayedSnapshot.created_by || "System"}{" "}
-                  · {displayedSnapshot.row_count ?? displayedSnapshot.rows?.length ?? 0}{" "}
+                  Immutable snapshot by{" "}
+                  {displayedSnapshot.created_by || "System"} ·{" "}
+                  {displayedSnapshot.row_count ??
+                    displayedSnapshot.rows?.length ??
+                    0}{" "}
                   rows locked.
                 </Typography>
                 {Object.keys(displayedSnapshot.metrics ?? {}).length > 0 && (
@@ -404,7 +429,7 @@ export default function FrozenResultsPanel({
                       variant={
                         m.status === "within_noise" ? "outlined" : "filled"
                       }
-                      label={`${m.label || m.metric_key}: ${formatSignedDelta(m.delta)} (${STATUS_LABEL[m.status] ?? m.status})`}
+                      label={`${m.label || m.metric_key}: ${formatMove(m)}`}
                     />
                   ))}
                 </Stack>
@@ -433,6 +458,15 @@ export default function FrozenResultsPanel({
                       data-testid="summary-improved"
                       label={`Improved: ${diff.summary?.improved_count ?? 0}`}
                     />
+                    {(diff.summary?.changed_count ?? 0) > 0 && (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        data-testid="summary-changed"
+                        title="A score moved, and its evaluator does not say whether higher or lower is better."
+                        label={`Changed: ${diff.summary.changed_count}`}
+                      />
+                    )}
                     <Chip
                       size="small"
                       variant="outlined"
@@ -459,11 +493,18 @@ export default function FrozenResultsPanel({
 
                   <Button
                     size="small"
-                    variant={regressionsOnly ? "contained" : "outlined"}
-                    color={regressionsOnly ? "error" : "inherit"}
+                    variant="outlined"
+                    color="inherit"
                     aria-pressed={regressionsOnly}
                     data-testid="regressions-only-toggle"
                     onClick={() => setRegressionsOnly((v) => !v)}
+                    sx={{
+                      borderColor: regressionsOnly ? "text.primary" : "divider",
+                      ...(regressionsOnly && {
+                        bgcolor: "action.selected",
+                        color: "text.primary",
+                      }),
+                    }}
                   >
                     Regressions only
                   </Button>
@@ -499,12 +540,20 @@ export default function FrozenResultsPanel({
                             data-testid={`diff-row-${row.example_id}`}
                             data-status={row.regression_status}
                           >
-                            <TableCell>{row.example_id}</TableCell>
                             <TableCell>
-                              {formatScoresInline(row.baseline_scores)}
+                              {rowNumbers[row.example_id] ?? row.example_id}
                             </TableCell>
                             <TableCell>
-                              {formatScoresInline(row.candidate_scores)}
+                              {formatScoresInline(
+                                row.baseline_scores,
+                                metricNames,
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {formatScoresInline(
+                                row.candidate_scores,
+                                metricNames,
+                              )}
                             </TableCell>
                             <TableCell>
                               {formatSignedDelta(row.delta)}

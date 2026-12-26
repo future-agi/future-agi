@@ -3,21 +3,26 @@ export const orgRoleOptions = [
   { label: "Owner", value: 15 },
   { label: "Admin", value: 8 },
   { label: "Member", value: 3 },
+  { label: "Operator", value: 2 },
   { label: "Viewer", value: 1 },
 ];
 
 export const wsRoleOptions = [
   { label: "Workspace Admin", value: 8 },
   { label: "Workspace Member", value: 3 },
+  { label: "Workspace Operator", value: 2 },
   { label: "Workspace Viewer", value: 1 },
 ];
 
 // What each built-in role can do, shown in the invite and edit-role dialogs.
 // Roles are fixed to the built-in set. Owner and Admin act as Workspace Admin
-// in every workspace; for Member and Viewer, agent access is decided by the
-// role in each workspace (backend: User.get_workspace_role /
+// in every workspace; for Member, Operator and Viewer, agent access is decided
+// by the role in each workspace and capped by the organization role (backend:
+// accounts/omega_session.py delegation_role, User.get_workspace_role /
 // can_write_to_workspace, tfc/constants/roles.py WRITE_ACCESS_ROLES).
 const FULL_AGENT_ACCESS = "Can view, run, create, change and delete agents.";
+const RUN_ONLY_AGENT_ACCESS =
+  "Can view and run agents in assigned workspaces; cannot create, change or delete them.";
 const WORKSPACE_DECIDES_AGENT_ACCESS =
   "Agent access is set by their role in each workspace.";
 
@@ -40,6 +45,12 @@ export const ROLE_DESCRIPTIONS = [
     agents: WORKSPACE_DECIDES_AGENT_ACCESS,
   },
   {
+    role: "Operator",
+    summary:
+      "Run-only access to shared agents without editing or administering them.",
+    agents: RUN_ONLY_AGENT_ACCESS,
+  },
+  {
     role: "Viewer",
     summary: "Read-only access to shared resources.",
     agents: WORKSPACE_DECIDES_AGENT_ACCESS,
@@ -47,10 +58,10 @@ export const ROLE_DESCRIPTIONS = [
 ];
 
 export const FIXED_ROLES_NOTICE =
-  "Roles are fixed to the built-in set. There is no run-only role: anyone who can run agents in a workspace can also create, change and delete them there.";
+  "Roles are fixed to the built-in set. Use Operator or Workspace Operator for run-only agent access without permission to create, change or delete agents.";
 
 export const WORKSPACE_ROLES_NOTE =
-  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member and Viewer, the role in each workspace applies.";
+  "In each workspace, Workspace Admin and Workspace Member can view, run, create, change and delete agents; Workspace Operator can view and run agents without creating, changing or deleting them; Workspace Viewer can view agents but cannot run, create, change or delete them. Owner and Admin act as Workspace Admin everywhere; for Member, Operator and Viewer, the role in each workspace applies (capped by the organization role).";
 
 // Level constants (mirror backend tfc/constants/levels.py)
 // Workspace levels are aliased to the same integers (same scale, different scope)
@@ -58,9 +69,11 @@ export const LEVELS = {
   OWNER: 15,
   ADMIN: 8,
   MEMBER: 3,
+  OPERATOR: 2,
   VIEWER: 1,
   WORKSPACE_ADMIN: 8,
   WORKSPACE_MEMBER: 3,
+  WORKSPACE_OPERATOR: 2,
   WORKSPACE_VIEWER: 1,
 };
 
@@ -69,12 +82,14 @@ export const orgLevelToString = {
   15: "Owner",
   8: "Admin",
   3: "Member",
+  2: "Operator",
   1: "Viewer",
 };
 
 export const wsLevelToString = {
   8: "Workspace Admin",
   3: "Workspace Member",
+  2: "Workspace Operator",
   1: "Workspace Viewer",
 };
 
@@ -112,6 +127,10 @@ export const orgRoleCellStyles = {
     backgroundColor: "action.selected",
     color: "text.secondary",
   },
+  Operator: {
+    backgroundColor: "status.warning.bg",
+    color: "status.warning.fg",
+  },
   Viewer: {
     backgroundColor: "action.selected",
     color: "text.disabled",
@@ -127,6 +146,10 @@ export const wsRoleCellStyles = {
   "Workspace Member": {
     backgroundColor: "action.selected",
     color: "text.secondary",
+  },
+  "Workspace Operator": {
+    backgroundColor: "status.warning.bg",
+    color: "status.warning.fg",
   },
   "Workspace Viewer": {
     backgroundColor: "action.selected",

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from functools import partial
 from unittest.mock import AsyncMock
 
@@ -27,12 +28,23 @@ def terminal_code(failure):
     return "rate_limited" if failure == 429 else "upstream_unavailable"
 
 
-def sse_content(content):
+def sse_content(content, **reply):
     chunk = {
         "choices": [{"delta": {"content": content}, "finish_reason": "stop"}],
         "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+        **reply,
     }
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
+
+
+class UnreadJSONStream(httpx.AsyncByteStream):
+    """An error body that, like a real stream, is only there if read."""
+
+    def __init__(self, payload):
+        self._payload = json.dumps(payload).encode()
+
+    async def __aiter__(self):
+        yield self._payload
 
 
 class InterruptedStream(httpx.AsyncByteStream):
@@ -74,7 +86,7 @@ def managed_transport(monkeypatch, request):
     monkeypatch.setattr("ee.falcon_ai.llm_client.asyncio.sleep", sleep)
     original_client = httpx.AsyncClient
 
-    def configure(responses):
+    def configure(responses, **reply):
         calls = []
 
         async def upstream(request):
@@ -90,12 +102,14 @@ def managed_transport(monkeypatch, request):
                 return httpx.Response(
                     response,
                     headers={"Retry-After": "0"},
-                    json={"error": {"message": "synthetic upstream failure"}},
+                    stream=UnreadJSONStream(
+                        {"error": {"message": "synthetic upstream failure"}}
+                    ),
                 )
             if response == "partial":
                 return httpx.Response(200, stream=InterruptedStream())
             return httpx.Response(
-                200, content=sse_content(response) + b"data: [DONE]\n\n"
+                200, content=sse_content(response, **reply) + b"data: [DONE]\n\n"
             )
 
         monkeypatch.setattr(
@@ -139,6 +153,70 @@ def test_managed_transient_failure_recovers_within_shared_budget(
     assert not [event for event in logs if event.get("log_level") == "error"]
 
 
+@pytest.mark.parametrize("first", [VALID, "```json\n" + VALID + "\n```"])
+def test_usable_first_answer_makes_no_structured_recovery_call(
+    managed_transport, first
+):
+    calls, sleep = managed_transport([first, VALID])
+    _, result, error, _ = evaluate()
+    assert error is None
+    assert len(calls) == 1
+    graded = result.eval_results[0]
+    assert graded["data"]["result"] == "Pass"
+    assert graded["reason"] == "Correct."
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "current"])
+@pytest.mark.parametrize(
+    ("responses", "code"),
+    [([VALID], None), ([TRUNCATED, 400], "upstream_rejected")],
+    ids=["graded", "failed"],
+)
+def test_the_gateways_cost_is_held_by_the_model_that_served(
+    managed_transport, monkeypatch, settings, responses, code, held
+):
+    """The gateway doubles Gemini 3.7 Flash on 1 January 2027, here behind
+    another name; PLATFORM_AI_PRICES_AT keeps the price of the evaluation."""
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    settings.PLATFORM_AI_PRICES_AT = (
+        datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+    )
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    managed_transport(
+        responses, model="gemini-3.7-flash", agentcc_metadata={"cost": 0.02}
+    )
+    evaluator, _, error, _ = evaluate()
+    assert getattr(error, "code", None) == code
+    assert evaluator.cost["total_cost"] == pytest.approx(0.01 if held else 0.02)
+
+
+def test_a_refused_run_without_a_model_keeps_its_reason(managed_transport, settings):
+    """No model chosen and no answer yet: the price lookup has no name."""
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+    managed_transport([400])
+    evaluator = AgentEvaluator(
+        rule_prompt="Check that two plus two is four.",
+        agent_mode="quick",
+        output_type="Pass/Fail",
+    )
+    with pytest.raises(ValueError, match="Provider rejected request") as failed:
+        evaluator.run()
+    assert failed.value.code == "upstream_rejected"
+
+
+def test_unusable_first_answer_gets_exactly_one_recovery_call(managed_transport):
+    calls, _ = managed_transport([TRUNCATED, TRUNCATED, VALID])
+    _, result, error, _ = evaluate()
+    assert len(calls) == 2
+    assert not calls[1].get("tools")
+    assert result is None
+    assert error.code == "invalid_output"
+
+
 @pytest.mark.parametrize("failure", TRANSIENT_FAILURES)
 def test_managed_transient_retry_exhaustion_is_ungraded(managed_transport, failure):
     calls, sleep = managed_transport([failure])
@@ -161,7 +239,14 @@ def test_managed_deterministic_rejection_does_not_retry(managed_transport, statu
     _, result, error, logs = evaluate()
     assert result is None
     assert len(calls) == 1
-    assert str(error) == USER_FACING_EVAL_FAILED
+    if status in (401, 403):
+        # The gateway's own credential/licence answer: no provider reason.
+        assert str(error) == USER_FACING_EVAL_FAILED
+    else:
+        # A provider refusal passed through the gateway names its reason.
+        assert str(error) == (
+            f"Provider rejected request (HTTP {status}): synthetic upstream failure"
+        )
     assert error.code == "upstream_rejected"
     assert isinstance(error.__cause__, (ManagedServiceError, httpx.HTTPStatusError))
     assert len([event for event in logs if event.get("log_level") == "error"]) == 1

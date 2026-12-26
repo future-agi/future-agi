@@ -146,3 +146,150 @@ class TestTranscriptAtomicStore:
         assert recorder.events[failing + 1] == ("error", 1)
         assert ("create", 2, "three") in recorder.events[failing + 2 :]
         assert recorder.events[-1] == ("analyze", 0)
+
+
+class TestStoreCompleteCallDataStatusOrder:
+    @staticmethod
+    def _build_call_data(*, status: str = "completed", duration_seconds: int = 15):
+        return SimpleNamespace(
+            status=status,
+            assistant_id="asst-1",
+            customer_phone_number="+15550001111",
+            call_type="inboundPhoneCall",
+            started_at=None,
+            ended_at=None,
+            recording_available=False,
+            recording_url=None,
+            raw_log={"vapi": {}},
+            summary="summary",
+            ended_reason="assistant-ended-call",
+            cost=0.0,
+            cost_breakdown={},
+            analysis_data={},
+            transcript=None,
+            transcript_available=True,
+            duration_seconds=duration_seconds,
+            metadata={},
+        )
+
+    @staticmethod
+    def _build_call_execution(events: list, persisted: dict):
+        call_execution = SimpleNamespace(
+            id="call-1",
+            service_provider_call_id="provider-1",
+            call_metadata={"call_direction": "inbound"},
+            provider_call_data={},
+            analysis_data={},
+            status="ongoing",
+            transcript_available=False,
+            duration_seconds=0,
+            recording_url=None,
+            started_at=None,
+            completed_at=None,
+            agent_version=None,
+            test_execution=SimpleNamespace(agent_definition=None),
+            refresh_from_db=lambda: None,
+        )
+
+        def save(update_fields=None):
+            fields = list(update_fields or [])
+            events.append(("save", fields, call_execution.status))
+            for field in fields:
+                persisted[field] = getattr(call_execution, field, None)
+
+        call_execution.save = save
+        return call_execution
+
+    def _run_store(self, monkeypatch, *, duration_seconds=15, transcript_error=None):
+        events: list = []
+        persisted = {"status": "ongoing", "transcript_available": False}
+        call_execution = self._build_call_execution(events, persisted)
+
+        monkeypatch.setattr(
+            "simulate.services.test_executor.close_old_connections",
+            lambda: None,
+        )
+        monkeypatch.setattr(
+            "simulate.services.test_executor.CallExecution",
+            SimpleNamespace(
+                CallStatus=executor_module.CallExecution.CallStatus,
+                objects=SimpleNamespace(get=lambda **_kw: call_execution),
+            ),
+        )
+
+        voice = MagicMock()
+        voice.get_call.return_value = self._build_call_data(
+            status=executor_module.CallExecution.CallStatus.COMPLETED,
+            duration_seconds=duration_seconds,
+        )
+
+        executor = executor_module.TestExecutor.__new__(executor_module.TestExecutor)
+        executor.voice_service_manager = voice
+        executor.system_voice_provider = executor_module.ProviderChoices.VAPI
+
+        seen_during_transcript = {}
+
+        def fake_fetch_and_store(call_id):
+            seen_during_transcript["status"] = persisted["status"]
+            seen_during_transcript["transcript_available"] = persisted[
+                "transcript_available"
+            ]
+            events.append(("transcript", call_id))
+            if transcript_error is not None:
+                raise transcript_error
+
+        monkeypatch.setattr(
+            executor, "_fetch_and_store_transcript", fake_fetch_and_store
+        )
+        executor._store_complete_call_data("call-1")
+        return events, persisted, seen_during_transcript
+
+    def test_status_is_saved_only_after_transcript_is_written(self, monkeypatch):
+        events, persisted, seen = self._run_store(monkeypatch)
+
+        # While the transcript is being fetched and rewritten, the terminal
+        # status and transcript_available flag have not yet been persisted.
+        assert seen == {"status": "ongoing", "transcript_available": False}
+
+        transcript_idx = events.index(("transcript", "call-1"))
+        saves_before = [e for e in events[:transcript_idx] if e[0] == "save"]
+        saves_after = [e for e in events[transcript_idx + 1 :] if e[0] == "save"]
+
+        assert saves_before
+        assert all("status" not in e[1] for e in saves_before)
+        assert all("transcript_available" not in e[1] for e in saves_before)
+
+        assert saves_after == [
+            (
+                "save",
+                ["status", "transcript_available"],
+                executor_module.CallExecution.CallStatus.COMPLETED,
+            )
+        ]
+        assert persisted["status"] == executor_module.CallExecution.CallStatus.COMPLETED
+        assert persisted["transcript_available"] is True
+
+    def test_status_is_still_saved_if_transcript_fetch_raises(self, monkeypatch):
+        events, persisted, seen = self._run_store(
+            monkeypatch, transcript_error=RuntimeError("provider timeout")
+        )
+
+        assert seen == {"status": "ongoing", "transcript_available": False}
+        assert persisted["status"] == executor_module.CallExecution.CallStatus.COMPLETED
+        assert persisted["transcript_available"] is True
+        assert events[-1] == (
+            "save",
+            ["status", "transcript_available"],
+            executor_module.CallExecution.CallStatus.COMPLETED,
+        )
+
+    def test_zero_duration_failed_status_is_saved_after_transcript(self, monkeypatch):
+        events, persisted, seen = self._run_store(monkeypatch, duration_seconds=0)
+
+        assert seen == {"status": "ongoing", "transcript_available": False}
+        assert persisted["status"] == executor_module.CallExecution.CallStatus.FAILED
+        assert events[-1] == (
+            "save",
+            ["status", "transcript_available"],
+            executor_module.CallExecution.CallStatus.FAILED,
+        )

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from django.urls import get_resolver
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ee.falcon_ai import views_quick_analysis
@@ -34,6 +35,7 @@ class SSEBody(httpx.AsyncByteStream):
         self.stall = False
         self.malformed = False
         self.events = None
+        self.truncated = False
         self.waiting = asyncio.Event()
         self.status = 200
         self.headers = {}
@@ -42,6 +44,9 @@ class SSEBody(httpx.AsyncByteStream):
         if self.events is not None:
             for chunk in self.events:
                 yield ("data: " + json.dumps(chunk) + "\n\n").encode()
+            if self.truncated:
+                # The connection ends before the gateway's terminator.
+                return
             self.done = True
             yield b"data: [DONE]\n\n"
             return
@@ -64,6 +69,9 @@ class SSEBody(httpx.AsyncByteStream):
 def managed_transport(monkeypatch, request):
     body = SSEBody()
     clients = []
+    # The routes load a client library that subclasses httpx.AsyncClient, so
+    # they are loaded before the class is replaced.
+    get_resolver().url_patterns  # noqa: B018
     real_client = httpx.AsyncClient
 
     def respond(req):
@@ -276,6 +284,8 @@ def test_quick_analysis_endpoint_returns_text_followed_by_metadata(
     auth_client, managed_transport, falcon_allowed
 ):
     body, clients = managed_transport
+    # A reply that reaches [DONE] is complete even when no chunk carries a
+    # finish reason, as some upstreams send it.
     body.events = [CONTENT, METADATA]
 
     resp = auth_client.post(
@@ -285,4 +295,25 @@ def test_quick_analysis_endpoint_returns_text_followed_by_metadata(
     assert resp.status_code == 200
     assert resp.data == {"status": True, "result": "Analysis"}
     assert body.done, "the stream must drain through [DONE]"
+    assert_closed(body, clients)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("managed_transport", [True], ids=["cloud"], indirect=True)
+@pytest.mark.parametrize(
+    "events", [[CONTENT], [CONTENT, STOP]], ids=["no-finish-reason", "finish-reason"]
+)
+def test_quick_analysis_endpoint_fails_when_stream_ends_before_done(
+    auth_client, managed_transport, falcon_allowed, events
+):
+    body, clients = managed_transport
+    body.events = events
+    body.truncated = True
+
+    resp = auth_client.post(
+        QUICK_ANALYSIS_URL, {"prompt": "Summarize this trace."}, format="json"
+    )
+
+    assert resp.status_code == 502
+    assert not body.done
     assert_closed(body, clients)

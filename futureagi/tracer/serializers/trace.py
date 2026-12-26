@@ -1,8 +1,11 @@
 import json
+from collections.abc import Iterable
+from datetime import date, datetime
 
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
+from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -26,6 +29,7 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_CHOICES,
     SIMULATION_FILTER_EXCLUDE,
@@ -34,6 +38,17 @@ from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.request_authority import project_queryset_for_request
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+)
+
+
+def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
+    """Skill file-read evidence is never served under a requested column."""
+    if reserved_keys(keys):
+        raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
 class TraceSerializer(serializers.ModelSerializer):
@@ -69,6 +84,11 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
         projects = project_queryset_for_request(self.context.get("request"))
@@ -178,6 +198,15 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
     session_id = serializers.UUIDField(required=False)
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
     filters = bounded_filter_list_query_param_field(required=False, default=list)
     page_number = serializers.IntegerField(
         required=False,
@@ -240,6 +269,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -310,6 +340,9 @@ class TraceObserveListMetadataSerializer(serializers.Serializer):
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
+    # Set only with a ``bookmarked`` filter: True when the bookmarked-id set
+    # was capped, so the list is limited to the most recent bookmarks.
+    bookmark_filter_truncated = serializers.BooleanField(required=False)
     has_more = serializers.BooleanField(required=False)
     next_cursor = serializers.CharField(required=False, allow_null=True)
     next_cursor_fingerprint = serializers.RegexField(
@@ -375,6 +408,117 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_source = serializers.CharField(required=False, allow_null=True)
 
 
+class TraceBookmarkUpdateSerializer(serializers.Serializer):
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+
+
+class TraceBookmarkResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    project_id = serializers.UUIDField()
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceBookmarkResultSerializer()
+
+
+class _ExtraSessionCellsMixin:
+    """Validate and preserve tenant-defined table cells."""
+
+    def to_internal_value(self, data):
+        validated = super().to_internal_value(data)
+        dynamic_cell = JsonValueField(allow_null=True)
+        for key, value in data.items():
+            if key not in self.fields:
+                validated[key] = dynamic_cell.run_validation(value)
+        return validated
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if isinstance(instance, dict):
+            dynamic_cell = JsonValueField(allow_null=True)
+            for key, value in instance.items():
+                if key not in self.fields:
+                    representation[key] = dynamic_cell.to_representation(value)
+        return representation
+
+
+def _optional_char():
+    return serializers.CharField(required=False, allow_null=True, allow_blank=True)
+
+
+class _TimestampCellField(serializers.CharField):
+    """A timestamp cell, a string on the wire.
+
+    List views put ClickHouse ``datetime`` values in rows as they are and the
+    JSON renderer writes them as ISO 8601 text, so the response check accepts
+    a ``datetime`` or ``date`` as well as a string.
+    """
+
+    @staticmethod
+    def _iso(value):
+        text = value.isoformat()
+        return text[:-6] + "Z" if text.endswith("+00:00") else text
+
+    def to_internal_value(self, data):
+        if isinstance(data, (datetime, date)):
+            data = self._iso(data)
+        return super().to_internal_value(data)
+
+    def to_representation(self, value):
+        if isinstance(value, (datetime, date)):
+            return self._iso(value)
+        return super().to_representation(value)
+
+
+def _optional_timestamp():
+    return _TimestampCellField(required=False, allow_null=True, allow_blank=True)
+
+
+class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
+    """Typed core cells for one ``list_traces_of_session`` row.
+
+    ClickHouse ``start_time`` values serialize without a guaranteed timezone
+    suffix, so timestamp cells stay strings while tags, eval, annotation,
+    metadata, and attribute columns pass through unchanged as JSON.
+    """
+
+    trace_id = _optional_char()
+    project_id = _optional_char()
+    trace_name = _optional_char()
+    start_time = _optional_timestamp()
+    created_at = _optional_timestamp()
+    latency = serializers.FloatField(required=False, allow_null=True)
+    status = _optional_char()
+    node_type = _optional_char()
+    model = _optional_char()
+    provider = _optional_char()
+    user_id = _optional_char()
+    cost = serializers.FloatField(required=False, allow_null=True)
+    total_tokens = serializers.IntegerField(required=False, allow_null=True)
+    prompt_tokens = serializers.IntegerField(required=False, allow_null=True)
+    completion_tokens = serializers.IntegerField(required=False, allow_null=True)
+    # Tags keep the shape the list returns: the stored JSON text with saved
+    # tags off, and with them on a list whose items may be strings,
+    # ``{name, color}`` objects or ingested numbers.
+    tags = JsonValueField(required=False, allow_null=True)
+    input = JsonValueField(required=False, allow_null=True)
+    output = JsonValueField(required=False, allow_null=True)
+
+    class Meta:
+        swagger_schema_fields = {
+            "additionalProperties": {
+                **JSON_VALUE_SCHEMA,
+                "x-nullable": True,
+            }
+        }
+
+
 class TraceObserveListResultSerializer(serializers.Serializer):
     # The dynamic table must retain arbitrary eval/attribute columns. A typed,
     # page-bounded sidecar gives generators a stable coverage contract without
@@ -390,8 +534,8 @@ class TraceObserveListResultSerializer(serializers.Serializer):
     )
     metadata = TraceObserveListMetadataSerializer()
     # allow_null: real rows carry null cells (cost, latency on error traces).
-    table = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+    table = TraceListTableRowSerializer(
+        many=True,
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
             "a detail eval_rollup separately selects the latest completed row per span. "
@@ -422,25 +566,24 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
     result = serializers.ListField(child=serializers.CharField())
 
 
-class _ExtraSessionCellsMixin:
-    """Validate and preserve tenant-defined session table cells."""
+class TraceEvalNamesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    eval_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
 
-    def to_internal_value(self, data):
-        validated = super().to_internal_value(data)
-        dynamic_cell = JsonValueField(allow_null=True)
-        for key, value in data.items():
-            if key not in self.fields:
-                validated[key] = dynamic_cell.run_validation(value)
-        return validated
 
-    def to_representation(self, instance):
-        representation = super().to_representation(instance)
-        if isinstance(instance, dict):
-            dynamic_cell = JsonValueField(allow_null=True)
-            for key, value in instance.items():
-                if key not in self.fields:
-                    representation[key] = dynamic_cell.to_representation(value)
-        return representation
+class TraceEvalOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    output_type = serializers.ChoiceField(choices=EvalOutputType.choices)
+    choices = serializers.ListField(child=JsonValueField(), allow_null=True)
+
+
+class TraceEvalNamesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceEvalOptionSerializer(many=True)
 
 
 class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
@@ -491,7 +634,7 @@ class TraceSessionTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serial
 
 class TraceSessionListResultSerializer(TraceObserveListResultSerializer):
     metadata = TraceSessionListMetadataSerializer()
-    table = TraceSessionTableRowSerializer(many=True)
+    table = TraceSessionTableRowSerializer(many=True)  # type: ignore[assignment]
 
 
 class TraceSessionListResponseSerializer(serializers.Serializer):
@@ -544,6 +687,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
 
@@ -597,6 +741,39 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         )
 
 
+class TraceVoiceCallRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
+    """Typed core cells for one voice-call list row.
+
+    Rows are assembled in ``TraceView._list_voice_calls_clickhouse`` from the
+    provider call log plus eval, annotation, and span-attribute columns, which
+    pass through unchanged as JSON.
+    """
+
+    id = _optional_char()
+    trace_id = _optional_char()
+    project_id = _optional_char()
+    call_id = _optional_char()
+    phone_number = _optional_char()
+    customer_name = _optional_char()
+    status = _optional_char()
+    call_type = _optional_char()
+    ended_reason = _optional_char()
+    call_summary = _optional_char()
+    started_at = _optional_timestamp()
+    created_at = _optional_timestamp()
+    ended_at = _optional_timestamp()
+    duration_seconds = serializers.FloatField(required=False, allow_null=True)
+    cost_cents = serializers.FloatField(required=False, allow_null=True)
+
+    class Meta:
+        swagger_schema_fields = {
+            "additionalProperties": {
+                **JSON_VALUE_SCHEMA,
+                "x-nullable": True,
+            }
+        }
+
+
 class TraceVoiceCallListResponseSerializer(serializers.Serializer):
     count = serializers.IntegerField(min_value=0)
     count_is_lower_bound = serializers.BooleanField()
@@ -604,9 +781,7 @@ class TraceVoiceCallListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField(min_value=1)
     next = serializers.IntegerField(min_value=1, allow_null=True)
     previous = serializers.IntegerField(min_value=1, allow_null=True)
-    results = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
+    results = TraceVoiceCallRowSerializer(many=True)
     config = TraceObserveColumnConfigSerializer(many=True)
     has_more = serializers.BooleanField()
     next_cursor = serializers.CharField(required=False, allow_null=True)
@@ -1123,6 +1298,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1146,6 +1322,13 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        # A filter on a key reads it back into the rows like a requested one,
+        # and a filter on a container key matches the evidence stored inside it.
+        if any(
+            reserved_value_key(item.get("column_id") or item.get("columnId"))
+            for item in attrs.get("filters", [])
+        ):
+            raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
         attrs["attribute_keys"] = list(attribute_keys)
         return validate_cursor_exclusivity(

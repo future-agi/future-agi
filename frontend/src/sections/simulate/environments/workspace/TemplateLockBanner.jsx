@@ -25,7 +25,7 @@ export default function TemplateLockBanner({ onFork }) {
       >
         <Iconify
           icon="solar:lock-keyhole-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
 
@@ -59,7 +59,7 @@ export default function TemplateLockBanner({ onFork }) {
           variant="contained"
           size="small"
           onClick={onFork}
-          startIcon={<Iconify icon="solar:copy-linear" width={13} />}
+          startIcon={<Iconify icon="solar:copy-linear" width={12} />}
           sx={{ flexShrink: 0 }}
         >
           Fork to edit

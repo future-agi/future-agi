@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tink"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tink Open Banking"
 description: "Visa's European open banking platform providing bank account aggregation, risk insights, and PIS."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.tink.com/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.tink.com/api"

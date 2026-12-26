@@ -71,6 +71,55 @@ const MOCK_CARDS = {
   },
 };
 
+describe("PaymentMethods — the automatic reload card follows the default card", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("makes the reload card read its card again after the default changes", async () => {
+    let defaultCard = "pm_old";
+    mockGet.mockImplementation((url) =>
+      Promise.resolve({
+        data: {
+          result: url.includes("auto-reload")
+            ? { available: true, default_payment_method_id: defaultCard }
+            : [
+                { id: "pm_old", brand: "visa", last4: "4242" },
+                { id: "pm_new", brand: "mastercard", last4: "4444" },
+              ].map((card) => ({
+                ...card,
+                is_default: card.id === defaultCard,
+              })),
+        },
+      }),
+    );
+    mockPost.mockImplementation(async () => {
+      defaultCard = "pm_new";
+      return { data: { status: true } };
+    });
+    const reloadReads = () =>
+      mockGet.mock.calls.filter(([url]) => url.includes("auto-reload")).length;
+
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(
+      <>
+        <AutoReloadSettingsCard />
+        <PaymentMethods />
+      </>,
+    );
+    await screen.findByText("Automatic Credit Reload");
+    expect(reloadReads()).toBe(1);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Set default" }),
+    );
+    await waitFor(() => expect(reloadReads()).toBe(2));
+  });
+});
+
 describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
   beforeEach(() => {
     vi.clearAllMocks();

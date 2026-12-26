@@ -17,11 +17,12 @@ from simulate.services.harness_evals import EVAL_RUN_CREDITS, regrade_mapping
 
 GRADING_SNAPSHOT_KEY = "grading_snapshot"
 
-# Estimated AI credits per completed call for one LLM/agent-judged evaluation
-# or tool-call evaluation run. Code evaluations charge only the flat
-# EVAL_RUN_CREDITS (0.5) per call; LLM/agent evaluations add judge token cost.
-LLM_EVAL_ESTIMATED_CREDITS_PER_CALL = 2.0
-TOOL_EVAL_ESTIMATED_CREDITS_PER_CALL = 2.0
+# Estimated credits ($1 each, as the run's own cost is shown) per completed call
+# for one LLM/agent-judged evaluation or tool-call evaluation run. Code
+# evaluations charge only the flat EVAL_RUN_CREDITS (0.0005) per call; LLM/agent
+# evaluations add judge token cost.
+LLM_EVAL_ESTIMATED_CREDITS_PER_CALL = 0.02
+TOOL_EVAL_ESTIMATED_CREDITS_PER_CALL = 0.02
 
 
 def eval_config_grading_hash(eval_config: SimulateEvalConfig) -> str:
@@ -117,7 +118,7 @@ def estimate_regrade_credits(
     *,
     include_tool_evaluation: bool = False,
 ) -> float | None:
-    """Rough AI credit preview for re-grading ``completed_call_count`` calls.
+    """Rough credit preview ($1 credits) for re-grading ``completed_call_count`` calls.
 
     Returns ``None`` on OSS or non-cloud deployments where credits are not billed.
     """
@@ -138,4 +139,4 @@ def estimate_regrade_credits(
             per_call += EVAL_RUN_CREDITS
     if include_tool_evaluation:
         per_call += TOOL_EVAL_ESTIMATED_CREDITS_PER_CALL
-    return round(per_call * calls, 2)
+    return round(per_call * calls, 4)

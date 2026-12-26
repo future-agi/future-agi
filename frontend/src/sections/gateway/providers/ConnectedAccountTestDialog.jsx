@@ -4,6 +4,7 @@ import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import Link from "@mui/material/Link";
 import ListSubheader from "@mui/material/ListSubheader";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -138,7 +139,7 @@ export default function ConnectedAccountTestDialog({
               {groups.flatMap((g) => [
                 <ListSubheader
                   key={`h-${g.provider}`}
-                  sx={{ typography: "s3", lineHeight: "28px" }}
+                  sx={{ typography: "s3", lineHeight: "25px" }}
                 >
                   {g.providerLabel}
                 </ListSubheader>,
@@ -170,27 +171,29 @@ export default function ConnectedAccountTestDialog({
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, py: 1.5, justifyContent: "space-between" }}>
-        <Stack direction="row" spacing={1}>
+        <Stack direction="row" alignItems="center" spacing={2}>
           {selected && (
-            <Button
-              size="small"
+            <Link
               component={linkComponent}
               href={connectedPlaygroundUrl(selected, { prompt })}
               onClick={() => handleClose()}
+              underline="always"
+              typography="s2"
               data-testid="connected-test-open-playground"
             >
               Open in Playground →
-            </Button>
+            </Link>
           )}
           {showManageLink && (
-            <Button
-              size="small"
+            <Link
               component={linkComponent}
               href={CONNECTED_ACCOUNTS_MANAGE_PATH}
               onClick={() => handleClose()}
+              underline="always"
+              typography="s2"
             >
               Manage →
-            </Button>
+            </Link>
           )}
         </Stack>
         <Button

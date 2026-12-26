@@ -25,7 +25,9 @@ import {
 export const MAX_COMPARE_RUNS = 8;
 export const STRIP_RUNS = 20;
 
-// EL#34: every option says what it groups by, in one line.
+// EL#34: every option says what it groups by, in one line. Only what the
+// server sends for a run: its list has no target, creator, version number or
+// tags, so those choices would put every run into one unnamed group.
 export const GROUP_OPTIONS = [
   {
     value: "experiment",
@@ -33,36 +35,12 @@ export const GROUP_OPTIONS = [
     help: "Runs launched together, with the best run on the group row",
   },
   { value: "none", label: "None", help: "One flat list of runs" },
-  { value: "model", label: "Model", help: "The model each run called" },
-  {
-    value: "prompt_version",
-    label: "Prompt or agent version",
-    help: "Which prompt or agent version ran",
-  },
-  {
-    value: "target_type",
-    label: "Run type",
-    help: "Prompt, agent or HTTP endpoint",
-  },
-  {
-    value: "temperature",
-    label: "Temperature",
-    help: "The sampling temperature (prompt runs)",
-  },
   { value: "status", label: "Status", help: "Running, waiting, completed…" },
-  { value: "created_by", label: "Created by", help: "Who launched the run" },
-  {
-    value: "dataset_version",
-    label: "Dataset version",
-    help: "The dataset version each run used",
-  },
   {
     value: "iteration",
     label: "Iteration",
     help: "A run and the reruns that came from it",
   },
-  // W5 C-H1: the experiment's tags (a run with several sits under its first).
-  { value: "tag", label: "Tag", help: "The tags on each run's experiment" },
 ];
 export const GROUP_VALUES = GROUP_OPTIONS.map((o) => o.value);
 export const normalizeGroup = (g) =>
@@ -471,9 +449,11 @@ export function mostActiveRun(runs) {
 /** `Prompt ×2 · Agent ×1` for a group of runs. */
 export function targetMix(runs) {
   const counts = new Map();
-  (runs ?? []).forEach((r) =>
-    counts.set(r.target_type, (counts.get(r.target_type) ?? 0) + 1),
-  );
+  (runs ?? []).forEach((r) => {
+    // The server's list of runs does not name the type: say nothing then.
+    if (r.target_type)
+      counts.set(r.target_type, (counts.get(r.target_type) ?? 0) + 1);
+  });
   return [...counts.entries()]
     .map(
       ([t, n]) => `${TARGET_LABEL[t] ?? t}${runs.length > 1 ? ` ×${n}` : ""}`,

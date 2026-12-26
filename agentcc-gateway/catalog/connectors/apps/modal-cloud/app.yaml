@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "modal-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Modal"
 description: "Run serverless GPU apps, isolated code sandboxes, network volumes, and cron schedules on Modal."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://modal.com/docs/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://modal.com/docs/reference"

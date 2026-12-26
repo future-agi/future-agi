@@ -8,7 +8,7 @@ export const EDITOR_OPTIONS = {
   readOnly: true,
   minimap: { enabled: false },
   scrollBeyondLastLine: false,
-  fontSize: 12,
+  fontSize: 11,
   lineNumbersMinChars: 3,
   renderLineHighlight: "none",
   wordWrap: "on",

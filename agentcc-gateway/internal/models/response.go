@@ -54,10 +54,11 @@ func (r ChatCompletionResponse) MarshalJSON() ([]byte, error) {
 }
 
 type Choice struct {
-	Index        int              `json:"index"`
-	Message      Message          `json:"message"`
-	FinishReason string           `json:"finish_reason"`
-	Logprobs     *json.RawMessage `json:"logprobs,omitempty"`
+	Index              int              `json:"index"`
+	Message            Message          `json:"message"`
+	FinishReason       string           `json:"finish_reason"`
+	NativeFinishReason string           `json:"native_finish_reason,omitempty"`
+	Logprobs           *json.RawMessage `json:"logprobs,omitempty"`
 }
 
 // MarshalJSON guarantees the assistant message always carries a "content" key.
@@ -226,7 +227,25 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 		extra[key] = raw
 	}
 	u.Extra = extra
+	u.adoptTopLevelCachedTokens()
 	return nil
+}
+
+// adoptTopLevelCachedTokens copies a top-level cached_tokens, which Moonshot
+// documents, into the prompt details, where every reader looks for the count.
+// A cached_tokens key in prompt_tokens_details wins.
+func (u *Usage) adoptTopLevelCachedTokens() {
+	var cached int
+	if json.Unmarshal(u.Extra["cached_tokens"], &cached) != nil || cached <= 0 {
+		return
+	}
+	var details map[string]json.RawMessage
+	if u.PromptTokensDetails != nil && json.Unmarshal(*u.PromptTokensDetails, &details) != nil {
+		return
+	}
+	if _, stated := details["cached_tokens"]; !stated {
+		u.PromptTokensDetails = mergeTokenDetails(u.PromptTokensDetails, map[string]int{"cached_tokens": cached})
+	}
 }
 
 // vendorCostKeys are the usage keys the typed Cost, IsByok and CostDetails
@@ -464,9 +483,10 @@ type AgentccStreamGuardrailInfo struct {
 }
 
 type StreamChoice struct {
-	Index        int     `json:"index"`
-	Delta        Delta   `json:"delta"`
-	FinishReason *string `json:"finish_reason"`
+	Index              int     `json:"index"`
+	Delta              Delta   `json:"delta"`
+	FinishReason       *string `json:"finish_reason"`
+	NativeFinishReason *string `json:"native_finish_reason,omitempty"`
 }
 
 type Delta struct {

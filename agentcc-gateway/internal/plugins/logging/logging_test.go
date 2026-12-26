@@ -215,6 +215,44 @@ func TestBuildRecord_ResponseMetrics(t *testing.T) {
 	}
 }
 
+func TestBuildRecord_AndEmit_NativeFinishReason(t *testing.T) {
+	handler, cleanup := installCapturingLogger()
+	defer cleanup()
+
+	cfg := enabledCfg()
+	cfg.BufferSize = 10
+	cfg.Workers = 1
+	plugin := New(cfg, nil)
+
+	rc := newRC()
+	rc.Response = &models.ChatCompletionResponse{
+		Choices: []models.Choice{{
+			FinishReason:       "error",
+			NativeFinishReason: "MALFORMED_FUNCTION_CALL",
+		}},
+	}
+
+	rec := buildRecord(rc, cfg)
+	if rec.NativeFinishReason != "MALFORMED_FUNCTION_CALL" {
+		t.Fatalf("NativeFinishReason = %q, want MALFORMED_FUNCTION_CALL", rec.NativeFinishReason)
+	}
+
+	plugin.ProcessResponse(context.Background(), rc)
+	plugin.Close()
+
+	for i := 0; i < handler.count(); i++ {
+		entry := handler.get(i)
+		if entry.Message != "request.trace" {
+			continue
+		}
+		if value, ok := findAttr(entry, "native_finish_reason"); !ok || value.String() != "MALFORMED_FUNCTION_CALL" {
+			t.Fatalf("native_finish_reason attr = %v (ok=%v), want MALFORMED_FUNCTION_CALL", value, ok)
+		}
+		return
+	}
+	t.Fatal("expected request.trace log record")
+}
+
 func TestBuildRecord_AuthMetadata(t *testing.T) {
 	rc := newRC()
 	rc.Metadata["auth_key_id"] = "key-abc"

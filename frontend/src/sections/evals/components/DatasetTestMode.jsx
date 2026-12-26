@@ -14,6 +14,7 @@ import {
   TextField,
   Typography,
   ButtonBase,
+  Collapse,
 } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import PropTypes from "prop-types";
@@ -21,6 +22,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +34,7 @@ import { canonicalEntries } from "src/utils/utils";
 import { useDebounce } from "src/hooks/use-debounce";
 import CellMarkdown from "src/sections/common/CellMarkdown";
 import EvalResultDisplay from "./EvalResultDisplay";
+import DatasetPreviewRankNotice from "./DatasetPreviewRankNotice";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
@@ -40,6 +43,7 @@ import { buildTree } from "./columnTree";
 import RequiredMark from "src/components/RequiredMark";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import ContentSkeleton from "src/components/content-skeleton";
+import { datasetMappingValueFits } from "../utils/evalTestMapping";
 
 const DATASET_PAGE_SIZE = 25;
 
@@ -57,7 +61,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
         component="pre"
         sx={{
           fontFamily: "monospace",
-          fontSize: "12px",
+          fontSize: "11px",
           color: "primary.main",
           whiteSpace: "pre-wrap",
           wordBreak: "break-all",
@@ -82,7 +86,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
       <Typography
         variant="caption"
         color="primary.main"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {String(parsed)}
       </Typography>
@@ -91,9 +95,9 @@ export function JsonValueTree({ value, expanded, onToggle }) {
 
   return (
     <Box>
-      {/* Toggle */}
       <ButtonBase
         onClick={onToggle}
+        aria-expanded={Boolean(expanded)}
         sx={{
           display: "flex",
           justifyContent: "flex-start",
@@ -109,36 +113,44 @@ export function JsonValueTree({ value, expanded, onToggle }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
-          {Array.isArray(parsed)
-            ? `Array (${parsed.length} items)`
-            : `Object (${Object.keys(parsed).length} keys)`}
+          {countLabel(parsed)}
         </Typography>
       </ButtonBase>
 
-      {/* Expanded content */}
-      {expanded && (
-        <Box
-          sx={{
-            ml: 1.5,
-            mt: 0.5,
-            borderLeft: "1px solid",
-            borderColor: "divider",
-            pl: 1,
-          }}
-        >
+      <Collapse in={expanded} timeout={150} unmountOnExit>
+        <Box sx={{ mt: 0.5 }}>
           <JsonEntries data={parsed} />
         </Box>
-      )}
+      </Collapse>
     </Box>
   );
+}
+
+const TREE_CAPPED_INDENT_DEPTH = 3;
+const TREE_VALUE_LINES = 3;
+const TREE_VALUE_LINE_HEIGHT = 18;
+const TREE_VALUE_CLAMPED_HEIGHT = TREE_VALUE_LINES * TREE_VALUE_LINE_HEIGHT;
+
+function countLabel(value) {
+  if (Array.isArray(value))
+    return `${value.length} ${value.length === 1 ? "item" : "items"}`;
+  const size = Object.keys(value).length;
+  return `${size} ${size === 1 ? "key" : "keys"}`;
+}
+
+function leafText(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "[]";
+  if (typeof value === "object") return "{}";
+  return String(value);
 }
 
 function JsonEntries({ data, depth = 0 }) {
@@ -147,7 +159,7 @@ function JsonEntries({ data, depth = 0 }) {
       <Typography
         variant="caption"
         color="text.disabled"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         ...
       </Typography>
@@ -161,14 +173,22 @@ function JsonEntries({ data, depth = 0 }) {
   return (
     <Box sx={{ display: "flex", flexDirection: "column" }}>
       {entries.map(([key, val], idx) => {
-        const isObj = val !== null && typeof val === "object";
-        return (
-          <JsonEntryRow
+        const isBranch =
+          val !== null &&
+          typeof val === "object" &&
+          Object.keys(val).length > 0;
+        return isBranch ? (
+          <JsonBranchRow
             key={key}
             entryKey={key}
             entryValue={val}
-            isObject={isObj}
             depth={depth}
+          />
+        ) : (
+          <JsonLeafRow
+            key={key}
+            entryKey={key}
+            text={leafText(val)}
             isLast={idx === entries.length - 1}
           />
         );
@@ -177,119 +197,169 @@ function JsonEntries({ data, depth = 0 }) {
   );
 }
 
-function JsonEntryRow({ entryKey, entryValue, isObject, depth, isLast }) {
+function JsonBranchRow({ entryKey, entryValue, depth }) {
   const [open, setOpen] = useState(false);
-  const [valueExpanded, setValueExpanded] = useState(false);
+  const indented = depth < TREE_CAPPED_INDENT_DEPTH;
 
   return (
-    <Box sx={{ py: 0.25 }}>
-      <Box
+    <Box>
+      <ButtonBase
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((value) => !value);
+        }}
+        aria-expanded={open}
         sx={{
           display: "flex",
-          alignItems: "flex-start",
+          justifyContent: "flex-start",
+          alignItems: "center",
           gap: 0.5,
-          cursor: isObject ? "pointer" : "default",
-          "&:hover": isObject
-            ? { backgroundColor: "action.hover", borderRadius: "4px" }
-            : {},
+          width: "100%",
+          minHeight: 28,
           px: 0.5,
-          py: 0.15,
-        }}
-        onClick={(e) => {
-          if (!isObject) return;
-          e.stopPropagation();
-          setOpen(!open);
+          borderRadius: "4px",
+          textAlign: "left",
+          "&:hover": { backgroundColor: "action.hover" },
         }}
       >
-        {isObject && (
-          <Iconify
-            icon={
-              open
-                ? "solar:alt-arrow-down-linear"
-                : "solar:alt-arrow-right-linear"
-            }
-            width={12}
-            sx={{ color: "text.disabled", mt: 0.25, flexShrink: 0 }}
-          />
-        )}
-        {!isObject && <Box sx={{ width: 12, flexShrink: 0 }} />}
-        <Box
+        <Iconify
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={11}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+        <Typography
+          variant="caption"
+          fontWeight={500}
           sx={{
-            display: "flex",
-            alignItems: "flex-start",
-            gap: 0.5,
-            flex: 1,
+            fontFamily: "monospace",
+            fontSize: "11px",
+            color: "text.primary",
+            overflowWrap: "anywhere",
             minWidth: 0,
-            ...(isLast || (isObject && open)
-              ? {}
-              : { borderBottom: "1px solid", borderColor: "divider" }),
           }}
         >
-          <Typography
-            variant="caption"
-            fontWeight={600}
-            sx={{
-              fontSize: "12px",
-              minWidth: 60,
-              flexShrink: 0,
-              color: "text.secondary",
-            }}
-          >
-            {entryKey}
-          </Typography>
-          {!isObject && (
-            <Typography
-              variant="caption"
-              onClick={(e) => {
-                e.stopPropagation();
-                setValueExpanded((v) => !v);
-              }}
-              sx={{
-                fontSize: "12px",
-                color: "primary.main",
-                wordBreak: "break-all",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                display: "-webkit-box",
-                WebkitLineClamp: valueExpanded ? 9999 : 2,
-                WebkitBoxOrient: "vertical",
-                cursor: "pointer",
-                "&:hover": { opacity: 0.85 },
-              }}
-            >
-              {entryValue === null
-                ? "null"
-                : entryValue === true
-                  ? "true"
-                  : entryValue === false
-                    ? "false"
-                    : String(entryValue)}
-            </Typography>
-          )}
-          {isObject && !open && (
-            <Typography
-              variant="caption"
-              color="text.disabled"
-              sx={{ fontSize: "12px" }}
-            >
-              {Array.isArray(entryValue)
-                ? `[${entryValue.length}]`
-                : `{${Object.keys(entryValue).length}}`}
-            </Typography>
-          )}
-        </Box>
-      </Box>
-      {isObject && open && (
+          {entryKey}
+        </Typography>
+        <Typography
+          variant="caption"
+          sx={{ fontSize: "11px", color: "text.secondary", flexShrink: 0 }}
+        >
+          {countLabel(entryValue)}
+        </Typography>
+      </ButtonBase>
+      <Collapse in={open} timeout={150} unmountOnExit>
         <Box
-          sx={{
-            ml: 2,
-            borderLeft: "1px solid",
-            borderColor: "divider",
-            pl: 0.75,
-          }}
+          sx={
+            indented
+              ? {
+                  ml: "10px",
+                  pl: 0.5,
+                  borderLeft: "1px solid",
+                  borderColor: "divider",
+                }
+              : undefined
+          }
         >
           <JsonEntries data={entryValue} depth={depth + 1} />
         </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+function JsonLeafRow({ entryKey, text, isLast }) {
+  const valueRef = useRef(null);
+  const [showAll, setShowAll] = useState(false);
+  const [clamped, setClamped] = useState(true);
+  const [fullHeight, setFullHeight] = useState(TREE_VALUE_CLAMPED_HEIGHT);
+  const overflows = fullHeight > TREE_VALUE_CLAMPED_HEIGHT + 1;
+
+  useLayoutEffect(() => {
+    const node = valueRef.current;
+    if (!node) return undefined;
+    const measure = () => setFullHeight(node.scrollHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.25,
+        py: 0.75,
+        pl: "20px",
+        pr: 0.5,
+        ...(isLast
+          ? {}
+          : { borderBottom: "1px solid", borderColor: "divider" }),
+      }}
+    >
+      <Typography
+        variant="caption"
+        sx={{
+          fontFamily: "monospace",
+          fontSize: "11px",
+          lineHeight: "14px",
+          color: "text.secondary",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {entryKey}
+      </Typography>
+      <Collapse
+        in={showAll}
+        collapsedSize={Math.min(TREE_VALUE_CLAMPED_HEIGHT, fullHeight)}
+        timeout={150}
+        onExited={() => setClamped(true)}
+      >
+        <Typography
+          ref={valueRef}
+          variant="caption"
+          sx={{
+            display: "block",
+            fontSize: "11px",
+            lineHeight: `${TREE_VALUE_LINE_HEIGHT}px`,
+            color: "primary.main",
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+            ...(clamped && {
+              display: "-webkit-box",
+              WebkitLineClamp: TREE_VALUE_LINES,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }),
+          }}
+        >
+          {text}
+        </Typography>
+      </Collapse>
+      {overflows && (
+        <ButtonBase
+          onClick={(e) => {
+            e.stopPropagation();
+            setClamped(false);
+            setShowAll((value) => !value);
+          }}
+          sx={{
+            alignSelf: "flex-start",
+            fontSize: "11px",
+            lineHeight: "14px",
+            color: "text.secondary",
+            borderRadius: "4px",
+            "&:hover": { color: "text.primary" },
+          }}
+        >
+          {showAll ? "Show less" : "Show all"}
+        </ButtonBase>
       )}
     </Box>
   );
@@ -342,7 +412,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={16}
+            width={14}
             onClick={toggle}
             sx={{ color: "text.secondary", flexShrink: 0, cursor: "pointer" }}
           />
@@ -354,7 +424,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
           sx={{
             flex: 1,
             minWidth: 0,
-            fontSize: "12px",
+            fontSize: "11px",
             fontFamily: "Inter, sans-serif",
             fontWeight: hasKids ? 600 : 400,
             color: "text.primary",
@@ -365,7 +435,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
         {selected && (
           <Iconify
             icon="solar:check-linear"
-            width={16}
+            width={14}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
         )}
@@ -382,10 +452,10 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontFamily: "Inter, sans-serif",
                 color: "text.secondary",
-                lineHeight: "18px",
+                lineHeight: "16px",
               }}
             >
               {node.children.length}
@@ -462,7 +532,7 @@ function ColumnTreeSelect({
       InputProps={{
         readOnly: true,
         sx: {
-          fontSize: "12px",
+          fontSize: "11px",
           fontFamily: "Inter, sans-serif",
           height: 30,
           py: 0,
@@ -479,7 +549,7 @@ function ColumnTreeSelect({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={16}
+                width={14}
                 sx={{ color: "text.disabled", cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -555,7 +625,7 @@ function ColumnTreeSelect({
                       <InputAdornment position="start">
                         <Iconify
                           icon="solar:magnifier-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled" }}
                         />
                       </InputAdornment>
@@ -564,14 +634,14 @@ function ColumnTreeSelect({
                       <InputAdornment position="end">
                         <Iconify
                           icon="solar:close-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled", cursor: "pointer" }}
                           onClick={() => setSearch("")}
                         />
                       </InputAdornment>
                     ) : null,
                     sx: {
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontFamily: "Inter, sans-serif",
                       height: 32,
                       py: 0,
@@ -677,6 +747,7 @@ const DatasetTestMode = React.forwardRef(
   (
     {
       templateId,
+      evalType,
       model = "turing_large",
       variables = [],
       codeParams = {},
@@ -684,22 +755,40 @@ const DatasetTestMode = React.forwardRef(
       onTestResult,
       onColumnsLoaded,
       initialDatasetId = "",
+      onDatasetSelect,
       onReadyChange,
       onClearResult,
       contextOptions = ["variables_only"],
       errorLocalizerEnabled = false,
       initialMapping = null,
+      // Optional: the variable→column mapping saved with the viewed eval
+      // version. Applied by the auto-map below, for each unmapped variable
+      // whose saved column exists in the chosen dataset, ahead of name
+      // matching. Unlike initialMapping it survives picking a dataset.
+      preferredMapping = null,
+      // Called with { mapping } whenever it changes, so Save Version can keep
+      // it with the version.
+      onTestMappingChange,
       isComposite = false,
+      isSystemEval = false,
       compositeAdhocConfig = null,
       sourceColumns,
       extraColumns,
       useWorkingCopy = false,
+      customEvalConfigId,
+      projectId,
+      onPromoteToRankedRun,
     },
     ref,
   ) => {
     // When sourceColumns is provided (workbench mode), skip dataset fetching
     // and use the provided columns for variable mapping instead.
     const isWorkbenchMode = !!sourceColumns?.length;
+    // The server ranks a preview for every evaluator type it can score, but
+    // never for a built-in one, which every organization shares.
+    const canPromotePreview =
+      !isSystemEval &&
+      (isComposite || ["llm", "code", "agent"].includes(evalType));
 
     // Keep ref to templateId for imperative calls
     const templateIdRef = useRef(templateId);
@@ -1087,14 +1176,29 @@ const DatasetTestMode = React.forwardRef(
       });
     }, [variables]);
 
-    // Auto-map variables to columns when names match (case-insensitive)
+    const preferredMappingRef = useRef(preferredMapping);
+    preferredMappingRef.current = preferredMapping;
+    const onTestMappingChangeRef = useRef(onTestMappingChange);
+    onTestMappingChangeRef.current = onTestMappingChange;
+    useEffect(() => {
+      onTestMappingChangeRef.current?.({ mapping });
+    }, [mapping]);
+
+    // Auto-map variables to columns: the saved mapping first, then names
+    // that match (case-insensitive)
     useEffect(() => {
       if (!columnNames.length || !variables.length) return;
+      const preferred = preferredMappingRef.current || {};
       setMapping((prev) => {
         const next = { ...prev };
         let changed = false;
         variables.forEach((v) => {
           if (next[v]) return; // Already mapped
+          if (datasetMappingValueFits(preferred[v], columnNames)) {
+            next[v] = preferred[v];
+            changed = true;
+            return;
+          }
           const vt = v.trim();
           // Try exact match, then case-insensitive, then trimmed+normalized
           const exact = columnNames.find((c) => c === vt);
@@ -1415,6 +1519,49 @@ const DatasetTestMode = React.forwardRef(
       sourceNameToField,
       extraNameToField,
     ]);
+    // Mapping with dataset column display names (never backend column UUIDs)
+    // for dataset-source task promotion (`/tracer/eval-task/dataset-source/`),
+    // where the backend scorer looks up row values by column name.
+    const columnNameMapping = useMemo(() => {
+      const idToName = {};
+      (columns || []).forEach((c) => {
+        if (!c?.id || !c?.name) return;
+        idToName[c.id] = c.name;
+        const paths = jsonSchemas?.[c.id]?.keys || [];
+        paths.forEach((p) => {
+          const sep = p.startsWith("[") ? "" : ".";
+          idToName[`${c.id}${sep}${p}`] = `${c.name}${sep}${p}`;
+        });
+      });
+      const m = {};
+      Object.entries(mapping || {}).forEach(([variable, rawCol]) => {
+        if (!variable || typeof rawCol !== "string") return;
+        const trimmed = rawCol.trim();
+        if (!trimmed) return;
+        if (idToName[trimmed]) {
+          m[variable] = idToName[trimmed];
+          return;
+        }
+        const dot = trimmed.indexOf(".");
+        const bracket = trimmed.indexOf("[");
+        const split =
+          dot > 0 && (bracket < 0 || dot < bracket)
+            ? dot
+            : bracket > 0
+              ? bracket
+              : -1;
+        if (split > 0) {
+          const base = trimmed.substring(0, split);
+          if (idToName[base]) {
+            m[variable] = `${idToName[base]}${trimmed.substring(split)}`;
+            return;
+          }
+        }
+        m[variable] = trimmed;
+      });
+      return m;
+    }, [mapping, columns, jsonSchemas]);
+
     const isReady = (!!selectedDatasetId || isWorkbenchMode) && allMapped;
 
     useEffect(() => {
@@ -1435,17 +1582,23 @@ const DatasetTestMode = React.forwardRef(
         get mapping() {
           return mapping;
         },
+        get selectedDatasetId() {
+          return selectedDatasetId;
+        },
+        get selectedDatasetName() {
+          return selectedDataset?.name || "";
+        },
       }),
-      [handleRunTest, selectedDatasetId, allMapped, mapping],
+      [handleRunTest, selectedDatasetId, selectedDataset, allMapped, mapping],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Dataset selector — hidden when initialDatasetId or sourceColumns is provided */}
@@ -1466,10 +1619,15 @@ const DatasetTestMode = React.forwardRef(
               onClose={() => setDatasetOpen(false)}
               value={selectedDataset}
               onChange={(_, newValue) => {
+                const nextId = newValue?.id || "";
+                const nextName = newValue?.name || "";
                 setSelectedDataset(newValue);
-                setSelectedDatasetId(newValue?.id || "");
+                setSelectedDatasetId(nextId);
                 setMapping({});
                 setColumns([]);
+                onDatasetSelect?.(
+                  nextId ? { id: nextId, name: nextName } : null,
+                );
               }}
               onInputChange={(_, newInput, reason) => {
                 if (reason === "input") setDatasetSearch(newInput);
@@ -1492,7 +1650,7 @@ const DatasetTestMode = React.forwardRef(
                   component="li"
                   {...props}
                   key={option.id}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {option.name || option.id}
                 </Box>
@@ -1511,7 +1669,7 @@ const DatasetTestMode = React.forwardRef(
                       params.InputProps.endAdornment
                     ),
                   }}
-                  sx={{ "& .MuiInputBase-root": { fontSize: "12px" } }}
+                  sx={{ "& .MuiInputBase-root": { fontSize: "11px" } }}
                 />
               )}
             />
@@ -1534,7 +1692,7 @@ const DatasetTestMode = React.forwardRef(
                 onClearResult?.();
               }}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             </IconButton>
             <IconButton
               size="small"
@@ -1546,7 +1704,7 @@ const DatasetTestMode = React.forwardRef(
                 onClearResult?.();
               }}
             >
-              <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-right-linear" width={14} />
             </IconButton>
           </Box>
         )}
@@ -1577,7 +1735,7 @@ const DatasetTestMode = React.forwardRef(
             >
               <Iconify
                 icon="solar:table-linear"
-                width={28}
+                width={25}
                 sx={{ color: "text.disabled" }}
               />
               <Typography
@@ -1623,12 +1781,12 @@ const DatasetTestMode = React.forwardRef(
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
                   ),
-                  sx: { fontSize: "12px", height: 28 },
+                  sx: { fontSize: "11px", height: 28 },
                 }}
               />
             </Box>
@@ -1749,7 +1907,7 @@ const DatasetTestMode = React.forwardRef(
                           variant="caption"
                           color="primary.main"
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             display: "-webkit-box",
@@ -1850,7 +2008,7 @@ const DatasetTestMode = React.forwardRef(
                   >
                     <Iconify
                       icon="solar:code-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.secondary" }}
                     />
                     <Typography variant="caption" fontWeight={500}>
@@ -1859,7 +2017,7 @@ const DatasetTestMode = React.forwardRef(
                   </Box>
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                   <ColumnTreeSelect
@@ -1938,6 +2096,24 @@ const DatasetTestMode = React.forwardRef(
           />
         )}
 
+        {/* Non-rankable preview notice & promote-to-ranked-run path */}
+        {!isWorkbenchMode && selectedDatasetId && canPromotePreview && (
+          <DatasetPreviewRankNotice
+            datasetId={selectedDatasetId}
+            datasetName={selectedDataset?.name || ""}
+            templateId={templateId}
+            customEvalConfigId={customEvalConfigId}
+            projectId={projectId}
+            result={!isRunning ? result : null}
+            mapping={columnNameMapping}
+            columns={columns}
+            rowCount={totalRows}
+            // A code or composite evaluator is not priced by one judge model.
+            model={isComposite || evalType === "code" ? undefined : model}
+            onPromoteToRankedRun={onPromoteToRankedRun}
+          />
+        )}
+
         {/* Error */}
         {error && !isRunning && (
           <Box
@@ -1963,6 +2139,7 @@ DatasetTestMode.displayName = "DatasetTestMode";
 
 DatasetTestMode.propTypes = {
   templateId: PropTypes.string,
+  evalType: PropTypes.string,
   variables: PropTypes.array,
   codeParams: PropTypes.object,
   runConfig: PropTypes.object,
@@ -1972,11 +2149,17 @@ DatasetTestMode.propTypes = {
   onReadyChange: PropTypes.func,
   onClearResult: PropTypes.func,
   initialMapping: PropTypes.object,
+  preferredMapping: PropTypes.object,
+  onTestMappingChange: PropTypes.func,
   sourceColumns: PropTypes.array,
   extraColumns: PropTypes.array,
   isComposite: PropTypes.bool,
+  isSystemEval: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
+  customEvalConfigId: PropTypes.string,
+  projectId: PropTypes.string,
+  onPromoteToRankedRun: PropTypes.func,
 };
 
 export default DatasetTestMode;

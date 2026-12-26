@@ -518,7 +518,8 @@ unavailable until the cause is fixed.
 
   .. code-block:: bash
 
-     docker compose exec -e NO_STARTUP_DB_MUTATIONS=false app \
+     docker compose exec -e SERVICE_TYPE=bootstrap \
+       -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false app \
        python manage.py ch25_apply_schema --files \
        009_per_eval_rollup.sql 011_eval_logger_v2.sql 028_derived_metrics.sql \
        029_derived_metric_uncertainty.sql 030_derived_metric_view_refresh.sql \

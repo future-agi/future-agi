@@ -11,7 +11,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { LoadingButton } from "@mui/lab";
@@ -51,7 +51,7 @@ const VARIABLES_TABLE_THEME_PARAMS = {
   checkboxBorderRadius: 2,
   checkboxBorderWidth: 1.5,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerColumnBorder: { width: "1px" },
   headerRowBorder: { width: "1px" },
   wrapperBorderRadius: 1,
@@ -427,7 +427,7 @@ const VariablesTable = ({
           }}
           onClick={handleAddRow}
         >
-          <Iconify icon="solar:add-linear" color="primary.main" width={20} />
+          <Iconify icon="solar:add-linear" color="primary.main" width={18} />
         </IconButton>
         <IconButton
           sx={{
@@ -449,7 +449,7 @@ const VariablesTable = ({
             isPending ? setOpenReload(true) : setOpenNewVariableModal(true)
           }
         >
-          <Iconify icon="solar:add-linear" color="primary.main" width={20} />
+          <Iconify icon="solar:add-linear" color="primary.main" width={18} />
         </IconButton>
       </Box>
       <Box
@@ -505,7 +505,7 @@ const VariablesTable = ({
               justifyContent: "space-between",
             }}
           >
-            <Typography fontWeight={600} fontSize="16px">
+            <Typography fontWeight={600} fontSize="14px">
               New Variable
             </Typography>
             <IconButton onClick={handleClose}>
@@ -523,7 +523,7 @@ const VariablesTable = ({
             }}
           >
             <Iconify icon="solar:info-circle-bold" color="text.disabled" />
-            <Typography fontSize="12px" color="text.primary">
+            <Typography fontSize="11px" color="text.primary">
               Enter a name for the new variable
             </Typography>
           </Box>

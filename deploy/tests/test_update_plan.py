@@ -4634,11 +4634,10 @@ class StagedUpdateTests(PlanTestCase):
                 )
                 reason = self.assertReasonContaining(plan, "is staged")
                 self.assertIn(
-                    "Finish it first (check out v1.52.0 with `git checkout v1.52.0`, or at least its "
-                    "deployment files (your env file stays as it is), run its initialization jobs with `"
-                    f"{PRODUCTION_HINT} run --rm ...` (deploy/README.md › Upgrading a production install. "
-                    "Run it from a shell that does not export any key of deploy/.env.production (Compose "
-                    "prefers your shell over the env file).) if they have not run yet, then "
+                    "Finish it first (check out v1.52.0 with `git checkout v1.52.0` "
+                    "(your env file stays as it is), run `./bin/update --production "
+                    f"check --manifest {shown}` and follow that release's initialization "
+                    "instructions if the jobs have not run yet, then "
                     f"./bin/update --production apply --manifest {shown})",
                     reason,
                 )
@@ -4900,16 +4899,12 @@ class StoppedUpdateCommandTests(PlanTestCase):
             self.stopped(manifest_source="/srv/m.json"), installation=installation
         )
         prefix = "./bin/update --production --env-file 'deploy/prod eu.env'"
+        self.assertIn(f"then {prefix} apply --manifest /srv/m.json) or roll it back ({prefix} rollback --receipt",
+                      reason)
         self.assertIn(
-            f"then {prefix} apply --manifest /srv/m.json) or roll it back ({prefix} rollback --receipt",
-            reason,
-        )
-        # Round 6 (U7): the release's initialization jobs come before it, with this install's env file.
-        self.assertIn(
-            "Finish it (check out v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
-            "(your env file stays as it is), run its initialization jobs with `docker compose --env-file "
-            "'deploy/prod eu.env' -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
-            "run --rm ...`",
+            "Finish it (check out v1.52.0 with `git checkout v1.52.0` "
+            f"(your env file stays as it is), run `{prefix} check --manifest "
+            "/srv/m.json` and follow that release's initialization instructions",
             reason,
         )
 
@@ -6551,17 +6546,17 @@ class InitializationJobsPointerTests(PlanTestCase):
             f"install. {SHELL_RULE.format(env=env_file)})"
         )
 
-    def test_a_staged_update_blocking_a_newer_release_names_the_jobs_command(self):
-        plan = self.plan(
-            self.production(labels=ALL_PREVIOUS),
-            history=[receipt("1", status=STAGED, manifest_source=STAGED_SOURCE)],
-            manifest=self.manifest(version="v1.53.0"),
-        )
+    def test_a_staged_update_selects_its_release_and_env_for_check_and_apply(self):
+        plan = self.plan(self.production(labels=ALL_PREVIOUS), history=[receipt("1", status=STAGED,
+                                                                                manifest_source=STAGED_SOURCE)],
+                         manifest=self.manifest(version="v1.53.0"))
         reason = self.assertReasonContaining(plan, "is staged")
+        prefix = "./bin/update --production --env-file deploy/prod-eu.env"
         self.assertIn(
-            "Finish it first (check out v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
-            f"(your env file stays as it is), run its initialization jobs with {self.hint()} if they have "
-            "not run yet, then ./bin/update --production --env-file deploy/prod-eu.env apply --manifest "
+            "Finish it first (check out v1.52.0 with `git checkout v1.52.0` "
+            f"(your env file stays as it is), run `{prefix} check --manifest "
+            f"{STAGED_SOURCE}` and follow that release's initialization instructions "
+            f"if the jobs have not run yet, then {prefix} apply --manifest "
             f"{STAGED_SOURCE})",
             reason,
         )
@@ -6570,12 +6565,13 @@ class InitializationJobsPointerTests(PlanTestCase):
     def test_the_staged_release_s_jobs_are_named_whatever_the_newer_release_needs(self):
         manifest = self.manifest(version="v1.53.0")
         manifest["migration"]["requires_bootstrap"] = False
-        plan = self.plan(
-            self.production(labels=ALL_PREVIOUS),
-            history=[receipt("1", status=STAGED)],
-            manifest=manifest,
+        plan = self.plan(self.production(labels=ALL_PREVIOUS), history=[receipt("1", status=STAGED)],
+                         manifest=manifest)
+        self.assertIn(
+            "check --manifest " + STAGED_SOURCE + "` and follow that release's "
+            "initialization instructions",
+            self.assertReasonContaining(plan, "is staged"),
         )
-        self.assertIn(self.hint(), self.assertReasonContaining(plan, "is staged"))
 
     def test_every_pointer_carries_the_shell_rule(self):
         plans = [
@@ -7368,23 +7364,38 @@ class Round5CheckoutCommandTests(PlanTestCase):
             reason,
         )
 
-    def test_production_checks_out_then_runs_the_jobs_then_finishes(self):
+    def test_production_recovery_uses_the_staged_releases_compose_command(self):
         installation = self.distributed(
             TARGET, mode="production", production=True, labels=ALL_PREVIOUS
         )
-        plan = self.plan(
-            installation,
-            manifest=self.manifest(version="v1.53.0"),
-            history=[receipt("1", status=STAGED, manifest_source=STAGED_SOURCE)],
-        )
+        installation.env_file = self.root / "deploy" / "custom env"
+        history = [receipt("1", status=STAGED, manifest_source=STAGED_SOURCE)]
+        older_hint = installation.compose_hint()
+        helper = "python3 -I deploy/update/production_compose.py"
+        with mock.patch.object(
+            installation, "compose_hint", return_value=f"{helper} {older_hint}"
+        ):
+            plan = self.plan(
+                installation, manifest=self.manifest(version="v1.53.0"), history=history
+            )
         reason = self.assertReasonContaining(plan, "is staged")
+        prefix = "./bin/update --production --env-file 'deploy/custom env'"
         checkout = reason.index("`git checkout v1.52.0`")
-        jobs = reason.index("run --rm ...")
-        finish = reason.index(
-            f"./bin/update --production apply --manifest {STAGED_SOURCE}"
+        check = reason.index(f"`{prefix} check --manifest {STAGED_SOURCE}`")
+        finish = reason.index(f"{prefix} apply --manifest {STAGED_SOURCE}")
+        self.assertLess(checkout, check)
+        self.assertLess(check, finish)
+        self.assertNotIn(helper, reason)
+
+        # At the staged release the updater names Compose directly.
+        resumed = self.plan(
+            installation, source=STAGED_SOURCE, history=history,
+            command_options=["--manifest", STAGED_SOURCE],
         )
-        self.assertLess(checkout, jobs)
-        self.assertLess(jobs, finish)
+        self.assertIn(f"`{older_hint} run --rm ...`", resumed["before_next_command"])
+        self.assertEqual(
+            resumed["next_command"], f"{prefix} apply --manifest {STAGED_SOURCE}"
+        )
 
 
 class Round5ProductionPointerTests(PlanTestCase):
@@ -8606,13 +8617,31 @@ class Round6AnotherReleaseTests(PlanTestCase):
         # An install that follows beta finishes a beta staging run without the option.
         plan = self.plan(
             self.standalone(TARGET, label=PREVIOUS),
-            manifest=self.manifest(version=self.NEWER),
+            manifest=self.manifest(version=self.NEWER, channel="beta"),
+            history=[staged],
+            settings=self.settings(environ={"FUTURE_AGI_UPDATE_CHANNEL": "beta"}),
+        )
+        self.assertIn("then ./bin/update apply --manifest /srv/beta.json) or undo it",
+                      self.assertReasonContaining(plan, "is staged"))
+
+    def test_beta_override_is_repeated_for_both_staged_recovery_commands(self):
+        staged = receipt(
+            "1", status=STAGED, channel="beta", manifest_source="/srv/beta.json"
+        )
+        self.assertEqual(self.settings().channel, "stable")
+        plan = self.plan(
+            self.production(labels=ALL_PREVIOUS),
+            manifest=self.manifest(version=self.NEWER, channel="beta"),
             history=[staged],
             settings=self.settings(channel="beta"),
+            command_options=["--channel", "beta"],
         )
-        self.assertIn(
-            "then ./bin/update apply --manifest /srv/beta.json) or undo it",
+        self.assertInOrder(
             self.assertReasonContaining(plan, "is staged"),
+            "run `./bin/update --production check --manifest /srv/beta.json "
+            "--channel beta`",
+            "then ./bin/update --production apply --manifest /srv/beta.json "
+            "--channel beta)",
         )
 
     def test_a_stopped_update_of_another_release_is_finished_from_its_checkout(self):
@@ -8637,20 +8666,13 @@ class Round6AnotherReleaseTests(PlanTestCase):
             reason,
         )
         reason = self.assertReasonContaining(
-            self.plan(
-                self.production(labels=ALL_PREVIOUS),
-                manifest=self.manifest(version=self.NEWER),
-                history=[record],
-            ),
-            "stopped while containers were starting",
-        )
-        self.assertInOrder(
-            reason,
-            "check out v1.52.0 with `git checkout v1.52.0`",
-            f"run its initialization jobs with {jobs_text(self.production())} if they have not run yet",
-            "then ./bin/update --production apply --manifest /srv/v1.52.0.json --channel beta)",
-            f"or roll it back (./bin/update --production {self.UNDO})",
-        )
+            self.plan(self.production(labels=ALL_PREVIOUS), manifest=self.manifest(version=self.NEWER),
+                      history=[record]), "stopped while containers were starting")
+        self.assertInOrder(reason, "check out v1.52.0 with `git checkout v1.52.0`",
+                           "run `./bin/update --production check --manifest "
+                           "/srv/v1.52.0.json --channel beta`",
+                           "then ./bin/update --production apply --manifest /srv/v1.52.0.json --channel beta)",
+                           f"or roll it back (./bin/update --production {self.UNDO})")
 
     def dropped(self, **fields) -> Dict[str, Any]:
         return receipt(
@@ -8678,28 +8700,18 @@ class Round6AnotherReleaseTests(PlanTestCase):
                     manifest=self.manifest(version=self.NEWER),
                 )
                 reason = self.assertReasonContaining(plan, "Finish that update")
-                self.assertInOrder(
-                    reason,
-                    "Finish that update rather than restarting the stack by hand: check out "
-                    "v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
-                    "(your env file stays as it is), ",
-                    f"set {keys} in {env} again, ",
-                    *(
-                        [
-                            f"run its initialization jobs with {jobs_text(installation)} if they have not "
-                            "run yet, "
-                        ]
-                        if production
-                        else []
-                    ),
-                    f"then run `{command} apply --manifest /srv/v1.52.0.json --channel beta`, which "
-                    "finishes it",
-                    f"; or undo it with `{command} {self.UNDO}`",
-                )
-                self.assertTrue(
-                    reason.endswith(f"; or undo it with `{command} {self.UNDO}`"),
-                    reason,
-                )
+                subset = "" if production else ", or at least its deployment files"
+                self.assertInOrder(reason, "Finish that update rather than restarting the stack by hand: check out "
+                                           f"v1.52.0 with `git checkout v1.52.0`{subset} "
+                                           "(your env file stays as it is), ",
+                                   f"set {keys} in {env} again, ",
+                                   *([f"run `{command} check --manifest "
+                                      "/srv/v1.52.0.json --channel beta`"]
+                                     if production else []),
+                                   f"then run `{command} apply --manifest /srv/v1.52.0.json --channel beta`, which "
+                                   "finishes it",
+                                   f"; or undo it with `{command} {self.UNDO}`")
+                self.assertTrue(reason.endswith(f"; or undo it with `{command} {self.UNDO}`"), reason)
 
     def test_a_dropped_update_of_this_release_names_the_way_back_too(self):
         plan = self.plan(
@@ -9727,6 +9739,443 @@ class RestoreExecutionContractTests(unittest.TestCase):
                 self.assertRaises(CompatibilityError),
             ):
                 execution_files(plain(prepared.manifest), authority, raw)
+
+
+class CodeEvalFallbackNoteTests(PlanTestCase):
+    """CODE_EXECUTOR_LOCAL_FALLBACK ran code evals in the workers up to v1.68."""
+
+    def test_the_removed_setting_is_a_note_and_never_blocks(self):
+        for value, noted in (("true", True), ("Yes", True), ("false", False)):
+            with self.subTest(value=value):
+                plan = self.plan(
+                    self.distributed(
+                        PREVIOUS, extra_env={"CODE_EXECUTOR_LOCAL_FALLBACK": value}
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+                self.assertEqual(
+                    any("CODE_EXECUTOR_LOCAL_FALLBACK" in n for n in plan["notes"]),
+                    noted,
+                    plan["notes"],
+                )
+
+
+class ExecutorAppArmorProfileTests(PlanTestCase):
+    """Only ./bin/install loads the code-executor's AppArmor profile.
+
+    Docker refuses to start a container under a profile the host has not
+    loaded, so an update would restart into a release whose code-executor
+    cannot start and code evals would stop working. The plan refuses before
+    anything changes and names the command that loads the profile. The host's
+    profile list is a temporary directory shaped like the kernel's.
+    """
+
+    DEFAULT_REASON = (
+        "code-executor runs under the AppArmor profile fa-code-executor, which this host has not loaded, so "
+        "Docker would not start it after the restart and code evals would stop working. Load it first with "
+        "`sudo bash bin/lib/sandbox-profile.sh --no-recreate`, or opt out in .env with "
+        "CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed (after loading "
+        "deploy/apparmor/fa-code-executor-relaxed on the host) or CODE_EXECUTOR_APPARMOR_PROFILE=unconfined "
+        "(INSTALLATION.md › Code evals and the sandbox), then check again"
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.policy = self.root / "apparmor-policy"
+        self.policy.mkdir()
+        self.host(linux=True, policy=self.policy)
+
+    def host(self, *, linux: bool, policy: Path) -> None:
+        for name, value in (("APPARMOR_HOST", linux), ("APPARMOR_POLICY", policy)):
+            patcher = mock.patch.object(plan_module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def load(self, *names: str) -> None:
+        for index, name in enumerate(names):
+            entry = self.policy / f"{name}.{index}"
+            entry.mkdir()
+            (entry / "name").write_text(name + "\n", encoding="utf-8")
+
+    def confined(self, installation, *options: str):
+        installation._config["services"]["code-executor"]["security_opt"] = [
+            "no-new-privileges:true",
+            *options,
+        ]
+        return installation
+
+    def test_an_unloaded_default_profile_blocks_with_the_command_that_loads_it(self):
+        self.load("docker-default")
+        plan = self.plan(
+            self.confined(
+                self.distributed(PREVIOUS),
+                "seccomp:./deploy/seccomp/fa-code-executor.json",
+                "apparmor:fa-code-executor",
+            )
+        )
+        self.assertBlocked(plan)
+        self.assertReason(plan, self.DEFAULT_REASON)
+
+    def test_a_loaded_profile_updates(self):
+        self.load("docker-default", "fa-code-executor")
+        for option in ("apparmor:fa-code-executor", "apparmor=fa-code-executor"):
+            with self.subTest(option=option):
+                plan = self.plan(self.confined(self.distributed(PREVIOUS), option))
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_the_equals_form_is_read_too(self):
+        plan = self.plan(
+            self.confined(self.distributed(PREVIOUS), "apparmor=fa-code-executor")
+        )
+        self.assertReason(plan, self.DEFAULT_REASON)
+
+    def test_unconfined_or_no_profile_needs_nothing_loaded(self):
+        for options in (("apparmor:unconfined",), ("apparmor=unconfined",), ()):
+            with self.subTest(options=options):
+                plan = self.plan(
+                    self.confined(self.distributed(PREVIOUS), *options)
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_a_host_that_cannot_tell_does_not_block(self):
+        for linux, policy in (
+            (False, self.policy),
+            (True, self.root / "no-apparmor"),
+        ):
+            with self.subTest(linux=linux, policy=policy):
+                self.host(linux=linux, policy=policy)
+                plan = self.plan(
+                    self.confined(
+                        self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_an_install_already_on_the_release_is_not_blocked(self):
+        plan = self.plan(
+            self.confined(self.distributed(TARGET), "apparmor:fa-code-executor")
+        )
+        self.assertEqual((plan["decision"], plan["reasons"]), (UP_TO_DATE, []))
+
+    def test_production_names_its_env_file(self):
+        installation = self.confined(
+            self.distributed(PREVIOUS, mode="production", production=True),
+            "apparmor:fa-code-executor",
+        )
+        reason = self.assertReasonContaining(
+            self.plan(installation), "AppArmor profile fa-code-executor"
+        )
+        self.assertIn("`sudo bash bin/lib/sandbox-profile.sh --no-recreate`", reason)
+        self.assertIn("opt out in deploy/.env.production with", reason)
+
+    def test_a_command_run_elsewhere_changes_to_the_checkout_first(self):
+        installation = self.confined(
+            self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+        )
+        installation.caller_cwd = self.root.parent  # type: ignore[attr-defined]
+        reason = self.assertReasonContaining(
+            self.plan(installation), "AppArmor profile fa-code-executor"
+        )
+        self.assertIn(
+            f"`cd {shlex.quote(str(self.root))} && "
+            "sudo bash bin/lib/sandbox-profile.sh --no-recreate`",
+            reason,
+        )
+
+    def test_another_unloaded_profile_is_named_without_the_default_loader(self):
+        self.load("fa-code-executor")
+        plan = self.plan(
+            self.confined(
+                self.distributed(PREVIOUS), "apparmor:fa-code-executor-relaxed"
+            )
+        )
+        self.assertBlocked(plan)
+        self.assertReason(
+            plan,
+            "code-executor runs under the AppArmor profile fa-code-executor-relaxed, which this host has not "
+            "loaded, so Docker would not start it after the restart and code evals would stop working. Load it "
+            "on the Docker host first, or set CODE_EXECUTOR_APPARMOR_PROFILE in .env to a profile the host has "
+            "loaded or to unconfined (INSTALLATION.md › Code evals and the sandbox), then check again",
+        )
+
+
+class EmptyVersionKeyTests(PlanTestCase):
+    """An empty or unset version key in .env uses the running image's version, not the new compose default."""
+
+    def test_empty_env_key_with_new_compose_default_uses_running_version(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        item = self.component(plan, "standalone")
+        self.assertEqual(item["current_version"], PREVIOUS)
+        self.assertEqual(
+            item["current_source"],
+            "running image (FUTURE_AGI_VERSION unset in .env)",
+        )
+        self.assertEqual(item["action"], "update")
+        self.assertEqual(plan["current_versions"], [PREVIOUS])
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_absent_env_key_with_new_compose_default_uses_running_version(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", PREVIOUS)
+        # Keep .env.example from adding a missing-key refusal for FUTURE_AGI_VERSION here.
+        self.write(".env.example", "SECRET_KEY=\n")
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["current_version"], PREVIOUS)
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_empty_env_key_already_running_target_is_up_to_date(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", TARGET)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UP_TO_DATE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["action"], "keep")
+        self.assertEqual(plan["env_changes"], {})
+
+    def test_empty_env_key_with_mixed_running_versions_is_still_blocked(self):
+        installation = self.distributed(
+            TARGET,
+            extra_env={"FUTURE_AGI_VERSION": ""},
+            labels={"backend": PREVIOUS, "worker": TARGET},
+        )
+        plan = self.plan(installation)
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan, "backend containers run different versions (v1.51.0, v1.52.0)"
+        )
+        self.assertNoReasonContaining(plan, "without restarting")
+
+    def test_empty_env_key_with_newer_running_container_refuses_downgrade(self):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "postgres": "postgres:16-alpine",
+            },
+            env={"FUTURE_AGI_VERSION": "", "SECRET_KEY": "not-a-real-secret-value"},
+        ).run("app", "v1.53.0")
+        plan = self.plan(installation)
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan, "standalone runs v1.53.0, newer than this release (v1.52.0)"
+        )
+        self.assertNoReasonContaining(plan, "without restarting")
+
+    def test_empty_env_key_for_newly_added_service_without_container_uses_compose_default(
+        self,
+    ):
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{TARGET}",
+                "code-executor": f"futureagi/code-executor:{TARGET}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={
+                "FUTURE_AGI_VERSION": "",
+                "CODE_EXECUTOR_VERSION": "",
+                "SECRET_KEY": "not-a-real-secret-value",
+            },
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation)
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+        self.assertEqual(self.component(plan, "standalone")["current_version"], PREVIOUS)
+        self.assertEqual(self.component(plan, "standalone")["action"], "update")
+        self.assertEqual(
+            self.component(plan, "code_executor")["current_source"],
+            "compose default (CODE_EXECUTOR_VERSION unset in .env)",
+        )
+        self.assertEqual(plan["env_changes"], {"FUTURE_AGI_VERSION": TARGET})
+
+    def test_explicitly_changed_non_empty_env_key_is_still_refused(self):
+        plan = self.plan(self.standalone(TARGET, label=PREVIOUS))
+        self.assertBlocked(plan)
+        self.assertReasonContaining(
+            plan,
+            "service app runs v1.51.0, but FUTURE_AGI_VERSION in .env is v1.52.0: "
+            "the env file was changed without restarting the stack",
+        )
+
+
+class NewlyAddedDefaultServiceLayoutTests(PlanTestCase):
+    """Keeping an older compose file when a release adds a new default service is a layout change."""
+
+    def _retained_authorization(self, manifest, retained_files):
+        from deploy.update.compatibility import DeploymentAuthorization
+        from deploy.update.manifest import canonical_json
+
+        raw = canonical_json(manifest)
+        auth = DeploymentAuthorization(
+            target_manifest_sha256=hashlib.sha256(raw).hexdigest(),
+            predecessor_raw_sha256="a" * 64,
+            execution_deployment={"files": dict(retained_files)},
+            row={},
+        )
+        return auth, raw
+
+    def test_retained_compose_missing_new_default_service_is_blocked(self):
+        # Installed checkout stays on the older compose file (app, postgres, clickhouse; no code-executor).
+        self.write("docker-compose.yml", "services:\n  app:\n    image: old\n")
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        # Target release changed docker-compose.yml (adding code-executor as a default service).
+        manifest["deployment"]["files"]["docker-compose.yml"] = "f" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertBlocked(plan)
+        self.assertEqual(plan["deployment_drift"], [])
+        reason = self.assertReasonContaining(plan, "code-executor")
+        self.assertIn("layout change", reason)
+        self.assertIn("manual update", reason)
+        self.assertIn("changing only the image version is not supported", reason)
+
+    def test_retained_compose_with_new_default_service_present_is_allowed(self):
+        self.write("docker-compose.yml", "services:\n  app:\n    image: with-ce\n")
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        manifest["deployment"]["files"]["docker-compose.yml"] = "f" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = (
+            FakeInstallation(
+                self.root,
+                services={
+                    "app": f"futureagi/standalone:{PREVIOUS}",
+                    "code-executor": f"futureagi/code-executor:{PREVIOUS}",
+                    "postgres": "postgres:16-alpine",
+                    "clickhouse": "clickhouse/clickhouse-server:25.3",
+                },
+                env={
+                    "FUTURE_AGI_VERSION": PREVIOUS,
+                    "CODE_EXECUTOR_VERSION": PREVIOUS,
+                    "SECRET_KEY": "x",
+                },
+            )
+            .run("app", PREVIOUS)
+            .run("code-executor", PREVIOUS)
+        )
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+
+    def test_retained_compose_unchanged_between_releases_is_not_blocked(self):
+        retained_files = deployment_hashes(self.root, list(DEFAULT_FILES))
+        manifest = self.manifest()
+        # Only .env.example changed between releases; docker-compose.yml did not.
+        manifest["deployment"]["files"][".env.example"] = "e" * 64
+        auth, raw = self._retained_authorization(manifest, retained_files)
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(
+            installation,
+            manifest=manifest,
+            deployment_authorization=auth,
+            raw_manifest=raw,
+        )
+        self.assertEqual(plan["decision"], UPDATE_AVAILABLE, plan["reasons"])
+
+    def test_manual_check_with_older_standalone_compose_names_missing_default_service(
+        self,
+    ):
+        manifest = self.manifest()
+        self.write("docker-compose.yml", "services:\n  app:\n    image: older\n")
+        installation = FakeInstallation(
+            self.root,
+            services={
+                "app": f"futureagi/standalone:{PREVIOUS}",
+                "postgres": "postgres:16-alpine",
+                "clickhouse": "clickhouse/clickhouse-server:25.3",
+            },
+            env={"FUTURE_AGI_VERSION": PREVIOUS, "SECRET_KEY": "x"},
+        ).run("app", PREVIOUS)
+        plan = self.plan(installation, manifest=manifest)
+        self.assertBlocked(plan)
+        self.assertEqual(plan["deployment_drift"], ["docker-compose.yml"])
+        reason = self.assertReasonContaining(plan, "code-executor")
+        self.assertIn("layout change", reason)
+        self.assertIn("manual update", reason)
+
+    def test_missing_default_services_helper_names_any_new_default_service(self):
+        from deploy.update.plan import (
+            _missing_default_services_reason,
+            missing_default_services,
+        )
+
+        layout = self.write(
+            "layout.json",
+            json.dumps(
+                {
+                    "services": {
+                        "app": {"profiles": []},
+                        "code-executor": {"profiles": []},
+                        "new-worker": {"profiles": []},
+                        "serving": {"profiles": ["ml"]},
+                    }
+                }
+            ),
+        )
+        missing = missing_default_services(
+            "standalone", {"app": {}}, layout_path=layout
+        )
+        self.assertEqual(missing, ["code-executor", "new-worker"])
+        reason = _missing_default_services_reason(missing, TARGET)
+        self.assertIn("code-executor, new-worker", reason)
+        self.assertIn("default services", reason)
+        self.assertIn("manual update", reason)
 
 
 if __name__ == "__main__":

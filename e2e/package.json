@@ -17,7 +17,7 @@
     "selftest:docs": "node --test harness/skills-r3/docs.test.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.57.0",
+    "@playwright/test": "^1.63.0",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.0",
     "fflate": "0.8.2",

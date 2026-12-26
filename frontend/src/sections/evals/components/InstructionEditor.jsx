@@ -277,6 +277,7 @@ const InstructionEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
   label = "Instructions",
   templateFormat = "mustache",
   onTemplateFormatChange,
@@ -679,7 +680,7 @@ const InstructionEditor = ({
             >
               <Typography
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 600,
                   fontFamily: "monospace",
                   color: "text.secondary",
@@ -688,7 +689,7 @@ const InstructionEditor = ({
                 {TEMPLATE_FORMATS.find((f) => f.value === templateFormat)
                   ?.icon || "{{x}}"}
               </Typography>
-              <Typography variant="caption" sx={{ fontSize: "12px" }}>
+              <Typography variant="caption" sx={{ fontSize: "11px" }}>
                 {TEMPLATE_FORMATS.find((f) => f.value === templateFormat)
                   ?.label || "Mustache"}
               </Typography>
@@ -698,7 +699,7 @@ const InstructionEditor = ({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled" }}
               />
             </ButtonBase>
@@ -726,7 +727,7 @@ const InstructionEditor = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 600,
                       fontFamily: "monospace",
                       width: 40,
@@ -742,14 +743,14 @@ const InstructionEditor = ({
                   <Box>
                     <Typography
                       variant="body2"
-                      sx={{ fontSize: "12px", fontWeight: 600 }}
+                      sx={{ fontSize: "11px", fontWeight: 600 }}
                     >
                       {fmt.label}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                     >
                       {fmt.description}
                     </Typography>
@@ -808,7 +809,7 @@ const InstructionEditor = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     Generating...
                   </Typography>
@@ -831,14 +832,14 @@ const InstructionEditor = ({
                     }
                     if (e.key === "Escape") handleClose();
                   }}
-                  sx={{ fontSize: "12px", flex: 1 }}
+                  sx={{ fontSize: "11px", flex: 1 }}
                 />
               ) : (
                 <Typography
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -888,7 +889,7 @@ const InstructionEditor = ({
                   >
                     <Iconify
                       icon="solar:round-arrow-up-linear"
-                      width={20}
+                      width={18}
                       sx={{
                         color: aiPrompt.trim()
                           ? "primary.main"
@@ -900,7 +901,7 @@ const InstructionEditor = ({
                 <IconButton size="small" onClick={handleClose}>
                   <Iconify
                     icon="solar:close-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </IconButton>
@@ -926,7 +927,7 @@ const InstructionEditor = ({
                     if (e.key === "Escape") handleClose();
                   }}
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     borderTop: "1px solid",
                     borderColor: "divider",
                     pt: 0.75,
@@ -973,7 +974,7 @@ const InstructionEditor = ({
               outline: "none !important",
               padding: 0,
               minHeight: 140,
-              fontSize: "12px",
+              fontSize: "11px",
               lineHeight: 1.6,
               ...(disabled && { cursor: "not-allowed !important" }),
             },
@@ -1026,6 +1027,7 @@ const InstructionEditor = ({
               openModelMenuSignal={openModelMenuSignal}
               outputType={outputType}
               choiceCount={choiceCount}
+              excludeModels={excludeModels}
             />
           </Box>
           {!aiOpen && (
@@ -1042,7 +1044,7 @@ const InstructionEditor = ({
               >
                 <SvgColor
                   src="/assets/icons/navbar/ic_falcon_ai.svg"
-                  sx={{ width: 20, height: 20, color: "primary.main" }}
+                  sx={{ width: 18, height: 18, color: "primary.main" }}
                 />
               </IconButton>
             </Tooltip>

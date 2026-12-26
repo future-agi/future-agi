@@ -43,7 +43,7 @@ const ExpressionHelp = ({ dense = false }) => (
           <Box
             component="li"
             key={line}
-            sx={{ fontFamily: MONO, fontSize: 12, lineHeight: 1.7 }}
+            sx={{ fontFamily: MONO, fontSize: 11, lineHeight: 1.7 }}
           >
             {line}
           </Box>

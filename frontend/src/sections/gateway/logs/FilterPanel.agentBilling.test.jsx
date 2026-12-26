@@ -13,6 +13,50 @@ vi.mock("./hooks/useMetadataValues", () => ({
 
 const field = (label) => screen.getByText(label).parentElement;
 
+// The request-logs API filters on each of them (agentcc/views/request_log.py
+// _apply_filters).
+describe("FilterPanel fields", () => {
+  it("offers Run, Agent, Step, Error class, Policy variant and Category in this build", () => {
+    render(
+      <FilterPanel open onClose={vi.fn()} filters={{}} onApply={vi.fn()} />,
+    );
+    for (const label of [
+      "Billing mode",
+      "Run ID",
+      "Agent ID",
+      "Step",
+      "Error class",
+      "Policy variant",
+      "Category",
+    ]) {
+      expect(screen.getByText(label), label).toBeInTheDocument();
+    }
+    const note = screen.getByText(/search the last 30 days unless you choose/);
+    expect(note).toHaveTextContent(
+      /the Messages, Responses, text completion, Gemini, image and audio APIs record no run, agent or step/,
+    );
+  });
+
+  it("keeps the Denied quick filter through an unrelated edit", async () => {
+    const user = userEvent.setup();
+    const onApply = vi.fn();
+    render(
+      <FilterPanel
+        open
+        onClose={vi.fn()}
+        filters={{ errorCategory: "denied" }}
+        onApply={onApply}
+      />,
+    );
+    await user.type(screen.getByPlaceholderText("e.g., user_123"), "user-1");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).toHaveBeenCalledWith({
+      errorCategory: "denied",
+      userId: "user-1",
+    });
+  });
+});
+
 describe("FilterPanel agent and billing filters", () => {
   it("keeps applied values through a reopen and Apply", async () => {
     const user = userEvent.setup();
@@ -79,10 +123,10 @@ describe("FilterPanel agent and billing filters", () => {
     });
   });
 
-  // Routing policies have no page on this console (Policies is hidden), so
-  // no request can be told apart by its policy variant: the field is not
-  // offered. A variant already in the URL is kept on Apply.
-  it("offers no Policy variant field, and keeps one from the URL on Apply", async () => {
+  // The gateway stamps the variant on every request of an organization, and a
+  // staged rollout is set in the org's routing config, so the field works
+  // without the Policies page.
+  it("picks a policy variant and keeps one from the URL on Apply", async () => {
     const user = userEvent.setup();
     const onApply = vi.fn();
     render(
@@ -93,9 +137,14 @@ describe("FilterPanel agent and billing filters", () => {
         onApply={onApply}
       />,
     );
-    expect(screen.queryByText("Policy variant")).toBeNull();
+    const variant = within(field("Policy variant")).getByRole("combobox");
+    expect(variant).toHaveTextContent("Stable");
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(onApply).toHaveBeenCalledWith({ policyVariant: "stable" });
+    expect(onApply).toHaveBeenLastCalledWith({ policyVariant: "stable" });
+    await user.click(variant);
+    await user.click(screen.getByRole("option", { name: "Candidate" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).toHaveBeenLastCalledWith({ policyVariant: "candidate" });
   });
 
   // Managed billing is offered only when managed models are available.

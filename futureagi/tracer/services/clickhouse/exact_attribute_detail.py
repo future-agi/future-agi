@@ -15,12 +15,20 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tracer.services.clickhouse.attribute_reads import (
     V2AttributeQueryExecutor,
-    validate_attribute_key,
+    validate_value_attribute_key,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.value_recording_gate import (
+    decide_url_values,
+    value_holds_a_url,
+)
+
+if TYPE_CHECKING:
+    from tracer.services.simulation_recordings import EvidenceExecute
 
 EXACT_ATTRIBUTE_DETAIL_HORIZON_DAYS = 365
 EXACT_ATTRIBUTE_DETAIL_TOP_VALUES = 100
@@ -310,6 +318,122 @@ def _decode_json_value(raw: Any) -> Any:
         return raw
 
 
+def _gate_detail_top_values(
+    *,
+    project_id: str,
+    attribute_key: str,
+    window_start: datetime,
+    window_end: datetime,
+    ranked_rows: list[dict[str, Any]],
+    top_values: list[dict[str, Any]],
+    organization: Any,
+    trace_execute: EvidenceExecute | None,
+) -> tuple[list[dict[str, Any]], bool, int]:
+    """Gate URL-bearing top values by their source traces' recording verdict.
+
+    Only URL-bearing values with a keeping source trace are served. Values
+    that are withheld or cannot be verified (no source trace, a failed or
+    timed-out lookup, a read-only lane) are dropped. Returns the gated values,
+    whether a lookup errored, and how many values were dropped without a
+    verdict. A detail with no errored lookup, one stopped
+    at a read or time limit included, stays complete so its counts, types, and
+    non-URL values are still published; an errored one is marked degraded by
+    the caller so the exact snapshot is not published and the refresh is
+    retried.
+    """
+    string_candidates: list[str] = []
+    extra_candidates: list[str] = []
+    extra_decoded: dict[str, Any] = {}
+    url_flags: list[bool] = []
+
+    for row, entry in zip(ranked_rows, top_values, strict=True):
+        raw_json = row.get("value_json")
+        decoded = entry["value"]
+        holds_url = value_holds_a_url(decoded) or (
+            isinstance(raw_json, str) and value_holds_a_url(raw_json)
+        )
+        url_flags.append(holds_url)
+        if not holds_url:
+            continue
+        entry_type = entry["type"]
+        if entry_type == "string":
+            if isinstance(decoded, str):
+                string_candidates.append(decoded)
+        elif entry_type in {"array", "map", "json"}:
+            if isinstance(raw_json, str) and raw_json:
+                extra_candidates.append(raw_json)
+                extra_decoded[raw_json] = decoded
+
+    if not any(url_flags):
+        return top_values, False, 0
+
+    memo: dict[Any, Any] = {}
+    errored = False
+    unchecked = 0
+    # The detail runs only in the exact-aggregation worker; give the gate the
+    # same wall as the detail statement instead of the 5 s foreground default.
+    deadline = ReadDeadline.start(EXACT_ATTRIBUTE_DETAIL_QUERY_TIMEOUT_MS)
+    served_strings: frozenset[str] = frozenset()
+    if string_candidates:
+        string_verdicts = decide_url_values(
+            string_candidates,
+            project_ids=[project_id],
+            value_sql="attrs_string[%(sv_key)s]",
+            held_sql="mapContains(attrs_string, %(sv_key)s)",
+            attribute_key=attribute_key,
+            window_start=window_start,
+            window_end=window_end,
+            slice_over_budget=True,
+            organization=organization,
+            deadline=deadline,
+            trace_execute=trace_execute,
+            memo=memo,
+        )
+        served_strings = string_verdicts.served
+        errored = errored or string_verdicts.errored
+        unchecked += len(string_verdicts.omitted)
+
+    served_extra: frozenset[str] = frozenset()
+    if extra_candidates:
+        extra_verdicts = decide_url_values(
+            extra_candidates,
+            project_ids=[project_id],
+            value_sql="JSONExtractRaw(attributes_extra, %(sv_key)s)",
+            held_sql=(
+                "attributes_extra NOT IN ('', '{}', 'null') "
+                "AND JSONHas(attributes_extra, %(sv_key)s)"
+            ),
+            attribute_key=attribute_key,
+            window_start=window_start,
+            window_end=window_end,
+            slice_over_budget=True,
+            organization=organization,
+            deadline=deadline,
+            trace_execute=trace_execute,
+            memo=memo,
+            value_to_attribute=extra_decoded,
+        )
+        served_extra = extra_verdicts.served
+        errored = errored or extra_verdicts.errored
+        unchecked += len(extra_verdicts.omitted)
+
+    gated: list[dict[str, Any]] = []
+    for row, entry, holds_url in zip(ranked_rows, top_values, url_flags, strict=True):
+        if not holds_url:
+            gated.append(entry)
+            continue
+        entry_type = entry["type"]
+        if entry_type == "string":
+            if isinstance(entry["value"], str) and entry["value"] in served_strings:
+                gated.append(entry)
+        elif entry_type in {"array", "map", "json"}:
+            raw_json = row.get("value_json")
+            if isinstance(raw_json, str) and raw_json in served_extra:
+                gated.append(entry)
+
+    return gated, errored, unchecked
+
+
 def read_exact_attribute_detail(
     *,
     project_id: str,
@@ -317,11 +441,22 @@ def read_exact_attribute_detail(
     executor: V2AttributeQueryExecutor | None = None,
     window_end: datetime | None = None,
     horizon_days: int = EXACT_ATTRIBUTE_DETAIL_HORIZON_DAYS,
+    organization: Any = None,
+    trace_execute: EvidenceExecute | None = None,
 ) -> dict[str, Any]:
     """Compute one complete exact detail payload in one ClickHouse statement."""
 
     started = monotonic()
-    key = validate_attribute_key(attribute_key)
+    key = validate_value_attribute_key(attribute_key)
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # The promoted content keys and the sentinels have no exact SQL value on
+    # items_v1 rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(
+        key, surface="exact_attribute_detail", project_ids=project_id
+    )
     end = _utc(window_end or datetime.now(UTC))
     start = end - timedelta(days=max(1, min(int(horizon_days), 365)))
     query_executor = executor or V2AttributeQueryExecutor()
@@ -405,6 +540,16 @@ def read_exact_attribute_detail(
         }
         for row in ranked_rows
     ]
+    top_values, url_lookup_errored, values_omitted = _gate_detail_top_values(
+        project_id=str(project_id),
+        attribute_key=key,
+        window_start=start,
+        window_end=end,
+        ranked_rows=ranked_rows,
+        top_values=top_values,
+        organization=organization,
+        trace_execute=trace_execute,
+    )
     payload: dict[str, Any] = {
         **common,
         "type": attribute_type,
@@ -413,6 +558,14 @@ def read_exact_attribute_detail(
         "unique_values": unique_values,
         "top_values": top_values,
     }
+    if values_omitted:
+        payload["top_values_omitted"] = values_omitted
+    if url_lookup_errored:
+        # A failed or timed-out URL lookup left values unchecked: never publish
+        # this as a complete snapshot, so the refresh is retried.
+        payload["query_complete"] = False
+        payload["query_status"] = "degraded"
+        payload["query_error_code"] = "query_failed"
     if "number" in by_type:
         numeric = by_type["number"][0]
         stats = {

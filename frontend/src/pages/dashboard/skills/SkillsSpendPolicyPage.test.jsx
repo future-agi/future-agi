@@ -44,7 +44,9 @@ vi.mock("src/sections/falcon-ai/components/FalconAIFab", () => ({
   useOpenFalconAI: () => () => undefined,
   FalconIcon: () => null,
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// Only the toast is replaced. The layout reaches the Agent contexts library, whose Filter panel's imports reach the
+// app snackbar, whose styles wrap notistack's own components.
+vi.mock("notistack", async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
 const policy = {
   revision: 0,
   enabled: false,

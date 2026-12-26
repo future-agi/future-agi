@@ -290,6 +290,26 @@ class TestRefused:
         )
         assert not EvidenceImport.no_workspace_objects.exists()
 
+    def test_a_text_transcript_with_mid_turn_unknown_speaker_is_refused(
+        self, client, environment
+    ):
+        bad = "User: e2e-ask-0: where is my refund\nManager: let me check"
+
+        response = _post(
+            client,
+            environment,
+            _transcript(bad, "text", "Pasted transcript"),
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["error"] == "transcript_unreadable"
+        assert body["message"] == (
+            "Transcript 1 (Pasted transcript): Line 2: Unknown speaker 'Manager': "
+            "use User or Agent."
+        )
+        assert not EvidenceImport.no_workspace_objects.exists()
+
     @pytest.mark.parametrize(
         "body, field",
         [

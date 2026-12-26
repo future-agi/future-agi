@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "doodle"
-version: "1.0.0"
+version: "1.0.1"
 name: "Doodle"
 description: "Group meeting polls, 1:1 scheduling requests, and team booking pages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.doodle.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.doodle.com"

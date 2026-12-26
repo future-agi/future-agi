@@ -20,6 +20,7 @@ import (
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/edge"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -29,11 +30,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video"
@@ -79,10 +82,13 @@ type Handlers struct {
 	// Per-org multi-tenant support.
 	tenantStore      *tenant.Store
 	orgProviderCache *providers.OrgProviderCache
+	rateLimiter      *ratelimitplugin.Plugin
 
 	// Enterprise multi-account credential pooling.
-	accountPoolMgr    *accountpool.Manager
-	accountPoolCaller accountpool.CallerResolver
+	accountPoolMgr             *accountpool.Manager
+	accountPoolCaller          accountpool.CallerResolver
+	copilotPoolCache           *copilotPoolCache
+	allowConfigBaseURLForOAuth bool // test-only: always false in production
 
 	// Key store for early org_id peek (before auth plugin runs).
 	keyStore *authpkg.KeyStore
@@ -98,7 +104,8 @@ type Handlers struct {
 	// reserveDefaultOutputTokens is managed.reserve_default_output_tokens:
 	// the output a hold assumes for a request with no max output, below the
 	// model's own maximum (heldResponsesUsage, as the credits plugin's hold).
-	reserveDefaultOutputTokens int
+	reserveDefaultOutputTokens            int
+	requireInternalListenerForProviderKey bool
 	// mixedBillingChains is managed.mixed_billing_chains: whether one
 	// request's attempts may change billing mode (managed to byok or back).
 	// Off, mixedBillingRefusal skips every such hop (mixed_billing.go).
@@ -202,7 +209,9 @@ func orgModelMatches(registeredModel, requestedModel, providerID string) bool {
 }
 
 // applyCacheHeaders copies the cache request headers into the metadata the
-// cache plugin reads. Every route that runs the cache plugin calls it.
+// cache plugin reads. Every route that runs the cache plugin calls it. The
+// edge worker and async markers are named in the reserved edge_cache family,
+// so a caller's own edge_region or async_request stays its dimension.
 func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("x-agentcc-cache-ttl"); v != "" {
 		rc.Metadata["cache_ttl"] = v
@@ -216,6 +225,30 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("Cache-Control"); v != "" {
 		rc.Metadata["cache_control"] = v
 	}
+	if v := r.Header.Get("x-agentcc-edge-region"); v != "" {
+		rc.Metadata["edge_cache_region"] = v
+	}
+	if v := r.Header.Get(edge.WorkerVersionHeader); v != "" {
+		rc.Metadata["edge_cache_worker_version"] = v
+	}
+	if r.Header.Get("x-agentcc-async") == "true" {
+		rc.Metadata["edge_cache_async"] = "true"
+		return
+	}
+	if r.Header.Get(edge.WorkerVersionHeader) == edge.WorkerVersion {
+		if v := r.Header.Get("If-None-Match"); v != "" {
+			rc.Metadata["if_none_match"] = v
+		}
+	}
+}
+
+func isConditionalCacheHit(rc *models.RequestContext) bool {
+	return rc.Flags.CacheHit && rc.Metadata["cache_status"] == "hit_conditional" && len(rc.Errors) == 0
+}
+
+func (h *Handlers) writeConditionalCacheHit(w http.ResponseWriter, rc *models.RequestContext) {
+	h.setAgentccHeadersForProvider(w, rc, nil)
+	w.WriteHeader(http.StatusNotModified)
 }
 
 func setAuthMetadataFromRequest(rc *models.RequestContext, r *http.Request) {
@@ -352,8 +385,15 @@ func orgBuildErrorFromContext(ctx context.Context) error {
 }
 
 func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	var deniedCount int
+	var firstDeniedID string
 	if orgID != "" {
-		p, providerID, upstream, host, err := h.orgRouteFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil)
+		allowedCSV := ""
+		if rc != nil && rc.Metadata != nil {
+			allowedCSV = rc.Metadata[metaKeyAllowedProviders]
+		}
+		p, providerID, upstream, host, dCount, dID, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, allowedCSV, rc.Flags.AdmissionDryRun != nil)
+		deniedCount, firstDeniedID = dCount, dID
 		if p != nil {
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = model
@@ -369,7 +409,10 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			if rc.Request == nil {
 				return nil, "", primaryErr
 			}
-			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, model)
+			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, orgCfg, model)
+		}
+		if deniedCount > 0 && h.orgProvidersOnly(ctx, rc) {
+			return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
 		}
 	}
 	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
@@ -377,7 +420,21 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 	} else if ok {
 		return p, upstream, nil
 	}
-	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+	p, upstream, err := h.resolveProviderFor(ctx, rc, orgCfg, orgCfg, model)
+	if err != nil && deniedCount > 0 {
+		var apiErr *models.APIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+			return nil, "", keyOrgProvidersDeniedError(deniedCount, firstDeniedID)
+		}
+	}
+	return p, upstream, err
+}
+
+func keyOrgProvidersDeniedError(deniedCount int, firstDeniedID string) *models.APIError {
+	if deniedCount == 1 && firstDeniedID != "" {
+		return errKeyProviderDenied(firstDeniedID)
+	}
+	return errKeyNoAllowedProvider()
 }
 
 // SetCaptureStreamContent enables reassembly of streamed completions. Off by
@@ -603,6 +660,9 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	if ag, ok := apiKey.Metadata["access_groups"]; ok && ag != "" {
 		rc.Metadata["key_access_groups"] = ag
 	}
+	if byok, ok := apiKey.Metadata["auth_platform_byok"]; ok && byok != "" {
+		rc.Metadata[platformByokMetadata] = byok
+	}
 	// The key's content mode, for step 5. Copied whenever the key is
 	// found, empty included, so resolveContentMode never looks the key up
 	// again. Step 5 and the logging plugin keep an empty copy out of the log.
@@ -675,7 +735,7 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 // id the org registered on rc when it differs from model
 // (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
-	p, providerID, upstream, host, _ := h.orgRouteFor(orgID, orgCfg, model)
+	p, providerID, upstream, host, _ := h.orgRouteFor(rc, orgID, orgCfg, model)
 	if p == nil {
 		return nil, "", ""
 	}
@@ -692,8 +752,8 @@ func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, o
 // prefix; "" for a model_map route to a provider that does not list model.
 // When it cannot be built, it returns the failure and that provider's ID
 // instead.
-func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, error) {
-	p, providerID, _, host, err := h.orgRouteFor(orgID, orgCfg, model, dryRun...)
+func (h *Handlers) orgProviderFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, error) {
+	p, providerID, _, host, err := h.orgRouteFor(rc, orgID, orgCfg, model, dryRun...)
 	return p, providerID, host, err
 }
 
@@ -713,6 +773,9 @@ func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model 
 //     matches model, in sorted provider-id order (byte order): the first that
 //     builds.
 //
+// Rules 1 and 3 pass over a provider that the org's provider lock or data
+// policy refuses for rc while another one serves model.
+//
 // A provider that lists model is sent the id it registered for it
 // (orgProviderListing), in the form its adapter needs (orgModelFor), and
 // that id is the fourth result; it is "" when the provider does not list
@@ -720,50 +783,106 @@ func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model 
 //
 // When the provider it chose (or every one that lists model) fails to build,
 // it returns the first failure and that provider's ID instead.
-func (h *Handlers) orgRouteFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
-	return h.orgRouteForExcluding(orgID, orgCfg, model, nil, dryRun...)
+func (h *Handlers) orgRouteFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	return h.orgRouteForExcluding(rc, orgID, orgCfg, model, nil, dryRun...)
 }
 
-func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
+func (h *Handlers) orgRouteForExcluding(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	p, providerID, upstream, host, _, _, err := h.orgRouteForFiltered(rc, orgID, orgCfg, model, excluded, "", dryRun...)
+	return p, providerID, upstream, host, err
+}
+
+func providerAllowedByCSV(allowedCSV, providerID string) bool {
+	return allowedCSV == "" || eligibility.CSVContains(allowedCSV, providerID)
+}
+
+func (h *Handlers) orgRouteForFiltered(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, allowedCSV string, dryRun ...bool) (providers.Provider, string, string, string, int, string, error) {
 	if orgCfg == nil || h.orgProviderCache == nil {
-		return nil, "", model, "", nil
+		return nil, "", model, "", 0, "", nil
+	}
+	deniedIDs := make(map[string]struct{})
+	var firstDeniedID string
+	noteDenied := func(id string) {
+		if _, seen := deniedIDs[id]; !seen {
+			deniedIDs[id] = struct{}{}
+			if firstDeniedID == "" {
+				firstDeniedID = id
+			}
+		}
+	}
+	// The first provider the org's rules pass over is the answer only when no
+	// other serves model: the caller's own check then refuses the call with
+	// the rule as the reason.
+	var refused struct {
+		p                        providers.Provider
+		providerID, upstream, id string
+	}
+	ruledOut := func(p providers.Provider, providerID, upstream, id string) bool {
+		if !passedOver(h.ownKeyPolicyRefusal(rc, orgCfg, providerID, upstream, p), model, providerID) {
+			return false
+		}
+		if refused.p == nil {
+			refused.p, refused.providerID, refused.upstream, refused.id = p, providerID, upstream, id
+		}
+		return true
 	}
 	if providerID, upstream, ok := orgMappedRoute(orgCfg, model); ok && !excluded[providerID] {
-		pcfg := orgCfg.Providers[providerID]
-		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
-		if err != nil {
-			if len(dryRun) == 0 || !dryRun[0] {
-				slog.Warn("failed to create org provider for mapped model",
-					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			noteDenied(providerID)
+		} else {
+			pcfg := orgCfg.Providers[providerID]
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+			if err != nil {
+				if len(dryRun) == 0 || !dryRun[0] {
+					slog.Warn("failed to create org provider for mapped model",
+						"org_id", orgID, "provider", providerID, "model", model, "error", err)
+				}
+				return nil, providerID, model, "", len(deniedIDs), firstDeniedID, err
 			}
-			return nil, providerID, model, "", err
+			host, listed := orgProviderListing(pcfg, providerID, model)
+			if listed {
+				upstream = orgModelFor(p, model, host)
+			}
+			if !ruledOut(p, providerID, upstream, host) {
+				return p, providerID, upstream, host, len(deniedIDs), firstDeniedID, nil
+			}
 		}
-		if host, ok := orgProviderListing(pcfg, providerID, model); ok {
-			return p, providerID, orgModelFor(p, model, host), host, nil
-		}
-		return p, providerID, upstream, "", nil
 	}
 	if providerID, pcfg := orgPrefixProvider(orgCfg, model); pcfg != nil && !excluded[providerID] {
-		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
-		if err != nil {
-			if len(dryRun) == 0 || !dryRun[0] {
-				slog.Warn("failed to create org provider for model",
-					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			noteDenied(providerID)
+		} else {
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+			if err != nil {
+				if len(dryRun) == 0 || !dryRun[0] {
+					slog.Warn("failed to create org provider for model",
+						"org_id", orgID, "provider", providerID, "model", model, "error", err)
+				}
+				if refused.p != nil {
+					return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
+				}
+				return nil, providerID, model, "", len(deniedIDs), firstDeniedID, err
 			}
-			return nil, providerID, model, "", err
+			host, _ := orgProviderListing(pcfg, providerID, model)
+			return p, providerID, orgModelFor(p, model, host), host, len(deniedIDs), firstDeniedID, nil
 		}
-		host, _ := orgProviderListing(pcfg, providerID, model)
-		return p, providerID, orgModelFor(p, model, host), host, nil
 	}
 	var failedID string
 	var firstErr error
 	for after, started := "", false; ; started = true {
 		providerID, pcfg := nextOrgProviderListing(orgCfg, model, after, started)
 		if pcfg == nil {
-			return nil, failedID, model, "", firstErr
+			if refused.p != nil {
+				return refused.p, refused.providerID, refused.upstream, refused.id, len(deniedIDs), firstDeniedID, nil
+			}
+			return nil, failedID, model, "", len(deniedIDs), firstDeniedID, firstErr
 		}
 		after = providerID
 		if excluded[providerID] {
+			continue
+		}
+		if !providerAllowedByCSV(allowedCSV, providerID) {
+			noteDenied(providerID)
 			continue
 		}
 		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
@@ -778,8 +897,24 @@ func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, 
 			continue
 		}
 		host, _ := orgProviderListing(pcfg, providerID, model)
-		return p, providerID, orgModelFor(p, model, host), host, nil
+		upstream := orgModelFor(p, model, host)
+		if ruledOut(p, providerID, upstream, host) {
+			continue
+		}
+		return p, providerID, upstream, host, len(deniedIDs), firstDeniedID, nil
 	}
+}
+
+// passedOver reports whether refusal, the answer of the org's provider lock or
+// data policy for providerID, leaves it out of the choice of a provider for
+// model. One the caller named ("<provider>/<model>", compared without case as
+// orgPrefixProvider does) is never passed over: its refusal is the answer.
+func passedOver(refusal *models.APIError, model, providerID string) bool {
+	if refusal == nil {
+		return false
+	}
+	prefix, _, ok := strings.Cut(model, "/")
+	return !ok || !strings.EqualFold(prefix, providerID)
 }
 
 // orgPrefixProvider is the org's usable provider that a "<provider>/<model>"
@@ -885,6 +1020,22 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 	// Per-org cache backend info for observability.
 	if cache.Backend != "" {
 		rc.Metadata["org_cache_backend"] = cache.Backend
+	}
+
+	// Semantic caching is opt-in per org: default OFF unless the org explicitly
+	// enables cache.semantic.enabled so a different prompt is never answered
+	// with another prompt's cached reply by default.
+	const (
+		minOrgSemanticThreshold = 0.50
+		maxOrgSemanticThreshold = 1.00
+	)
+	if cache.Semantic != nil && cache.Semantic.Enabled {
+		rc.Metadata["org_cache_semantic_enabled"] = "true"
+		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
+			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
+		}
+	} else {
+		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
 }
 
@@ -1266,25 +1417,33 @@ func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provide
 // resolveTimeout holds it at server.max_request_timeout; an async job runs to
 // it (AsyncMiddleware).
 func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
-		return d
+	own, ok := h.orgModelTimeout(rc, r)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
 	}
-	if d, ok := h.orgModelTimeout(rc, r); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return headerTimeoutOr(r, own)
 }
 
 // requestTimeoutFor is requestTimeout under orgCfg, the org config the
 // request is routed by: the effective one on chat.
 func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
-	if d, ok := middleware.RequestTimeoutHeader(r); ok {
+	own, ok := orgModelTimeoutFor(orgCfg, rc.Model)
+	if !ok {
+		own = h.nodeModelTimeout(rc.Model)
+	}
+	return headerTimeoutOr(r, own)
+}
+
+// headerTimeoutOr is the request's timeout header, else own, the gateway's
+// timeout for the request. It records own on the request either way, so a call
+// the header ends can be told from one the gateway would have ended by then
+// (models.EndedByCaller).
+func headerTimeoutOr(r *http.Request, own time.Duration) time.Duration {
+	models.SetGatewayTimeout(r.Context(), own)
+	if d, asked := middleware.RequestTimeoutHeader(r); asked {
 		return d
 	}
-	if d, ok := orgModelTimeoutFor(orgCfg, rc.Model); ok {
-		return d
-	}
-	return h.nodeModelTimeout(rc.Model)
+	return own
 }
 
 // resolveTimeout returns the effective timeout for a request under the
@@ -1317,6 +1476,7 @@ func (h *Handlers) clampTimeout(d time.Duration) time.Duration {
 func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
@@ -1470,6 +1630,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Platform execution metadata headers are trusted only after chatPreRoute
+	// has peeked the caller key and stamped key_auth_platform_byok == "true".
+	applyPlatformMetadataHeaders(rc, r)
 
 	// The effective config's timeout (header > its model timeout > the
 	// node's) bounds everything from routing on; steps 1 to 10 ran on
@@ -1495,13 +1658,27 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// --- Phase 12A: Advanced routing pipeline ---
 	// A refusal from here to the pipeline is a route-stage refusal
 	// (routeRefusal): logged once the key authenticates.
-	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
+	callerModel := rc.Model
+	rawProviderKey, providerHint, keyHdrErr := h.extractPlatformProviderKey(r, rc)
+	if keyHdrErr != nil {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, keyHdrErr))
+		return
+	}
+	var provider providers.Provider
+	if rawProviderKey != "" {
+		provider, _, err = h.resolveProviderWithPlatformKey(ctx, rc, rc.Metadata["org_id"], orgCfg, rc.Model, rawProviderKey, providerHint)
+	} else {
+		provider, _, err = h.resolveRoute(ctx, r, rc, orgCfg, "chat")
+	}
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return
 	}
 	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
 	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
@@ -1571,7 +1748,7 @@ func (h *Handlers) applyOrgOverrides(orgCfg *tenant.OrgConfig, rc *models.Reques
 // model apart.
 func (h *Handlers) unavailableModelError(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) error {
 	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
-		if _, providerID, _, err := h.orgProviderFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil); err != nil {
+		if _, providerID, _, err := h.orgProviderFor(rc, orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil); err != nil {
 			return orgProviderError(model, providerID, err)
 		}
 	}
@@ -1688,15 +1865,15 @@ func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.
 	return target, nil
 }
 
-// resolveProvider resolves the provider for a model under the stored config
-// of the request's org: resolveProviderFor for the handlers that do not run
-// call-order step 4.
-func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
-	var orgCfg *tenant.OrgConfig
-	if h.orgProvidersOnly(ctx, rc) {
-		_, orgCfg = h.resolveOrgConfig(rc)
+// resolveProvider is resolveProviderFor for the handlers that do not run
+// call-order step 4. An internal key uses the gateway's own providers here:
+// orgCfg, the config of the request's org, gives it only the org's rules.
+func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	rules := orgCfg
+	if !h.orgProvidersOnly(ctx, rc) {
+		orgCfg = nil
 	}
-	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+	return h.resolveProviderFor(ctx, rc, orgCfg, rules, model)
 }
 
 // resolveProviderFor resolves the provider for a model and the model name to
@@ -1706,8 +1883,9 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 // has no rc.Request and puts the returned name on its own request.
 // orgCfg decides managed models for a key limited to its org's providers:
 // the effective org config on chat, so a rollout candidate's managed_models
-// applies to candidate traffic.
-func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+// applies to candidate traffic. rules is the config whose provider lock and
+// data policy narrow the choice, also where orgCfg is nil.
+func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg, rules *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
 		return nil, "", err
 	}
@@ -1731,48 +1909,69 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
-		// falls back at resolution time; local availability/permission denials
-		// (unavailableModelError, SSRF/config blocks) must reject the request.
-		var orgAPIErr *models.APIError
-		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
+		// A 5xx org-provider setup failure (e.g. unresolvable base_url) or,
+		// for a request that sent models[]/fallbacks[], a 404 for a model no
+		// provider serves (model_not_found) falls back at resolution time;
+		// other local availability/permission denials (403, SSRF/config
+		// blocks) reject.
+		var orgAPIErr, primaryAPIErr *models.APIError
+		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
+			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
+		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
+			if orgErr != nil {
+				// The request was routed to the org's own provider, which could
+				// not be built, so it is billed on the org's own key: its
+				// fallback plan is held to that mode (MIXED-HOP-GUARD-1), as
+				// every other hop is. A model no provider serves has no mode.
+				setChainMode(rc, models.CredentialBYOK)
+			}
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
-				before := saveHopRouting(rc)
-				fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
-				if !ok {
-					before.restore(rc)
-					continue
-				}
-				var apiErr *models.APIError
-				h.withKeyIdentity(rc, func() {
-					if !h.keyProviderAllowed(rc, fbProviderID) {
-						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
-						refusedProviders[fbProviderID] = true
-						return
+				for ctx.Err() == nil {
+					before := saveHopRouting(rc)
+					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
+					if !ok || refusedProviders[fbProviderID] {
+						before.restore(rc)
+						break
 					}
-					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
-						apiErr = err
-						refusedProviders[fbProviderID] = true
-						if rc.RefusedFallbackProvider == "" {
-							rc.RefusedFallbackProvider = fbProviderID
+					if reason := h.mixedBillingRefusal(rc, credentialType(rc)); reason != "" {
+						h.recordCrossModeSkip(rc, fallbackKind(rc), reason, fbProviderID, upstreamModel)
+						before.restore(rc)
+						break
+					}
+					var apiErr *models.APIError
+					h.withKeyIdentity(rc, func() {
+						if !h.keyProviderAllowed(rc, fbProviderID) {
+							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
+							refusedProviders[fbProviderID] = true
+							return
 						}
-						return
+						if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
+							apiErr = err
+							refusedProviders[fbProviderID] = true
+							if rc.RefusedFallbackProvider == "" {
+								rc.RefusedFallbackProvider = fbProviderID
+							}
+							return
+						}
+						apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+					})
+					if apiErr != nil {
+						before.restore(rc)
+						if refusedProviders[fbProviderID] {
+							continue
+						}
+						break
 					}
-					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
-				})
-				if apiErr != nil {
-					before.restore(rc)
-					continue
+					rc.Provider = fbProviderID
+					noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
+					rc.Request.Model = upstreamModel
+					rc.Flags.FallbackUsed = true
+					rc.Metadata["original_model"] = model
+					rc.Metadata["fallback_model"] = fbModel
+					return fbP, upstreamModel, nil
 				}
-				rc.Provider = fbProviderID
-				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
-				rc.Request.Model = upstreamModel
-				rc.Flags.FallbackUsed = true
-				rc.Metadata["original_model"] = model
-				rc.Metadata["fallback_model"] = fbModel
-				return fbP, upstreamModel, nil
 			}
 		}
 		return nil, "", primaryErr
@@ -1782,6 +1981,14 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	if len(rc.OrgModelMap) > 0 {
 		if providerID, ok := rc.OrgModelMap[model]; ok {
 			p, found := h.registry.GetProvider(providerID)
+			if found && passedOver(h.orgPolicyRefusal(rc, rules, providerID, model, p), model, providerID) {
+				for id, pcfg := nextOrgProviderListing(rules, model, "", false); pcfg != nil; id, pcfg = nextOrgProviderListing(rules, model, id, true) {
+					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.orgPolicyRefusal(rc, rules, id, model, other), model, id) {
+						providerID, p = id, other
+						break
+					}
+				}
+			}
 			if found {
 				rc.Provider = providerID
 				rc.Metadata["model_map_matched"] = model
@@ -1884,7 +2091,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		}
 		return nil, "", err
 	}
-	result, err := h.resolveRegistryModelPreferred(model, h.stickyPromptCacheProvider(rc, model))
+	result, err := h.resolveAllowedRegistryModel(rc, rules, model)
 	if err == nil {
 		rc.Provider = result.Provider.ID()
 		if result.StrategyName != "" {
@@ -1947,6 +2154,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
 				})
 				if apiErr != nil {
+					slog.Warn("fallback candidate refused",
+						"fallback_model", fbModel,
+						"provider", fbResult.Provider.ID(),
+						"error", rc.RedactForLog(apiErr.Message),
+						"request_id", rc.RequestID,
+					)
 					if refused == nil {
 						refused = apiErr
 					}
@@ -1966,7 +2179,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				return fbResult.Provider, upstreamModel, nil
 			}
 			if orgCfg != nil && !h.orgProvidersOnly(ctx, rc) {
-				if orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc.Metadata["org_id"], orgCfg, fbModel, refusedProviders); orgProv != nil {
+				if orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc, rc.Metadata["org_id"], orgCfg, fbModel, refusedProviders); orgProv != nil {
 					var apiErr *models.APIError
 					h.withKeyIdentity(rc, func() {
 						if !h.keyProviderAllowed(rc, orgProvID) {
@@ -1985,6 +2198,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
 					})
 					if apiErr != nil {
+						slog.Warn("fallback candidate refused",
+							"fallback_model", fbModel,
+							"provider", orgProvID,
+							"error", rc.RedactForLog(apiErr.Message),
+							"request_id", rc.RequestID,
+						)
 						if refused == nil {
 							refused = apiErr
 						}

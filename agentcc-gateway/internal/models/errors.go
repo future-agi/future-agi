@@ -58,6 +58,9 @@ type APIError struct {
 	Metadata any
 	// RetryAfterSec, when positive, is sent as the Retry-After header.
 	RetryAfterSec int
+	// Headers, when non-empty, are written onto the HTTP error response before
+	// the status code by SetRetryAfter across every API dialect.
+	Headers map[string]string `json:"-"`
 	// UpstreamStatus is the HTTP status the error was made with, when that
 	// is set: the openai and azure adapters put the provider's own status
 	// here when they parse its JSON error (parseProviderError), and
@@ -304,6 +307,17 @@ func IsProviderBusy(err error) bool {
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
 }
 
+// IsGatewayRateLimit reports whether err is a local rate-limit refusal raised
+// by the gateway itself (never an upstream provider's 429).
+func IsGatewayRateLimit(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr != nil &&
+		apiErr.Status == http.StatusTooManyRequests &&
+		apiErr.UpstreamStatus == 0 &&
+		apiErr.Headers != nil &&
+		apiErr.Headers["x-agentcc-ratelimit-scope"] != ""
+}
+
 // BearerChallenge is the WWW-Authenticate challenge on every 401 the gateway
 // writes. RFC 7235 requires a challenge on a 401, and MCP clients read it to
 // learn that the endpoint wants a bearer token.
@@ -323,7 +337,10 @@ func ErrGuardrailUnavailable(message string) *APIError {
 // and those never pass through newAPIError. Redacting at the boundary every
 // response leaves through needs no site to remember. The type, the code and
 // the metadata's strings are redacted the same way: a provider's error answer
-// supplies them as well, as provider_type and provider_code too.
+// supplies them as well, as provider_type and provider_code too. The message,
+// the type, the code and a refusal's cause and next step also lose every value
+// registered with AddConfigSecrets (RedactForCaller), so an upstream error
+// that quotes one reaches the caller without it on every route.
 func WriteError(w http.ResponseWriter, err *APIError) {
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
@@ -338,8 +355,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	resp := ErrorResponse{
 		Error: ErrorDetail{
 			Message:  RedactForCaller(err.Message),
-			Type:     RedactCredentials(err.Type),
-			Code:     RedactCredentials(err.Code),
+			Type:     RedactForCaller(err.Type),
+			Code:     RedactForCaller(err.Code),
 			Param:    RedactParam(err.Param),
 			Metadata: RedactErrorMetadata(err.Metadata),
 		},
@@ -347,8 +364,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Refusal != nil {
 		refusal := *err.Refusal
 		resp.Error.Refusal = &refusal
-		resp.Error.Cause = RedactCredentials(err.Cause)
-		resp.Error.Next = RedactCredentials(err.Next)
+		resp.Error.Cause = RedactForCaller(err.Cause)
+		resp.Error.Next = RedactForCaller(err.Next)
 	}
 	SetRetryAfter(w, err)
 	w.Header().Set("Content-Type", "application/json")
@@ -363,14 +380,14 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 }
 
 // RedactParam is an error's param as a client may see it, with its URL
-// credentials removed: a provider's param is relayed as the provider wrote
-// it, next to its metadata. A param with no credential, or none, is returned
-// itself; the caller's string is never modified.
+// credentials and registered secrets removed: a provider's param is relayed
+// as the provider wrote it, next to its metadata. A param with no credential,
+// or none, is returned itself; the caller's string is never modified.
 func RedactParam(param *string) *string {
 	if param == nil {
 		return nil
 	}
-	if r := RedactCredentials(*param); r != *param {
+	if r := RedactForCaller(*param); r != *param {
 		return &r
 	}
 	return param
@@ -398,10 +415,11 @@ type metadataRef struct {
 
 // RedactErrorMetadata is an error's metadata as a client may see it: every
 // string the client would read in it, however deep, with its URL credentials
-// removed (RedactCredentials). A provider's error type and code reach the
-// metadata (provider_type, provider_code) as the provider wrote them, a
-// provider's error detail can be relayed whole, and a provider can echo the
-// URL it was called with, key and all, in any of it.
+// and every value registered with AddConfigSecrets removed (RedactForCaller).
+// A provider's error type and code reach the metadata (provider_type,
+// provider_code) as the provider wrote them, a provider's error detail can be
+// relayed whole, and a provider can echo the URL it was called with, key and
+// all, or quote a configured credential, in any of it.
 //
 // What a client sees of the metadata is its JSON encoding, so that is what is
 // read. Metadata built of strings, numbers, booleans, map[string]any,
@@ -454,7 +472,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		uint, uint8, uint16, uint32, uint64, float32, float64:
 		return v, false, nil
 	case string:
-		if r := RedactCredentials(val); r != val {
+		if r := RedactForCaller(val); r != val {
 			return r, true, nil
 		}
 		return v, false, nil
@@ -462,7 +480,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// JSON writes a byte slice as base64, which hides a credential from
 		// a walk of the encoding but not from a client that decodes it. Its
 		// text is redacted instead, and it is still written as base64.
-		if r := RedactCredentials(string(val)); r != string(val) {
+		if r := RedactForCaller(string(val)); r != string(val) {
 			return []byte(r), true, nil
 		}
 		return v, false, nil
@@ -471,7 +489,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// depth.
 		var out map[string]string
 		for k, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = make(map[string]string, len(val))
 					for k2, v2 := range val {
@@ -488,7 +506,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 	case []string:
 		var out []string
 		for i, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = append([]string(nil), val...)
 				}
@@ -609,7 +627,7 @@ var (
 )
 
 // metadataBytesHoldCredential reports whether a byte slice that encoding/json
-// would write as base64 in rv holds a credential (RedactCredentials changes
+// would write as base64 in rv holds a credential (RedactForCaller changes
 // its text). It goes where encoding/json goes: not into a value that writes
 // its own encoding with MarshalJSON or MarshalText (that encoding is walked
 // afterwards), nor into unexported or "-" struct fields. depth counts the
@@ -654,7 +672,7 @@ func metadataBytesHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 		}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			text := string(rv.Bytes())
-			return RedactCredentials(text) != text, nil
+			return RedactForCaller(text) != text, nil
 		}
 		ref := metadataRef{ptr: rv.Pointer(), len: rv.Len(), kind: reflect.Slice}
 		if seen[ref] {
@@ -715,8 +733,15 @@ func metadataElemsHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 // of an APIError calls it before writing the status, whatever the dialect of
 // the body.
 func SetRetryAfter(w http.ResponseWriter, err *APIError) {
+	if err == nil {
+		return
+	}
+	for k, v := range err.Headers {
+		if k != "" && v != "" {
+			w.Header().Set(k, v)
+		}
+	}
 	switch {
-	case err == nil:
 	case err.RetryAfterSec > 0:
 		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
 	case err.RetryAfter != "":

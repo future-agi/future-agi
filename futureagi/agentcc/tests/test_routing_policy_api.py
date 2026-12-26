@@ -13,6 +13,8 @@ from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     ROUTING_POLICY_NO_CONFIG_WARNING,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
 )
 from agentcc.services.guardrail_sync import ActiveVersionConflictError
 
@@ -204,6 +206,14 @@ def _run_while_config_replaced(organization, action):
 @pytest.mark.integration
 @pytest.mark.api
 class TestRoutingPolicySyncConcurrency:
+    @pytest.fixture(autouse=True)
+    def _bulk_sync_served(self, organization):
+        remember_last_bulk_sync([organization.id])
+        try:
+            yield
+        finally:
+            clear_last_bulk_sync()
+
     @pytest.mark.django_db(transaction=True)
     def test_create_relocks_active_config_after_overlapping_save(
         self, auth_client, organization

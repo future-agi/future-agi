@@ -72,8 +72,8 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
         <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
           <Iconify
             icon="solar:clock-circle-linear"
-            width="15px"
-            height="15px"
+            width="14px"
+            height="14px"
             color="text.secondary"
           />
           <Typography typography="s3" color="text.secondary">
@@ -84,7 +84,7 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
           <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
             <SvgColor
               src={`/assets/icons/components/ic_stack_coins.svg`}
-              sx={{ width: "15px", height: "15px", color: "text.secondary" }}
+              sx={{ width: "14px", height: "14px", color: "text.secondary" }}
             />
             <Typography typography="s3" color="text.secondary">
               {tokenCount ? `${tokenCount}` : "-"}
@@ -94,8 +94,8 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
         <Box sx={{ display: "flex", alignItems: "center", gap: "4px" }}>
           <Iconify
             icon="solar:dollar-linear"
-            width="15px"
-            height="15px"
+            width="14px"
+            height="14px"
             color="text.secondary"
           />
           <Typography typography="s3" color="text.secondary">
@@ -104,11 +104,14 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
         </Box>
       </Box>
 
-      <Box sx={{ display: "flex", alignItems: "center" }}>
+      <Box
+        className="render-meta-copy"
+        sx={{ display: "flex", alignItems: "center" }}
+      >
         <Iconify
           icon="solar:copy-linear"
-          width="14px"
-          height="14px"
+          width="13px"
+          height="13px"
           color="text.disabled"
           onClick={() => {
             copyToClipboard(valuesInfo?.reason);

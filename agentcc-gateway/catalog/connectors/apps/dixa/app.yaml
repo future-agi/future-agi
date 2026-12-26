@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dixa"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dixa"
 description: "Conversational customer service platform with intelligent queue routing and agent assist."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.dixa.io/openapi/dixa-api/v1/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dixa.io/openapi/dixa-api/v1/"

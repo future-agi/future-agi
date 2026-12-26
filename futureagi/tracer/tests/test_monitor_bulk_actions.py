@@ -218,11 +218,14 @@ def test_derived_metric_choice_present_and_excluded_from_system_metric_options()
             "tracer.views.monitor.CustomEvalConfig.objects.select_related",
             return_value=eval_qs,
         ),
+        patch("tracer.views.monitor.alert_labels", return_value=[]),
     ):
         response = view.metric_options(request)
 
     assert response.status_code == 200
     metric_types = {item["metric_type"] for item in response.data["result"]}
+    # A feedback score is only offered with the label it watches.
+    assert MonitorMetricTypeChoices.ANNOTATION_SCORE.value not in metric_types
     assert MonitorMetricTypeChoices.DERIVED_METRIC.value not in metric_types
     assert MonitorMetricTypeChoices.EVALUATION_METRICS.value not in metric_types
     assert MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value in metric_types

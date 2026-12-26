@@ -38,7 +38,7 @@ function GroupCard({ group, count, lead, action, note, children }) {
             {lead ?? (
               <Iconify
                 icon={GROUP_ICON[group]}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             )}
@@ -286,7 +286,12 @@ export default function FixGroups({
                 {!onGoToChat && ` · ${COPY.chatFollow}`}
               </Typography>
               {onGoToChat && (
-                <Button size="small" color="inherit" onClick={onGoToChat}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  color="inherit"
+                  onClick={onGoToChat}
+                >
                   {COPY.goToChat}
                 </Button>
               )}

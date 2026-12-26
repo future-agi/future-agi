@@ -26,10 +26,53 @@ import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
 import ContentSkeleton from "src/components/content-skeleton";
+import { useNavigate } from "react-router-dom";
+import {
+  isResetMailUnavailable,
+  toResetPath,
+} from "src/sections/auth/jwt/reset-link";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
+
+// The codes the server refuses too many reset requests with. Any other
+// refusal, such as a required second factor, has its own reason.
+const RESET_LIMIT_CODES = new Set([
+  "AUTH_RATE_LIMITED",
+  "LOGIN_PASSWORD_RESET_RATE_LIMITED",
+]);
+
+// The wait the server names, in whole minutes; one hour where it names none.
+const resetLimitText = (seconds) => {
+  const minutes = Math.ceil((seconds || 3600) / 60);
+  const wait =
+    minutes === 60 ? "1 hour" : `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  return `Password reset request limit reached. Please wait ${wait} before trying again.`;
+};
+
+// On a phone a row's value goes below its label.
+const DETAIL_ROW_SX = {
+  display: "flex",
+  flexWrap: "wrap",
+  justifyContent: "flex-start",
+  rowGap: 1,
+};
+const DETAIL_VALUE_SX = {
+  display: "flex",
+  justifyContent: "space-between",
+  gap: 1,
+  flex: "1 1 240px",
+  minWidth: 0,
+  overflowWrap: "anywhere",
+};
+
+const passwordText = ({ hasPassword, signsInWithSso }) => {
+  if (signsInWithSso) return "Managed by your identity provider";
+  return hasPassword ? "**********" : "Not set";
+};
 
 const ProfileSettings = () => {
   const theme = useTheme();
-  const { updateUserData } = useAuthContext();
+  const navigate = useNavigate();
+  const { updateUserData, refreshUser } = useAuthContext();
 
   const {
     data: twoFaStatus,
@@ -48,7 +91,13 @@ const ProfileSettings = () => {
   const [openProfileInfoModal, setOpenProfileInfoModal] = useState(false);
   const [openChangePasswordModal, setOpenChangePasswordModal] = useState(false);
   const [refreshData, setRefreshData] = useState(false);
-  const [resetPasswordDisabled, setResetPasswordDisabled] = useState(false);
+  // Says how long to wait once the server refused one reset request too many.
+  const [resetLimit, setResetLimit] = useState("");
+  const resetPasswordDisabled = Boolean(resetLimit);
+  // What the server allows for this account's password; until the profile is
+  // read, a normal password account is assumed.
+  const [hasPassword, setHasPassword] = useState(true);
+  const [signsInWithSso, setSignsInWithSso] = useState(false);
   const twoFactorEnabled =
     twoFaStatus?.two_factor_enabled ?? twoFaStatus?.twoFactorEnabled;
   const recoveryCodesRemaining =
@@ -66,6 +115,8 @@ const ProfileSettings = () => {
       }
       setUserName(data.name);
       setUserEmail(data.email);
+      setHasPassword(data.has_password !== false);
+      setSignsInWithSso(data.signs_in_with_sso === true);
     },
     onError: (error) => {
       logger.error("Error fetching user info:", error);
@@ -74,44 +125,43 @@ const ProfileSettings = () => {
 
   const { mutate: resetPassword, isPending: isResettingPassword } = useMutation(
     {
-      mutationFn: async () => {
-        const response = await axios.post(
-          endpoints.auth.passwordResetInitiate,
+      mutationFn: () =>
+        axios.post(endpoints.auth.passwordResetInitiate, {
+          email: userEmail,
+        }),
+      onSuccess: (response) => {
+        const result = response?.data?.result;
+        setOpenChangePasswordModal(false);
+        // Never log or track the link: it sets the password on the account.
+        const resetPath = toResetPath(result?.reset_link);
+        if (resetPath) {
+          navigate(resetPath, { state: { email: userEmail } });
+          return;
+        }
+        // The server's own words: it may have sent nothing, for example on a
+        // self-hosted install without email.
+        enqueueSnackbar(
+          result?.message ||
+            "A link to change your password has been sent to your email",
           {
-            email: userEmail,
+            variant: isResetMailUnavailable(result?.message)
+              ? "warning"
+              : "success",
           },
         );
-        return response;
       },
-      onSuccess: (response) => {
-        if (response.status === 200) {
-          enqueueSnackbar(
-            "A link to change your password has been sent to your email",
-            {
-              variant: "success",
-            },
-          );
-          // Don't disable reset or show timer on success
-          setResetPasswordDisabled(false);
-        } else {
-          enqueueSnackbar("Failed to send password reset link", {
-            variant: "error",
-          });
-        }
-      },
+      meta: { errorHandled: true },
       onError: (error) => {
-        if (error.statusCode == 403) {
-          enqueueSnackbar(
-            "Password reset request limit reached. Please wait 1 hour before trying again.",
-            {
-              variant: "warning",
-            },
-          );
-          setResetPasswordDisabled(true);
+        if (RESET_LIMIT_CODES.has(error?.result?.error_code)) {
+          const limit = resetLimitText(error.retryAfterSeconds);
+          enqueueSnackbar(limit, { variant: "warning" });
+          setOpenChangePasswordModal(false);
+          setResetLimit(limit);
         } else {
-          enqueueSnackbar("Failed to send password reset link", {
-            variant: "error",
-          });
+          enqueueSnackbar(
+            getRequestErrorMessage(error, "Failed to send password reset link"),
+            { variant: "error" },
+          );
         }
       },
     },
@@ -128,6 +178,15 @@ const ProfileSettings = () => {
 
     trackEvent(Events.restPassClicked);
     resetPassword();
+  };
+
+  // The signed-in user carries the second-factor state too: the banner that
+  // asks for one, and the block after the grace period, read it from there.
+  const handle2faChange = () => {
+    refetch2fa();
+    refreshUser?.()?.catch((error) => {
+      logger.warn("Could not re-read the user after a 2FA change", error);
+    });
   };
 
   useEffect(() => {
@@ -149,8 +208,10 @@ const ProfileSettings = () => {
         />
 
         <Box
+          data-testid="profile-details"
           sx={{
             width: "670px",
+            maxWidth: "100%",
             border: "1px solid",
             borderColor: "divider",
             borderRadius: theme.spacing(1),
@@ -160,8 +221,7 @@ const ProfileSettings = () => {
         >
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               borderBottom: "1px solid",
               borderColor: "divider",
               paddingBottom: theme.spacing(2.5),
@@ -177,13 +237,7 @@ const ProfileSettings = () => {
             >
               Full Name
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={DETAIL_VALUE_SX}>
               <Typography
                 variant="s1"
                 sx={{
@@ -214,6 +268,7 @@ const ProfileSettings = () => {
                     cursor: "pointer",
                     width: "20px",
                     height: "20px",
+                    flexShrink: 0,
                   }}
                 />
               </Tooltip>
@@ -221,8 +276,7 @@ const ProfileSettings = () => {
           </Box>
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               borderBottom: "1px solid",
               borderColor: "background.neutral",
               marginTop: theme.spacing(2.5),
@@ -239,13 +293,7 @@ const ProfileSettings = () => {
             >
               Email
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={DETAIL_VALUE_SX}>
               <Typography
                 variant="s1"
                 sx={{
@@ -269,8 +317,7 @@ const ProfileSettings = () => {
           </Box>
           <Box
             sx={{
-              display: "flex",
-              justifyContent: "flex-start",
+              ...DETAIL_ROW_SX,
               marginTop: theme.spacing(2.5),
             }}
           >
@@ -284,13 +331,7 @@ const ProfileSettings = () => {
             >
               Password
             </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "space-between",
-                width: "70%",
-              }}
-            >
+            <Box sx={{ ...DETAIL_VALUE_SX, flexWrap: "wrap" }}>
               <Typography
                 variant="s1"
                 sx={{
@@ -298,40 +339,50 @@ const ProfileSettings = () => {
                   fontWeight: "fontWeightMedium",
                 }}
               >
-                **********
+                {passwordText({ hasPassword, signsInWithSso })}
               </Typography>
 
-              <Box sx={{ display: "flex", gap: theme.spacing(1) }}>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  size="small"
-                  onClick={() => setOpenChangePasswordModal(true)}
-                >
-                  Change Password
-                </Button>
-                <LoadingButton
-                  variant="outlined"
-                  color="primary"
-                  size="small"
-                  loading={isResettingPassword}
-                  onClick={
-                    !resetPasswordDisabled ? handleResetPassword : undefined
-                  }
+              {/* With single sign-on the server neither changes a password nor
+                  mails a reset link. */}
+              {!signsInWithSso && (
+                <Box
                   sx={{
-                    width: "156px",
-                    "&:disabled": {
-                      color: "common.white",
-                      backgroundColor: "action.hover",
-                    },
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: theme.spacing(1),
                   }}
-                  disabled={resetPasswordDisabled}
                 >
-                  <Typography variant="s2" fontWeight={"fontWeightMedium"}>
-                    Reset Password
-                  </Typography>
-                </LoadingButton>
-              </Box>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    onClick={() => setOpenChangePasswordModal(true)}
+                  >
+                    {hasPassword ? "Change Password" : "Set Password"}
+                  </Button>
+                  <LoadingButton
+                    variant="outlined"
+                    color="primary"
+                    size="small"
+                    loading={isResettingPassword}
+                    onClick={
+                      !resetPasswordDisabled ? handleResetPassword : undefined
+                    }
+                    sx={{
+                      width: "156px",
+                      "&:disabled": {
+                        color: "common.white",
+                        backgroundColor: "action.hover",
+                      },
+                    }}
+                    disabled={resetPasswordDisabled}
+                  >
+                    <Typography variant="s2" fontWeight={"fontWeightMedium"}>
+                      Reset Password
+                    </Typography>
+                  </LoadingButton>
+                </Box>
+              )}
             </Box>
           </Box>
         </Box>
@@ -342,6 +393,7 @@ const ProfileSettings = () => {
               display: "flex",
               alignItems: "center",
               width: "670px",
+              maxWidth: "100%",
               marginTop: theme.spacing(2),
               backgroundColor: "background.neutral",
               paddingX: theme.spacing(1.5),
@@ -353,8 +405,8 @@ const ProfileSettings = () => {
               icon="solar:danger-circle-linear"
               color="status.danger.fg"
               sx={{
-                width: "18px",
-                height: "18px",
+                width: "16px",
+                height: "16px",
               }}
             />
             <Typography
@@ -363,8 +415,7 @@ const ProfileSettings = () => {
               color="text.primary"
               sx={{ marginLeft: "8px" }}
             >
-              Password reset request limit reached. Please wait 1 hour before
-              trying again.
+              {resetLimit}
             </Typography>
           </Box>
         )}
@@ -413,17 +464,18 @@ const ProfileSettings = () => {
             >
               <TotpSection
                 totp={twoFaStatus?.methods?.totp}
-                onStatusChange={refetch2fa}
+                onStatusChange={handle2faChange}
               />
               <PasskeySection
                 passkey={twoFaStatus?.methods?.passkey}
-                onStatusChange={refetch2fa}
+                onStatusChange={handle2faChange}
               />
               {twoFactorEnabled && (
                 <RecoveryCodesSection
                   remaining={recoveryCodesRemaining}
                   hasTotp={twoFaStatus?.methods?.totp?.enabled}
-                  onStatusChange={refetch2fa}
+                  hasPassword={hasPassword}
+                  onStatusChange={handle2faChange}
                 />
               )}
             </Box>
@@ -444,11 +496,24 @@ const ProfileSettings = () => {
           maxWidth="sm"
           fullWidth
         >
-          <DialogTitle>Change Password</DialogTitle>
+          <DialogTitle>
+            {hasPassword ? "Change Password" : "Set Password"}
+          </DialogTitle>
           <DialogContent>
             <AccountChangePassword
               embedded
-              onSuccess={() => setOpenChangePasswordModal(false)}
+              hasPassword={hasPassword}
+              signsInWithSso={signsInWithSso}
+              onRequestLink={
+                resetPasswordDisabled ? undefined : handleResetPassword
+              }
+              requestingLink={isResettingPassword}
+              onSuccess={() => {
+                setOpenChangePasswordModal(false);
+                // Live updates take up the new session's token with the next
+                // answer from the API; the old one has just ended.
+                handleGetUserInfo();
+              }}
             />
           </DialogContent>
         </ClosableDialog>

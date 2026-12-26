@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Box,
-  Drawer,
   Typography,
   Chip,
   useTheme,
@@ -9,7 +8,7 @@ import {
   Tab,
   Skeleton,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -255,7 +254,6 @@ const TracesDrawer = ({
   const isNextLoading = isNavigationLoading && navigationDirection === "next";
   const isPrevLoading = isNavigationLoading && navigationDirection === "prev";
 
-  const covered = useDrawerCovered(open);
 
   React.useEffect(() => {
     if (!isFetching && navigationDirection) {
@@ -264,18 +262,18 @@ const TracesDrawer = ({
   }, [isFetching, navigationDirection]);
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={handleClose}
       BackdropProps={{ invisible: true }}
       sx={{
-        ...coveredDrawerSx(covered),
         width: "97.5vw",
         flexShrink: 0,
-        "& .MuiDrawer-paper": {
+      }}
+      PaperProps={{
+        sx: {
           width: "97.5vw",
-          backgroundColor: "background.paper",
           padding: 2,
         },
       }}
@@ -307,6 +305,14 @@ const TracesDrawer = ({
             handlePrevTrace={() => handleTraceNavigation("prev")}
             onClose={handleClose}
             rowData={sessionMetadata}
+            // The shown session's own name; without one, the list row's, only
+            // while that row's session is shown.
+            sessionName={
+              sessionMetadata?.name ??
+              (sessionMetadata?.session_id === rowData?.session_id
+                ? rowData?.session_name
+                : undefined)
+            }
             isNextLoading={isNextLoading}
             isPrevLoading={isPrevLoading}
           />
@@ -353,7 +359,7 @@ const TracesDrawer = ({
                         : "N/A"}
                     </Typography>
                   }
-                  icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+                  icon={<Iconify icon="solar:clock-circle-linear" width={13} />}
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
@@ -470,7 +476,7 @@ const TracesDrawer = ({
                         User ID: {sessionMetadata.user_id}
                       </Typography>
                     }
-                    icon={<Iconify icon="solar:user-linear" width={14} />}
+                    icon={<Iconify icon="solar:user-linear" width={13} />}
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
@@ -506,7 +512,7 @@ const TracesDrawer = ({
               <Tab
                 icon={
                   <SvgColor
-                    sx={{ width: "16px" }}
+                    sx={{ width: "14px" }}
                     src={"/assets/icons/ic_message.svg"}
                   />
                 }
@@ -515,7 +521,7 @@ const TracesDrawer = ({
                 {...a11yProps(0)}
               />
               <Tab
-                icon={<Iconify icon="solar:chart-square-bold" width={16} />}
+                icon={<Iconify icon="solar:chart-square-bold" width={14} />}
                 iconPosition="start"
                 label="Evals"
                 {...a11yProps(1)}
@@ -559,7 +565,7 @@ const TracesDrawer = ({
           </Box>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

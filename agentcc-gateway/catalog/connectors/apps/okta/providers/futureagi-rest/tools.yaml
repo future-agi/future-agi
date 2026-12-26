@@ -1,0 +1,68 @@
+# Hand-curated REST tool overlay for okta/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://developer.okta.com/docs/api/.
+schema: connector-gen/rest-overlay/v1
+server: https://your-org.okta.com
+serverSource: https://developer.okta.com/docs/api/
+tools:
+  - name: list_users
+    title: "List Okta users"
+    description: "Search and list enterprise IAM users in Okta."
+    operation: { method: GET, path: "/api/v1/users" }
+    params:
+      describe:
+        search: "SCIM filter query"
+        limit: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_user
+    title: "Get Okta user"
+    description: "Retrieve profile, status, and credentials info for an Okta user."
+    operation: { method: GET, path: "/api/v1/users/{userId}" }
+    params:
+      describe:
+        userId: "Okta user ID or login email"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_user
+    title: "Create Okta user"
+    description: "Provision a new enterprise IAM user in Okta."
+    operation: { method: POST, path: "/api/v1/users" }
+    body:
+      fields: ["profile", "activate"]
+      required: ["profile"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: suspend_user
+    title: "Suspend Okta user"
+    description: "Immediately suspend an Okta user's SSO access."
+    operation: { method: POST, path: "/api/v1/users/{userId}/lifecycle/suspend" }
+    params:
+      describe:
+        userId: "Okta user ID"
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+    posture: deny
+
+  - name: list_groups
+    title: "List Okta groups"
+    description: "List SSO security and application groups in Okta."
+    operation: { method: GET, path: "/api/v1/groups" }
+    params:
+      describe:
+        q: "Group name prefix"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_system_logs
+    title: "Query Okta System Log"
+    description: "Retrieve IAM authentication and admin audit events from Okta System Log."
+    operation: { method: GET, path: "/api/v1/logs" }
+    params:
+      describe:
+        since: "ISO-8601 start timestamp"
+        filter: "Log event filter"
+        limit: "Max events"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

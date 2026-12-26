@@ -65,6 +65,11 @@ class ToolContext:
     # The session is one support started for the user, not the user's own sign-in.
     # None means not known: the member and key tools refuse unless it is False.
     support_session: bool | None = field(default=None, kw_only=True)
+    # Explicit organization-wide scope granted by a transport (such as Falcon
+    # when an org Admin/Owner connects with no active workspace). Only applies
+    # when ``workspace`` is None; False keeps no-workspace contexts narrowed to
+    # the organization's default workspace.
+    organization_wide: bool = field(default=False, kw_only=True)
     # True only when dispatched from a live interactive Falcon AI WebSocket turn.
     interactive_falcon_socket: bool = field(default=False, kw_only=True)
     # Server-controlled per-run map {(project_id, trace_id): analysis_id} so
@@ -94,6 +99,16 @@ class ToolContext:
     @property
     def workspace_id(self):
         return self.workspace.id
+
+    @property
+    def is_authenticated(self) -> bool:
+        """True when both user and organization are bound on this context."""
+        return self.user is not None and self.organization is not None
+
+    @classmethod
+    def unauthenticated(cls) -> ToolContext:
+        """Sentinel context for callers without an authenticated user/org/workspace."""
+        return cls(user=None, organization=None, workspace=None)
 
 
 @dataclass
@@ -203,6 +218,8 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # Wall-clock seconds an agent gives this tool; None uses the caller default.
+    timeout_seconds: ClassVar[float | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -266,12 +283,13 @@ class BaseTool(ABC):
             ):
                 return self.execute(params, context)
         except Exception as e:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception(f"Tool {self.name} failed: {e}")
+            safe_msg, error_code = public_tool_error(e)
             return ToolResult.error(
-                f"Tool execution failed: {e}",
-                error_code=code_from_exception(e),
+                safe_msg,
+                error_code=error_code,
             )
 
     def _clean_params(self, raw_params: dict) -> dict:

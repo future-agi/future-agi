@@ -78,6 +78,11 @@ On `git push`, Husky checks the destination name of each branch you create or up
 
 ### 4. Run tests
 
+The backend's `xmlsec` package builds against the system libxmlsec1 and needs
+`pkg-config` to find it. Install them first: `sudo apt-get install pkg-config
+libxml2-dev libxmlsec1-dev` on Debian or Ubuntu, `brew install pkg-config
+libxmlsec1` on macOS.
+
 ```bash
 # Backend: a host virtualenv, with Postgres, Redis, ClickHouse and MinIO in their own test containers
 cd futureagi && uv sync --frozen && make test
@@ -114,9 +119,21 @@ Good feature requests:
 - List alternatives you considered
 - Call out anything you're unsure about
 
+### Which issues are open for pickup
+
+An issue is open for you to pick up when it is labelled `good first issue` or `accepted` **and** it has no assignee, no `in-flight` label and no linked open PR. This search lists exactly those:
+
+[`is:issue is:open label:accepted no:assignee -label:in-flight -linked:pr`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr)
+
+- `in-flight` marks an issue a maintainer or internal automation is already working on. It is not open for pickup, even when it is also labelled `accepted`.
+- Maintainers' draft PRs link their issue (in the PR's **Development** sidebar, or with `Closes #N` in a PR into the default branch), so the issue drops out of the search above. A draft that cannot link its issue puts `in-flight` on it instead.
+- Maintainers close draft PRs that have had no activity for 30 days, and take `in-flight` off their issues, so the work opens up again.
+
+If you are unsure whether something is taken, ask on the issue before you start.
+
 ### 🔧 Your first PR
 
-1. Pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or an issue labelled `accepted` (or open one and wait for the label)
+1. Pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) or an [unclaimed `accepted` issue](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) (or open one and wait for the label). See [Which issues are open for pickup](#which-issues-are-open-for-pickup)
 2. Comment that you're working on it so we don't double-up
 3. Branch from `dev`: `git checkout -b fix/short-description`
 4. Make your change — keep the diff small and focused

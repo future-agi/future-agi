@@ -21,6 +21,7 @@ import {
   isOffered,
   isRunnerDoor,
   opensDoor,
+  opensHarnessDoor,
   stepCard,
   runSourceCard,
   sourceAvailable,
@@ -188,6 +189,12 @@ export default function SourcePicker({
       ? "code"
       : null,
   );
+  // The harness whose agent.py Your code opens with (opensHarnessDoor).
+  const [doorHarness, setDoorHarness] = useState(null);
+  const closeDoor = () => {
+    setDoor(null);
+    setDoorHarness(null);
+  };
   const doorOf = (id) =>
     opensDoor(stepCard(id, availability)) ? id : null;
   const goEntry = (entryId, extra = {}) => {
@@ -195,6 +202,11 @@ export default function SourcePicker({
     if (!isOffered(entryId)) return;
     const e = catalogEntry(entryId);
     if (!e || !sourceAvailable(e.kind, availability)) return;
+    if (opensHarnessDoor(entryId)) {
+      setDoorHarness(e);
+      setDoor("code");
+      return;
+    }
     if (!opensLevel3(entryId)) {
       onAddCard(R3_TYPES[e.kind] ?? e.kind);
       return;
@@ -231,7 +243,7 @@ export default function SourcePicker({
   const inAppCardId = inAppCardFor(datasetKind, availability);
   const runInApp = inAppCardId
     ? () => {
-        setDoor(null);
+        closeDoor();
         if (state.level > 1) write({ level: 1 });
         goCard(inAppCardId);
       }
@@ -261,6 +273,10 @@ export default function SourcePicker({
       return undefined;
     const t = setTimeout(() => {
       deepEntryDone.current = raw;
+      if (opensHarnessDoor(raw)) {
+        goEntry(raw);
+        return;
+      }
       onAddCard(R3_TYPES[e.kind] ?? e.kind);
       // options-truth L3 G8 P1: an already-running card (endpoint, A2A,
       // MCP tool, traces, upload) keeps `entry=` so the link reproduces
@@ -419,7 +435,7 @@ export default function SourcePicker({
               aria-label="Back one level"
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="mdi:chevron-left" width={20} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={18} />
             </IconButton>
           </KeyHintTooltip>
           {crumbs.map((c, i) => (
@@ -457,7 +473,7 @@ export default function SourcePicker({
             typography="s2"
             color="text.secondary"
             underline="hover"
-            onClick={() => setDoor(null)}
+            onClick={closeDoor}
             data-testid="sdk-door-back"
           >
             ‹ Back
@@ -479,7 +495,7 @@ export default function SourcePicker({
               runLabel,
               tries,
             };
-            return isRunnerDoor({ door }) ? (
+            return isRunnerDoor({ door }) && !doorHarness ? (
               <YourCodeRunnerPanel
                 context={doorContext}
                 onRunInApp={runInApp ?? null}
@@ -489,6 +505,7 @@ export default function SourcePicker({
                 door={door}
                 context={doorContext}
                 onRunInApp={runInApp ?? null}
+                harness={doorHarness}
               />
             );
           })()}

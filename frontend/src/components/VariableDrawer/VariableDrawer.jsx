@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Drawer,
   FormHelperText,
   IconButton,
   Skeleton,
@@ -17,7 +16,7 @@ import React, {
 import PropTypes from "prop-types";
 import Iconify from "../iconify";
 import { LoadingButton } from "@mui/lab";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemePromptWith } from "src/hooks/use-ag-theme";
 import "./grid.css";
@@ -39,7 +38,7 @@ import AddRowStatusPanel from "./AddRowStatusPanel";
 // import PlaceholdersList from "./PlaceholdersList";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const VARIABLE_DRAWER_THEME_PARAMS = { wrapperBorderRadius: "4px" };
 
@@ -564,7 +563,7 @@ const VariableDrawerChild = React.forwardRef(
                   startIcon={
                     <SvgColor
                       src="/assets/icons/navbar/hugeicons.svg"
-                      width="16px"
+                      width="14px"
                       sx={{ color: "text.primary" }}
                     />
                   }
@@ -782,7 +781,6 @@ const VariableDrawer = ({
   onOpenImportDatasetDrawer,
 }) => {
   const childRef = useRef(null);
-  const covered = useDrawerCovered(open);
 
   const handleDrawerClose = () => {
     if (childRef.current?.handleClose) {
@@ -794,19 +792,16 @@ const VariableDrawer = ({
   };
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={handleDrawerClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
+          width: "85vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "85vw",
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -823,7 +818,7 @@ const VariableDrawer = ({
         setVariableData={setVariableData}
         onOpenImportDatasetDrawer={onOpenImportDatasetDrawer}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

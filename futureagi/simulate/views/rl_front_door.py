@@ -9,6 +9,7 @@ stay out of the generated API contract; path B's runs routes are this API's own 
 
 from __future__ import annotations
 
+import base64
 import json
 from urllib.parse import urlencode
 
@@ -16,16 +17,22 @@ import structlog
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors import rl_ready
 from simulate.serializers.rl_access import (
     RlAccessErrorSerializer,
     RlAccessResponseSerializer,
+)
+from simulate.serializers.rl_corpora import (
+    HarnessCorpusRegisterRequestSerializer,
+    HarnessCorpusRegisterResponseSerializer,
 )
 from simulate.serializers.rl_evaluations import (
     RlEvaluationRequestSerializer,
@@ -42,6 +49,7 @@ from simulate.serializers.rl_runs import (
     RlRunsSerializer,
 )
 from simulate.services import (
+    rl_corpora,
     rl_evaluations,
     rl_runs,
     rl_sessions,
@@ -52,6 +60,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
+from tfc.utils.drf_hardening import SafeJSONParser
 from tfc.utils.errors import format_validation_error
 
 logger = structlog.get_logger(__name__)
@@ -185,9 +194,15 @@ class TasksView(_OrsView):
     def post(self, request, env_name=None):
         playable = _playable(request, env_name)
         rl_sessions.require_train_split(_body(request).get("split"))
-        return JsonResponse(
-            {"tasks": playable.train_tasks(), "env_name": playable.public_name}
-        )
+        train = playable.train_tasks()
+        if len(train) > rl_corpora.MAX_TASK_LIST_HANDLES:
+            raise HostedHarnessError(
+                "split_too_large",
+                f"Split has {len(train)} tasks (limit {rl_corpora.MAX_TASK_LIST_HANDLES}); "
+                "use /task_groups and /task or /task_range instead.",
+                status_code=400,
+            )
+        return JsonResponse({"tasks": list(train), "env_name": playable.public_name})
 
 
 class NumTasksView(_OrsView):
@@ -240,9 +255,39 @@ class TaskRangeView(_OrsView):
                 "start and stop must be non-negative integers",
                 status_code=400,
             )
+        effective_stop = len(train) if stop is None else min(stop, len(train))
+        count = max(0, effective_stop - start)
+        if count > rl_corpora.MAX_TASK_LIST_HANDLES:
+            raise HostedHarnessError(
+                "split_too_large",
+                f"Requested range spans {count} tasks (limit {rl_corpora.MAX_TASK_LIST_HANDLES}).",
+                status_code=400,
+            )
         return JsonResponse(
-            {"tasks": train[start:stop], "env_name": playable.public_name}
+            {"tasks": list(train[start:stop]), "env_name": playable.public_name}
         )
+
+
+class TaskGroupsView(_OrsView):
+    """Public task groups for the train split (never enumerates handles or leaks test tasks)."""
+
+    def _answer(self, request, env_name, split):
+        playable = _playable(request, env_name)
+        rl_sessions.require_train_split(split)
+        return JsonResponse(
+            {
+                "groups": playable.task_groups(TaskSplit.TRAIN),
+                "env_name": playable.public_name,
+            }
+        )
+
+    def get(self, request, env_name=None):
+        split = request.query_params.get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
+
+    def post(self, request, env_name=None):
+        split = _body(request).get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
 
 
 class ToolsView(_OrsView):
@@ -265,6 +310,7 @@ class ToolsView(_OrsView):
                     b"",
                     accept=request.headers.get("Accept", "*/*"),
                     query=urlencode({"format": fmt}) if fmt else "",
+                    request=request,
                 )
             if playable.built_lock is not None:
                 try:
@@ -281,6 +327,7 @@ class ToolsView(_OrsView):
                 b"",
                 accept=request.headers.get("Accept", "*/*"),
                 query=urlencode({"format": fmt}) if fmt else "",
+                request=request,
             )
         playable = _playable(request, env_name)
         if playable.built_lock is not None:
@@ -338,7 +385,7 @@ class PingView(_OrsView):
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "ping", b""
         )
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class CreateView(_OrsView):
@@ -346,11 +393,16 @@ class CreateView(_OrsView):
         session = rl_sessions.live_session(request, _sid(request))
         playable = rl_sessions.Playable.of_session(session)
         rl_sessions.verify_request_pin(request, playable)
-        vetted = rl_sessions.check_create(_body(request), playable)
+        raw_body = _body(request)
+        rl_sessions.check_create_weighted_reward(session, raw_body)
+        vetted = rl_sessions.check_create(raw_body, playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
-            session, "POST", "create", json.dumps(vetted).encode()
+            session,
+            "POST",
+            "create",
+            json.dumps(rl_sessions.create_body(session, vetted)).encode(),
         )
         # A `/create` repeated for the episode the session already holds answers as the first did.
         if 200 <= status < 300 or rl_sessions.episode_already_created(
@@ -358,7 +410,7 @@ class CreateView(_OrsView):
         ):
             rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class DeleteView(_OrsView):
@@ -385,7 +437,7 @@ class DeleteView(_OrsView):
                 session, "POST", "delete", b""
             )
             if not 200 <= status < 300:
-                return HttpResponse(content, status=status, content_type=content_type)
+                return rl_sessions.buffered_http_response(status, content, content_type)
         return JsonResponse({"sid": str(session.id)})
 
 
@@ -420,6 +472,7 @@ class EpisodeRelayView(_OrsView):
             request_body(request) if request.method == "POST" else b"",
             accept=request.headers.get("Accept", "*/*"),
             query=urlencode({"format": fmt}) if fmt else "",
+            request=request,
         )
 
     def get(self, request, route, env_name=None):
@@ -693,7 +746,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
             raise _environment_not_found()
         suite, sessions = found
         playable = rl_sessions.Playable.of_release(suite)
-        splits = list(playable.roster.values())
+        counts = playable.split_counts()
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)
@@ -712,11 +765,125 @@ class ReadyRlAccessView(_RlAccessScreenView):
                     },
                     "suite": {"name": suite.name, "digest": suite.digest},
                 },
-                "train_tasks": splits.count("train"),
-                "test_tasks": splits.count("test"),
+                "train_tasks": counts.get(TaskSplit.TRAIN, 0),
+                "test_tasks": counts.get(TaskSplit.TEST, 0),
                 "env_name": playable.public_name,
                 "base_url": rl_sessions.rl_api_base_url(request),
                 "reward_version": rl_sessions.REWARD_VERSION,
                 "sessions": rows,
             }
+        )
+
+
+class HarnessCorporaView(_RlAccessScreenView):
+    """Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+
+    Requires a signed-in user (never an API key alone) so license acknowledgements are
+    attributable to a person.
+    """
+
+    parser_classes = [MultiPartParser, SafeJSONParser]
+
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        rl_corpora.require_byo_registration_allowed(
+            user=request.user,
+            api_key=getattr(request, "org_api_key", None),
+        )
+
+    @validated_request(
+        request_serializer=HarnessCorpusRegisterRequestSerializer,
+        responses={
+            201: HarnessCorpusRegisterResponseSerializer,
+            400: RlAccessErrorSerializer,
+            403: RlAccessErrorSerializer,
+            404: RlAccessErrorSerializer,
+            409: RlAccessErrorSerializer,
+        },
+        validation_error_response=_run_refused,
+    )
+    def post(self, request):
+        data = request.validated_data
+        uploaded = data.get("archive") or request.FILES.get("archive")
+        max_bytes = rl_corpora.MAX_BYO_ARCHIVE_BYTES
+        if uploaded is not None:
+            uploaded_size = getattr(uploaded, "size", None)
+            if uploaded_size is not None and uploaded_size > max_bytes:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
+                    status_code=400,
+                )
+            archive_bytes = uploaded.read(max_bytes + 1)
+            if len(archive_bytes) > max_bytes:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
+                    status_code=400,
+                )
+        else:
+            raw_b64 = data.get("archive_b64") or ""
+            if not isinstance(raw_b64, str) or not raw_b64:
+                raise HostedHarnessError(
+                    "archive_missing",
+                    "Upload a sealed corpus archive file ('archive') or base64 'archive_b64'.",
+                    status_code=400,
+                )
+            max_b64_len = ((max_bytes + 2) // 3) * 4 + 4
+            if len(raw_b64) > max_b64_len:
+                raise HostedHarnessError(
+                    "release_invalid",
+                    f"corpus archive exceeds {max_bytes} bytes",
+                    status_code=400,
+                )
+            try:
+                archive_bytes = base64.b64decode(raw_b64, validate=True)
+            except (ValueError, TypeError) as exc:
+                raise HostedHarnessError(
+                    "archive_invalid",
+                    "archive_b64 is not valid base64.",
+                    status_code=400,
+                ) from exc
+
+        organization = rl_sessions.request_organization(request)
+        environment, suite, source = rl_corpora.register_byo_corpus(
+            organization=organization,
+            user=request.user,
+            api_key=getattr(request, "org_api_key", None),
+            archive_bytes=archive_bytes,
+            provider=data["provider"],
+            bucket=data["bucket"],
+            endpoint=data.get("endpoint") or "",
+            region=data.get("region") or "",
+            prefix=data.get("prefix") or "",
+            credentials=data.get("credentials"),
+            license_acknowledgement=data.get("license_acknowledgement"),
+        )
+        return Response(
+            {
+                "environment": {
+                    "id": str(environment.id),
+                    "name": environment.name,
+                    "digest": environment.digest,
+                },
+                "suite": {
+                    "id": str(suite.id),
+                    "name": suite.name,
+                    "digest": suite.digest,
+                },
+                "source": {
+                    "id": str(source.id),
+                    "provider": source.provider,
+                    "bucket": source.bucket,
+                    "license_spdx": source.license_spdx,
+                    "commercial_use": source.commercial_use,
+                    "acknowledged_at": (
+                        source.acknowledged_at.isoformat()
+                        if source.acknowledged_at is not None
+                        else None
+                    ),
+                },
+                "env_name": rl_sessions.ready_name(suite),
+            },
+            status=201,
         )

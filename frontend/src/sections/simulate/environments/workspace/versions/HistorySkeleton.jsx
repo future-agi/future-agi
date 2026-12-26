@@ -53,10 +53,11 @@ export default function HistorySkeleton({ label }) {
         {/* As tall as the strip's own lines, so nothing jumps. */}
         <MetricStrip
           wrap
+          size="sm"
           items={[0, 1, 2, 3].map((tile) => ({
             key: String(tile),
             label: <Skeleton width="40%" height={16} />,
-            value: <Skeleton width={48} height={28} />,
+            value: <Skeleton width={48} height={22} />,
             hint: <Skeleton width="60%" height={18} />,
           }))}
         />

@@ -4,7 +4,7 @@ import { seedSandboxCapacityQueueJourney } from '../../lib/simulate-seed';
 
 const UI_READY = 60_000;
 const NAV_ENVIRONMENT = 'Environments';
-const ENV_SEARCH = 'Search by environment name, repository or exact ID';
+const ENV_SEARCH = 'Search by environment or agent name, repository or exact ID';
 const RUNS_TAB = /^Runs\b/;
 const BACK_BUTTON = 'Back';
 const STOP_BUTTON = 'Stop simulation';

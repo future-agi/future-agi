@@ -28,7 +28,7 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 vi.mock("@tanstack/react-query", async (original) => ({
   ...(await original()),
   useQuery: () => ({ data: { totalRows: 1 } }),
-  useQueryClient: () => ({}),
+  useQueryClient: () => ({ getQueriesData: () => [] }),
   useMutation: () => ({ mutate: state.mutate }),
 }));
 vi.mock("src/api/project/project-detail", () => {

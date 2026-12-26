@@ -148,3 +148,11 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(rehearsal.ManualRelease, 'high_volume_reference_unavailable'):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+
+class CallSnapshotInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: ('simulate', name) for name in reference.SNAPSHOT_INVENTORY}
+        problems = inventory_mismatches(reference.SNAPSHOT_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))

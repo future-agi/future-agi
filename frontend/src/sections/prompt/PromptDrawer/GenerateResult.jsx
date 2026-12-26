@@ -137,7 +137,11 @@ const GenerateResult = ({
               </Tooltip>
               <Button
                 size="small"
-                disabled={!isApplyButtonEnabled}
+                disabled={
+                  !isApplyButtonEnabled ||
+                  !outputs[currentIndex] ||
+                  outputs[currentIndex] === "Generating..."
+                }
                 variant="contained"
                 color="primary"
                 onClick={() => {

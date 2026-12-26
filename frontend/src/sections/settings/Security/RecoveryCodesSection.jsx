@@ -17,10 +17,42 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 import RecoveryCodesDialog from "./RecoveryCodesDialog";
 
-const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
+// What the server asks for before it replaces the codes: the authenticator
+// code, else the password, else (an account without one) a remaining code.
+const PROOFS = {
+  totp: {
+    prompt: "Enter your authenticator code to continue.",
+    label: "Authentication code",
+    field: "code",
+  },
+  password: {
+    prompt: "Enter your password to continue.",
+    label: "Password",
+    field: "password",
+  },
+  recovery: {
+    prompt: "Enter one of your remaining recovery codes to continue.",
+    label: "Recovery code",
+    field: "code",
+  },
+};
+
+const proofFor = ({ hasTotp, hasPassword }) => {
+  if (hasTotp) return "totp";
+  return hasPassword ? "password" : "recovery";
+};
+
+const RecoveryCodesSection = ({
+  remaining,
+  hasTotp,
+  hasPassword = true,
+  onStatusChange,
+}) => {
   const theme = useTheme();
+  const proof = PROOFS[proofFor({ hasTotp, hasPassword })];
   const queryClient = useQueryClient();
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenInput, setRegenInput] = useState("");
@@ -52,23 +84,14 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
   });
 
   const handleRegenerate = () => {
-    if (hasTotp) {
-      if (regenInput.length !== 6) {
-        enqueueSnackbar("Please enter a valid 6-digit code", {
-          variant: "warning",
-        });
-        return;
-      }
-      regenerateCodes({ code: regenInput });
-    } else {
-      if (!regenInput) {
-        enqueueSnackbar("Please enter your password", {
-          variant: "warning",
-        });
-        return;
-      }
-      regenerateCodes({ password: regenInput });
+    if (hasTotp && regenInput.length !== 6) {
+      enqueueSnackbar("Please enter a valid 6-digit code", {
+        variant: "warning",
+      });
+      return;
     }
+    if (!regenInput) return;
+    regenerateCodes({ [proof.field]: regenInput });
   };
 
   const handleRegenClose = () => {
@@ -132,7 +155,7 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
               {isLow && (
                 <Chip
                   icon={
-                    <Iconify width={14} icon="solar:danger-triangle-linear" />
+                    <Iconify width={13} icon="solar:danger-triangle-linear" />
                   }
                   label="Low"
                   color="warning"
@@ -185,17 +208,15 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
             }}
           >
             This will invalidate all existing recovery codes and generate new
-            ones.{" "}
-            {hasTotp
-              ? "Enter your authenticator code to continue."
-              : "Enter your password to continue."}
+            ones. {proof.prompt}
           </Typography>
           <TextField
             autoFocus
             fullWidth
-            label={hasTotp ? "Authentication code" : "Password"}
+            {...replayBlockProps()}
+            label={proof.label}
             placeholder={hasTotp ? "000000" : undefined}
-            type={hasTotp ? "text" : "password"}
+            type={proof.field === "password" ? "password" : "text"}
             value={regenInput}
             onChange={(e) => {
               if (hasTotp) {
@@ -205,9 +226,10 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
                 setRegenInput(e.target.value);
               }
             }}
-            inputProps={
-              hasTotp ? { maxLength: 6, inputMode: "numeric" } : undefined
-            }
+            inputProps={{
+              ...replayBlockProps(),
+              ...(hasTotp ? { maxLength: 6, inputMode: "numeric" } : {}),
+            }}
             size="small"
             sx={{ mt: 2 }}
           />
@@ -247,6 +269,7 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
 RecoveryCodesSection.propTypes = {
   remaining: PropTypes.number,
   hasTotp: PropTypes.bool,
+  hasPassword: PropTypes.bool,
   onStatusChange: PropTypes.func.isRequired,
 };
 

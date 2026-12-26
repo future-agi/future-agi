@@ -91,7 +91,8 @@ async function initiate(page: Page, email: string, next = '/dashboard/develop'):
     const url = new URL('/saml2_auth/idp-login/', apiUrl);
     url.searchParams.set('email', userEmail);
     url.searchParams.set('next', nextPath);
-    const response = await fetch(url, { credentials: 'include' });
+    // The header the sign-in page sends (frontend src/utils/axios.js).
+    const response = await fetch(url, { credentials: 'include', headers: { 'X-FI-Token-Transport': 'code' } });
     const body = await response.json();
     if (!response.ok) throw new Error(`SAML initiation failed: ${response.status}`);
     return body.result.url as string;
@@ -112,6 +113,32 @@ async function waitForCompletion(page: Page): Promise<{ response: Response; at: 
   return { response, at };
 }
 
+// The landing page redeems the fragment's one-time code with this POST and
+// only then stores the session (frontend src/auth/handoff-redeem.js). index.html
+// strips the fragment before the POST, so a clean address is no signal.
+// Register before navigating to the IdP, beside waitForCompletion. Kept out of
+// waitForCompletion: a browser denied at /complete/ never redeems.
+function waitForHandoffRedeem(page: Page): Promise<Response> {
+  return page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/accounts/handoff/redeem/'
+      && response.request().method() === 'POST',
+  { timeout: UI_READY });
+}
+
+// The browser holds exactly the token the redeem returned, with no code left
+// in the address. The token never enters an assertion message.
+async function storedRedeemedToken(page: Page, redeemed: Response): Promise<string> {
+  expect(redeemed.status(), 'handoff redeem status').toBe(200);
+  const body: { access?: unknown } = await redeemed.json();
+  const access = typeof body.access === 'string' ? body.access : '';
+  expect(access.length, 'redeemed access token length').toBeGreaterThan(0);
+  await page.waitForFunction(expected =>
+    localStorage.getItem('accessToken') === expected
+      && !new URLSearchParams(window.location.hash.slice(1)).has('handoff'),
+  access, { timeout: UI_READY });
+  return page.evaluate(() => localStorage.getItem('accessToken') ?? '');
+}
+
 async function completeBrowserLogin(
   page: Page,
   idp: LocalSamlIdp,
@@ -122,12 +149,16 @@ async function completeBrowserLogin(
   await idp.setIdentity(email);
   const idpUrl = await initiate(page, email, next);
   expect(new URL(idpUrl).hostname).toBe('127.0.0.1');
-  const completion = waitForCompletion(page);
-  await page.goto(idpUrl, { waitUntil: 'domcontentloaded' });
-  await completion;
+  // Both waits register before the IdP navigation; Promise.all observes every
+  // rejection, so a timed-out wait never dangles.
+  const [, redeemed] = await Promise.all([
+    waitForCompletion(page),
+    waitForHandoffRedeem(page),
+    page.goto(idpUrl, { waitUntil: 'domcontentloaded' }),
+  ]);
   await expect.poll(() => page.url(), { timeout: UI_READY }).toMatch(/\/dashboard\//);
   await expect.poll(() => new URL(page.url()).search, { timeout: UI_READY }).toBe('');
-  return page.evaluate(() => localStorage.getItem('accessToken') ?? '');
+  return storedRedeemedToken(page, redeemed);
 }
 
 async function dispose(idp: LocalSamlIdp, probe: StateProbe): Promise<void> {
@@ -297,7 +328,8 @@ test.describe('SAML tenant isolation', () => {
         );
         await completeBrowserLogin(page, idp, actor.email, unsafe);
         const landing = new URL((await completion).headers().location);
-        expect(landing.searchParams.get('next')).toBe('/dashboard/develop');
+        // next rides in the handoff fragment beside the code (login_handoff_redirect).
+        expect(new URLSearchParams(landing.hash.slice(1)).get('next')).toBe('/dashboard/develop');
         await expect(page).toHaveURL(`${E2E.appUrl}/dashboard/develop`, { timeout: UI_READY });
       }
     } finally {
@@ -364,17 +396,20 @@ test.describe('SAML tenant isolation', () => {
       const idpUrl = await initiate(page, samlActor.email);
       // The tab already shows /dashboard/develop under the password session,
       // so a dashboard URL wait would resolve at once; anchor on completion.
-      const completion = waitForCompletion(page);
-      await page.goto(idpUrl, { waitUntil: 'domcontentloaded' });
-      // Requests before this instant belong to the password session's own boot.
-      const { at: completedAt } = await completion;
+      // The password session's token also stays stored until the redeem.
+      // completedAt: requests before it belong to the password session's own boot.
+      const [{ at: completedAt }, redeemed] = await Promise.all([
+        waitForCompletion(page),
+        waitForHandoffRedeem(page),
+        page.goto(idpUrl, { waitUntil: 'domcontentloaded' }),
+      ]);
       await expect.poll(() => {
         const { origin, pathname, search } = new URL(page.url());
         return { origin, pathname, search };
       }, { timeout: UI_READY }).toMatchObject({
         origin: E2E.appUrl, pathname: expect.stringMatching(/^\/dashboard\//), search: '',
       });
-      const samlToken = await page.evaluate(() => localStorage.getItem('accessToken') ?? '');
+      const samlToken = await storedRedeemedToken(page, redeemed);
       expect(samlToken).not.toBe('');
       expect(samlToken).not.toBe(passwordActor.tokens.access);
       const isSamlUserInfo = (receipt: RequestReceipt) => receipt.flow === 'SAML-E2E-006'

@@ -216,4 +216,19 @@ describe("UnfinishedCallsFlag", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onRowClick).not.toHaveBeenCalled();
   });
+
+  it("shows resumable guidance for completed runs with platform_error unfinished calls", () => {
+    const summary = sample({
+      count: 1,
+      total: 2,
+      reasons: [{ reason: "platform_error", count: 1 }],
+      resumable: true,
+    });
+
+    expect(unfinishedTooltipLines(summary)).toEqual([
+      "1 of 2 calls did not finish",
+      "· 1 ended by a platform error",
+      "Resume them or run again. Click to open the run.",
+    ]);
+  });
 });

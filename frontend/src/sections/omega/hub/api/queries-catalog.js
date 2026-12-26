@@ -45,11 +45,11 @@ export function useHubEntries(params) {
   });
 }
 
-export function useHubEntry(publisher, name) {
+export function useHubEntry(publisher, name, enabled = true) {
   return useQuery({
     queryKey: hubKeys.entry(publisher, name),
     queryFn: () => hubGet(hubApi.entry(publisher, name)),
-    enabled: Boolean(publisher && name),
+    enabled: Boolean(enabled && publisher && name),
     retry: noRetryOn4xx,
     meta: quiet,
   });

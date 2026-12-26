@@ -881,7 +881,12 @@ class FileUploadView(FalconAILicenseRequired, APIView):
         import os
         import re
 
-        from tfc.settings.settings import MINIO_URL, UPLOAD_BUCKET_NAME
+        from tfc.settings.settings import MINIO_URL
+        from tfc.utils.private_storage import (
+            PrivateStorageConfigurationError,
+            put_private_object,
+            resolve_private_bucket,
+        )
 
         # Sanitize filename to prevent path traversal
         if not re.match(r"^[\w\s\-\.()]+$", file.name):
@@ -925,8 +930,9 @@ class FileUploadView(FalconAILicenseRequired, APIView):
         if content_type not in self.ALLOWED_TYPES:
             return _gm.bad_request("File type not allowed")
 
-        # Reject active HTML/SVG payloads even if mislabeled as text/plain.
-        head_lower = file_bytes[:512].lstrip().lower()
+        # Reject active HTML/SVG payloads even if mislabeled as text/plain. A
+        # browser ignores a leading UTF-8 byte order mark, so it is skipped here.
+        head_lower = file_bytes[:512].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
         if any(
             head_lower.startswith(marker)
             for marker in (b"<!doctype html", b"<html", b"<script", b"<svg")
@@ -996,6 +1002,11 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
                     error,
                 )
+            try:
+                private_bucket = resolve_private_bucket()
+            except PrivateStorageConfigurationError as error:
+                return _storage_configuration_error("PRIVATE_STORAGE_BUCKET", error)
+
             # Build the URL before writing any object or row, so a bad MINIO_URL
             # fails the upload first.
             if storage_client.STORAGE_BACKEND == "minio":
@@ -1004,17 +1015,13 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     storage_base_url = storage_client.public_base_url(MINIO_URL)
                 except ValueError as error:
                     return _storage_configuration_error("MINIO_URL", error)
-                storage_url = f"{storage_base_url}/{UPLOAD_BUCKET_NAME}/{object_key}"
+                storage_url = f"{storage_base_url}/{private_bucket}/{object_key}"
             else:
-                storage_url = storage_client.get_object_url(
-                    UPLOAD_BUCKET_NAME, object_key
-                )
+                storage_url = storage_client.get_object_url(private_bucket, object_key)
 
             safe_disp_name = re.sub(r'["\\\r\n]', "_", file_name)
             try:
-                storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
-                client.put_object(
-                    UPLOAD_BUCKET_NAME,
+                put_private_object(
                     object_key,
                     io.BytesIO(file_bytes),
                     len(file_bytes),
@@ -1023,6 +1030,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                         "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
                         "X-Content-Type-Options": "nosniff",
                     },
+                    client=client,
                 )
             except (MinioException, StorageTransportError) as error:
                 return _storage_unavailable(error)
@@ -1135,16 +1143,6 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
     permission_classes = [IsAuthenticated]
     swagger_schema = None
-    INLINE_SAFE_TYPES = frozenset(
-        {
-            "image/png",
-            "image/jpeg",
-            "image/gif",
-            "image/webp",
-            "application/pdf",
-            "text/plain",
-        }
-    )
 
     def get(self, request, file_id):
         organization = getattr(request, "organization", None)
@@ -1185,8 +1183,11 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
         from minio.error import MinioException, S3Error
         from urllib3.exceptions import HTTPError as StorageTransportError
 
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
         from tfc.utils import storage_client
+        from tfc.utils.private_storage import (
+            PrivateStorageConfigurationError,
+            get_private_object,
+        )
 
         try:
             client = storage_client.get_storage_client()
@@ -1198,12 +1199,16 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
         storage_resp = None
         try:
-            storage_resp = client.get_object(
-                UPLOAD_BUCKET_NAME, falcon_file.storage_key
-            )
+            storage_resp = get_private_object(falcon_file.storage_key, client=client)
             file_bytes = storage_resp.read()
+        except PrivateStorageConfigurationError as error:
+            return _storage_configuration_error("PRIVATE_STORAGE_BUCKET", error)
         except S3Error as error:
-            if getattr(error, "code", None) in ("NoSuchKey", "NoSuchBucket"):
+            if getattr(error, "code", None) in (
+                "NoSuchKey",
+                "NoSuchObject",
+                "NoSuchBucket",
+            ):
                 return _gm.not_found("File not found")
             return _storage_unavailable(error)
         except (MinioException, StorageTransportError) as error:
@@ -1219,16 +1224,12 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
         safe_name = re.sub(r"[^\w\s\-\.()]", "_", falcon_file.name or "attachment")
         resolved_content_type = falcon_file.content_type or "application/octet-stream"
-        disposition = (
-            "inline"
-            if resolved_content_type in self.INLINE_SAFE_TYPES
-            else "attachment"
-        )
         response = HttpResponse(
             file_bytes,
             content_type=resolved_content_type,
         )
-        response["Content-Disposition"] = f'{disposition}; filename="{safe_name}"'
+        # Always force attachment so uploaded bytes are never rendered inline on the app origin.
+        response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         response["Content-Security-Policy"] = "sandbox"
         response["X-Content-Type-Options"] = "nosniff"
         response["Cache-Control"] = "private, no-store"

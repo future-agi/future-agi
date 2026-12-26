@@ -25,6 +25,12 @@ import {
   getOwnViewNames,
 } from "src/api/project/saved-views";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import { DisplayTemplateEditor } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
+import {
+  DEFAULT_DISPLAY_TEMPLATE,
+  normalizeDisplayTemplate,
+  validateDisplayTemplate,
+} from "src/sections/projects/LLMTracing/traceDisplayTemplate";
 import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
@@ -40,18 +46,22 @@ const ViewConfigModal = ({
   onClose,
   mode = "create",
   initialValues,
+  isActiveView = false,
   projectId,
+  sampleTrace: sampleTraceProp = null,
   onSuccess,
 }) => {
   const [name, setName] = useState("");
   const [tabType, setTabType] = useState("traces");
   const [visibility, setVisibility] = useState("personal");
+  const [displayTemplate, setDisplayTemplate] = useState(DEFAULT_DISPLAY_TEMPLATE);
+  const [hadInitialTemplate, setHadInitialTemplate] = useState(false);
 
   const { mutate: createView, isPending: isCreating } =
     useCreateSavedView(projectId);
   const { mutate: updateView, isPending: isUpdating } =
     useUpdateSavedView(projectId);
-  const { getViewConfig } = useObserveHeader();
+  const { getViewConfig, headerConfig } = useObserveHeader();
   const { data: savedViewsData } = useGetSavedViews(projectId);
 
   const isPending = isCreating || isUpdating;
@@ -69,23 +79,63 @@ const ViewConfigModal = ({
   const isDuplicateName =
     trimmedName.length > 0 && ownViewNames.includes(trimmedName);
 
+  const supportsDisplayTemplate =
+    Boolean(projectId) && (tabType === "traces" || tabType === "spans");
+
+  const liveSampleTrace =
+    sampleTraceProp ??
+    headerConfig?.gridApi?.getDisplayedRowAtIndex?.(0)?.data ??
+    null;
+
+  const templateValidation =
+    supportsDisplayTemplate && displayTemplate?.enabled
+      ? validateDisplayTemplate(displayTemplate)
+      : { valid: true, error: null };
+
   useEffect(() => {
     if (open) {
       setName(initialValues?.name ?? "");
       setTabType(initialValues?.tab_type ?? "traces");
       setVisibility(initialValues?.visibility ?? "personal");
+      const existingTemplate = normalizeDisplayTemplate(
+        initialValues?.config?.display_template,
+      );
+      setHadInitialTemplate(Boolean(existingTemplate));
+      setDisplayTemplate(
+        existingTemplate
+          ? { ...DEFAULT_DISPLAY_TEMPLATE, ...existingTemplate }
+          : DEFAULT_DISPLAY_TEMPLATE,
+      );
     }
   }, [open, initialValues]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!trimmedName || isDuplicateName) return;
+    if (!trimmedName || isDuplicateName || !templateValidation.valid) return;
 
-    const snapshot = getViewConfig?.() ?? null;
-    const config =
+    // The page behind this window can show another view: its live settings
+    // belong to the edited view only when that view is the open one.
+    const snapshot =
+      mode === "edit" && !isActiveView ? null : getViewConfig?.() ?? null;
+    const baseConfig =
       mode === "edit"
         ? snapshot ?? initialValues?.config ?? {}
         : snapshot ?? {};
+
+    let config = baseConfig;
+    if (supportsDisplayTemplate) {
+      if (displayTemplate?.enabled) {
+        config = {
+          ...baseConfig,
+          display_template: normalizeDisplayTemplate(displayTemplate),
+        };
+      } else if (hadInitialTemplate || baseConfig?.display_template !== undefined) {
+        config = {
+          ...baseConfig,
+          display_template: null,
+        };
+      }
+    }
 
     const basePayload = {
       name: trimmedName,
@@ -175,7 +225,7 @@ const ViewConfigModal = ({
           </FormControl>
 
           <FormControl>
-            <FormLabel sx={{ fontSize: 12, mb: 0.5 }}>Visibility</FormLabel>
+            <FormLabel sx={{ fontSize: 11, mb: 0.5 }}>Visibility</FormLabel>
             <RadioGroup
               value={visibility}
               onChange={(e) => setVisibility(e.target.value)}
@@ -195,6 +245,14 @@ const ViewConfigModal = ({
               />
             </RadioGroup>
           </FormControl>
+
+          {supportsDisplayTemplate && (
+            <DisplayTemplateEditor
+              value={displayTemplate}
+              onChange={setDisplayTemplate}
+              sampleTrace={liveSampleTrace}
+            />
+          )}
         </Stack>
       </DialogContent>
 
@@ -207,7 +265,7 @@ const ViewConfigModal = ({
           variant="contained"
           size="small"
           loading={isPending}
-          disabled={!trimmedName || isDuplicateName}
+          disabled={!trimmedName || isDuplicateName || !templateValidation.valid}
         >
           {mode === "edit" ? "Save" : "Create"}
         </LoadingButton>
@@ -227,7 +285,10 @@ ViewConfigModal.propTypes = {
     visibility: PropTypes.string,
     config: PropTypes.object,
   }),
+  // Edit mode: true when the edited view is the one open on the page.
+  isActiveView: PropTypes.bool,
   projectId: PropTypes.string.isRequired,
+  sampleTrace: PropTypes.object,
   onSuccess: PropTypes.func,
 };
 

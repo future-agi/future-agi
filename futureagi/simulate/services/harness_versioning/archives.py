@@ -21,8 +21,12 @@ from pathlib import PurePosixPath
 from minio.error import S3Error
 
 from simulate.services.hosted_harness import HostedHarnessError
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    stat_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 Files = Mapping[str, bytes]
 
@@ -58,6 +62,7 @@ SEALED_FILES = frozenset(
         "generic-harness/action-certification.json",
         "generic-harness/repair-history.json",
         "generic-harness/setup-checks-passed.json",
+        "generic-harness/excluded-scenarios.json",
         "rl-serve.json",
     }
 )
@@ -326,14 +331,12 @@ def own_sealed_key(job: object, metadata: Mapping[str, object]) -> str:
 
 def put_archive(key: str, body: bytes) -> None:
     """Store an archive under its content-addressed key; identical bytes rewrite nothing new."""
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
 
 
@@ -344,7 +347,7 @@ def archive_exists(key: str) -> bool:
 def archive_size(key: str) -> int | None:
     """A stored archive's compressed size; ``None`` when it is gone."""
     try:
-        stat = get_storage_client().stat_object(UPLOAD_BUCKET_NAME, key)
+        stat = stat_private_object(key, client=get_storage_client())
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchBucket"}:
             return None
@@ -406,7 +409,7 @@ def stream_members(key: str, paths: set[str], max_size: int) -> dict[str, bytes]
     found: dict[str, bytes] = {}
     passed: set[str] = set()
     last = max((PurePosixPath(path) for path in paths), default=None)
-    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+    response = get_private_object(key, client=get_storage_client())
     try:
         with tarfile.open(fileobj=response, mode="r|gz") as archive:
             for path, member in _regular_members(archive):
@@ -427,7 +430,7 @@ def stream_members(key: str, paths: set[str], max_size: int) -> dict[str, bytes]
 
 
 def get_archive(key: str) -> bytes:
-    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+    response = get_private_object(key, client=get_storage_client())
     try:
         return response.read()
     finally:

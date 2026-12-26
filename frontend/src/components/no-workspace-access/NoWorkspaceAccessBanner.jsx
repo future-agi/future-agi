@@ -95,7 +95,7 @@ export default function NoWorkspaceAccessBanner() {
       >
         <Iconify
           icon="solar:lock-keyhole-minimalistic-linear"
-          width={48}
+          width={43}
           sx={{ color: "warning.main", mb: 2 }}
         />
 

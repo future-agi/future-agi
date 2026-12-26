@@ -72,7 +72,7 @@ def test_rule_run_email_links_to_this_install(no_url_overrides):
 
     template_data = email_helper.call_args.kwargs["template_data"]
     assert template_data["queue_url"] == (
-        "http://localhost:3000/annotation-queues/queue-1"
+        "http://localhost:3000/dashboard/annotations/queues/queue-1"
     )
 
 

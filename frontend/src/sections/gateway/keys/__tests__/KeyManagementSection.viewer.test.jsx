@@ -6,6 +6,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import KeyManagementSection from "../KeyManagementSection";
+import { GATEWAY_VIEWER_KEY_REASON } from "../../constants/gatewayAdmin";
 
 const mockAuth = vi.hoisted(() => ({
   user: { organization_role: "Viewer" },
@@ -16,6 +17,8 @@ const mockAuth = vi.hoisted(() => ({
 const mockWs = vi.hoisted(() => ({
   currentWorkspaceRole: "workspace_viewer",
 }));
+
+const mockKeys = vi.hoisted(() => ({ data: [] }));
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => mockAuth,
@@ -38,7 +41,12 @@ vi.mock("../../context/useGatewayContext", () => ({
 }));
 
 vi.mock("../hooks/useApiKeys", () => ({
-  useApiKeys: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+  useApiKeys: () => ({
+    data: mockKeys.data,
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
   useCreateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
@@ -65,9 +73,10 @@ describe("KeyManagementSection viewer access", () => {
     mockAuth.orgLevel = 1;
     mockAuth.wsLevel = 1;
     mockWs.currentWorkspaceRole = "workspace_viewer";
+    mockKeys.data = [];
   });
 
-  it("hides Create key and Sync controls for Viewers", () => {
+  const renderPage = () =>
     render(
       <QueryClientProvider client={createQueryClient()}>
         <HelmetProvider>
@@ -80,8 +89,39 @@ describe("KeyManagementSection viewer access", () => {
       </QueryClientProvider>,
     );
 
+  it("offers a Viewer no Create key on an empty list, and says why", () => {
+    renderPage();
+
     expect(screen.getByRole("button", { name: /sync/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /create key/i })).toBeNull();
+    expect(screen.getByTestId("gateway-keys-viewer-reason")).toHaveTextContent(
+      GATEWAY_VIEWER_KEY_REASON,
+    );
+  });
+
+  it("disables a Viewer's Create key when keys exist, and says why", () => {
+    mockKeys.data = [
+      {
+        id: "k1",
+        name: "prod key",
+        status: "active",
+        owner: "Owner",
+        user: "owner-user",
+        organization: "org-1",
+        allowedModels: [],
+        allowedProviders: [],
+      },
+    ];
+    renderPage();
+
+    const create = screen.getByRole("button", { name: /create key/i });
+    expect(create).toBeDisabled();
+    expect(
+      create.closest(`[aria-label="${GATEWAY_VIEWER_KEY_REASON}"]`),
+    ).not.toBeNull();
+    expect(screen.getByTestId("gateway-keys-viewer-reason")).toHaveTextContent(
+      GATEWAY_VIEWER_KEY_REASON,
+    );
   });
 
   it("shows Create key button for Members", () => {
@@ -90,18 +130,9 @@ describe("KeyManagementSection viewer access", () => {
     mockAuth.wsLevel = 3;
     mockWs.currentWorkspaceRole = "workspace_member";
 
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <HelmetProvider>
-          <MemoryRouter>
-            <ThemeProvider theme={theme}>
-              <KeyManagementSection />
-            </ThemeProvider>
-          </MemoryRouter>
-        </HelmetProvider>
-      </QueryClientProvider>,
-    );
+    renderPage();
 
     expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();
+    expect(screen.queryByTestId("gateway-keys-viewer-reason")).toBeNull();
   });
 });

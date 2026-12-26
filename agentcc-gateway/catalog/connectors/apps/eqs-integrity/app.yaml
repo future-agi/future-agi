@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "eqs-integrity"
-version: "1.0.0"
+version: "1.0.1"
 name: "EQS Integrity Line"
 description: "Enterprise EU Whistleblowing Directive hotline, ethics case management, and policy governance."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.eqs.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.eqs.com/"

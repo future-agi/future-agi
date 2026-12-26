@@ -13,60 +13,43 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import {
-  useAddQueuePairs,
-  extractErrorMessage,
-} from "src/api/annotation-queues/annotation-queues";
-import { SOURCE_OPTIONS } from "../constants";
+  PAIR_SOURCE_OPTIONS,
+  PROJECT_SOURCE_TYPES,
+  isSamePairSource,
+  toPairSource,
+  useAddPair,
+} from "./pair-sources";
 
-const PAIR_SOURCE_OPTIONS = [
-  ...SOURCE_OPTIONS,
-  { value: "prototype_run", label: "Prototype Run" },
-];
-const PROJECT_SOURCE_TYPES = new Set([
-  "trace", "observation_span", "trace_session",
-]);
-
-export default function AddPairDialog({ queueId, queue, onClose }) {
-  const fixedSourceType = queue?.source_type ||
-    (queue?.dataset ? "dataset_row" : queue?.agent_definition ? "call_execution" : null);
+/** Adds a pair by the ids of its two sources. */
+export default function AddPairDialog({ queueId, queue, onAdded, onClose }) {
+  const fixedSourceType = queue?.dataset
+    ? "dataset_row"
+    : queue?.agent_definition
+      ? "call_execution"
+      : null;
   const sourceOptions = queue?.project
     ? PAIR_SOURCE_OPTIONS.filter(({ value }) => PROJECT_SOURCE_TYPES.has(value))
     : PAIR_SOURCE_OPTIONS;
   const [sourceType, setSourceType] = useState(
     fixedSourceType || (queue?.project ? "trace" : "dataset_row"),
   );
-  const [sourceA, setSourceA] = useState("");
-  const [sourceB, setSourceB] = useState("");
+  const [idA, setIdA] = useState("");
+  const [idB, setIdB] = useState("");
   const [projectId, setProjectId] = useState(queue?.project || "");
-  const [error, setError] = useState("");
-  const { mutate: addPairs, isPending } = useAddQueuePairs();
-  const needsProject = PROJECT_SOURCE_TYPES.has(sourceType);
-  const sameSource = Boolean(sourceA.trim()) && sourceA.trim() === sourceB.trim();
-  const valid = sourceA.trim() && sourceB.trim() && !sameSource &&
-    (!needsProject || projectId.trim());
+  const { addPair, isPending, error } = useAddPair({
+    queueId,
+    onAdded: onAdded || onClose,
+  });
+
+  const source = (sourceId) =>
+    toPairSource({ sourceType, sourceId, projectId: projectId.trim() });
+  const bothGiven = Boolean(idA.trim() && idB.trim());
+  const sameSource = bothGiven && isSamePairSource(source(idA), source(idB));
 
   const handleSubmit = (event) => {
     event.preventDefault();
-    if (!valid || isPending) return;
-    setError("");
-    const source = (id) => ({
-      source_type: sourceType,
-      source_id: id.trim(),
-      ...(needsProject ? { project_id: projectId.trim() } : {}),
-    });
-    addPairs(
-      { queueId, pairs: [{ source_a: source(sourceA), source_b: source(sourceB) }] },
-      {
-        onSuccess: onClose,
-        onError: (failure) => {
-          const message = extractErrorMessage(
-            failure,
-            "Could not add this pair. Check the source IDs and try again.",
-          );
-          setError(typeof message === "string" ? message : JSON.stringify(message));
-        },
-      },
-    );
+    if (!bothGiven || sameSource || isPending) return;
+    addPair(source(idA), source(idB));
   };
 
   return (
@@ -78,12 +61,12 @@ export default function AddPairDialog({ queueId, queue, onClose }) {
       aria-labelledby="add-pair-title"
     >
       <form onSubmit={handleSubmit}>
-        <DialogTitle id="add-pair-title">Add pair</DialogTitle>
+        <DialogTitle id="add-pair-title">Add pair by ID</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }}>
             <Typography variant="body2">
-              Choose two different sources to compare. A and B keep the order
-              entered here.
+              Enter the IDs of two different sources to compare. Annotators see
+              them as A and B, in this order.
             </Typography>
             {error && <Alert severity="error">{error}</Alert>}
             <TextField
@@ -94,44 +77,53 @@ export default function AddPairDialog({ queueId, queue, onClose }) {
               onChange={(event) => setSourceType(event.target.value)}
             >
               {sourceOptions.map(({ value, label }) => (
-                <MenuItem key={value} value={value}>{label}</MenuItem>
+                <MenuItem key={value} value={value}>
+                  {label}
+                </MenuItem>
               ))}
             </TextField>
-            {needsProject && (
+            {PROJECT_SOURCE_TYPES.has(sourceType) && (
               <TextField
                 label="Project ID"
                 value={projectId}
-                required
                 disabled={isPending || Boolean(queue?.project)}
                 onChange={(event) => setProjectId(event.target.value)}
-                helperText="Both sources must belong to this project."
+                helperText="Optional. Needed only when an ID exists in more than one project."
               />
             )}
             <TextField
               label="Source A ID"
-              value={sourceA}
+              value={idA}
               required
               disabled={isPending}
               inputProps={{ maxLength: 255 }}
-              onChange={(event) => setSourceA(event.target.value)}
+              onChange={(event) => setIdA(event.target.value)}
             />
             <TextField
               label="Source B ID"
-              value={sourceB}
+              value={idB}
               required
               disabled={isPending}
               inputProps={{ maxLength: 255 }}
-              onChange={(event) => setSourceB(event.target.value)}
+              onChange={(event) => setIdB(event.target.value)}
               error={sameSource}
-              helperText={sameSource
-                ? "Choose a different source for B."
-                : "Sources must be accessible in this workspace."}
+              helperText={
+                sameSource
+                  ? "Choose a different source for B."
+                  : "Both sources must be in this workspace."
+              }
             />
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={onClose} disabled={isPending}>Cancel</Button>
-          <Button type="submit" variant="contained" disabled={!valid || isPending}>
+          <Button onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={!bothGiven || sameSource || isPending}
+          >
             {isPending ? "Adding pair…" : "Add pair"}
           </Button>
         </DialogActions>
@@ -143,5 +135,6 @@ export default function AddPairDialog({ queueId, queue, onClose }) {
 AddPairDialog.propTypes = {
   queueId: PropTypes.string.isRequired,
   queue: PropTypes.object,
+  onAdded: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };

@@ -117,7 +117,7 @@ describe("NodeDrawer — icon button names (AUD-AGENTS-03)", () => {
   it("names the Close button, and it closes a clean drawer", () => {
     const { onClose } = renderDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close node editor" }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -136,7 +136,9 @@ describe("NodeDrawer — icon button names (AUD-AGENTS-03)", () => {
     mockIsReadOnly = true;
     renderDrawer();
 
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Close node editor" }),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Delete node" }),
     ).not.toBeInTheDocument();
@@ -163,17 +165,23 @@ describe("NodeDrawer — header tooltips", () => {
   it('shows a "Close" tooltip on hovering the Close button', async () => {
     renderDrawer();
 
-    fireEvent.mouseOver(screen.getByRole("button", { name: "Close" }));
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "Close node editor" }),
+    );
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Close");
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Close node editor" }),
+    ).toBeInTheDocument();
   });
 
   it('read-only users also get the "Close" tooltip', async () => {
     mockIsReadOnly = true;
     renderDrawer();
 
-    fireEvent.mouseOver(screen.getByRole("button", { name: "Close" }));
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "Close node editor" }),
+    );
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Close");
   });

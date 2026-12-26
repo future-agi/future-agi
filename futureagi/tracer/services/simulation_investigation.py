@@ -1,25 +1,38 @@
 import json
 import logging
+import os
 import uuid
 from collections import Counter
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.utils import timezone
 
 from simulate.models import SimulateEvalConfig
-from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    CallTranscript,
+    TestExecution,
+)
 from simulate.selectors.debug_failures import (
     CONNECTED,
     connected_call_count,
     failing_call_count,
 )
 from simulate.services.harness_scenarios import authored_scenarios_for_calls
-from simulate.services.run_results_v3 import build_evaluation_catalog, eval_rows
+from simulate.services.run_results_v3 import (
+    build_evaluation_catalog,
+    call_scenario_sources,
+    eval_rows,
+    row_level_columns,
+)
+from simulate.services.run_results_v3_queries import GRADED_FAILURE, run_calls_queryset
 from tfc.utils.api_errors import ApiErrorCode
 from tracer.ee_boundary import (
     TraceInvestigationUsagePricing,
+    plan_credit_amount,
     price_trace_investigation_usage,
 )
 from tracer.models.project import Project, ProjectSourceChoices
@@ -36,6 +49,9 @@ from tracer.models.trace_investigation import (
 from tracer.services.simulation_diagnosis import build_diagnosis
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_CONNECTED_CALL_COUNT = connected_call_count
+_DEFAULT_FAILING_CALL_COUNT = failing_call_count
 
 # Typical raw LLM cost (USD) of one Omega simulation-call investigation
 # (2-5 reader turns). Multiplied by readable_call_count and converted via
@@ -200,6 +216,58 @@ def _readable_calls_queryset(
     return qs
 
 
+def retire_call_investigations(call_ids) -> None:
+    """Under the call reset transaction, fence old leases without queuing paid work."""
+    jobs = TraceInvestigationJob.no_workspace_objects.filter(
+        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+        call_execution_id__in=call_ids,
+    )
+    reports = list(
+        jobs.select_for_update()
+        .order_by("id")
+        .values_list("current_report_id", flat=True)
+    )
+    if not reports:
+        return
+    _retire_reports(reports)
+    jobs.update(
+        generation=F("generation") + 1,
+        state=TraceInvestigationJobState.CANCELLED,
+        current_report=None,
+        # Drop any scheduled retry delay. Only an explicit request sets a new start.
+        not_before=F("created_at"),
+        updated_at=timezone.now(),
+    )
+
+
+def _retire_reports(report_ids) -> None:
+    from tracer.models.trace_grouping import TraceGroupingWork
+    from tracer.services.grouping.lifecycle import deproject_retired_report
+
+    reports = TraceInvestigationReport.no_workspace_objects.filter(id__in=report_ids)
+    reports.update(is_current=False)
+    # A grouping worker may already hold a batch including this report.
+    grouped = TraceGroupingWork.no_workspace_objects.filter(report_id__in=report_ids)
+    for report in reports.filter(id__in=grouped.values("report_id")).order_by(
+        "project_id", "id"
+    ):
+        deproject_retired_report(report)
+
+
+def _simulation_jobs(execution):
+    # A call keeps its id across attempts. Compare the generation's scheduled
+    # start, not the time its report landed. This also covers pre-existing reruns.
+    replaced = CallExecutionSnapshot.objects.filter(
+        call_execution_id=OuterRef("call_execution_id"),
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        snapshot_timestamp__gt=OuterRef("not_before"),
+    )
+    return TraceInvestigationJob.objects.filter(
+        test_execution=execution,
+        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+    ).annotate(replaced=Exists(replaced))
+
+
 def ensure_simulation_investigation(
     execution: TestExecution,
 ) -> list[TraceInvestigationJob]:
@@ -217,68 +285,93 @@ def ensure_simulation_investigation(
             .get(pk=execution.pk)
         )
         earlier = list(
-            TraceInvestigationJob.objects.select_for_update(of=("self",))
+            _simulation_jobs(execution)
+            .select_for_update(of=("self",))
             .select_related("current_report")
-            .filter(
-                test_execution=execution,
-                workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-            )
         )
-        refusal = debug_failures_refusal(execution)
-        # The rule stops new spend, not a diagnosis already made: that one stays
-        # readable as it is, with no call read again. One with no call read or
-        # in flight has nothing to show, so it is refused like a new one.
-        if refusal is not None and any(not _unread(job) for job in earlier):
-            return earlier
-        if refusal is not None:
-            raise refusal
-        project = _project_for_execution(execution)
-        existing = {
-            job.call_execution_id: job
-            for job in earlier
-            if job.project_id == project.id
-        }
-        if project.deleted:
-            # Reads written into a deleted project never group, so it gets none:
-            # a diagnosis it already holds stays readable as it is.
-            if any(not _unread(job) for job in existing.values()):
-                return list(existing.values())
-            raise SimulationInvestigationConflict(PROJECT_DELETED)
-        readable = _readable_calls_queryset(execution)
-        call_ids = list(
-            readable.order_by("created_at", "id").values_list("id", flat=True)
-        )
-        pending_count = sum(
-            1
-            for call_id in call_ids
-            if call_id not in existing or _unread(existing[call_id])
-        )
-        if pending_count > 0:
-            _check_simulation_investigation_usage(
-                execution.run_test.organization_id, pending_count
-            )
-        now = timezone.now()
-        jobs = []
-        for call_id in call_ids:
-            job = existing.get(call_id)
-            if job is None:
-                job = TraceInvestigationJob.objects.create(
-                    project=project,
-                    test_execution=execution,
-                    call_execution_id=call_id,
-                    organization_id=execution.run_test.organization_id,
-                    workspace_id=execution.run_test.workspace_id,
-                    workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-                    not_before=now,
+        from tfc.routers import force_primary
+
+        with force_primary():
+            live_call_ids = list(
+                CallExecution.objects.filter(
+                    test_execution_id=execution.id, deleted=False
                 )
-            elif _unread(job):
-                _rearm(job, now)
-            jobs.append(job)
-        return jobs
+                .order_by("created_at", "id")
+                .values_list("id", flat=True)
+            )
+            refusal = debug_failures_refusal(execution, call_ids=live_call_ids)
+            # The rule stops new spend, not a diagnosis already made: that one stays
+            # readable as it is, with no call read again. One with no call read or
+            # in flight has nothing to show, so it is refused like a new one.
+            if refusal is not None:
+                if not any(job.replaced for job in earlier) and any(
+                    not _unread(job) for job in earlier
+                ):
+                    return earlier
+                raise refusal
+            project = _project_for_execution(execution)
+            existing = {
+                job.call_execution_id: job
+                for job in earlier
+                if job.project_id == project.id
+            }
+            if project.deleted:
+                # Reads written into a deleted project never group, so it gets none:
+                # a diagnosis it already holds stays readable as it is.
+                if not any(job.replaced for job in existing.values()) and any(
+                    not _unread(job) for job in existing.values()
+                ):
+                    return list(existing.values())
+                raise SimulationInvestigationConflict(PROJECT_DELETED)
+            readable = _readable_calls_queryset(execution).filter(id__in=live_call_ids)
+            call_ids = list(
+                readable.order_by("created_at", "id").values_list("id", flat=True)
+            )
+            pending_count = sum(
+                1
+                for call_id in call_ids
+                if call_id not in existing
+                or existing[call_id].replaced
+                or _unread(existing[call_id])
+            )
+            if pending_count > 0:
+                _check_simulation_investigation_usage(
+                    execution.run_test.organization_id, pending_count
+                )
+            now = timezone.now()
+            jobs = []
+            for call_id in call_ids:
+                job = existing.get(call_id)
+                if job is None:
+                    job = TraceInvestigationJob.objects.create(
+                        project=project,
+                        test_execution=execution,
+                        call_execution_id=call_id,
+                        organization_id=execution.run_test.organization_id,
+                        workspace_id=execution.run_test.workspace_id,
+                        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+                        not_before=now,
+                    )
+                elif job.replaced or _unread(job):
+                    if job.replaced and job.current_report_id:
+                        _retire_reports([job.current_report_id])
+                        job.current_report = None
+                    _rearm(job, now)
+                jobs.append(job)
+            return jobs
+
+
+def _has_failing_call(execution: TestExecution, call_ids: list | None = None) -> bool:
+    qs = run_calls_queryset(execution)
+    if call_ids is not None:
+        qs = qs.filter(id__in=call_ids)
+    return qs.filter(GRADED_FAILURE).exists()
 
 
 def debug_failures_refusal(
     execution: TestExecution,
+    *,
+    call_ids: list | None = None,
 ) -> SimulationInvestigationConflict | None:
     """Why a new diagnosis of this run would find nothing, or None. Run
     Simulation's optimiser analysis refuses the same runs.
@@ -291,19 +384,28 @@ def debug_failures_refusal(
         return SimulationInvestigationConflict(
             RUN_IN_PROGRESS, code="execution_not_completed"
         )
-    if (
-        CallExecution.objects.filter(test_execution_id=execution.id, deleted=False)
-        .exclude(status__in=_TERMINAL_CALL_STATUSES)
-        .exists()
-    ):
+    live_qs = CallExecution.objects.filter(
+        test_execution_id=execution.id, deleted=False
+    )
+    if call_ids is not None:
+        live_qs = live_qs.filter(id__in=call_ids)
+    if live_qs.exclude(status__in=_TERMINAL_CALL_STATUSES).exists():
         return SimulationInvestigationConflict(
             CALLS_UNFINISHED, code="execution_calls_unfinished"
         )
-    if connected_call_count(execution) < MIN_CONNECTED_CALLS:
+    if call_ids is not None and connected_call_count is _DEFAULT_CONNECTED_CALL_COUNT:
+        connected = live_qs.filter(CONNECTED).count()
+    else:
+        connected = connected_call_count(execution)
+    if connected < MIN_CONNECTED_CALLS:
         return SimulationInvestigationConflict(
             TOO_FEW_CALLS, code="investigation_too_few_calls"
         )
-    if not failing_call_count(execution):
+    if failing_call_count is _DEFAULT_FAILING_CALL_COUNT:
+        has_failure = _has_failing_call(execution, call_ids=call_ids)
+    else:
+        has_failure = bool(failing_call_count(execution))
+    if not has_failure:
         return SimulationInvestigationConflict(
             NOTHING_FAILED, code="investigation_nothing_failed"
         )
@@ -394,19 +496,32 @@ _EMPTY_DIAGNOSIS = {
     "summary": None,
     "goals": [],
     "one_offs": [],
+    "eval_disagreements": [],
     "scoring_warning": None,
 }
 
 
-def _safe_price_usage(raw_cost_usd: Decimal) -> TraceInvestigationUsagePricing:
+def _safe_price_usage(
+    raw_cost_usd: Decimal, org_id: object = None
+) -> TraceInvestigationUsagePricing:
+    """The price of a model cost, as ``org_id``'s plan is billed for it."""
     try:
-        return price_trace_investigation_usage(raw_cost_usd)
+        pricing = price_trace_investigation_usage(raw_cost_usd)
+        if not pricing.applicable or pricing.credit_amount is None:
+            return pricing
+        return TraceInvestigationUsagePricing(
+            True,
+            plan_credit_amount(org_id, pricing.credit_amount, raw_cost_usd),
+            pricing.reason,
+        )
     except Exception:
         logger.warning("debug_analysis_cost_pricing_failed", exc_info=True)
         return TraceInvestigationUsagePricing(False, None, "pricing_error")
 
 
-def _estimated_cost_payload(calls_count: int, *, already_run: bool) -> dict:
+def _estimated_cost_payload(
+    calls_count: int, *, already_run: bool, org_id: object = None
+) -> dict:
     if calls_count <= 0:
         probe = _safe_price_usage(Decimal("0.01"))
         if not probe.applicable:
@@ -424,8 +539,8 @@ def _estimated_cost_payload(calls_count: int, *, already_run: bool) -> dict:
             "calls_count": 0,
             "already_run": already_run,
         }
-    low = _safe_price_usage(_ESTIMATED_CALL_COST_USD_LOW * calls_count)
-    high = _safe_price_usage(_ESTIMATED_CALL_COST_USD_HIGH * calls_count)
+    low = _safe_price_usage(_ESTIMATED_CALL_COST_USD_LOW * calls_count, org_id)
+    high = _safe_price_usage(_ESTIMATED_CALL_COST_USD_HIGH * calls_count, org_id)
     if (
         not low.applicable
         or not high.applicable
@@ -462,6 +577,7 @@ def _debug_analysis_cost(
     readable call count (same predicate as ``ensure_simulation_investigation``),
     never ``failing_call_count``.
     """
+    org_id = execution.run_test.organization_id
     if status == "completed":
         priced_costs = [
             report.cost_usd for report in reports if report.cost_usd is not None
@@ -493,7 +609,7 @@ def _debug_analysis_cost(
                 "calls_count": calls_count,
                 "already_run": True,
             }
-        pricing = _safe_price_usage(total_usd)
+        pricing = _safe_price_usage(total_usd, org_id)
         if not pricing.applicable or pricing.credit_amount is None:
             return {
                 "status": "unavailable",
@@ -510,9 +626,15 @@ def _debug_analysis_cost(
             "already_run": True,
         }
     if status in ("pending", "running"):
-        return _estimated_cost_payload(len(jobs), already_run=True)
-    readable_count = _readable_calls_queryset(execution, hidden_calls).count()
-    return _estimated_cost_payload(readable_count, already_run=False)
+        return _estimated_cost_payload(len(jobs), already_run=True, org_id=org_id)
+    readable = _readable_calls_queryset(execution, hidden_calls)
+    if status == "not_requested" and jobs:
+        # Partial rerun: unchanged successful and in-flight calls cost nothing extra.
+        readable = readable.exclude(
+            id__in=[job.call_execution_id for job in jobs if not _unread(job)]
+        )
+    readable_count = readable.count()
+    return _estimated_cost_payload(readable_count, already_run=False, org_id=org_id)
 
 
 def debug_analysis_state(
@@ -523,10 +645,7 @@ def debug_analysis_state(
     ``hidden_calls`` are left out as if the run never had them: their analysis, their
     verdicts, and any cluster that also groups one of them, whose title can describe
     it."""
-    run_jobs = TraceInvestigationJob.objects.filter(
-        test_execution=execution,
-        workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
-    )
+    run_jobs = _simulation_jobs(execution)
     project = _run_project(execution)
     if project is not None:
         # A copy of the project made after a rename or delete read the same calls
@@ -536,7 +655,13 @@ def debug_analysis_state(
         "call_execution__created_at", "call_execution_id"
     )
     jobs = [job for job in run_jobs if job.call_execution_id not in hidden_calls]
-    if not jobs:
+    replaced = [job.call_execution_id for job in jobs if job.replaced]
+    if replaced:
+        jobs = [job for job in jobs if not job.replaced]
+    if not jobs or (
+        replaced
+        and _readable_calls_queryset(execution).filter(id__in=replaced).exists()
+    ):
         return {
             "test_execution_id": str(execution.id),
             "status": "not_requested",
@@ -548,7 +673,7 @@ def debug_analysis_state(
             "cost": _debug_analysis_cost(
                 execution,
                 status="not_requested",
-                jobs=[],
+                jobs=jobs,
                 reports=[],
                 hidden_calls=hidden_calls,
             ),
@@ -623,11 +748,11 @@ def debug_analysis_state(
         and finding.requirement.requirement_id in goals_by_report[finding.report_id]
     }
     # A call whose own analysis failed is not "no issues": it is unread.
-    unanalyzed = {
+    unanalyzed = frozenset(
         job.call_execution_id
         for job in jobs
         if job not in in_flight and job.current_report not in succeeded
-    }
+    )
     diagnosis = build_diagnosis(
         execution,
         findings,
@@ -717,20 +842,26 @@ def _goals_payload(scenario) -> dict | None:
 _CALLER_TEXT_LIMIT = 4000
 
 
-def _situation(scenario) -> str | None:
+def _situation(scenario, classic: dict | None = None) -> str | None:
     """What the scenario set the simulated caller up to want and know."""
     instruction = scenario.instruction if scenario is not None else ""
+    if not instruction.strip() and classic is not None:
+        instruction = str(classic.get("scenario_details") or "")
     return _capped(instruction, _CALLER_TEXT_LIMIT) if instruction.strip() else None
 
 
-def _persona(scenario) -> dict | None:
-    """Who the simulated caller is, as authored.
+def _persona(scenario, classic: dict | None = None) -> dict | None:
+    """Who the simulated caller is, as authored or resolved from classic row data.
 
     The whole persona, not ``HostedHarnessProvider._PERSONA_FIELDS``: those are the
     six traits an amend may change, and they leave out the caller's name, whether
     it switches language, and the languages and identifiers under ``metadata``.
     """
     persona = scenario.persona if scenario is not None else None
+    if scenario is None and classic is not None:
+        persona = classic.get("persona_details")
+        if isinstance(persona, str):
+            persona = {"name": persona} if persona.strip() else None
     if not isinstance(persona, dict) or not persona:
         return None
     if len(json.dumps(persona, separators=(",", ":"))) <= _CALLER_TEXT_LIMIT:
@@ -824,6 +955,29 @@ def _tool_calls(call: CallExecution) -> list | None:
     return _within_tool_call_limits(calls) if recorded else None
 
 
+# The worker's evidence validator accepts only the four original keys on each
+# evaluation until its release that reads ``category``. Sending the key earlier
+# would refuse every evidence page, so it stays off until that worker is live.
+EVAL_CATEGORY_ENV = "SIMULATION_EVIDENCE_EVAL_CATEGORY"
+
+
+def _send_evaluation_category() -> bool:
+    return os.getenv(EVAL_CATEGORY_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _evaluation_category(call: CallExecution, evaluation_id: str) -> str:
+    """Keep authored sub-goal checks distinct from standalone eval outputs."""
+    outputs = call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
+    item = outputs.get(evaluation_id)
+    if (
+        isinstance(item, dict)
+        and item.get("source") == "harness"
+        and item.get("kind") in {"judge", "checkpoint"}
+    ):
+        return "sub_goal"
+    return "evaluation"
+
+
 def simulation_evidence_page(
     *, attempt_id: uuid.UUID, lease_token: str, cursor: int
 ) -> dict:
@@ -846,7 +1000,7 @@ def simulation_evidence_page(
         )
         .first()
     )
-    if attempt is None:
+    if attempt is None or attempt.generation != attempt.job.generation:
         raise SimulationInvestigationConflict("Attempt is not active")
     execution = attempt.job.test_execution
     if execution is None or execution.status not in FINISHED_RUN_STATUSES:
@@ -888,9 +1042,19 @@ def simulation_evidence_page(
     if cursor > total:
         raise SimulationInvestigationConflict("Evidence cursor is outside the result")
     rows = list(calls_qs[cursor : cursor + 20])
+    send_category = _send_evaluation_category()
     authored = authored_scenarios_for_calls(
         execution.run_test_id, rows, test_execution_id=execution.id
     )
+    classic_rows = [call for call in rows if authored.get(call.id) is None]
+    if classic_rows:
+        harness_scenarios, dimensions = call_scenario_sources(classic_rows)
+        classic_columns = {
+            call.id: row_level_columns(call, harness_scenarios, dimensions)
+            for call in classic_rows
+        }
+    else:
+        classic_columns = {}
     _, live_eval_ids = build_evaluation_catalog(execution)
     live_eval_configs = {
         str(config.id): config
@@ -902,6 +1066,7 @@ def simulation_evidence_page(
     for call in rows:
         tool_calls = _tool_calls(call)
         scenario = authored.get(call.id)
+        classic = classic_columns.get(call.id)
         calls.append(
             {
                 "call_execution_id": str(call.id),
@@ -924,16 +1089,22 @@ def simulation_evidence_page(
                 "goals": _goals_payload(scenario),
                 # The simulated caller's setup, so the investigator judges the agent's
                 # replies against what that caller needed. The agent never saw these.
-                "situation": _situation(scenario),
-                "persona": _persona(scenario),
+                "situation": _situation(scenario, classic),
+                "persona": _persona(scenario, classic),
                 # The run's own verdicts: Omega explains how a goal broke, the
-                # evals decide whether it did.
+                # evals decide whether it did. Each is tagged as an authored
+                # sub-goal check or a separate eval once the worker reads it.
                 "evaluations": [
                     {
                         "name": row["name"],
                         "value": None if row["value"] is None else str(row["value"]),
                         "passed": row["passed"],
                         "reason": row["reason"],
+                        **(
+                            {"category": _evaluation_category(call, row["id"])}
+                            if send_category
+                            else {}
+                        ),
                     }
                     for row in eval_rows(call, live_eval_configs)
                 ],

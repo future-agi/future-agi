@@ -73,3 +73,100 @@ it('does not loop when the re-read still cannot load', async () => {
   expect(axios.get).toHaveBeenCalledTimes(4);
   axios.get.mockReset();
 });
+
+it.each(['changes_requested', 'superseded', 'released'])(
+  'returns a read-only closed request on author view and matching context route when evidence expired (%s)',
+  async (closedStatus) => {
+    const closedDetail = {
+      request_id: 'request',
+      revision: 2,
+      status: closedStatus,
+      subject_id: 'context',
+      subject_kind: 'agent_context',
+      name: 'Support agent',
+      author_id: 'author',
+    };
+    const receiptResponse = {
+      data: {
+        status: true,
+        result: {
+          request_id: 'request',
+          decision_id: 'decision-1',
+          revision: 2,
+          executed_by: 'reviewer',
+          executed_by_name: 'Reviewer',
+          approved_by_name: 'Reviewer',
+          executed_at: '2026-01-01T00:00:00Z',
+          name: 'Support agent',
+          subject_id: 'context',
+          subject_kind: 'agent_context',
+          previous_version: 1,
+          currentness_at_action: 'current',
+          post_move_state: { label: 'production', version: 2, release_revision: 2, event_id: 'event-1' },
+        },
+      },
+    };
+
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    if (closedStatus === 'released') axios.get.mockResolvedValueOnce(receiptResponse);
+    const authorView = await loadReleaseRequest('request', undefined, {});
+    if (closedStatus === 'released') {
+      expect(authorView).toMatchObject({
+        canExecute: false,
+        request: { id: 'request', revision: 2, status: 'released', subjectId: 'context' },
+        receipt: { requestId: 'request', revision: 2 },
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/release-requests/request/receipt/', {});
+    } else {
+      expect(authorView).toMatchObject({
+        closedReadOnly: 'evidence_expired',
+        canExecute: false,
+        request: { id: 'request', revision: 2, status: closedStatus, subjectId: 'context' },
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    }
+
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    if (closedStatus === 'released') axios.get.mockResolvedValueOnce(receiptResponse);
+    const contextView = await loadReleaseRequest('request', 'context', {});
+    if (closedStatus === 'released') {
+      expect(contextView).toMatchObject({
+        canExecute: false,
+        request: { id: 'request', revision: 2, status: 'released', subjectId: 'context' },
+        receipt: { requestId: 'request', revision: 2 },
+      });
+      expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/release-requests/request/receipt/', {});
+    } else {
+      expect(contextView).toMatchObject({
+        closedReadOnly: 'evidence_expired',
+        canExecute: false,
+        request: { id: 'request', revision: 2, status: closedStatus, subjectId: 'context' },
+      });
+    }
+
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    await expect(loadReleaseRequest('request', 'other-context', {})).rejects.toThrow('another context');
+  },
+);
+
+it('falls back to closed metadata carried by a 409 renewal conflict', async () => {
+  const closedDetail = {
+    request_id: 'request',
+    revision: 2,
+    status: 'changes_requested',
+    subject_id: 'context',
+    subject_kind: 'agent_context',
+    name: 'Support agent',
+    author_id: 'author',
+  };
+  axios.get
+    .mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired' })
+    .mockRejectedValueOnce({ statusCode: 409, code: 'review_conflict', detail: closedDetail });
+  const value = await loadReleaseRequest('request', 'context', {});
+  expect(value).toMatchObject({
+    closedReadOnly: 'evidence_expired',
+    canExecute: false,
+    request: { id: 'request', status: 'changes_requested', subjectId: 'context' },
+  });
+});

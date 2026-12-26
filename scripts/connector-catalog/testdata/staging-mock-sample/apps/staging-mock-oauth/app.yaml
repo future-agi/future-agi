@@ -1,0 +1,25 @@
+# Staging only: a mock connector with an MCP OAuth sign-in, served by the
+# staging connector-mock service (its own authorization server, with a consent
+# page that has Approve and Deny). Never in the repository's catalog or its
+# bundle: scripts/connector-catalog/build-staging-mock.sh renders this into a
+# staging catalog directory at deploy time. Lifecycle status test. Not a
+# vendor, never a real call.
+schema: "connector-manifest/v1#app"
+id: staging-mock-oauth
+version: 1.0.0
+name: Mock sign-in app (staging)
+description: "Staging mock sign-in: no real vendor. Approve or deny on the mock's consent page."
+vendor:
+  name: Staging mock
+  domains: [staging.example.test]
+eeCategory: productivity
+group: other
+categories: [productivity]
+tags: [test]
+docsUrl: https://staging.example.test/_mock-connectors/mcp
+defaultProvider: mcp
+lifecycle: { status: test }
+sources:
+  - fact: vendor.domains
+    url: https://staging.example.test/_mock-connectors/mcp
+    fetchedAt: 2026-11-24

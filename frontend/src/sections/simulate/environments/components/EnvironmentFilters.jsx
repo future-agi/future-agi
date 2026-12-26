@@ -115,6 +115,7 @@ export default function EnvironmentFilters({
   onChange,
   statusCounts,
   shown,
+  trailing = null,
 }) {
   const { data: agents } = useConnectedAgents({
     page: 0,
@@ -174,19 +175,19 @@ export default function EnvironmentFilters({
         size="small"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by environment name, repository or exact ID"
+        placeholder="Search by environment or agent name, repository or exact ID"
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifer-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.subtitle" }}
               />
             </InputAdornment>
           ),
         }}
-        sx={{ width: 360, ...compactInputSx }}
+        sx={{ width: 420, maxWidth: "100%", ...compactInputSx }}
       />
       <FilterSelect
         label="Status"
@@ -223,6 +224,12 @@ export default function EnvironmentFilters({
           {clearLabel}
         </Button>
       )}
+      {trailing && (
+        <>
+          <Box sx={{ flex: 1 }} />
+          {trailing}
+        </>
+      )}
     </ListToolbar>
   );
 }
@@ -237,4 +244,5 @@ EnvironmentFilters.propTypes = {
   onChange: PropTypes.func.isRequired,
   statusCounts: PropTypes.oneOfType([PropTypes.object, PropTypes.symbol]),
   shown: PropTypes.number,
+  trailing: PropTypes.node,
 };

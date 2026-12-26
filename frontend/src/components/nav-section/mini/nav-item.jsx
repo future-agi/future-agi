@@ -57,6 +57,7 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -72,6 +73,10 @@ const NavItem = forwardRef(
     ref,
   ) => {
     const subItem = depth !== 1;
+    // The icon-only item's tooltip names it; a `tooltip` follows the title
+    // there, and the link keeps the title alone as its name, described by
+    // the tooltip.
+    const linkTooltip = tooltip ? `${title} · ${tooltip}` : title;
 
     const renderContent = (
       <StyledNavItem
@@ -121,7 +126,7 @@ const NavItem = forwardRef(
         {caption && (
           <Tooltip title={caption} arrow placement="right">
             <Iconify
-              width={16}
+              width={14}
               icon="solar:info-circle-linear"
               className="caption"
             />
@@ -136,7 +141,7 @@ const NavItem = forwardRef(
 
         {hasChild && (
           <Iconify
-            width={16}
+            width={14}
             className="arrow"
             icon="solar:alt-arrow-right-linear"
           />
@@ -189,13 +194,20 @@ const NavItem = forwardRef(
       );
 
     return (
-      <CustomTooltip title={title} show={true} placement="right" arrow>
+      <CustomTooltip
+        title={linkTooltip}
+        show={true}
+        describeChild={Boolean(tooltip)}
+        placement="right"
+        arrow
+      >
         <Link
           component={RouterLink}
           href={path}
           aria-current={ariaCurrent || (active ? "page" : undefined)}
           color="inherit"
           underline="none"
+          {...(tooltip && { "aria-label": title })}
           sx={{
             width: 1,
             minHeight: "24px",
@@ -226,6 +238,7 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),
@@ -276,8 +289,8 @@ const StyledNavItem = styled(ListItemButton, {
     // Root item
     ...(!subItem && {
       ...baseStyles.item,
-      fontSize: 11,
-      lineHeight: "16px",
+      fontSize: 10,
+      lineHeight: "14px",
       textAlign: "center",
       padding: 0,
       fontWeight: theme.typography.fontWeightBold,

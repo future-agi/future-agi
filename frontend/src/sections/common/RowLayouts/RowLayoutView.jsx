@@ -90,22 +90,36 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
   const gone = missingLine(missing);
   const { left, right, hidden } = splitSides(spec, fields);
   const allHidden = [...hidden, ...unplaced];
+  // A field being edited always shows, also one this layout hides.
+  const hiddenOpen =
+    showHidden || allHidden.some((f) => f.column.id === edit?.editingId);
+  // A layout holds fields and outputs; scores and labels are not fields.
+  const hasResults =
+    [model?.evals, model?.human].some((list) => list?.length > 0) ||
+    (model?.outputs ?? []).some((o) => o.evals?.length > 0);
   const firstCustom = fields.find((f) => !f.hidden && f.view === CUSTOM_VIEW);
 
   const render = (list) =>
     list.map((f) => {
-      if (f.view === CUSTOM_VIEW) {
-        if (f !== firstCustom || !renderer) return null;
-        return (
-          <Box key="renderer" data-testid="layout-renderer-slot">
-            {renderer}
-          </Box>
-        );
-      }
+      // The renderer draws a Custom field, so its editor opens as a card of
+      // its own, and without a renderer the field still shows.
+      const custom = f.view === CUSTOM_VIEW;
+      const drawn = custom && Boolean(renderer);
       return (
-        <Box key={f.column.id} data-testid={`layout-field-${f.column.name}`}>
-          <LayoutField field={f} cell={cells[f.column.id]} edit={edit} />
-        </Box>
+        <React.Fragment key={f.column.id}>
+          {drawn && f === firstCustom && (
+            <Box data-testid="layout-renderer-slot">{renderer}</Box>
+          )}
+          {(!drawn || f.column.id === edit?.editingId) && (
+            <Box data-testid={`layout-field-${f.column.name}`}>
+              <LayoutField
+                field={custom ? { ...f, view: "auto" } : f}
+                cell={cells[f.column.id]}
+                edit={edit}
+              />
+            </Box>
+          )}
+        </React.Fragment>
       );
     });
 
@@ -157,7 +171,7 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
         <Box>
           <ButtonBase
             onClick={() => setShowHidden((s) => !s)}
-            aria-expanded={showHidden}
+            aria-expanded={hiddenOpen}
             data-testid="layout-hidden-toggle"
             sx={{
               gap: 0.5,
@@ -171,13 +185,15 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
           >
             <Iconify
               icon={
-                showHidden ? "eva:chevron-down-fill" : "eva:chevron-right-fill"
+                hiddenOpen
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
               }
-              width={16}
+              width={14}
             />
             {`Hidden fields (${allHidden.length})`}
           </ButtonBase>
-          {showHidden ? (
+          {hiddenOpen ? (
             <Stack gap={1.25} sx={{ mt: 1 }} data-testid="layout-hidden-list">
               {allHidden.map((f) => (
                 <Box
@@ -206,6 +222,15 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
             </Typography>
           )}
         </Box>
+      )}
+      {hasResults && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="layout-results-note"
+        >
+          Evaluation results and human labels show in the Default layout.
+        </Typography>
       )}
     </Stack>
   );

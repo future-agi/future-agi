@@ -110,7 +110,12 @@ export default function AdmissionBindingsEditor({
             "This organization's keys could not be read, so the keys that would be refused cannot be listed. Add bindings by key ID."}
         </Typography>
         {state !== "loading" && (
-          <Button size="small" onClick={onReloadKeys} disabled={busy}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={onReloadKeys}
+            disabled={busy}
+          >
             Reload keys
           </Button>
         )}
@@ -169,7 +174,7 @@ export default function AdmissionBindingsEditor({
             }}
             onClick={() => setBindings(bindings.filter((_, i) => i !== index))}
           >
-            <Icon icon="solar:trash-bin-trash-linear" width={16} />
+            <Icon icon="solar:trash-bin-trash-linear" width={14} />
           </IconButton>
         </Box>
       ))}
@@ -200,6 +205,7 @@ export default function AdmissionBindingsEditor({
                 {nameOf(key.id)}
               </Typography>
               <Button
+                variant="outlined"
                 size="small"
                 aria-label={`Bind ${nameOf(key.id)}`}
                 onClick={() => bindKey(key.id)}

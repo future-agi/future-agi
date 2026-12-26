@@ -43,7 +43,7 @@ const EmptyCard = ({
             type="submit"
             onClick={() => handleAddEvaluation()}
             startIcon={
-              <Iconify icon="solar:add-linear" width="16px" height="16px" />
+              <Iconify icon="solar:add-linear" width="14px" height="14px" />
             }
           >
             Add {tab}

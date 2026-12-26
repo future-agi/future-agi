@@ -86,11 +86,12 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
         started_at="2026-12-10T10:00:00Z",
         ended_at="2026-12-10T10:01:00Z",
         call_type="inbound",
+        system_phone_number="+15550002222",
         customer_phone_number="+15550001111",
         raw_log={
             ProviderChoices.VAPI.value: {
                 "artifact": None,
-                "messages": None,
+                "messages": [{"role": "user", "message": "hello support"}],
             }
         },
     )
@@ -101,8 +102,10 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
             "startedAt": "2026-12-10T10:00:01Z",
             "endedAt": "2026-12-10T10:01:01Z",
             "artifact": None,
-            "messages": None,
-            "customer": {"number": "+15550001111"},
+            # Our "user" is the customer's own assistant, there the "bot".
+            "messages": [{"role": "bot", "message": "hello support"}],
+            "phoneNumber": {"number": "+15550001111"},
+            "customer": {"number": "+15550002222"},
         },
         {
             "id": "cand-2",
@@ -111,7 +114,8 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
             "endedAt": "2026-12-10T10:01:05Z",
             "artifact": None,
             "messages": None,
-            "customer": {"number": "+15550001111"},
+            "phoneNumber": {"number": "+15550001111"},
+            "customer": {"number": "+15550002222"},
         },
     ]
 

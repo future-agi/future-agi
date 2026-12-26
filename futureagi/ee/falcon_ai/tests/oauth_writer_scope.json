@@ -2494,7 +2494,6 @@
     "futureagi/tracer/services/clickhouse/query_builders/hourly_aggregate_states.py",
     "futureagi/tracer/services/clickhouse/query_builders/latest_filter_predicates.py",
     "futureagi/tracer/services/clickhouse/query_builders/monitor_metrics.py",
-    "futureagi/tracer/services/clickhouse/query_builders/session_analytics.py",
     "futureagi/tracer/services/clickhouse/query_builders/session_filters.py",
     "futureagi/tracer/services/clickhouse/query_builders/session_list.py",
     "futureagi/tracer/services/clickhouse/query_builders/session_time_series.py",

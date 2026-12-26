@@ -946,3 +946,66 @@ class TestTagFilterCaseInsensitive:
         names = set(qs.values_list("name", flat=True))
         assert "eval_to_exclude" not in names
         assert "eval_to_keep" in names
+
+    @pytest.mark.parametrize("asked", ["RED_TEAMING", "red_teaming", "Red Teaming"])
+    def test_a_tag_of_two_words_matches_every_stored_spelling(
+        self, organization, workspace, asked
+    ):
+        """The page asks for RED_TEAMING; built-ins store 'Red Teaming' and the
+        create page 'red_teaming'."""
+        for name, tag in (
+            ("eval_built_in", "Red Teaming"),
+            ("eval_created", "red_teaming"),
+            ("eval_edited", "RED_TEAMING"),
+            ("eval_other", "teaming"),
+        ):
+            self._make(organization, workspace, name, [tag])
+
+        def names(**filters):
+            qs = build_eval_list_queryset(
+                organization=organization,
+                workspace=workspace,
+                owner_filter="user",
+                filters=filters,
+            )
+            return set(qs.values_list("name", flat=True))
+
+        assert names(tags=[asked]) == {"eval_built_in", "eval_created", "eval_edited"}
+        assert names(tags_not=[asked]) == {"eval_other"}
+
+
+# The `value` of every chip above the Evaluations list, in its order:
+# EVAL_TAGS in frontend/src/sections/evals/constant.js.
+CATEGORY_CHIPS = (
+    "RED_TEAMING RETRIEVAL_SYSTEMS HARMFUL_OBJECTS CHATBOT_BEHAVIORS OUTPUT_FORMAT "
+    "NLP_METRICS DATA_LEAKAGE OUTPUT_VALIDATION IMAGE AUDIO MEDICAL FINANCE AGENTS "
+    "SAFETY RAG HALLUCINATION CONVERSATION CODE PDF TEXT COMPLIANCE INSURANCE SALES "
+    "TOOLS"
+).split()
+
+
+@pytest.mark.django_db
+def test_every_category_chip_finds_its_built_in_evaluators(auth_client):
+    from model_hub.management.commands.seed_system_evals import seed_evals
+
+    seed_evals(force=True)
+
+    def answer(**body):
+        response = auth_client.post(
+            "/model-hub/eval-templates/list/",
+            {"owner_filter": "system", "page": 0, "page_size": 100, **body},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        return response.json()["result"]
+
+    everything = answer()["items"] + answer(page=1)["items"]
+    carried = {}
+    for item in everything:
+        for tag in {t.lower().replace("_", " ") for t in item["tags"]}:
+            carried[tag] = carried.get(tag, 0) + 1
+
+    assert len(CATEGORY_CHIPS) == 24
+    found = {c: answer(filters={"tags": [c]})["total"] for c in CATEGORY_CHIPS}
+    assert found == {c: carried.get(c.lower().replace("_", " "), 0) for c in found}
+    assert [c for c, total in found.items() if not total] == []

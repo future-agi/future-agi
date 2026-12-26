@@ -77,7 +77,7 @@ const SimulationAgentEmptyScreen = () => {
           >
             <SvgColor
               src="/assets/icons/agent/docs.svg"
-              sx={{ height: 20, width: 20, mr: 1 }}
+              sx={{ height: 18, width: 18, mr: 1 }}
             />
             <Typography typography="s1" fontWeight="fontWeightMedium">
               View Docs
@@ -173,7 +173,7 @@ const SimulationAgentEmptyScreen = () => {
                 p={2}
               >
                 {/* Icon column */}
-                <SvgColor src={step.icon} sx={{ width: 28, height: 28 }} />
+                <SvgColor src={step.icon} sx={{ width: 25, height: 25 }} />
                 {/* Text column */}
                 <Box display="flex" flexDirection="column">
                   <Typography
@@ -201,7 +201,7 @@ const SimulationAgentEmptyScreen = () => {
                 <SvgColor
                   src="/assets/icons/ic_add.svg"
                   bgcolor="background.paper"
-                  width="20px"
+                  width="18px"
                 />
               }
               disabled={

@@ -20,16 +20,20 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
-const defaultAnthropicVersion = "2023-06-01"
+const (
+	defaultAnthropicVersion = "2023-06-01"
+	anthropicOAuthBeta      = "oauth-2025-04-20"
+)
 
 // Provider implements the Provider interface for the Anthropic Messages API.
 type Provider struct {
-	id         string
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
-	slots      *admission.Limiter
-	headers    map[string]string
+	id          string
+	baseURL     string
+	apiKey      string
+	oauthBearer bool
+	httpClient  *http.Client
+	slots       *admission.Limiter
+	headers     map[string]string
 }
 
 // New creates a new Anthropic provider.
@@ -56,9 +60,10 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	return &Provider{
-		id:      id,
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		apiKey:  cfg.APIKey,
+		id:          id,
+		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
+		apiKey:      cfg.APIKey,
+		oauthBearer: cfg.OAuthBearer,
 		httpClient: &http.Client{
 			Transport:     transport,
 			Timeout:       timeout,
@@ -148,7 +153,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		apiErr := parseAnthropicError(resp.StatusCode, respBody)
+		apiErr := parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				apiErr.RetryAfter = ra
@@ -229,7 +234,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("anthropic: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			apiErr := parseAnthropicError(resp.StatusCode, respBody)
+			apiErr := parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 					apiErr.RetryAfter = ra
@@ -243,7 +248,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-		state := newStreamState()
+		state := newStreamState(p.apiKey)
 		var currentEvent string
 
 		for scanner.Scan() {
@@ -332,7 +337,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+		respBody = p.redactNativeErrorBody(respBody)
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -366,7 +371,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
-		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+		respBody = p.redactNativeErrorBody(respBody)
 	}
 
 	return respBody, resp.StatusCode, nil
@@ -400,16 +405,27 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody)
+		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
 }
 
+// redactNativeErrorBody is a native pass-through error body with the
+// provider's own key removed exactly first, then the shared credential
+// patterns, keeping the body's JSON shape. A key of a shape no pattern knows
+// is only caught by the exact match.
+func (p *Provider) redactNativeErrorBody(body []byte) []byte {
+	body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
+	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+}
+
 // setNativeHeaders sets headers for native Anthropic API requests.
 func (p *Provider) setNativeHeaders(req *http.Request, headers map[string]string) {
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
+	if !p.oauthBearer {
+		req.Header.Set("x-api-key", p.apiKey)
+	}
 
 	// Set default version if not overridden.
 	version := defaultAnthropicVersion
@@ -431,6 +447,40 @@ func (p *Provider) setNativeHeaders(req *http.Request, headers map[string]string
 			req.Header.Set(k, v)
 		}
 	}
+	p.applyOAuthBearerHeaders(req)
+}
+
+func (p *Provider) applyOAuthBearerHeaders(req *http.Request) {
+	if !p.oauthBearer {
+		return
+	}
+	req.Header.Del("x-api-key")
+	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	req.Header.Set("anthropic-beta", mergeAnthropicBeta(req.Header.Get("anthropic-beta"), anthropicOAuthBeta))
+}
+
+func mergeAnthropicBeta(existing, required string) string {
+	parts := strings.Split(existing, ",")
+	seen := make(map[string]struct{}, len(parts)+1)
+	out := make([]string, 0, len(parts)+1)
+	for _, raw := range parts {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		if _, ok := seen[tok]; ok {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	reqTok := strings.TrimSpace(required)
+	if reqTok != "" {
+		if _, ok := seen[reqTok]; !ok {
+			out = append(out, reqTok)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -454,7 +504,9 @@ func (p *Provider) Close() error {
 
 func (p *Provider) setHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
+	if !p.oauthBearer {
+		req.Header.Set("x-api-key", p.apiKey)
+	}
 
 	// Set anthropic-version from config headers or use default.
 	version := defaultAnthropicVersion
@@ -470,4 +522,5 @@ func (p *Provider) setHeaders(req *http.Request) {
 		}
 		req.Header.Set(k, v)
 	}
+	p.applyOAuthBearerHeaders(req)
 }

@@ -34,6 +34,24 @@ def _evaluated(*ecs):
     return {ec.id for ec in ecs}
 
 
+def test_a_column_shows_a_remote_scorer_by_host_only():
+    config = {
+        "output": "score",
+        "remote": {"url": "https://scorer.example.com/hooks/team-seven"},
+    }
+    scorer = _EC(id="e1", name="Remote", template_config=config)
+    shown = {"output": "score", "remote": {"url": "https://scorer.example.com/****"}}
+
+    column = build_eval_column(scorer)
+    assert column["eval_config"] == shown
+    reconciled, changed = reconcile_eval_column_order(
+        column_order=[column], eval_configs=[scorer], evaluated_eval_ids={"e1"}
+    )
+    assert _eval_cols(reconciled)[0]["eval_config"] == shown
+    assert changed is False
+    assert config["remote"]["url"] == "https://scorer.example.com/hooks/team-seven"
+
+
 def test_no_evals_and_no_columns_is_noop():
     reconciled, changed = reconcile_eval_column_order(
         column_order=[], eval_configs=[], evaluated_eval_ids=set()

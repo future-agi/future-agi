@@ -7,6 +7,7 @@ import { Alert, Box, Button, Stack, Tab, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -194,6 +195,12 @@ export default function PlatformConnectFlow({
     systemPrompt: "",
     observabilityEnabled: true,
   });
+  const { data: capabilities } = useCapabilities({ enabled: isHostedPlatform });
+  // Where call import can't be turned on, the server refuses an agent sent with
+  // observability on, so the switch is off there.
+  const importUnavailable =
+    capabilities?.voice_provider_import_enabled === false;
+  const observabilityEnabled = form.observabilityEnabled && !importUnavailable;
   const [tracingProject, setTracingProject] = useState(() =>
     prefillProjectId
       ? {
@@ -289,7 +296,7 @@ export default function PlatformConnectFlow({
               system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
             }),
         ...(isHostedPlatform
-          ? { observability_enabled: form.observabilityEnabled }
+          ? { observability_enabled: observabilityEnabled }
           : {}),
         ...(isPhone
           ? {}
@@ -469,7 +476,7 @@ export default function PlatformConnectFlow({
             autoComplete="new-password"
             mono
             helper={
-              isHostedPlatform && form.observabilityEnabled
+              isHostedPlatform && observabilityEnabled
                 ? "Used to call the agent and pull its production calls."
                 : spec.chatEndpoint
                   ? "Optional bearer token or API key if your chat endpoint requires authentication."
@@ -524,7 +531,8 @@ export default function PlatformConnectFlow({
         {isHostedPlatform ? (
           <HostedObservabilityRow
             agentName={form.name}
-            observabilityEnabled={form.observabilityEnabled}
+            observabilityEnabled={observabilityEnabled}
+            importUnavailable={importUnavailable}
             onObservabilityChange={set("observabilityEnabled")}
             value={tracingProject}
             onChange={(next) => {
@@ -600,7 +608,7 @@ export default function PlatformConnectFlow({
               Boolean(projectConflict?.activePoller)
             }
             onClick={() => submit(false)}
-            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
             sx={ACTION_SX}
           >
             Connect agent

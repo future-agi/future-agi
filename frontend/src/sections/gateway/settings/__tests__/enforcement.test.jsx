@@ -91,7 +91,9 @@ describe("EnforcementNote", () => {
     render(<EnforcementNote id="cache.backends" />);
     const note = screen.getByTestId("enforcement-cache.backends");
     expect(note).toHaveTextContent(NOT_ENFORCED_LABEL);
-    expect(note).toHaveTextContent(/Only on\/off and the TTL apply/);
+    expect(note).toHaveTextContent(
+      /On\/off, default TTL, and semantic cache toggle and similarity threshold apply/,
+    );
   });
 
   it("renders nothing for a setting the gateway applies", () => {

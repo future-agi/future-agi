@@ -15,12 +15,16 @@ import {
 } from "./createGuard";
 import {
   describeLinkError,
+  isAccessRefusal,
   isActiveLinkConflict,
   isIssuanceSuperseded,
   isLinkActive,
+  NEEDS_EDIT_ACCESS,
   readToken,
   readTokenRevision,
 } from "./shareLinkHelpers";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 
 // The share link for one resource: reads the server on every open, creates a
 // restricted link only after a fresh empty read, and offers Retry/Recheck.
@@ -30,6 +34,10 @@ export default function useShareLink({
   resourceId,
   generation,
 }) {
+  // The server refuses a Viewer every new link, so none is asked for; a link
+  // they made earlier still shows.
+  const { role } = useAuthContext();
+  const canCreate = !READ_ONLY_ROLES.includes(role);
   // Reopen/resource switch rereads the server before enabling actions.
   const [verifying, setVerifying] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -75,6 +83,8 @@ export default function useShareLink({
   }, []);
   const lifecycleMutation = useUpdateSharedLink();
 
+  // Only the caller's own links: a member can't change a colleague's link, so
+  // the dialog uses (or creates) the caller's own.
   const {
     data: links,
     isLoading: linksLoading,
@@ -83,7 +93,9 @@ export default function useShareLink({
     dataUpdatedAt: linksUpdatedAt,
     isFetching: linksFetching,
     refetch: refetchLinks,
-  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null);
+  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null, {
+    mine: true,
+  });
   const createMutation = useCreateSharedLink();
   // Explicit creation uses the lifecycle ticket below, not the auto-create
   // observer's data: a late response must never expose a bearer on reopen.
@@ -260,7 +272,7 @@ export default function useShareLink({
   // Only after a successful empty discovery in this generation; never from
   // an error state or a cached list left over from an earlier open.
   useEffect(() => {
-    if (!open || !resourceType || !resourceId) return;
+    if (!open || !resourceType || !resourceId || !canCreate) return;
     if (discovery.gen !== generation.current || !discovery.empty) return;
     if (noAutoCreate.current.has(contextKey)) return;
     if (createState) return;
@@ -283,6 +295,7 @@ export default function useShareLink({
     }
   }, [
     open,
+    canCreate,
     links,
     linksLoading,
     linksFetching,
@@ -322,12 +335,22 @@ export default function useShareLink({
     [retryBusy, createMutation, refetch, generation],
   );
 
+  const allLinksExpired = useMemo(() => {
+    if (!Array.isArray(links) || links.length === 0) return false;
+    return links.every((l) => {
+      if (!l?.is_active || l?.revoked_at || !l?.expires_at) return false;
+      const parsed = Date.parse(l.expires_at);
+      return Number.isFinite(parsed) && parsed <= Date.now();
+    });
+  }, [links]);
+
   const loading = linksLoading || creating || verifying;
   const blocked =
     loading || linksError || createError || retryBusy || lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
-      resourceType === "trace" &&
+      canCreate &&
+      (resourceType === "trace" || allLinksExpired) &&
       resourceId &&
       !shareLink &&
       !blocked &&
@@ -341,8 +364,9 @@ export default function useShareLink({
   const lifecycle = async (operation) => {
     if (
       !open ||
-      resourceType !== "trace" ||
-      (operation === "create" ? !canCreateFresh : !shareLink) ||
+      (operation === "create"
+        ? !canCreateFresh
+        : resourceType !== "trace" || !shareLink) ||
       operationRef.current.has(contextKey)
     )
       return;
@@ -447,13 +471,23 @@ export default function useShareLink({
   } else if (linksError) {
     notice = {
       message: describeLinkError(linksErrorDetail, "load"),
-      action: "Retry",
+      action: isAccessRefusal(linksErrorDetail) ? null : "Retry",
     };
   } else if (createError) {
     // A 409 means the resource already has an active link: reread, not retry.
+    const retryAction = isActiveLinkConflict(createMutation.error)
+      ? "Recheck"
+      : "Retry";
     notice = {
       message: describeLinkError(createMutation.error, "create"),
-      action: isActiveLinkConflict(createMutation.error) ? "Recheck" : "Retry",
+      action: isAccessRefusal(createMutation.error) ? null : retryAction,
+    };
+  } else if (!canCreate && !loading) {
+    notice = {
+      message: shareLink
+        ? "Changing this link needs edit access to this workspace. Ask a workspace admin for Member access."
+        : NEEDS_EDIT_ACCESS,
+      action: null,
     };
   } else if (createSettledSeq !== null) {
     notice = {
@@ -463,8 +497,9 @@ export default function useShareLink({
     };
   } else if (linkUnavailable) {
     notice = {
-      message:
-        "This share link is no longer active. Recheck to see the current state.",
+      message: allLinksExpired
+        ? "This share link has expired. Create a new link to share again."
+        : "This share link is no longer active. Recheck to see the current state.",
       action: "Recheck",
     };
   }
@@ -482,6 +517,7 @@ export default function useShareLink({
     blocked,
     lifecycleBusy,
     canCreateFresh,
+    canWrite: canCreate,
     createFresh: () => lifecycle("create"),
     rotate: () => lifecycle("rotate"),
     revoke: () => lifecycle("revoke"),

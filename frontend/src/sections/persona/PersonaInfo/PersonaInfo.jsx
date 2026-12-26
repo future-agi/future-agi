@@ -90,7 +90,7 @@ const PersonaInfo = ({
               color="primary"
               size="small"
               fullWidth
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               onClick={() => onUseInEnvironment(persona)}
             >
               Use in environment

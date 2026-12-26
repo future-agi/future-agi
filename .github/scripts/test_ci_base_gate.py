@@ -896,13 +896,25 @@ class WorkflowTests(unittest.TestCase):
         # A fork's pull request gets no proof: the check fails, never passes.
         self.assertIn('if [[ $HEAD_REPO != "$GITHUB_REPOSITORY" ]]; then', candidate)
         self.assertIn("does not run for pull requests from forks", candidate)
-        # No path forwards a secret: the callee declares none to receive.
+        # No retarget path forwards a secret (no "secrets" under jobs, above).
+        # e2e-ci.yml declares none to receive. backend-ci.yml declares one
+        # optional secret, the EE read token, which only the release gate
+        # forwards (backend-shard-runner.test.mjs pins every caller).
         for called in ("backend-ci.yml", "e2e-ci.yml"):
             text_called = self.text(called)
             call = text_called.split("  workflow_call:\n", 1)[1].split(
                 "\n  workflow_dispatch:", 1
             )[0]
-            self.assertNotIn("secrets", call.split("\n  schedule:", 1)[0])
+            declared = call.split("\n  schedule:", 1)[0]
+            if called == "e2e-ci.yml":
+                self.assertNotIn("secrets", declared)
+                continue
+            self.assertEqual(declared.count("secrets"), 1)
+            secrets = re.search(r"(?ms)^    secrets:\n(.*?)(?=^    \S)", declared)[1]
+            self.assertEqual(
+                re.findall(r"(?m)^      (\S+):$", secrets), ["EE_REPO_READ_TOKEN"]
+            )
+            self.assertIn("        required: false\n", secrets)
         for kind, called in (("backend", "backend-ci.yml"), ("e2e", "e2e-ci.yml")):
             job = re.search(rf"(?ms)^  retarget-{kind}:\n(.*?)(?=^  \S|\Z)", text)[1]
             with self.subTest(kind=kind):

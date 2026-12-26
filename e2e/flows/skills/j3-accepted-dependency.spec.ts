@@ -113,7 +113,9 @@ test('SKILLS-E2E-030: retain accepted child versions while upstream advances dur
     await testInfo.attach('j3-initial-identities', { body: JSON.stringify(events), contentType: 'application/json' });
     await leaf(`${prefix}-leaf-0`, 8);
     await page.goto(`/dashboard/skills/${childId}?tab=dependents`);
-    await expect(page.getByRole('table', { name: 'Published context dependents' })).toBeVisible();
+    // The first assertion after a navigation waits for the first paint. setDefaultTimeout covers actions only,
+    // so it carries UI_READY itself instead of the config's 10 s expect default.
+    await expect(page.getByRole('table', { name: 'Published context dependents' })).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('table', { name: 'Published context dependents' }).getByText('Pinned on purpose', { exact: true })).toBeVisible();
     const inventory = await req(author, 'GET', `${childId}/context-dependents/`);
     expect(inventory.count).toBe(wrong === 'dependents' ? 99 : 3);
@@ -121,7 +123,7 @@ test('SKILLS-E2E-030: retain accepted child versions while upstream advances dur
     await shot('dependent-inventory-light');
     await page.evaluate(() => { const settings = JSON.parse(localStorage.getItem('settings') || '{}'); localStorage.setItem('settings', JSON.stringify({ ...settings, themeMode: 'dark' })); });
     await page.reload();
-    await expect(page.getByRole('table', { name: 'Published context dependents' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Published context dependents' })).toBeVisible({ timeout: UI_READY });
     await shot('dependent-inventory-dark');
     await page.evaluate(() => { const settings = JSON.parse(localStorage.getItem('settings') || '{}'); localStorage.setItem('settings', JSON.stringify({ ...settings, themeMode: 'light' })); });
     for (const parent of parents.slice(0, 2)) {
@@ -322,7 +324,7 @@ test('SKILLS-E2E-030: retain accepted child versions while upstream advances dur
         expect((await req(author, 'GET', `contexts/${parent.id}/`)).context.labels).toEqual([]);
         await reviewerPage.goto(`${UI}/${parent.id}/review?request=${release.id}`);
         const reviewed = reviewerPage.getByRole('checkbox', { name: /^I've checked the (?:changes|\d+ changed files?), the evidence and what this release will affect\.$/ });
-        await expect(reviewed).toBeEnabled();
+        await expect(reviewed).toBeEnabled({ timeout: UI_READY });
         await reviewed.check();
         await reviewerPage.getByRole('button', { name: 'Approve release', exact: true }).click();
         // The acknowledgement is keyed to the exact packet revision and fingerprint, so it carries

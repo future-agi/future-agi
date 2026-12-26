@@ -1,4 +1,4 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState, useEffect } from "react";
 import Iconify from "src/components/iconify";
@@ -7,7 +7,7 @@ import { useLocation } from "react-router-dom";
 
 import NewExperiment from "./NewExperiment";
 import NewObserve from "./NewObserve";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const NewProjectDrawer = ({ open, onClose }) => {
   const location = useLocation();
@@ -18,21 +18,17 @@ const NewProjectDrawer = ({ open, onClose }) => {
     setIsObserve(isObserve);
   }, [currentPath]);
 
-  const covered = useDrawerCovered(open);
-
   return (
-    <Drawer
-      sx={coveredDrawerSx(covered)}
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "80vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -87,7 +83,7 @@ const NewProjectDrawer = ({ open, onClose }) => {
           <NewObserve />
         </ShowComponent>
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

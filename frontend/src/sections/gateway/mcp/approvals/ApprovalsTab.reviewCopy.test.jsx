@@ -92,7 +92,7 @@ describe("the approval card says plainly what it shows", () => {
     expect(card()).toHaveTextContent(TOO_LARGE);
     expect(card()).not.toHaveTextContent(SENT);
     const link = within(card()).getByRole("link", { name: LINK });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=31$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=31$/);
   });
 
   it("says a call over the size limit is too large to review here and offers Deny only, with no link, with the explorer off", () => {

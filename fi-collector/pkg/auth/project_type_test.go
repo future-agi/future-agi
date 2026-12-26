@@ -339,6 +339,8 @@ func TestPostgresResolveProjectsPrefersObserveForDuplicateName(t *testing.T) {
 // cached, is looked up again and the resource reaches it.
 func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 	v := newVersionAuth(t)
+	now := time.Now()
+	v.a.clock = func() time.Time { return now }
 	insertProject := func(projectType string) string {
 		id := uuid.NewString()
 		v.f.exec(`INSERT INTO tracer_project (id, name, organization_id, workspace_id, model_type, trace_type, source, tags, created_at, updated_at, deleted)
@@ -367,6 +369,7 @@ func TestPostgresStampFindsExperimentCreatedAfterObserveLookup(t *testing.T) {
 	}
 
 	exp, version := insertProject(ProjectTypeExperiment), uuid.NewString()
+	now = now.Add(noExperimentProjectTTL + time.Second)
 	attrs := stampOne(t, v.a, v.key, v.result, "p", func(m pcommon.Map) {
 		m.PutStr("project_type", ProjectTypeExperiment)
 		m.PutStr("project_version_id", version)
@@ -460,6 +463,7 @@ type laggingResolver struct {
 	mu            sync.Mutex
 	read, primary map[string]map[string]ResolvedProject
 	primaryErr    error
+	readCalls     int
 	primaryCalls  int
 	created       []string
 	// onRead runs after a read-view lookup has read its rows and before it
@@ -499,6 +503,7 @@ func (r *laggingResolver) ResolveProjects(ctx context.Context, org, ws string, n
 
 func (r *laggingResolver) ResolveProjectsByType(_ context.Context, _, _ string, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
 	r.mu.Lock()
+	r.readCalls++
 	found, byType := byTypeView(r.read, names)
 	hook := r.onRead
 	r.mu.Unlock()
@@ -644,6 +649,8 @@ func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) 
 	columns := newRoutingColumns(slog.Default())
 	columns.set(columnsPresent)
 	a, result, key := newTypedAuth(&PGResolver{read: read, write: primary, columns: columns})
+	now := time.Now()
+	a.clock = func() time.Time { return now }
 	result.OrgID, result.WorkspaceID = org, ws
 	if got := getStrAttr(stampOne(t, a, key, result, "p", nil), "fi.project_id"); got != obs {
 		t.Fatalf("untyped resource stamped %q, want %q", got, obs)
@@ -682,6 +689,7 @@ func TestPostgresStampConfirmsExperimentOnPrimaryWhenReadPoolLags(t *testing.T) 
 	}
 
 	insert(primary, exp, "p", org, ws, ProjectTypeExperiment)
+	now = now.Add(noExperimentProjectTTL + time.Second)
 	if got := getStrAttr(stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment)), "fi.project_id"); got != exp {
 		t.Errorf("experiment resource stamped %q, want %q", got, exp)
 	}
@@ -857,6 +865,8 @@ func TestStampExperimentResourceTakesNamesOwnProjectWithoutExperiment(t *testing
 				primary: map[string]map[string]ResolvedProject{"p": {ProjectTypeObserve: obs}},
 			}
 			a, result, key := newTypedAuth(resolver)
+			now := time.Now()
+			a.clock = func() time.Time { return now }
 			if tc.cached {
 				if got := getStrAttr(stampOne(t, a, key, result, "p", nil), "fi.project_id"); got != obs.ID {
 					t.Fatalf("untyped resource stamped %q, want %q", got, obs.ID)
@@ -899,6 +909,7 @@ func TestStampExperimentResourceTakesNamesOwnProjectWithoutExperiment(t *testing
 			resolver.read["p"][ProjectTypeExperiment] = exp
 			resolver.primary["p"][ProjectTypeExperiment] = exp
 			resolver.mu.Unlock()
+			now = now.Add(noExperimentProjectTTL + time.Second)
 			if got := getStrAttr(stampOne(t, a, key, result, "p", withType(ProjectTypeExperiment)), "fi.project_id"); got != exp.ID {
 				t.Errorf("after the experiment project exists: stamped %q, want %q", got, exp.ID)
 			}
@@ -975,5 +986,158 @@ func TestNewlyVisibleProjectAlreadyHasItsType(t *testing.T) {
 		if msg, _ := bad.Load().(string); msg != "" {
 			t.Fatal(msg)
 		}
+	}
+}
+
+// workspaceLaggingResolver keys its read and primary project views by workspace
+// so tests can prove per-workspace isolation of the negative cache.
+type workspaceLaggingResolver struct {
+	mu           sync.Mutex
+	read         map[string]map[string]map[string]ResolvedProject
+	primary      map[string]map[string]map[string]ResolvedProject
+	readCalls    int
+	primaryCalls int
+}
+
+func (r *workspaceLaggingResolver) ResolveProjects(ctx context.Context, org, ws string, names []string) (map[string]string, error) {
+	found, _, err := r.ResolveProjectsByType(ctx, org, ws, names)
+	out := make(map[string]string, len(found))
+	for n, p := range found {
+		out[n] = p.ID
+	}
+	return out, err
+}
+
+func (r *workspaceLaggingResolver) ResolveProjectsByType(_ context.Context, _, ws string, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.readCalls++
+	found, byType := byTypeView(r.read[ws], names)
+	return found, byType, nil
+}
+
+func (r *workspaceLaggingResolver) ResolveProjectsByTypeOnPrimary(_ context.Context, _, ws string, names []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.primaryCalls++
+	found, byType := byTypeView(r.primary[ws], names)
+	return found, byType, nil
+}
+
+func (r *workspaceLaggingResolver) GetOrCreateProject(_ context.Context, _, _, name, _ string) (string, error) {
+	return "created-" + name, nil
+}
+
+// A workspace remembers for noExperimentProjectTTL that a name with its own
+// project has no Experiment project: repeated experiment-typed requests on the
+// same key or another key in the same workspace do not keep hitting the writer,
+// while another workspace is unaffected. Expiry or project invalidation lets a
+// newly created Experiment project be discovered immediately.
+func TestNoExperimentProjectNegativeCachePerWorkspace(t *testing.T) {
+	obsWS1 := ResolvedProject{ID: "id-nc-ws1-obs", TraceType: ProjectTypeObserve}
+	expWS1 := ResolvedProject{ID: "id-nc-ws1-exp", TraceType: ProjectTypeExperiment}
+	obsWS2 := ResolvedProject{ID: "id-nc-ws2-obs", TraceType: ProjectTypeObserve}
+	expWS2 := ResolvedProject{ID: "id-nc-ws2-exp", TraceType: ProjectTypeExperiment}
+
+	resolver := &workspaceLaggingResolver{
+		read: map[string]map[string]map[string]ResolvedProject{
+			"ws-1": {"p": {ProjectTypeObserve: obsWS1}},
+			"ws-2": {"p": {ProjectTypeObserve: obsWS2}},
+		},
+		primary: map[string]map[string]map[string]ResolvedProject{
+			"ws-1": {"p": {ProjectTypeObserve: obsWS1}},
+			"ws-2": {"p": {ProjectTypeObserve: obsWS2, ProjectTypeExperiment: expWS2}},
+		},
+	}
+	a, result1, key1 := newTypedAuth(resolver)
+	result1.OrgID = "org-1"
+	result1.WorkspaceID = "ws-1"
+	now := time.Now()
+	a.clock = func() time.Time { return now }
+
+	// First experiment request in ws-1 reads replica and primary, learns there
+	// is no Experiment project, and stamps the Observe project.
+	attrs := stampOne(t, a, key1, result1, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != obsWS1.ID {
+		t.Fatalf("first ws-1 request stamped %q, want %q", got, obsWS1.ID)
+	}
+	if got, _ := projectTypeAttr(attrs); got != ProjectTypeExperiment {
+		t.Errorf("first ws-1 request project_type = %q, want %q", got, ProjectTypeExperiment)
+	}
+	if resolver.readCalls != 1 || resolver.primaryCalls != 1 {
+		t.Fatalf("after first ws-1 request: readCalls=%d primaryCalls=%d, want 1 and 1", resolver.readCalls, resolver.primaryCalls)
+	}
+
+	// Second experiment request on the same key hits the negative cache with
+	// zero DB reads.
+	attrs = stampOne(t, a, key1, result1, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != obsWS1.ID {
+		t.Fatalf("cached ws-1 request stamped %q, want %q", got, obsWS1.ID)
+	}
+	if resolver.readCalls != 1 || resolver.primaryCalls != 1 {
+		t.Fatalf("after cached ws-1 request: readCalls=%d primaryCalls=%d, want 1 and 1", resolver.readCalls, resolver.primaryCalls)
+	}
+
+	// A second API key in the same workspace shares the per-workspace negative
+	// cache: it resolves the Observe project once on the read pool and never
+	// queries the writer.
+	key1b := CacheKey("k-typed-1b", "s-typed-1b")
+	result1b := &ResolveResult{OrgID: "org-1", WorkspaceID: "ws-1", Projects: map[string]string{}}
+	a.cache.putPositive(key1b, result1b)
+	attrs = stampOne(t, a, key1b, result1b, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != obsWS1.ID {
+		t.Fatalf("second key in ws-1 stamped %q, want %q", got, obsWS1.ID)
+	}
+	if resolver.readCalls != 2 || resolver.primaryCalls != 1 {
+		t.Fatalf("after second key in ws-1: readCalls=%d primaryCalls=%d, want 2 and 1", resolver.readCalls, resolver.primaryCalls)
+	}
+	attrs = stampOne(t, a, key1b, result1b, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != obsWS1.ID {
+		t.Fatalf("repeat on second key in ws-1 stamped %q, want %q", got, obsWS1.ID)
+	}
+	if resolver.readCalls != 2 || resolver.primaryCalls != 1 {
+		t.Fatalf("after repeat on second key in ws-1: readCalls=%d primaryCalls=%d, want 2 and 1", resolver.readCalls, resolver.primaryCalls)
+	}
+
+	// A key in another workspace of the same org is isolated from ws-1's
+	// negative cache and discovers ws-2's Experiment project on the primary.
+	key2 := CacheKey("k-typed-2", "s-typed-2")
+	result2 := &ResolveResult{OrgID: "org-1", WorkspaceID: "ws-2", Projects: map[string]string{}}
+	a.cache.putPositive(key2, result2)
+	attrs = stampOne(t, a, key2, result2, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != expWS2.ID {
+		t.Fatalf("ws-2 request stamped %q, want %q", got, expWS2.ID)
+	}
+	if resolver.primaryCalls != 2 {
+		t.Fatalf("after ws-2 request: primaryCalls=%d, want 2", resolver.primaryCalls)
+	}
+
+	// Project invalidation with the new Experiment project's ID leaves "p" ->
+	// obsWS1.ID in result1's positive cache, so only the epoch fence clears
+	// ws-1's negative cache before TTL expiry.
+	resolver.mu.Lock()
+	resolver.read["ws-1"]["p"][ProjectTypeExperiment] = expWS1
+	resolver.primary["ws-1"]["p"][ProjectTypeExperiment] = expWS1
+	resolver.mu.Unlock()
+	a.cache.invalidateProjectIDs("org-1", []string{expWS1.ID})
+	if got, ok := result1.GetProjectInWorkspace("ws-1", "p"); !ok || got != obsWS1.ID {
+		t.Fatalf("positive cache after new-experiment invalidation = (%q, %v), want (%q, true)", got, ok, obsWS1.ID)
+	}
+	attrs = stampOne(t, a, key1, result1, "p", withType(ProjectTypeExperiment))
+	if got := getStrAttr(attrs, "fi.project_id"); got != expWS1.ID {
+		t.Fatalf("after invalidation ws-1 stamped %q, want %q", got, expWS1.ID)
+	}
+
+	// A name with no project at all in ws-1 is never negatively cached and
+	// keeps retrying against the primary.
+	missingTD := typedTraces("nonexistent", ProjectTypeExperiment)
+	prevPrimary := resolver.primaryCalls
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := StampResourceAttrs(context.Background(), a, key1, missingTD, result1); !errors.Is(err, ErrProjectResolutionUnavailable) {
+			t.Fatalf("nonexistent attempt %d: err=%v, want ErrProjectResolutionUnavailable", attempt, err)
+		}
+	}
+	if resolver.primaryCalls != prevPrimary+2 {
+		t.Fatalf("nonexistent primaryCalls=%d, want %d (must not be negatively cached)", resolver.primaryCalls, prevPrimary+2)
 	}
 }

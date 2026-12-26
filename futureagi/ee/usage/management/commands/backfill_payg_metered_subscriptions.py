@@ -11,7 +11,7 @@ Subscriptions are created with Stripe's default collection method
 and reported — creating one for them would only fail into dunning.
 """
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from ee.usage.management.cloud_only import import_stripe_service
 
@@ -78,3 +78,7 @@ class Command(BaseCommand):
             f"Done. created={created} skipped_no_customer={skipped_no_customer} "
             f"skipped_no_payment_method={skipped_no_pm} errors={errors}"
         )
+        if errors > 0:
+            raise CommandError(
+                f"backfill_payg_metered_subscriptions encountered {errors} error(s)."
+            )

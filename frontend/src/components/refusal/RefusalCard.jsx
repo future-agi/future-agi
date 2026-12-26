@@ -71,7 +71,7 @@ export default function RefusalCard({ refusal, onAction, actionLabel, sx }) {
         })}
         aria-hidden="true"
       >
-        <Iconify icon="solar:info-circle-linear" width={16} />
+        <Iconify icon="solar:info-circle-linear" width={14} />
       </Box>
       <Box
         sx={{
@@ -121,7 +121,7 @@ export default function RefusalCard({ refusal, onAction, actionLabel, sx }) {
                 onClick={() => copy(next)}
                 sx={{ flexShrink: 0 }}
               >
-                <Iconify icon="solar:copy-linear" width={16} />
+                <Iconify icon="solar:copy-linear" width={14} />
               </IconButton>
             </Tooltip>
           )}

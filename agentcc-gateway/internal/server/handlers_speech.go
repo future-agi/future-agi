@@ -219,11 +219,16 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		return
 	}
 
+	// The checks of a session last as long as the session, not as long as the
+	// time limit of the request that opened it.
+	sessionCtx, sessionCancel := context.WithTimeout(context.WithoutCancel(r.Context()), speechMaxSession)
+	defer sessionCancel()
+
 	// Cartesia synthesis names its model in each request, so it is checked as it arrives.
 	session.AdmitModel = func(model string) error {
 		err := h.speechModelAllowed(rc, vendor, model)
 		if err == nil {
-			if admitErr := h.engine.AdmitModel(r.Context(), rc, model); admitErr != nil {
+			if admitErr := h.engine.AdmitModel(sessionCtx, rc, model); admitErr != nil {
 				err = admitErr
 			}
 		}
@@ -234,6 +239,12 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	}
 	relaySession := realtime.NewSession("speech-"+rc.RequestID, rc.RequestID, orgID, rc.Model, rc.Provider, client, upstream)
 	expire := time.AfterFunc(speechMaxSession, func() { relaySession.Close("max_duration") })
+	if stop := serverStop(r.Context()); stop != nil {
+		defer context.AfterFunc(stop, func() {
+			relaySession.Close("server_shutdown")
+			sessionCancel()
+		})()
+	}
 	relayConfig := realtime.RelayConfig{
 		PingInterval:   30 * time.Second,
 		PongTimeout:    10 * time.Second,
@@ -243,7 +254,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return session.ClientMessage(messageType == websocket.BinaryMessage, data)
 		},
 	}
-	inspector := realtime.NewSpeechGuardrails(r.Context(), speechPolicy, vendor)
+	inspector := realtime.NewSpeechGuardrails(sessionCtx, speechPolicy, vendor)
 	if session.Kind == speech.Synthesis && speechPolicy.Has(guardrails.StagePre) {
 		relayConfig.FilterClient = inspector.Client
 	}
@@ -294,7 +305,7 @@ func (h *Handlers) resolveSpeechRelayProvider(
 	if !orgOnly || platformSpeechKey(rc) {
 		if relayer, providerID, ok := h.platformSpeechProvider(vendor); ok {
 			rc.Provider = providerID
-			if err := h.admitSpeechProvider(ctx, rc, providerID); err != nil {
+			if err := h.admitSpeechProvider(ctx, rc, orgCfg, providerID); err != nil {
 				return nil, "", false, err
 			}
 			return relayer, providerID, false, nil
@@ -313,7 +324,7 @@ func (h *Handlers) resolveSpeechRelayProvider(
 	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
 		candidates := h.orgSpeechProviderCandidates(orgCfg, vendor)
 		if len(candidates) > 0 {
-			selectedID, err := h.selectAllowedOrgSpeechProvider(ctx, rc, candidates)
+			selectedID, err := h.selectAllowedOrgSpeechProvider(ctx, rc, orgCfg, candidates)
 			if err != nil {
 				rc.Provider = candidates[0]
 				return nil, "", false, err
@@ -365,12 +376,19 @@ func (h *Handlers) platformSpeechProvider(vendor string) (providers.SpeechRelayP
 	return relayer, provider.ID(), true
 }
 
-func (h *Handlers) admitSpeechProvider(ctx context.Context, rc *models.RequestContext, providerID string) error {
+// admitSpeechProvider holds a session to the key's rules on providerID, then to
+// the org's.
+func (h *Handlers) admitSpeechProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID string) error {
 	if allowed, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowed), providerID) {
 		return models.ErrForbidden("API key does not have access to provider: " + providerID)
 	}
 	if err := h.engine.AdmitProvider(ctx, rc, providerID); err != nil {
 		return err
+	}
+	// The org's own provider is not built yet. The rules read the instance only
+	// to tell an aggregator, which no speech vendor is.
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, providerID, rc.Model, nil); apiErr != nil {
+		return apiErr
 	}
 	return nil
 }
@@ -420,10 +438,10 @@ func orgProviderIDs(orgCfg *tenant.OrgConfig) (servable, unservable []string) {
 	return servable, unservable
 }
 
-func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *models.RequestContext, candidates []string) (string, error) {
+func (h *Handlers) selectAllowedOrgSpeechProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, candidates []string) (string, error) {
 	var firstRefusal error
 	for _, candidateID := range candidates {
-		err := h.admitSpeechProvider(ctx, rc, candidateID)
+		err := h.admitSpeechProvider(ctx, rc, orgCfg, candidateID)
 		if err == nil {
 			return candidateID, nil
 		}

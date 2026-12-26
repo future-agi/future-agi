@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
@@ -39,7 +40,12 @@ type scheduledSubmitRequest struct {
 func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
 	if _, inCtx := middleware.KeyIdentity(r.Context()); !inCtx && !middleware.IsLicenseAuthorized(r.Context()) && h.keyStore != nil {
 		if raw := middleware.RequestAPIKey(r); raw != "" {
-			if key := h.keyStore.Authenticate(raw); key != nil {
+			key, authErr := h.keyStore.AuthenticateContext(r.Context(), raw)
+			if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return asyncCallerInfo{}, false
+			}
+			if key != nil {
 				id := h.keyStore.Identity(key)
 				var caller asyncCallerInfo
 				caller.orgID = id.OrgID
@@ -92,7 +98,7 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 
 	var req scheduledSubmitRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
 		return
 	}
 

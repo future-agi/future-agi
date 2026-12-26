@@ -20,6 +20,24 @@ export const CallSentimentOptions = {
   NEUTRAL: "Neutral",
 };
 
+const extractMessageText = (value) => {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (typeof value === "object") {
+    if (typeof value.content === "string") return value.content;
+    if (typeof value.text === "string") return value.text;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+};
+
 export const getContentMessage = (
   transcript,
   simulationCallType = transcript?.simulation_call_type ??
@@ -27,10 +45,20 @@ export const getContentMessage = (
 ) => {
   if (!transcript) return "";
 
-  return simulationCallType === AGENT_TYPES.CHAT
-    ? transcript?.messages?.[0] ?? ""
-    : transcript?.content ??
-        transcript?.raw_content ??
-        transcript?.rawContent ??
-        "";
+  const fallback =
+    transcript?.content ??
+    transcript?.raw_content ??
+    transcript?.rawContent ??
+    "";
+
+  if (simulationCallType === AGENT_TYPES.CHAT) {
+    const firstMessage = Array.isArray(transcript?.messages)
+      ? transcript.messages[0]
+      : undefined;
+    const extracted = extractMessageText(firstMessage);
+    if (extracted) return extracted;
+    return typeof fallback === "string" ? fallback : "";
+  }
+
+  return extractMessageText(fallback);
 };

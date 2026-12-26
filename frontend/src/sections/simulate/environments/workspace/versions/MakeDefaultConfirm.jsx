@@ -51,17 +51,14 @@ export default function MakeDefaultConfirm({
           onClick={onConfirm}
           disabled={pending}
           startIcon={
-            back ? <Iconify icon="solar:history-linear" width={14} /> : null
+            back ? <Iconify icon="solar:history-linear" width={13} /> : null
           }
           sx={{ px: 3 }}
         >
           {back
             ? pending
               ? COPY.rollBack.pending
-              : COPY.rollBack.confirm(
-                  COPY.rollBack.shortPieces[shown.current.piece],
-                  label,
-                )
+              : COPY.rollBack.confirm
             : pending
               ? COPY.pending
               : COPY.confirm}

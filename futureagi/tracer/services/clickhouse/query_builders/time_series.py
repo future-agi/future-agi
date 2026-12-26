@@ -8,9 +8,10 @@ Strategy:
 - Unfiltered queries read ``spans``'s own hourly aggregate states through
   ``hourly_aggregate_state_source`` and combine them with ``countMerge`` /
   ``sumMerge`` / ``quantilesTDigestMerge``. The states live in projections
-  maintained inside ``spans``, per physical part: unmerged row versions and
-  retained ``is_deleted`` tombstones are counted, so the result is an
-  approximation of the latest live rows and is published as inexact.
+  maintained inside ``spans``, per physical part: unmerged row versions are
+  counted, so the result is an approximation of the latest live rows and is
+  published as inexact. Hours holding a deleted span (``exact_hours``) are read
+  from the latest live rows instead.
 - When attribute filters are present, scans the v2 ``spans`` table directly.
 
 Both branches therefore read one physical table. The unfiltered branch used to
@@ -22,6 +23,7 @@ answered "All" at a multiple of the sum of its own filtered parts; see
 
 import math
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
@@ -34,6 +36,7 @@ from tracer.services.clickhouse.query_builders.graph_monetary_usage import (
 )
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
+    deleted_hours_query,
     hourly_aggregate_state_source,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import usage_coverage_sql
@@ -206,6 +209,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             raise ValueError("observe_type must be trace or span")
         self.start_date = start_date
         self.end_date = end_date
+        # Hours the unfiltered query reads from the latest live spans instead of
+        # the hourly states (``hours_to_replay``), as naive UTC datetimes.
+        self.exact_hours: tuple[datetime, ...] = ()
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
@@ -301,6 +307,7 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             compile_exact_graph_row_predicates,
         )
         from tracer.services.clickhouse.query_builders.filters import (
+            SKILL_COHORT_KEY_LIMIT,
             SkillEvidenceWindow,
             resolve_skill_cohort_catalog,
         )
@@ -314,8 +321,12 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             self.start_date, self.end_date = self.parse_time_range(self.filters)
         self.params.update(start_date=self.start_date, end_date=self.end_date)
         assert self.start_date is not None and self.end_date is not None
-        window = SkillEvidenceWindow.from_bounds(
-            self.start_date, self.end_date, self.filters
+        # The cohort source and every skill filter take their key limit from here.
+        window = replace(
+            SkillEvidenceWindow.from_bounds(
+                self.start_date, self.end_date, self.filters
+            ),
+            max_load_keys=SKILL_COHORT_KEY_LIMIT,
         )
         self.params.update(window.params)
         catalog = resolve_skill_cohort_catalog([str(self.project_id)])
@@ -361,6 +372,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             f"tupleElement(cohort_span_state, {index}) AS {name}"
             for index, name in enumerate(scalar_columns, start=1)
         )
+        # An explicit PREWHERE stops ClickHouse from moving WHERE conditions into
+        # it. Name the cohort there, so the wide columns that filters read are
+        # decoded only where a member has a span, not for the whole project.
         source = f"""(
             SELECT project_id, trace_id, id, {projections}
             FROM (
@@ -368,9 +382,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     argMax(tuple({", ".join(scalar_values)}), _version) AS cohort_span_state
                 FROM spans
                 PREWHERE {self.project_filter_sql()}
-                WHERE (project_id, trace_id) IN (
-                    SELECT project_id, trace_id FROM skill_cohorts
-                )
+                    AND (project_id, trace_id) IN (
+                        SELECT project_id, trace_id FROM skill_cohorts
+                    )
                 GROUP BY project_id, trace_id, id
             )
             WHERE cohort_span_state.1 = 0
@@ -660,9 +674,15 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
         Those states are rebuilt with the parts they belong to, so replayed
         deliveries stop counting once merged, which the separate hourly rollup
         this replaced never did. They are still per part, not latest-live:
-        see ``hourly_aggregate_states``.
+        see ``hourly_aggregate_states``. The hours in ``exact_hours`` come from
+        the latest live spans; with none, the statement is the states alone.
         """
         bucket_fn = self.time_bucket_expr(self.interval)
+        params = self.params
+        exact_hours_param = ""
+        if self.exact_hours:
+            exact_hours_param = "exact_hours"
+            params = {**params, exact_hours_param: self.exact_hours}
 
         # quantilesTDigestMerge returns a Tuple; index [1] is the 0.5 (median).
         # The stored states hold 3 quantiles (0.5, 0.95, 0.99) vs the legacy 4
@@ -685,12 +705,22 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
             hourly_aggregate_state_source(
                 self.project_filter_sql(),
                 table=self.RAW_TABLE,
+                exact_hours_param=exact_hours_param,
             )
         }
         GROUP BY time_bucket
         ORDER BY time_bucket
         """
-        return query, self.params
+        return query, params
+
+    def build_deleted_hours_query(self) -> tuple[str, dict[str, Any]]:
+        """List the hours of the built window that hold a deleted span.
+
+        ``build`` sets the window; ``hours_to_replay`` turns the rows into
+        ``exact_hours``.
+        """
+        query = deleted_hours_query(self.project_filter_sql(), table=self.RAW_TABLE)
+        return query, dict(self.params)
 
     def _build_raw_query(self, extra_where: str) -> tuple[str, dict[str, Any]]:
         """Build a query against the raw ``spans`` table with filters applied."""
@@ -755,7 +785,9 @@ class TimeSeriesQueryBuilder(BaseQueryBuilder):
                     == "SPAN_ATTRIBUTE"
                 ):
                     attributes.append(item)
-            plans, _ = partition_span_filter_plans(attributes)
+            plans, _ = partition_span_filter_plans(
+                attributes, project_ids=self.project_ids or self.project_id
+            )
         except (TypeError, ValueError):
             return None  # A graph-only shape retains its existing exact route.
         candidates = [

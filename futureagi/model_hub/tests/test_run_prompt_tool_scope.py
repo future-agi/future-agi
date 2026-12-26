@@ -183,6 +183,9 @@ def test_views_report_resolution_failure_before_mutation_or_execution(
     column_manager.filter.return_value.first.return_value = column
     row_manager = MagicMock()
     row_manager.filter.return_value.order_by.return_value.values_list.return_value = [0]
+    row_manager.filter.return_value.order_by.return_value.__iter__.return_value = iter(
+        [SimpleNamespace(id=uuid.uuid4(), order=0)]
+    )
     for name, manager in [
         ("Dataset", dataset_manager),
         ("Column", column_manager),

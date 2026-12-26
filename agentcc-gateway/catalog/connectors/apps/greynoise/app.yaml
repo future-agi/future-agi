@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "greynoise"
-version: "1.0.0"
+version: "1.0.1"
 name: "GreyNoise Intelligence"
 description: "Internet background noise intelligence distinguishing mass scanners from targeted attackers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.greynoise.io/reference/get_v3-community-ip"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.greynoise.io/reference/get_v3-community-ip"

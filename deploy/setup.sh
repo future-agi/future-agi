@@ -7,6 +7,7 @@
 # Optional status: --host-status-help or --prepare-host-status (alone; never boots).
 
 set -euo pipefail
+unset CDPATH
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." &>/dev/null && pwd)"
@@ -16,7 +17,7 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
   exec bash "${REPO_ROOT}/bin/install" "$@"
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
-SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
+INITIAL_SECRET_NAMES=(SECRET_KEY FI_API_SECRET_PEPPER AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
   AGENTCC_WEBHOOK_SECRET PG_PASSWORD CH_PASSWORD REDIS_PASSWORD
   MINIO_ROOT_PASSWORD PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD
   PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
@@ -24,7 +25,7 @@ SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
   INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
-  GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN)
+  GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN FI_COLLECTOR_ADMIN_TOKEN)
 
 SKIP_UP=0
 NON_INTERACTIVE=0
@@ -55,6 +56,7 @@ require() {
 
 require docker
 require openssl
+require python3
 docker compose version >/dev/null 2>&1 || { err "docker compose v2 required"; exit 1; }
 
 prompt() {
@@ -112,9 +114,123 @@ dotenv_literal() {
   printf '"'
 }
 
+# Raw value text of the last NAME=... line in ENV_FILE (empty if absent).
+setting_text() { # NAME
+  local name="$1" line raw=""
+  local pattern="^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*=[[:space:]]*(.*)$"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    if [[ "$line" =~ $pattern ]]; then
+      raw=${BASH_REMATCH[2]}
+    fi
+  done < "$ENV_FILE"
+  printf '%s' "$raw"
+}
+
+setting_missing() { # NAME
+  local raw
+  raw=$(setting_text "$1")
+  [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
+}
+
+# Whether ENV_FILE has a NAME=... line at all, even an empty one.
+setting_assigned() { # NAME
+  local line pattern="^[[:space:]]*(export[[:space:]]+)?${1}[[:space:]]*="
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $pattern ]]; then return 0; fi
+  done < "$ENV_FILE"
+  return 1
+}
+
+setting_literal() { # NAME
+  local raw value
+  local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
+  raw=$(setting_text "$1")
+  if [[ "$raw" =~ $single || "$raw" =~ $double ]]; then
+    value=${BASH_REMATCH[1]}
+  elif [[ "$raw" != [\"\']* && "$raw" != *'$'* ]]; then
+    value=${raw%%[[:space:]]#*}
+    value="${value%"${value##*[![:space:]]}"}"
+  else
+    return 1
+  fi
+  printf '%s' "$value"
+}
+
+PUBLISHED_PEPPER=local-dev-only-api-secret-pepper-replace-me
+
+pepper_replaced() { # VALUE
+  [[ -z "$1" || "$1" == "$PUBLISHED_PEPPER" || "$1" == CHANGEME-* ]]
+}
+
+retired_with() { # RETIRED VALUE
+  local part list=""
+  local -a entries=()
+  IFS=, read -r -a entries <<< "$1,$2"
+  for part in "${entries[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    [[ -n "$part" && ",$list," != *,"$part",* ]] || continue
+    if [[ "$part" == *\'* || "$part" == *\\\\* || "$part" == *\\ ]]; then return 1; fi
+    list+="${list:+,}$part"
+  done
+  printf '%s' "$list"
+}
+
+append_setting() { # NAME VALUE
+  if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then printf '\n' >> "$ENV_FILE"; fi
+  { printf '%s=' "$1"; dotenv_literal "$2"; printf '\n'; } >> "$ENV_FILE"
+}
+
 if [[ -f "$ENV_FILE" ]]; then
-  say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
-  say "Missing settings must be added explicitly; setup never rotates retained credentials."
+  # The file holds the installation's credentials: only its owner may open it.
+  # Exit 0 when its group or other users have any access.
+  if python3 -I -c 'import os, sys; sys.exit(not os.stat(sys.argv[1]).st_mode & 0o077)' "$ENV_FILE"; then
+    err "$ENV_FILE is open to other users and holds the installation's credentials: run chmod 600 $ENV_FILE"
+    exit 1
+  fi
+  added=0
+  if pepper=$(setting_literal FI_API_SECRET_PEPPER) && pepper_replaced "$pepper"; then
+    if ! retired=$(setting_literal FI_API_SECRET_PEPPERS_RETIRED) \
+      || ! retired=$(retired_with "$retired" "${pepper:-$PUBLISHED_PEPPER}"); then
+      err "Cannot safely read FI_API_SECRET_PEPPERS_RETIRED in $ENV_FILE to add the previous FI_API_SECRET_PEPPER to it: write it as one literal value (entries without \$, quotes or escapes), then run setup again. Nothing was changed."
+      exit 1
+    fi
+    new_pepper=""
+    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}" && (( ${#FI_API_SECRET_PEPPER} >= 32 )); then
+      new_pepper=$FI_API_SECRET_PEPPER
+    fi
+    new_pepper=${new_pepper:-$(openssl rand -hex 32)}
+    append_setting FI_API_SECRET_PEPPERS_RETIRED "$retired"
+    append_setting FI_API_SECRET_PEPPER "$new_pepper"
+    ok "Set a new FI_API_SECRET_PEPPER in $ENV_FILE and kept the previous value in FI_API_SECRET_PEPPERS_RETIRED; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing CODE_EXECUTOR_API_TOKEN; then
+    CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+    append_setting CODE_EXECUTOR_API_TOKEN "$CODE_EXECUTOR_API_TOKEN"
+    ok "Added the missing CODE_EXECUTOR_API_TOKEN to $ENV_FILE; every other setting is unchanged."
+    added=1
+  fi
+  if (( ! added )); then
+    say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
+  fi
+  say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
+  # Releases up to v1.68.0 published the UI and gateway on every interface; the
+  # compose files now default both binds to 127.0.0.1. Say so; never write them.
+  # That default is for an unset bind only: set to empty, in the file or the
+  # shell, it is every interface.
+  unset_binds="" unset_ports=""
+  for name in FI_UI_BIND FI_GATEWAY_BIND; do
+    if ! setting_assigned "$name" && [[ -z "${!name+x}" ]]; then
+      unset_binds+="${unset_binds:+ and }$name"
+      if [[ "$name" == FI_UI_BIND ]]; then port="the UI (3000)"; else port="the LLM gateway (8090)"; fi
+      unset_ports+="${unset_ports:+ and }$port"
+    fi
+  done
+  if [[ -n "$unset_binds" ]]; then
+    warn "$ENV_FILE does not set $unset_binds, so this release publishes $unset_ports on 127.0.0.1 only; releases up to v1.68.0 used every interface. If a proxy, load balancer or client on another machine reaches it, set ${unset_binds// and /=0.0.0.0 and }=0.0.0.0 in $ENV_FILE, firewall the port to it, and run setup again. A proxy on this host forwarding to 127.0.0.1 needs nothing. See deploy/README.md, Upgrading a production install."
+  fi
 else
   warn "New configuration only: for retained data, restore the original environment file instead."
   say ""
@@ -132,6 +248,10 @@ else
     local|latest|local@*|latest@*) err "FI_COLLECTOR_VERSION must select a reviewed release, not local/latest"; exit 1 ;;
   esac
   AGENTCC_GATEWAY_VERSION=$(prompt_required AGENTCC_GATEWAY_VERSION "Gateway release (futureagi/agentcc-gateway)")
+  if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --backend "$FUTURE_AGI_VERSION" --gateway "$AGENTCC_GATEWAY_VERSION" 2>&1); then
+    err "$gw_order_err"
+    exit 1
+  fi
   SERVING_VERSION=$(prompt_required SERVING_VERSION "Serving release (futureagi/serving)")
   CODE_EXECUTOR_VERSION=$(prompt_required CODE_EXECUTOR_VERSION "Code-executor release (futureagi/code-executor)")
   SIMULATION_RUNNER_VERSION=$(prompt_required SIMULATION_RUNNER_VERSION "Simulation SDK runner release (futureagi/future-agi-simulation-runner)")
@@ -145,12 +265,17 @@ else
   say ""
   say "${BOLD}== Preparing new application secrets ==${RESET}"
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
+  if pepper_replaced "${FI_API_SECRET_PEPPER:-}" || (( ${#FI_API_SECRET_PEPPER} < 32 )); then
+    FI_API_SECRET_PEPPER=$(openssl rand -hex 32)
+  fi
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   # Shared by the gateway and the backend for request-log delivery.
   AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   # Shared by code-executor and the backends; code-executor runs nothing without it.
   CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+  # Required for fi-collector /metrics and detailed /healthz endpoints.
+  FI_COLLECTOR_ADMIN_TOKEN=${FI_COLLECTOR_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}
   CH_PASSWORD=${CH_PASSWORD:-$(openssl rand -hex 24)}
   REDIS_PASSWORD=${REDIS_PASSWORD:-$(openssl rand -hex 24)}
@@ -191,8 +316,14 @@ VITE_HOST_API=${VITE_HOST_API}
 APP_URL=${APP_URL:-${FRONTEND_URL}}
 FUTURE_AGI_TELEMETRY_DISABLED=true
 
+# Host binds of the UI (3000) and LLM gateway (8090): this machine only, for a
+# TLS proxy on this host. Set 0.0.0.0 only when a proxy or clients on another
+# machine reach them, and firewall the ports to it (plain HTTP).
+FI_UI_BIND=127.0.0.1
+FI_GATEWAY_BIND=127.0.0.1
+
 EOF
-  for name in "${SECRET_NAMES[@]}"; do
+  for name in "${INITIAL_SECRET_NAMES[@]}"; do
     printf '%s=' "$name"
     dotenv_literal "${!name:-}"
     printf '\n'
@@ -205,8 +336,8 @@ fi
 cd "$REPO_ROOT"
 # The file is authoritative for installed credentials. Ambient exports
 # must not shadow retained passwords or hide missing entries during validation.
-unset "${SECRET_NAMES[@]}"
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
+unset "${INITIAL_SECRET_NAMES[@]}" AGENTCC_ADMIN_TOKEN_PREVIOUS
+COMPOSE=(python3 -I deploy/update/production_compose.py docker compose --env-file "$ENV_FILE" -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml)
 # Do not print rendered environment/secrets, or execute/shell-source the env file.
 if ! "${COMPOSE[@]}" config --quiet >/dev/null 2>&1; then
   err "Invalid production configuration: check required public URLs (including BASE_URL), credentials and every production image version. Existing credentials must be reused; see deploy/README.md."
@@ -222,6 +353,10 @@ while IFS= read -r image; do
   esac
 done <<< "$images"
 (( collector_found )) || { err "Missing production collector image"; exit 1; }
+if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --env-file "$ENV_FILE" 2>&1); then
+  err "$gw_order_err"
+  exit 1
+fi
 
 if (( SKIP_UP )); then
   say ""
@@ -232,6 +367,32 @@ fi
 if (( ! CONFIRM_INITIALIZED )); then
   err "Boot requires --confirm-initialized: separately approved PG migrations, native/index schemas, grants and compatible PeerDB mirrors must already exist. See deploy/README.md; setup never applies initialization."
   exit 1
+fi
+
+# Docker starts code-executor only under the AppArmor profile its security_opt
+# names (default fa-code-executor), and only ./bin/install loads that profile:
+# stop before anything restarts while this Linux host visibly has not loaded it.
+# Only the profile name leaves the resolved configuration.
+executor_profile=$("${COMPOSE[@]}" config --format json 2>/dev/null | python3 -I -c '
+import json, re, sys
+service = (json.load(sys.stdin).get("services") or {}).get("code-executor") or {}
+names = [m.group(1).strip() for m in (re.match(r"apparmor[:=](.+)$", str(o).strip()) for o in service.get("security_opt") or []) if m]
+print(names[-1] if names else "")
+' 2>/dev/null) || executor_profile=""
+if [[ -n "$executor_profile" && "$executor_profile" != unconfined && "$(uname -s 2>/dev/null || true)" == Linux ]]; then
+  # shellcheck source=../bin/lib/sandbox-host.sh
+  . "${REPO_ROOT}/bin/lib/sandbox-host.sh"
+  executor_loaded=0
+  sandbox_apparmor_loaded "$executor_profile" || executor_loaded=$?
+  if (( executor_loaded == 1 )); then
+    if [[ "$executor_profile" == fa-code-executor ]]; then
+      printf -v executor_load 'cd %q && sudo bash bin/lib/sandbox-profile.sh --no-recreate' "$REPO_ROOT"
+    else
+      executor_load="load it on this host with apparmor_parser"
+    fi
+    err "code-executor runs under the AppArmor profile ${executor_profile}, which this host has not loaded, so Docker cannot start it and code evals would not run. Load it first (${executor_load}), or set CODE_EXECUTOR_APPARMOR_PROFILE in $ENV_FILE to fa-code-executor-relaxed (once loaded) or unconfined; see INSTALLATION.md › Code evals and the sandbox. Nothing was started."
+    exit 1
+  fi
 fi
 
 say ""
@@ -246,8 +407,10 @@ if ! "${COMPOSE[@]}" up -d --no-build --wait --wait-timeout 1200; then
 fi
 
 say ""
+printf -v checkout 'cd %q && ' "$REPO_ROOT"
+printf -v compose_words '%q ' "${COMPOSE[@]}"
 ok "Stack is up. Check status with:"
-say "  docker compose --env-file $ENV_FILE -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml ps"
+say "  ${checkout}${compose_words}ps"
 say ""
 say "Create your first user (interactive):"
-say "  docker compose --env-file $ENV_FILE -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml exec backend python manage.py create_user"
+say "  ${checkout}${compose_words}exec backend python manage.py create_user"

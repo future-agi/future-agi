@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "supportbee"
-version: "1.0.0"
+version: "1.0.1"
 name: "SupportBee"
 description: "Collaborative customer support inbox focused on fast email ticketing, labels, and snippets."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.supportbee.com/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.supportbee.com/api"

@@ -139,6 +139,28 @@ class AccountPoolOAuthClientConfigRequestSerializer(serializers.Serializer):
 class AccountPoolOAuthClientConfigResponseSerializer(serializers.Serializer):
     provider = serializers.CharField(required=False, allow_blank=True)
     client_id = serializers.CharField(required=False, allow_blank=True)
+    has_client_secret = serializers.BooleanField(required=False)
+    has_secret = serializers.BooleanField(required=False)
+    redirect_uri = serializers.CharField(required=False, allow_blank=True)
+    auth_url = serializers.CharField(required=False, allow_blank=True)
+    token_url = serializers.CharField(required=False, allow_blank=True)
+    scopes = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    configured = serializers.BooleanField(required=False)
+    updated_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+class AccountPoolOAuthClientConfigListResponseSerializer(serializers.Serializer):
+    object = serializers.CharField(required=False, allow_blank=True)
+    configs = AccountPoolOAuthClientConfigResponseSerializer(
+        many=True, required=False, default=list
+    )
+    data = AccountPoolOAuthClientConfigResponseSerializer(  # type: ignore[assignment]
+        many=True, required=False, default=list
+    )
 
 
 class AccountPoolsAnalyticsQuerySerializer(serializers.Serializer):
@@ -218,3 +240,120 @@ class AccountPoolsAnalyticsResponseSerializer(serializers.Serializer):
     by_user = AccountPoolsAnalyticsByUserSerializer(many=True)
     by_api_key = AccountPoolsAnalyticsByApiKeySerializer(many=True)
     recent_logs = AccountPoolsAnalyticsLogSerializer(many=True)
+
+
+class AccountPoolModelSummarySerializer(serializers.Serializer):
+    id = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    account_count = serializers.IntegerField(required=False)
+    active_accounts = serializers.IntegerField(required=False)
+    cooling_accounts = serializers.IntegerField(required=False)
+    headroom_pct = serializers.FloatField(required=False)
+    scopes = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    auth_types = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+
+
+class AccountPoolsModelsResponseSerializer(serializers.Serializer):
+    object = serializers.CharField(required=False, allow_blank=True)
+    models = AccountPoolModelSummarySerializer(many=True, required=False, default=list)
+    data = AccountPoolModelSummarySerializer(many=True, required=False, default=list)  # type: ignore[assignment]
+
+
+class AccountPoolRefreshErrorSerializer(serializers.Serializer):
+    account_id = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class AccountPoolProviderCatalogEntrySerializer(serializers.Serializer):
+    id = serializers.CharField(required=False, allow_blank=True)
+    name = serializers.CharField(required=False, allow_blank=True)
+    auth_modes = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    oauth_provider = serializers.CharField(required=False, allow_blank=True)
+    default_base_url = serializers.CharField(required=False, allow_blank=True)
+    models = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    category = serializers.CharField(required=False, allow_blank=True)
+
+
+class AccountPoolsModelsRefreshResponseSerializer(serializers.Serializer):
+    last_refreshed_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    last_attempt_at = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    model_count = serializers.IntegerField(required=False)
+    live_model_count = serializers.IntegerField(required=False)
+    static_fallback_count = serializers.IntegerField(required=False)
+    catalog_model_count = serializers.IntegerField(required=False)
+    provider_count = serializers.IntegerField(required=False)
+    connected_provider_count = serializers.IntegerField(required=False)
+    live_synced = serializers.IntegerField(required=False)
+    live_failed = serializers.IntegerField(required=False)
+    errors = AccountPoolRefreshErrorSerializer(many=True, required=False, default=list)  # type: ignore[assignment]
+    providers = AccountPoolProviderCatalogEntrySerializer(
+        many=True, required=False, default=list
+    )
+    models = AccountPoolModelSummarySerializer(many=True, required=False, default=list)
+
+
+class AccountPoolTestRequestSerializer(serializers.Serializer):
+    model = serializers.CharField(required=False, allow_blank=True)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    account_id = serializers.CharField(required=False, allow_blank=True)
+    prompt = serializers.CharField(required=False, allow_blank=True)
+    system = serializers.CharField(required=False, allow_blank=True)
+    max_tokens = serializers.IntegerField(required=False, min_value=0)
+
+
+class AccountPoolTestAccountSerializer(serializers.Serializer):
+    id = serializers.CharField(required=False, allow_blank=True)
+    label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    provider = serializers.CharField(required=False, allow_blank=True)
+    scope = serializers.CharField(required=False, allow_blank=True)
+    auth_type = serializers.CharField(required=False, allow_blank=True)
+    key_fingerprint = serializers.CharField(required=False, allow_blank=True)
+
+
+class AccountPoolTestUsageSerializer(serializers.Serializer):
+    prompt_tokens = serializers.IntegerField(required=False)
+    completion_tokens = serializers.IntegerField(required=False)
+    total_tokens = serializers.IntegerField(required=False)
+    cache_read_tokens = serializers.IntegerField(required=False)
+    cache_write_tokens = serializers.IntegerField(required=False)
+
+
+class AccountPoolTestResponseSerializer(serializers.Serializer):
+    status = serializers.CharField(required=False, allow_blank=True)
+    requested_model = serializers.CharField(required=False, allow_blank=True)
+    model = serializers.CharField(required=False, allow_blank=True)
+    reply = serializers.CharField(required=False, allow_blank=True)
+    finish_reason = serializers.CharField(required=False, allow_blank=True)
+    routed_account = AccountPoolTestAccountSerializer(required=False, allow_null=True)
+    latency_ms = serializers.IntegerField(required=False)
+    usage = AccountPoolTestUsageSerializer(required=False)
+    cache_read_tokens = serializers.IntegerField(required=False)
+    sticky_account_hit = serializers.BooleanField(required=False)
+    strategy = serializers.CharField(required=False, allow_blank=True)
+    attempts = serializers.IntegerField(required=False)
+
+
+class AccountPoolOAuthCallbackQuerySerializer(serializers.Serializer):
+    state = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class AccountPoolOAuthCallbackResponseSerializer(serializers.Serializer):
+    account = AccountPoolItemSerializer(required=False)
+    provider = serializers.CharField(required=False, allow_blank=True)
+    state = serializers.CharField(required=False, allow_blank=True)

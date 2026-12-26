@@ -356,6 +356,108 @@ class TestFetchVapiLogs:
         mock_requests_get.assert_called_once()
         assert len(result) == 50
 
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_on_newest_first_vapi_calls(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Walks backwards via createdAtLt while keeping the updatedAt window fixed."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 50
+        # Newest first, matching Vapi GET /call default ordering.
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "createdAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "updatedAt": (start + timedelta(minutes=total_calls - idx, seconds=30))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert second_params["updatedAtLe"] == end.isoformat()
+        assert (
+            second_params["createdAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["createdAt"]
+        )
+
+    @patch("tracer.services.observability_providers.requests.get")
+    def test_paginates_backwards_with_updated_at_when_created_at_absent(
+        self, mock_requests_get, vapi_connection
+    ):
+        """Falls back to oldest updatedAtLt when calls omit createdAt."""
+        from datetime import UTC, datetime, timedelta
+
+        from tracer.services.observability_providers import (
+            VAPI_PAGE_LIMIT,
+            ObservabilityService,
+        )
+
+        start = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
+        end = datetime(2025, 1, 2, 0, 0, 0, tzinfo=UTC)
+        total_calls = VAPI_PAGE_LIMIT + 25
+        newest_first = [
+            {
+                "id": f"call-{idx}",
+                "updatedAt": (start + timedelta(minutes=total_calls - idx))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            for idx in range(total_calls)
+        ]
+
+        mock_resp1 = Mock()
+        mock_resp1.json.return_value = newest_first[:VAPI_PAGE_LIMIT]
+        mock_resp1.raise_for_status = Mock()
+
+        mock_resp2 = Mock()
+        mock_resp2.json.return_value = newest_first[VAPI_PAGE_LIMIT:]
+        mock_resp2.raise_for_status = Mock()
+
+        mock_requests_get.side_effect = [mock_resp1, mock_resp2]
+
+        result = ObservabilityService.get_call_logs(
+            vapi_connection, start_time=start, end_time=end
+        )
+
+        assert mock_requests_get.call_count == 2
+        assert len(result) == total_calls
+        second_params = mock_requests_get.call_args_list[1].kwargs["params"]
+        assert second_params["updatedAtGt"] == start.isoformat()
+        assert "updatedAtLe" not in second_params
+        assert (
+            second_params["updatedAtLt"]
+            == newest_first[VAPI_PAGE_LIMIT - 1]["updatedAt"]
+        )
+
 
 def _end(hours: int = 0):
     """An aware UTC end_time, offset by ``hours`` (positive = later)."""
@@ -1865,9 +1967,11 @@ def _retell_bind(selected, *, key, assistant, provider="retell"):
     row = ProviderCredentials.objects.create(
         agent_version=selected,
         provider_type=provider,
-        api_key=key,
+        api_key="" if isinstance(key, str) and key.startswith("enc::") else key,
         assistant_id=assistant,
     )
+    if isinstance(key, str) and key.startswith("enc::"):
+        ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(api_key=key)
     row.refresh_from_db()
     snapshot = {
         **selected.configuration_snapshot,
@@ -3498,3 +3602,82 @@ class TestGetCallLogsForRowsWithoutHostedHistory:
 
         with pytest.raises(NotImplementedError):
             ObservabilityService.get_call_logs(provider)
+
+
+@pytest.mark.django_db
+class TestRetellCopyBaseOnUiSave:
+    """Copy-base recording when a UI copy resends provider without credentials."""
+
+    def test_copy_resending_provider_without_credentials_records_retell_copy_base(
+        self, organization, workspace, settings
+    ):
+        from simulate.models.agent_definition import (
+            AgentDefinition,
+            ProviderCredentials,
+        )
+        from simulate.services.types.agent_definition import ProviderCredentialsInput
+        from simulate.services.voice_binding import lock_source
+        from simulate.services.voice_binding_writer import plan_write
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = AgentDefinition.objects.create(
+            agent_name="Retell UI Copy Agent",
+            agent_type="voice",
+            inbound=True,
+            description="test retell ui copy",
+            organization=organization,
+            workspace=workspace,
+            provider="retell",
+            assistant_id="retell-agent-1",
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="archived"
+        )
+        ProviderCredentials.objects.create(
+            agent_version=v1,
+            provider_type=ProviderCredentials.ProviderType.RETELL,
+            api_key="v1-key",
+            assistant_id="retell-agent-1",
+        )
+        v2 = agent.create_version(
+            description="v2", commit_message="v2", status="active"
+        )
+
+        data = ProviderCredentialsInput.from_request(
+            {"provider": "retell"}, {"provider"}, "retell"
+        )
+        plan = plan_write(lock_source(agent, v2), data, copying=True)
+
+        assert plan.row_values == {}
+        assert plan.retell_copy_base == v2.version_number
+
+    def test_copy_switching_provider_to_retell_without_credentials_omits_copy_base(
+        self, organization, workspace, settings
+    ):
+        from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.types.agent_definition import ProviderCredentialsInput
+        from simulate.services.voice_binding import lock_source
+        from simulate.services.voice_binding_writer import plan_write
+
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+        agent = AgentDefinition.objects.create(
+            agent_name="Vapi To Retell Agent",
+            agent_type="voice",
+            inbound=True,
+            description="test vapi to retell switch",
+            organization=organization,
+            workspace=workspace,
+            provider="vapi",
+            assistant_id="vapi-agent-1",
+        )
+        v1 = agent.create_version(
+            description="v1", commit_message="v1", status="active"
+        )
+
+        data = ProviderCredentialsInput.from_request(
+            {"provider": "retell"}, {"provider"}, "vapi"
+        )
+        plan = plan_write(lock_source(agent, v1), data, copying=True)
+
+        assert plan.row_values == {}
+        assert plan.retell_copy_base is None

@@ -411,6 +411,9 @@ def test_traceai_roots_with_content_render_as_before(stored):
         "provider": root["provider"],
         "input": root["input"],
         "output": root["output"],
+        # A priced rollup reports its price availability apart from the amount.
+        "cost_status": "known",
+        "price_known": True,
     }
 
 
@@ -736,6 +739,44 @@ def test_usage_sort_is_global_stable_and_exact_across_pages(stored, column, dire
         trace["trace_id"] for trace in expected
     ]
     assert len({row["trace_id"] for row in pages}) == 13
+
+
+@pytest.mark.parametrize(
+    "op,picked,expected",
+    [
+        ("in", [0, 2], [2, 0]),
+        ("not_in", [0, 2], [1]),
+        # No bookmark in the project: the list sends the nil id.
+        ("in", [], []),
+    ],
+)
+def test_usage_sort_keeps_the_bookmarked_traces(stored, op, picked, expected):
+    isolated = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
+    traces = [_usage_trace(isolated, "siblings", tokens=18 + i) for i in range(3)]
+    bookmark = {
+        "column_id": "trace_id",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": [traces[i]["trace_id"] for i in picked]
+            or ["00000000-0000-0000-0000-000000000000"],
+        },
+    }
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=isolated.project_id, filters=[_time_filter(), bookmark]
+    )
+    sort = [{"column_id": "total_tokens", "direction": "desc"}]
+    rows = stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, include_total=True)
+    )
+    assert [row["trace_id"] for row in rows] == [
+        traces[index]["trace_id"] for index in expected
+    ]
+    assert all(int(row["_total_rows"]) == len(expected) for row in rows)
+    assert stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, count_only=True)
+    ) == [{"total": len(expected)}]
 
 
 @pytest.mark.parametrize("cost", [3e-8, 2.37e-5, 0.0])

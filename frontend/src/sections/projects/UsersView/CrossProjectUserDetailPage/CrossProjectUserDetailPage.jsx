@@ -231,7 +231,7 @@ const UserDetailPageBody = () => {
                   size="small"
                   onClick={handleBack}
                   startIcon={
-                    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-left-linear" width={14} />
                   }
                 >
                   Back
@@ -247,7 +247,7 @@ const UserDetailPageBody = () => {
                 >
                   <Iconify
                     icon="solar:user-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
                   <Typography

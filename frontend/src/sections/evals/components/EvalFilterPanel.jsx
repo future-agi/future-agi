@@ -25,8 +25,12 @@ const EvalFilterPanel = ({
         // Typed types join with the label the Eval Type column shows for
         // them (EvalTypeBadge reads the same TYPED_EVAL_TYPES names).
         const known = new Set(field.options.map((option) => option.value));
+        // A type the caller always leaves out would only filter to nothing.
+        const leftOut = lockedFilters?.eval_type_not ?? [];
         const typed = typedTabsOf(TYPED_EVAL_TYPES)
-          .filter((type) => !known.has(type.value))
+          .filter(
+            (type) => !known.has(type.value) && !leftOut.includes(type.value),
+          )
           .map(({ value, label }) => ({ value, label }));
         return { ...field, options: [...field.options, ...typed] };
       },

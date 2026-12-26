@@ -248,6 +248,8 @@ class TestRetryAfterAFailedReading:
             user, workspace, django_capture_on_commit_callbacks, can_retry=True
         )
         assert retryable(job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
             retried, point = retry_failed_build(job, user=user, base_url=BASE_URL)
@@ -263,6 +265,7 @@ class TestRetryAfterAFailedReading:
         assert (job.failure, job.terminal_at) == (None, None)
         assert stored_review(job)["status"] == READING
         assert retried.state == HostedHarnessJob.State.RECEIVED
+        assert job.credentials_revoked_through == 1
 
     def test_a_reading_stuck_past_its_deadline_can_be_tried_again(
         self, user, workspace, django_capture_on_commit_callbacks
@@ -2297,9 +2300,11 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         assert attempt.terminal_failure is None
 
     def _stopped_before_running(self, launch, monkeypatch, **kwargs):
-        """A launch whose worker stops in the write that marks the attempt running,
-        once the build command is submitted and its id kept: that write does not
-        commit, so the attempt is left provisioning with its dispatch waiting."""
+        """A launch from before the dispatch claim whose worker stops in the write that
+        marks the attempt running, once the build command is submitted and its id
+        kept: that write does not commit, so the attempt is left provisioning with its
+        dispatch waiting. Modelled by a launch that stops as it renews the hold after
+        the submission, with its claim then put back to provisioning."""
         stopped = {}
         launch_as_written = HostedHarnessGateway.launch
 
@@ -2309,7 +2314,7 @@ class TestBuildWaitsForTheSeedToBeAccepted:
 
         def hold_then_stop(attempt, until, *, dispatch_to=None):
             if dispatch_to is None:
-                # The hold renewed with RUNNING, after the command id is kept.
+                # The hold renewed after the command id is kept.
                 raise _WorkerStopped
             _hold_chat(attempt, until, dispatch_to=dispatch_to)
 
@@ -2321,9 +2326,14 @@ class TestBuildWaitsForTheSeedToBeAccepted:
             launch(before=before, **kwargs)
         monkeypatch.setattr(f"{GATEWAY}._hold_chat", _hold_chat)
         gateway, job = stopped["gateway"], stopped["job"]
+        HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
+            state=HostedHarnessAttempt.State.PROVISIONING
+        )
         attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
         assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
-        assert _ENTRYPOINT_COMMAND_ID_FILE in gateway.client.sandbox.fs.uploads
+        # The command id is kept, not only the mark written before the claim.
+        uploads = gateway.client.sandbox.fs.uploads
+        assert uploads[_ENTRYPOINT_COMMAND_ID_FILE] == b"command-1"
         assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "waiting"
         return gateway, job, attempt
 
@@ -2484,7 +2494,7 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         assert events == []
 
     @pytest.mark.parametrize("marked", [True, False], ids=["marked", "number-only"])
-    def test_a_launch_that_resumes_after_a_retry_replaced_it_writes_nothing(
+    def test_the_claim_is_refused_for_an_attempt_a_retry_replaced(
         self, launch, monkeypatch, marked
     ):
         seen = {}
@@ -2493,7 +2503,8 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         def replaced_on_upload(fs, content, path):
             upload(fs, content, path)
             if path == _ENTRYPOINT_COMMAND_ID_FILE:
-                # A retry supersedes the attempt while its launch is still running.
+                # A retry supersedes the attempt while its launch is still running,
+                # here at the mark written before the claim.
                 job = seen["job"]
                 if marked:
                     HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
@@ -2516,6 +2527,64 @@ class TestBuildWaitsForTheSeedToBeAccepted:
             else HostedHarnessAttempt.State.PROVISIONING
         )
         assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize(
+        ("moved_on", "left_in", "seed"),
+        [
+            ("replaced", "SUPERSEDED", b"{}"),
+            ("replaced", "RUNNING", b"{}"),
+            ("taken-back", "PROVISIONING", b"{}"),
+            ("ended", "FAILED", b"{}"),
+            ("replaced", "RUNNING", None),
+        ],
+        ids=["marked", "number-only", "taken-back", "ended", "number-only-unseeded"],
+    )
+    def test_a_claim_that_no_longer_stands_after_the_submission_asks_nothing_more(
+        self, launch, monkeypatch, moved_on, left_in, seed
+    ):
+        state = getattr(HostedHarnessAttempt.State, left_in)
+        seen = {"submitted": 0}
+        upload = _SeedFilesystem.upload_file
+        submit = _Process.execute_session_command
+
+        def counted(process, session_id, request):
+            seen["submitted"] += 1
+            return submit(process, session_id, request)
+
+        def moved_on_upload(fs, content, path):
+            upload(fs, content, path)
+            if path != _ENTRYPOINT_COMMAND_ID_FILE or content == b"pending":
+                return
+            # The claim stood and the command is in, its id kept. Then a retry
+            # replaces the attempt, its claim is taken back, or it ends.
+            job = seen["job"]
+            if moved_on == "replaced":
+                _move_to_a_later_attempt(job)
+            if state != HostedHarnessAttempt.State.RUNNING:
+                HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
+                    state=state
+                )
+
+        monkeypatch.setattr(_Process, "execute_session_command", counted)
+        monkeypatch.setattr(_SeedFilesystem, "upload_file", moved_on_upload)
+
+        _gateway, attempt, events = launch(
+            seed=seed, accepted_on=1, before=lambda job: seen.update(job=job)
+        )
+
+        # Submitted once, then the launch stops: the seed wait never polls for the
+        # mark, and a build with no seed is never asked to build.
+        assert seen["submitted"] == 1
+        assert events == []
+        attempt.refresh_from_db()
+        assert attempt.state == state
+        assert attempt.terminal_failure is None
+        assert "build_start" not in (attempt.sandbox_runtime or {})
+        if seed is not None:
+            # The dispatch is left as it was kept before the claim, undecided.
+            assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "waiting"
+        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+        assert job.failure is None
 
     @pytest.mark.parametrize("step", ["take", "send"])
     def test_an_attempt_a_retry_replaced_is_never_asked_to_build(
@@ -2799,28 +2868,42 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         # Chat stays out a little longer, until the cancel ends the attempt.
         assert chat_held(attempt)
 
-    def test_running_is_written_with_the_hold_renewed_after_the_submission(
+    def test_the_hold_comes_before_the_claim_and_is_renewed_after_the_submission(
         self, launch, monkeypatch
     ):
         holds = []
         seen = {}
 
         def hold(attempt, until, **kwargs):
-            holds.append(kwargs)
+            state = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id).state
+            submitted = hasattr(seen["process"], "session_request")
+            holds.append((kwargs, state, submitted))
             if len(holds) == 2:
                 # The worker stops as the hold is renewed after the submission.
                 raise _WorkerStopped
             _hold_chat(attempt, until, **kwargs)
 
         monkeypatch.setattr(f"{GATEWAY}._hold_chat", hold)
+        process_init = _SeedProcess.__init__
+
+        def keep_process(process, fs):
+            process_init(process, fs)
+            seen["process"] = process
+
+        monkeypatch.setattr(_SeedProcess, "__init__", keep_process)
 
         with pytest.raises(_WorkerStopped):
             launch(before=lambda job: seen.update(job=job))
 
+        # The dispatch and its hold are kept before the claim marks the attempt
+        # running, so chat never starts in it first; the hold is renewed only once
+        # the command is submitted, under the claim.
+        states = HostedHarnessAttempt.State
+        assert holds == [
+            ({"dispatch_to": BASE_URL}, states.PROVISIONING, False),
+            ({}, states.RUNNING, True),
+        ]
         attempt = HostedHarnessAttempt.no_workspace_objects.get(job=seen["job"])
-        # Neither stands alone: no poll finds the attempt running with the hold set
-        # before the submission.
-        assert attempt.state != HostedHarnessAttempt.State.RUNNING
         assert seed_decision_pending(attempt)
 
     def test_a_sandbox_that_cannot_be_looked_up_times_out_after_the_grace(
@@ -3829,6 +3912,8 @@ class TestRetryACanceledBuild:
     ):
         job = _canceled(user, workspace, review=APPROVED)
         stopped_at = job.terminal_at
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with (
             patch(AUTHORING),
@@ -3845,6 +3930,7 @@ class TestRetryACanceledBuild:
             USER_CANCELED,
         )
         assert job.terminal_at == stopped_at
+        assert job.credentials_revoked_through == 1
         assert job.cancel_requested_at is not None
         assert retryable(job)
 
@@ -3959,6 +4045,8 @@ class TestRetryAnUnapprovedDesign:
         review,
     ):
         job = _failed_build(user, workspace, review)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start:
             response = _retry(client, workspace, job)
@@ -3968,6 +4056,7 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.credentials_revoked_through == 1
 
     @pytest.mark.parametrize("stopped", ["canceled", "failed"])
     @pytest.mark.parametrize(

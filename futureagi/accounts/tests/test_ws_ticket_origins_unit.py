@@ -21,7 +21,17 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIRequestFactory, force_authenticate
 from structlog.testing import capture_logs
 
-from accounts.services.handoff_exchange import KIND_WS, HandoffRefused, redeem
+from accounts.services.handoff_exchange import (
+    KIND_SAML,
+    KIND_SSO,
+    KIND_WS,
+    HandoffRefused,
+    binder_cookie_name,
+    binder_cookie_secure,
+    issue,
+    new_binder,
+    redeem,
+)
 from accounts.views import handoff_exchange as views
 
 
@@ -233,3 +243,87 @@ def test_ws_session_auth_uses_no_touch_decode_and_handles_faults():
             "error_class": "OperationalError",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("env_type", "base_url", "expected_secure"),
+    [
+        ("local", "https://app.example.test", False),
+        ("test", "https://app.example.test", False),
+        ("development", "https://app.example.test", False),
+        ("production", "http://selfhost.example.test", False),
+        ("production", "https://app.example.test", True),
+        ("production", "", True),
+    ],
+)
+def test_binder_cookie_secure_follows_env_and_base_url_scheme(
+    settings, env_type, base_url, expected_secure
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert binder_cookie_secure() is expected_secure
+
+
+@pytest.mark.parametrize("kind", [KIND_SSO, KIND_SAML])
+def test_handoff_redeem_origin_allowlist_binder_and_single_use(settings, kind):
+    settings.CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": f"handoff-redeem-unit-{uuid.uuid4()}",
+        }
+    }
+    settings.APP_BASE_URL = "http://localhost:3000"
+    settings.FRONTEND_URL = "https://ui.configured.test"
+    settings.ENV_TYPE = "local"
+    cache.clear()
+
+    binder = new_binder()
+    code = issue(kind, {"access": "synthetic-access", "refresh": None}, binder=binder)
+    cookie_name = binder_cookie_name(code)
+    rf = APIRequestFactory()
+
+    bad_origin = rf.post(
+        "/accounts/handoff/redeem/",
+        {"code": code, "kind": kind},
+        format="json",
+        HTTP_ORIGIN="https://evil.example",
+        HTTP_COOKIE=f"{cookie_name}={binder}",
+    )
+    assert views.HandoffRedeemView.as_view()(bad_origin).status_code == 400
+
+    missing_binder = rf.post(
+        "/accounts/handoff/redeem/",
+        {"code": code, "kind": kind},
+        format="json",
+        HTTP_ORIGIN="http://localhost:3080",
+    )
+    assert views.HandoffRedeemView.as_view()(missing_binder).status_code == 400
+
+    binder2 = new_binder()
+    code2 = issue(
+        kind, {"access": "synthetic-access-2", "refresh": None}, binder=binder2
+    )
+    cookie2 = binder_cookie_name(code2)
+    valid = rf.post(
+        "/accounts/handoff/redeem/",
+        {"code": code2, "kind": kind},
+        format="json",
+        HTTP_ORIGIN="http://localhost:3080",
+        HTTP_COOKIE=f"{cookie2}={binder2}",
+    )
+    res = views.HandoffRedeemView.as_view()(valid)
+    assert res.status_code == 200
+    assert res.data == {"access": "synthetic-access-2", "refresh": None}
+    assert "no-store" in res["Cache-Control"]
+    assert res["Referrer-Policy"] == "no-referrer"
+    assert res.cookies[cookie2]["max-age"] == 0
+
+    replay = rf.post(
+        "/accounts/handoff/redeem/",
+        {"code": code2, "kind": kind},
+        format="json",
+        HTTP_ORIGIN="https://ui.configured.test",
+        HTTP_COOKIE=f"{cookie2}={binder2}",
+    )
+    assert views.HandoffRedeemView.as_view()(replay).status_code == 400
+    cache.clear()

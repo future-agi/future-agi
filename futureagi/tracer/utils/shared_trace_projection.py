@@ -22,14 +22,18 @@ unavailable, ``PIIScrubError``, any other scrub failure), the detail is
 projected with hide_io instead, so the link still opens with its structure
 and without its content. The hide_io projection is pure Python and needs no
 engine. Masking runs inside an unauthenticated request, so it is bounded:
-past SHARED_MASK_MAX_CHARS scanned characters or SHARED_MASK_MAX_SECONDS, and
-for a detail-limited (oversized) trace, the whole detail is hidden instead.
+past SHARED_MASK_MAX_CHARS scanned characters or SHARED_MASK_MAX_SECONDS a
+value is hidden instead of masked, and a detail-limited (oversized) trace is
+hidden whole.
 
 Last, every value of every projection, in every mode, is passed through the
 platform credential scrub (``tfc.logging.credential_scrub.scrub_value``),
 independent of the project: provider keys and bearer values never leave
 through a share link. The scrub is depth-capped, so it runs per span entry
-and never over the span tree itself: a deep tree keeps every level.
+and never over the span tree itself: a deep tree keeps every level. The
+content one request scrubs is bounded (SHARED_SCRUB_MAX_CHARS,
+SHARED_SCRUB_MAX_SECONDS): a value past the bound is hidden, the rest of the
+page stays.
 """
 
 import json
@@ -43,12 +47,17 @@ from tracer.utils import pii_scrubber
 logger = structlog.get_logger(__name__)
 
 # The most a public request may mask: characters of distinct leaf strings
-# handed to Presidio, and wall time from the first leaf. Past either, the
-# whole projection is hidden instead.
+# handed to Presidio, and wall time from the first leaf. A value past either is
+# hidden on its own.
 SHARED_MASK_MAX_CHARS = 200_000
 SHARED_MASK_MAX_SECONDS = 5.0
+# The most content a public request may scrub of credentials: characters, and
+# wall time from the first value. A value past either is hidden on its own.
+SHARED_SCRUB_MAX_CHARS = 25_000_000
+SHARED_SCRUB_MAX_SECONDS = 5.0
 
 _SCRUB_FAILED = "[hidden: scrub-failed]"
+_HIDDEN_IO = "[hidden: io]"
 
 # The trace header: the shared header (Postgres row or root span) and the
 # canonical serializer's header on the Error Feed issue trace read.
@@ -150,16 +159,60 @@ _ROLLUP_SPAN_STRUCTURAL_KEYS = frozenset(
 
 # Annotations reach only a restricted link (the view drops them for public
 # links) and are human-authored, not stored trace content: they pass as built.
-_ENTRY_PASSTHROUGH_KEYS = frozenset({"annotations", "shared_annotations"})
+# annotation_unavailable is a flag: the annotations could not be read.
+_ENTRY_PASSTHROUGH_KEYS = frozenset(
+    {"annotations", "shared_annotations", "annotation_unavailable"}
+)
 
 # Derived from the span tree: counts, totals, span names, flags.
 _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
-    {"summary", "graph", "capture_coverage", "detail_limited", "detail_limited_reason"}
+    {
+        "summary",
+        "graph",
+        "capture_coverage",
+        "detail_limited",
+        "detail_limited_reason",
+        "spans_truncated",
+        "active_cluster_id",
+    }
+)
+_ISSUE_STRUCTURAL_KEYS = frozenset(
+    {"cluster_id", "severity", "status", "origin_span_id", "symptom_span_id"}
 )
 
 
 class _MaskBudgetExceeded(Exception):
     """Masking would scan more than one public request may."""
+
+
+class _ScrubBudgetExceeded(Exception):
+    """Credential scrubbing would scan more than one public request may."""
+
+
+class _ScrubBudget:
+    """Per-request character and wall-time budget for credential scrubbing."""
+
+    def __init__(self) -> None:
+        self.scanned = 0
+        self.deadline = time.monotonic() + SHARED_SCRUB_MAX_SECONDS
+
+    def account(self, value: Any) -> None:
+        self._charge(value)
+        if self.scanned > SHARED_SCRUB_MAX_CHARS or time.monotonic() > self.deadline:
+            raise _ScrubBudgetExceeded()
+
+    def _charge(self, value: Any) -> None:
+        stack: list[Any] = [value]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, str):
+                self.scanned += len(current)
+            elif isinstance(current, dict):
+                for key, item in current.items():
+                    stack.append(item)
+                    stack.append(key)
+            elif isinstance(current, (list, tuple)):
+                stack.extend(current)
 
 
 class _Masker:
@@ -187,8 +240,7 @@ class _Masker:
         return value
 
     def _text(self, value):
-        media_prefixes = getattr(pii_scrubber, "_MEDIA_PREFIXES", None)
-        if media_prefixes and value.startswith(media_prefixes):
+        if pii_scrubber._is_media_data_uri(value):
             return value
         try:
             parsed = json.loads(value)
@@ -201,18 +253,73 @@ class _Masker:
     def _leaf(self, value):
         if value in self.memo:
             return self.memo[value]
-        self.scanned += len(value)
-        if self.scanned > SHARED_MASK_MAX_CHARS or time.monotonic() > self.deadline:
+        scanned = self.scanned + len(value)
+        if scanned > SHARED_MASK_MAX_CHARS or time.monotonic() > self.deadline:
             raise _MaskBudgetExceeded()
+        self.scanned = scanned
         self.memo[value] = pii_scrubber.scrub_pii_in_string(value, strict=True)
         return self.memo[value]
 
 
-def _keep(value):
-    return value
+def _hide_io(value):
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return {}
+    if isinstance(value, list):
+        return []
+    return _HIDDEN_IO
 
 
-def _scrubbed_pair(key, value):
+class _KeepWithinBudget:
+    """Content as stored while the request's scrub budget lasts.
+
+    A value that no longer fits is hidden on its own, so a long trace keeps
+    what fits and shows the rest as hidden. Every kept value still goes
+    through the credential scrub.
+    """
+
+    def __init__(self) -> None:
+        self._budget = _ScrubBudget()
+        self._warned = False
+
+    def __call__(self, value):
+        scanned = self._budget.scanned
+        try:
+            self._budget.account(value)
+        except _ScrubBudgetExceeded:
+            self._budget.scanned = scanned
+            if not self._warned:
+                self._warned = True
+                logger.warning("shared_trace_scrub_budget_exceeded")
+            return _hide_io(value)
+        return value
+
+
+class _MaskWithinBudget:
+    """Content with its PII masked while the request's mask budget lasts.
+
+    A value that no longer fits is hidden on its own. Any other masking error
+    is raised, and the caller hides the content of the whole projection.
+    """
+
+    def __init__(self) -> None:
+        self._mask = _Masker()
+        self._keep = _KeepWithinBudget()
+        self._warned = False
+
+    def __call__(self, value):
+        try:
+            masked = self._mask(value)
+        except _MaskBudgetExceeded:
+            if not self._warned:
+                self._warned = True
+                logger.warning("shared_trace_pii_mask_budget_exceeded")
+            return _hide_io(value)
+        return self._keep(masked)
+
+
+def _scrubbed_pair(key, value, *, budget: _ScrubBudget | None = None):
     """``(key, value)`` credential-scrubbed as one mapping entry.
 
     The depth-capped scrub sees one entry at a time, so its depth restarts
@@ -221,63 +328,70 @@ def _scrubbed_pair(key, value):
     """
     from tfc.logging.credential_scrub import scrub_value
 
-    scrubbed = scrub_value({key: value}, mask_credential_keys=True)
+    if budget is not None:
+        budget.account(key)
+        budget.account(value)
+    try:
+        scrubbed = scrub_value({key: value}, mask_credential_keys=True)
+    except Exception:  # noqa: BLE001 - fail closed to _SCRUB_FAILED
+        return key, _SCRUB_FAILED
     if isinstance(scrubbed, dict) and len(scrubbed) == 1:
         return next(iter(scrubbed.items()))
     # scrub_value never raises; it returns its failure marker instead.
     return key, _SCRUB_FAILED
 
 
-def _put(projected, key, value):
-    safe_key, safe_value = _scrubbed_pair(key, value)
+def _put(projected, key, value, budget=None):
+    safe_key, safe_value = _scrubbed_pair(key, value, budget=budget)
     projected[safe_key] = safe_value
 
 
-def _scrubbed(value):
+def _scrubbed(value, budget=None):
     """A non-mapping value where a record was expected, scrubbed on its own."""
-    return _scrubbed_pair("value", value)[1]
+    return _scrubbed_pair("value", value, budget=budget)[1]
 
 
-def _record(record, structural, redact):
+def _record(record, structural, redact, budget=None):
     if not isinstance(record, dict):
-        return record if record is None else _scrubbed(redact(record))
+        return record if record is None else _scrubbed(redact(record), budget)
     projected: dict[str, Any] = {}
     for key, value in record.items():
-        _put(projected, key, value if key in structural else redact(value))
+        _put(projected, key, value if key in structural else redact(value), budget)
     return projected
 
 
-def _rollup(rollup, redact):
+def _rollup(rollup, redact, budget=None):
     if not isinstance(rollup, dict):
-        return rollup if rollup is None else _scrubbed(redact(rollup))
+        return rollup if rollup is None else _scrubbed(redact(rollup), budget)
     projected = {}
     for key, value in rollup.items():
         if key == "evals" and isinstance(value, list):
-            projected[key] = [_rollup_eval(item, redact) for item in value]
+            projected[key] = [_rollup_eval(item, redact, budget) for item in value]
         else:
             structural = key in _ROLLUP_STRUCTURAL_KEYS
-            _put(projected, key, value if structural else redact(value))
+            _put(projected, key, value if structural else redact(value), budget)
     return projected
 
 
-def _rollup_eval(item, redact):
+def _rollup_eval(item, redact, budget=None):
     if not isinstance(item, dict):
-        return _scrubbed(redact(item))
+        return _scrubbed(redact(item), budget)
     projected = {}
     for key, value in item.items():
         if key == "spans" and isinstance(value, list):
             projected[key] = [
-                _record(row, _ROLLUP_SPAN_STRUCTURAL_KEYS, redact) for row in value
+                _record(row, _ROLLUP_SPAN_STRUCTURAL_KEYS, redact, budget)
+                for row in value
             ]
         else:
             structural = key in _ROLLUP_EVAL_STRUCTURAL_KEYS
-            _put(projected, key, value if structural else redact(value))
+            _put(projected, key, value if structural else redact(value), budget)
     return projected
 
 
-def _eval_score(score, redact):
+def _eval_score(score, redact, budget=None):
     if not isinstance(score, dict):
-        return _scrubbed(redact(score))
+        return _scrubbed(redact(score), budget)
     projected: dict[str, Any] = {}
     for key, value in score.items():
         # A choices/pass-fail result is the eval's own vocabulary; free text
@@ -286,46 +400,63 @@ def _eval_score(score, redact):
             key == "result" and not isinstance(value, str)
         )
         if structural:
-            _put(projected, key, value)
+            _put(projected, key, value, budget)
         elif key in _EVAL_SCORE_TEXT_KEYS:
-            _put(projected, key, redact(value))
+            _put(projected, key, redact(value), budget)
         # Any other key is left out: the shared view is an allow-list.
     return projected
 
 
-def _entry(entry, redact):
+def _entry(entry, redact, budget=None):
     # The tree keys (children here, observation_spans in _project) never reach
     # the depth-capped scrub: each span's own values are scrubbed instead.
+    # Walk children iteratively so deep span chains never hit recursion limits.
     if not isinstance(entry, dict):
-        return _scrubbed(redact(entry))
-    projected = {}
-    for key, value in entry.items():
-        if key == "observation_span":
-            projected[key] = _record(value, _SPAN_STRUCTURAL_KEYS, redact)
-        elif key == "children" and isinstance(value, list):
-            projected[key] = [_entry(child, redact) for child in value]
-        elif key == "eval_scores" and isinstance(value, list):
-            projected[key] = [_eval_score(score, redact) for score in value]
-        elif key == "eval_rollup":
-            projected[key] = _rollup(value, redact)
-        elif key in _ENTRY_PASSTHROUGH_KEYS:
-            _put(projected, key, value)
-        else:
-            _put(projected, key, redact(value))
-    return projected
+        return _scrubbed(redact(entry), budget)
+    root_projected: dict[str, Any] = {}
+    stack: list[tuple[dict[str, Any], dict[str, Any]]] = [(entry, root_projected)]
+    while stack:
+        current, projected = stack.pop()
+        for key, value in current.items():
+            if key == "observation_span":
+                projected[key] = _record(value, _SPAN_STRUCTURAL_KEYS, redact, budget)
+            elif key == "children" and isinstance(value, list):
+                projected_children: list[Any] = [None] * len(value)
+                projected[key] = projected_children
+                for idx in range(len(value) - 1, -1, -1):
+                    child = value[idx]
+                    if isinstance(child, dict):
+                        child_projected: dict[str, Any] = {}
+                        projected_children[idx] = child_projected
+                        stack.append((child, child_projected))
+                    else:
+                        projected_children[idx] = _scrubbed(redact(child), budget)
+            elif key == "eval_scores" and isinstance(value, list):
+                projected[key] = [_eval_score(score, redact, budget) for score in value]
+            elif key == "eval_rollup":
+                projected[key] = _rollup(value, redact, budget)
+            elif key in _ENTRY_PASSTHROUGH_KEYS:
+                _put(projected, key, value, budget)
+            else:
+                _put(projected, key, redact(value), budget)
+    return root_projected
 
 
-def _project(detail, redact):
+def _project(detail, redact, budget=None):
     projected = {}
     for key, value in detail.items():
         if key == "trace":
-            projected[key] = _record(value, _TRACE_STRUCTURAL_KEYS, redact)
+            projected[key] = _record(value, _TRACE_STRUCTURAL_KEYS, redact, budget)
         elif key == "observation_spans" and isinstance(value, list):
-            projected[key] = [_entry(entry, redact) for entry in value]
+            projected[key] = [_entry(entry, redact, budget) for entry in value]
+        elif key == "issues" and isinstance(value, list):
+            projected[key] = [
+                _record(item, _ISSUE_STRUCTURAL_KEYS, redact, budget) for item in value
+            ]
         elif key in _ENVELOPE_PASSTHROUGH_KEYS:
-            _put(projected, key, value)
+            _put(projected, key, value, budget)
         else:
-            _put(projected, key, redact(value))
+            _put(projected, key, redact(value), budget)
     return projected
 
 
@@ -364,7 +495,7 @@ def _projected(value, mode, project):
         try:
             if not pii_scrubber._ensure_engines():
                 raise pii_scrubber.PIIScrubError("PII engines unavailable.")
-            return project(value, _Masker())
+            return project(value, _MaskWithinBudget(), None)
         except Exception as exc:  # noqa: BLE001 - fail closed to hide_io if PII masking fails; never expose raw error
             # Never the value: a scrub error message may quote it.
             logger.warning(
@@ -372,10 +503,9 @@ def _projected(value, mode, project):
             )
             mode = "hide_io"
     if mode == "hide_io":
-        hide_span_io = getattr(pii_scrubber, "hide_span_io", _keep)
-        return project(value, hide_span_io)
+        return project(value, _hide_io, None)
     # Privacy disabled: content as stored, still credential-scrubbed per value.
-    return project(value, _keep)
+    return project(value, _KeepWithinBudget(), None)
 
 
 def project_shared_trace_detail(detail, project_id):
@@ -386,15 +516,7 @@ def project_shared_trace_detail(detail, project_id):
     if mode == "mask_pii" and detail.get("detail_limited"):
         # An oversized trace is not masked inside a public request: hidden.
         mode = "hide_io"
-    projected = _projected(detail, mode, _project)
-    if mode is None:
-        # Privacy is off: the viewer is anonymous and cannot call the login-only
-        # media route, so its media is inlined (one response budget, this
-        # project only). Under any privacy mode nothing is resolved.
-        from tracer.utils.media_offload import resolve_media
-
-        projected = resolve_media(projected, project_id)
-    return projected
+    return _projected(detail, mode, _project)
 
 
 # A shared Error Feed issue's payload (tracer/serializers/feed.py) by
@@ -471,11 +593,11 @@ def _by_spec(value, spec, redact):
     return projected
 
 
-def _project_feed(payload, redact):
+def _project_feed(payload, redact, budget=None):
     projected: dict[str, Any] = {}
     # The payload is shallow: one credential scrub per tab.
     for key, value in _by_spec(payload, _FEED_SPEC, redact).items():
-        _put(projected, key, value)
+        _put(projected, key, value, budget)
     return projected
 
 
@@ -486,10 +608,10 @@ _SESSION_SPEC = _spec(
 )
 
 
-def _project_session(payload, redact):
+def _project_session(payload, redact, budget=None):
     projected: dict[str, Any] = {}
     for key, value in _by_spec(payload, _SESSION_SPEC, redact).items():
-        _put(projected, key, value)
+        _put(projected, key, value, budget)
     return projected
 
 

@@ -47,7 +47,6 @@ beforeEach(() => {
   flags.running = true;
 });
 
-const LINE = "Not available in this release";
 const A2A_OFF = "A2A experiments are not built in this release.";
 const MCP_OFF = "MCP tool experiments are not built in this release.";
 const YES = { available: true, reason: null };
@@ -97,7 +96,7 @@ describe("step 1 lists every promised way to run", () => {
         "code",
         "code",
         "Your code (SDK / CLI)",
-        "mdi:code-braces",
+        "solar:braces-linear",
         "Your Python or TypeScript agent, any framework.",
       ],
     ]);
@@ -109,7 +108,7 @@ describe("step 1 lists every promised way to run", () => {
       id: "harness",
       kind: "harness",
       title: "Agent harness",
-      icon: "mdi:console",
+      icon: "solar:programming-linear",
       line: "Claude Code, Codex CLI and more, with your tools.",
       tip: "Run a coding-agent CLI on every row, in your own environment.",
     });
@@ -170,7 +169,7 @@ describe("step 1 lists every promised way to run", () => {
         id: "voice",
         kind: "voice",
         title: "Voice agent",
-        icon: "mdi:phone-in-talk",
+        icon: "solar:phone-calling-linear",
         line: "Simulated callers talk to your agent.",
       });
       expect(card.held).toBeFalsy();
@@ -357,17 +356,18 @@ describe("Already running offers both Upload results and Traces I already have",
   });
 });
 
-describe("A2A and MCP say 'Not available in this release' until the server answers", () => {
+describe("every Already running source waits for the server in the same words", () => {
   it.each([
     ["loading", LOADING_AVAILABILITY],
     ["failed", FAILED_AVAILABILITY],
     ["not passed", undefined],
   ])("report %s", (_, a) => {
-    expect(pickReason("a2a", a)).toBe(LINE);
-    expect(pickReason("mcp_tool", a)).toBe(LINE);
-    // The endpoint is in this release; the card behind it waits for the
-    // server with cut 3's words.
-    expect(pickReason("http", a)).toBe("Not available in this deployment");
+    // All four are in this release: only the server can say no.
+    ["http", "a2a", "mcp_tool", "traces"].forEach((kind) =>
+      expect(pickReason(kind, a), kind).toBe(
+        "Not available in this deployment",
+      ),
+    );
     expect(runningCardReason(a)).toBe("Not available in this deployment");
   });
 });

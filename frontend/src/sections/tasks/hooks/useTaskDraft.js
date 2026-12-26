@@ -53,10 +53,13 @@ function readDraft(storageKey) {
 }
 
 function writeDraft(storageKey, values) {
+  // A webhook address can hold a token: it is typed again after a reload
+  // rather than kept in the browser for a week.
+  const { webhook_url: _webhookUrl, ...kept } = values || {};
   try {
     localStorage.setItem(
       storageKey,
-      JSON.stringify({ savedAt: Date.now(), values }),
+      JSON.stringify({ savedAt: Date.now(), values: kept }),
     );
   } catch {
     // localStorage may be full or disabled (private mode); fail silently

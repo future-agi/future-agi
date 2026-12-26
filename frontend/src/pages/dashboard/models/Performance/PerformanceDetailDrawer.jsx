@@ -192,12 +192,12 @@ const DetailItem = ({ title, content }) => {
         <Iconify
           icon="solar:double-alt-arrow-right-bold-duotone"
           color="primary.main"
-          width={24}
+          width={22}
         />
       </Box>
       <Box sx={{ gap: 1, display: "flex", flexDirection: "column" }}>
         <Box>
-          <Typography fontSize={12} fontWeight={600} color="text.disabled">
+          <Typography fontSize={11} fontWeight={600} color="text.disabled">
             {title}
           </Typography>
         </Box>

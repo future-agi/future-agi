@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "outbrain"
-version: "1.0.0"
+version: "1.0.1"
 name: "Outbrain"
 description: "Native open-web discovery advertising platform managing Amplify budgets and promoted links."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://amplifyv01.docs.apiary.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://amplifyv01.docs.apiary.io/"

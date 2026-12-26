@@ -141,6 +141,7 @@ export const useAlertSheetView = () => {
           windowEnd,
           monitorFilters: details.filters,
           metricType: details.metric_type,
+          metric: details.metric,
         }),
       );
     },
@@ -244,7 +245,7 @@ export const useAlertSheetView = () => {
                 <>
                   <SvgColor
                     src="/assets/icons/status/success.svg"
-                    sx={{ width: 14, height: 14 }}
+                    sx={{ width: 13, height: 13 }}
                   />
                   <Typography
                     variant="s1"
@@ -264,7 +265,7 @@ export const useAlertSheetView = () => {
                 <>
                   <SvgColor
                     src="/assets/icons/custom/eye.svg"
-                    sx={{ width: 16, height: 16 }}
+                    sx={{ width: 14, height: 14 }}
                   />
                   <Typography
                     variant="s1"

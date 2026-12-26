@@ -30,6 +30,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # Password reset emails
+    "accounts.services.password_reset",
     # agentcc gateway alert emails
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache
@@ -37,16 +39,22 @@ TEMPORAL_ACTIVITY_MODULES = [
     # model_hub tasks
     "model_hub.tasks.run_prompt",
     "model_hub.tasks.experiment_runner",
+    "model_hub.tasks.experiment_schedules",
     "model_hub.tasks.user_evaluation",
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
     "model_hub.tasks.dataset_embeddings",
+    # Few-shot vector tombstones of cascaded feedback deletes
+    "model_hub.tasks.feedback_vectors",
     "model_hub.tasks.optimisation_runner",
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
+    "model_hub.tasks.annotation_export",
     "model_hub.tasks.skills_hub_v11",
+    "model_hub.services.dataset_imports",
     "model_hub.tasks.sdk_evaluation_reconciler",
+    "model_hub.tasks.remote_eval",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -62,10 +70,26 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
+    "tracer.tasks.eval_block_alerts",
+    # ClickHouse span tombstones of Postgres trace, session and version deletes
+    "tracer.tasks.span_tombstones",
+    # Retry of what a trace delete could not finish on the request
+    "tracer.tasks.trace_delete_cascade",
+    # Attachment recording imports/derivatives/sweeps (no-op when disabled)
+    "tracer.tasks.attachment_recordings",
+    # Offloaded observe media purge (PII redaction on) and prefix sweeps
+    "tracer.tasks.media_purge",
+    # Observe exports, and the dispatch-export-schedules schedule's activity
+    "tracer.tasks.bulk_export",
+    "tracer.tasks.export_schedule",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
+    # The change explanation sweeps' activities, next to Insights
+    "tfc.temporal.why.activities",
+    "tfc.temporal.topics.refit",
     "tracer.tasks.outbox_cdc",
+    "tracer.tasks.attachment_binding",
     "tracer.sql_workbench.tasks",
     "tracer.utils.span",
     "tracer.utils.eval",
@@ -76,6 +100,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.utils.eval_tasks",
     "tracer.utils.monitor",
     "tracer.services.feed_alerts.events",
+    "tracer.tasks.attachment_lifecycle",
     # simulate tasks
     "simulate.tasks.eval_summary_tasks",
     "simulate.tasks.scenario_tasks",
@@ -86,7 +111,10 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
+    "simulate.tasks.hosted_harness_key_retirement",
+    "simulate.tasks.harness_bundle_upload",
     "simulate.tasks.agent_scans",
+    "simulate.tasks.stranded_runs_sweep",
     # The ask's job and its later settle
     "simulate.services.ask_engine",
     # voice tasks
@@ -97,8 +125,20 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
+    # agentcc gateway API key notices at each key's version
+    "tfc.temporal.schedules.agentcc_key_notices",
+    # agentcc gateway API key secret rotation: grace period expiry
+    "tfc.temporal.schedules.agentcc_key_rotation",
+    # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_mcp_approvals",
+    # Unconfirmed removals of shared MCP keys, and MCP tool review
+    "tfc.temporal.schedules.agentcc_mcp_credentials",
+    "tfc.temporal.schedules.agentcc_mcp_revisions",
+    "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
     # Agent Hub durable outbox, lease reaper, retention and rules notices
@@ -221,6 +261,22 @@ def _ensure_workflows_registered() -> None:
 
         get_logger(__name__).warning(
             "could_not_load_experiment_workflows", error=str(e)
+        )
+
+    # Historical Vapi recording backfill (dedicated queue)
+    try:
+        from tfc.temporal.backfill.minimal_backfill import (
+            get_workflows as get_vapi_backfill_workflows,
+        )
+
+        register_for_queues(
+            queues=["backfill"], workflows=get_vapi_backfill_workflows()
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning(
+            "could_not_load_vapi_backfill_workflows", error=str(e)
         )
 
     # Agent prompt optimiser workflows (tasks_xl)
@@ -350,6 +406,94 @@ def _ensure_workflows_registered() -> None:
         from tfc.logging.temporal import get_logger
 
         get_logger(__name__).warning("could_not_load_insight_workflows", error=str(e))
+
+    # Workflow modules contain only Temporal and plain types at import
+    # time. Entitlement and optional model code are resolved in activities.
+    from tfc.temporal.topics import activities as topic_setup
+    from tfc.temporal.topics import drain, enable, layout, refit, resort
+    from tfc.temporal.topics.workflows import TopicSetupWorkflow
+
+    register_for_queues(
+        queues=["tasks_s"],
+        workflows=[
+            drain.TopicSweepWorkflow,
+            drain.TopicDrainWorkflow,
+            drain.TopicWarmExploreWorkflow,
+            enable.TopicEnableWorkflow,
+            enable.TopicLensBackfillWorkflow,
+            enable.TopicLensGroupsPreviewWorkflow,
+            resort.TopicResortWorkflow,
+        ],
+        activities=[
+            drain.topics_sweep_projects,
+            drain.topics_sweep_candidates,
+            drain.topics_drain_batch,
+            drain.topics_advance_watermark,
+            drain.topics_mark_paused,
+            drain.topics_warm_explore,
+            enable.topics_enable_discover,
+            enable.topics_enable_backfill_ids,
+            enable.topics_enable_progress,
+            enable.topics_enable_finish,
+            enable.topics_enable_fail,
+            enable.topics_lens_groups_preview,
+            resort.topics_resort_lens,
+            topic_setup.topics_setup_preview_fail,
+        ],
+    )
+    register_for_queues(
+        queues=["tasks_xl"],
+        workflows=[
+            TopicSetupWorkflow,
+            layout.TopicLayoutWorkflow,
+            layout.TopicLayoutPlaceWorkflow,
+            refit.TopicRefitWorkflow,
+        ],
+        activities=[
+            topic_setup.topics_setup_preview,
+            topic_setup.topics_setup_preview_fail,
+            layout.topics_layout_lens,
+            layout.topics_layout_place_targets,
+            refit.topics_refit_plan,
+            refit.topics_refit_lens,
+            refit.topics_emerging_lens,
+            refit.topics_refit_finish,
+        ],
+    )
+
+    # Register change explanation workflows on the queue Insights reports use
+    try:
+        from tfc.temporal.why.activities import (
+            why_behaviour,
+            why_compare,
+            why_decompose,
+            why_events,
+            why_explain,
+            why_fail,
+            why_save,
+            why_series,
+        )
+        from tfc.temporal.why.types import QUEUE as WHY_QUEUE
+        from tfc.temporal.why.workflows import WhyExplanationWorkflow
+
+        register_for_queues(
+            queues=[WHY_QUEUE],
+            workflows=[WhyExplanationWorkflow],
+            activities=[
+                why_series,
+                why_events,
+                why_compare,
+                why_decompose,
+                why_explain,
+                why_behaviour,
+                why_save,
+                why_fail,
+            ],
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_why_workflows", error=str(e))
 
     # Register drop-in TaskRunnerWorkflow for all queues
     try:
@@ -810,6 +954,19 @@ def _ensure_activities_registered() -> None:
     except ImportError as e:
         log.warning("could_not_load_agent_playground_activities", error=str(e))
 
+    # Historical Vapi recording backfill (dedicated queue)
+    try:
+        from tfc.temporal.backfill.minimal_backfill import (
+            get_activities as get_vapi_backfill_activities,
+        )
+
+        register_for_queues(
+            queues=["backfill"], activities=get_vapi_backfill_activities()
+        )
+        log.info("registered_vapi_backfill_activities")
+    except ImportError as e:
+        log.warning("could_not_load_vapi_backfill_activities", error=str(e))
+
     # Register simulate activities for tasks_xl, tasks_l, and tasks_s queues
     # (tasks_s needed for scheduled cleanup workflows)
     try:
@@ -873,6 +1030,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.agent_fix import (
             advance_agent_fix_issue,
             advance_agent_fix_variations,
+            close_agent_fix_issue,
             close_agent_fix_run,
             launch_agent_fix_sandbox,
             release_agent_fix_sandbox,
@@ -934,6 +1092,7 @@ def _ensure_activities_registered() -> None:
             cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
+            close_agent_fix_issue,
             advance_agent_fix_verify,
             prepare_agent_fix_recheck,
             launch_agent_fix_sandbox,
@@ -958,7 +1117,7 @@ def _ensure_activities_registered() -> None:
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_LAUNCH],
-            activities=[launch_hosted_harness_job],
+            activities=[launch_hosted_harness_job, launch_agent_fix_sandbox],
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_POLL],
@@ -1100,6 +1259,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.test_execution import (
             cancel_pending_calls,
             create_call_execution_records,
+            create_call_execution_records_bounded,
             finalize_test_execution,
             get_unlaunched_call_ids,
             setup_test_execution,
@@ -1111,6 +1271,7 @@ def _ensure_activities_registered() -> None:
             activities=[
                 setup_test_execution,
                 create_call_execution_records,
+                create_call_execution_records_bounded,
                 get_unlaunched_call_ids,
                 finalize_test_execution,
                 cancel_pending_calls,
@@ -1234,10 +1395,18 @@ def get_activities_for_queue(queue: str) -> list[Callable]:
 
 
 def get_all_queues() -> list[str]:
-    """Get all queues that have registered workflows or activities."""
+    """Get product queues that have registered workflows or activities.
+
+    Excludes ``backfill``: that queue is opt-in via
+    ``start_vapi_backfill_worker`` / ``start_backfill_worker`` only. Multi-queue
+    workers must not poll it (sync activities need a dedicated executor, and the
+    Vapi rate limiter is process-local).
+    """
     _ensure_workflows_registered()
     _ensure_activities_registered()
-    return list(set(list(_workflow_registry.keys()) + list(_activity_registry.keys())))
+    queues = set(list(_workflow_registry.keys()) + list(_activity_registry.keys()))
+    queues.discard("backfill")
+    return list(queues)
 
 
 def get_all_workflows() -> list[type]:

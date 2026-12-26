@@ -23,7 +23,7 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { scoreRunConfirmText } from "src/sections/common/EvalTypes/remoteModel";
-import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
+import { runOpenUrl } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
 import { plural, scoreRunToast } from "./remoteScorerForm";
 
 export default function ScoreRunDialog({
@@ -94,8 +94,10 @@ export default function ScoreRunDialog({
             data-testid="score-run-open"
             onClick={() =>
               navigate(
-                experimentUrl(r.dataset_id, r.experiment_id, {
-                  runId: r.child_run_id,
+                // A run of the SDK can have no experiment.
+                runOpenUrl(r.dataset_id, {
+                  experiment_id: r.experiment_id,
+                  run_id: r.child_run_id,
                 }),
               )
             }
@@ -149,7 +151,7 @@ export default function ScoreRunDialog({
       fullWidth
       data-testid="score-run-dialog"
     >
-      <DialogTitle sx={{ fontSize: 16 }}>Score a run with {name}</DialogTitle>
+      <DialogTitle sx={{ fontSize: 14 }}>Score a run with {name}</DialogTitle>
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 1 }}>
           <TextField

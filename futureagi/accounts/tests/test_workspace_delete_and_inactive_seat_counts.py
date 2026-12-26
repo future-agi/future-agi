@@ -191,7 +191,7 @@ def test_remove_from_managed_workspaces_ignores_inactive_workspace_seats():
     from accounts.views.rbac_views import MemberRemoveAPIView
     from tfc.utils.general_methods import GeneralMethods
 
-    org, _ws_default, ws_extra, ws_inactive, _owner, _ws_admin, member = (
+    org, _ws_default, ws_extra, ws_inactive, _owner, ws_admin, member = (
         _make_org_and_users()
     )
     WorkspaceMembership.no_workspace_objects.create(
@@ -211,6 +211,7 @@ def test_remove_from_managed_workspaces_ignores_inactive_workspace_seats():
         org,
         member.id,
         [ws_extra.id],
+        actor=ws_admin,
         allow_legacy_only=False,
     )
 

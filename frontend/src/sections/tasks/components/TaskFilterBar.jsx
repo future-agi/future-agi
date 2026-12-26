@@ -434,7 +434,7 @@ const FilterChip = ({ filter, onRemove }) => {
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "6px",
-        fontSize: 12,
+        fontSize: 11,
         color: "text.primary",
         whiteSpace: "nowrap",
         minHeight: 26,
@@ -442,18 +442,18 @@ const FilterChip = ({ filter, onRemove }) => {
     >
       <Iconify
         icon="solar:filter-linear"
-        width={12}
+        width={11}
         sx={{ color: "text.disabled" }}
       />
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {filter.fieldName || filter.fieldLabel || filter.field}
       </Typography>
-      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
         {opLabel}
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.primary",
           maxWidth: 180,
@@ -465,7 +465,7 @@ const FilterChip = ({ filter, onRemove }) => {
       </Typography>
       <Iconify
         icon="solar:close-linear"
-        width={12}
+        width={11}
         sx={{
           cursor: "pointer",
           color: "text.disabled",
@@ -508,6 +508,13 @@ export const taskFilterPanelSources = (rowType) => ({
   source: rowTypeToFilterSource(rowType),
   attributeSource: "spans",
 });
+
+// A task that samples its rows reads them through a path that refuses the
+// Skills "File read" filter, so the task panel leaves that one field out. The
+// other Skills fields, and a span attribute that is also named `skill.file`,
+// stay on offer. One frozen array, so the panel's field list is not rebuilt
+// on every render.
+const TASK_PANEL_EXCLUDED_FIELD_IDS = Object.freeze(["skill.file"]);
 
 // ── Main ──
 const TaskFilterBar = ({
@@ -669,7 +676,7 @@ const TaskFilterBar = ({
             onClick={openPanel}
             variant="outlined"
             size="small"
-            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={13} />}
             sx={{
               width: "fit-content",
               flexShrink: 0,
@@ -728,7 +735,7 @@ const TaskFilterBar = ({
                 },
               })}
             >
-              <Iconify icon="solar:add-linear" width={14} />
+              <Iconify icon="solar:add-linear" width={13} />
             </Box>
           )}
 
@@ -766,6 +773,7 @@ const TaskFilterBar = ({
             ? SESSION_RULE_FILTER_FIELDS
             : undefined
         }
+        excludeFieldIds={TASK_PANEL_EXCLUDED_FIELD_IDS}
         onApply={(next) => applyPanelFilters(next || [])}
       />
     </Box>

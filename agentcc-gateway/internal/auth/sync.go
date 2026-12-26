@@ -88,6 +88,9 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		afterID       string
 		syncState     KeySyncState
 		delegation    *DelegationSnapshot
+		// versions is each listed key's version by ID, from every page's
+		// versions map; a control plane that predates versions sends none.
+		versions = map[string]int64{}
 	)
 	configHashes := ks.ConfigKeyHashes()
 
@@ -138,6 +141,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 			Complete    *bool                      `json:"complete"`
 			NextAfterID *string                    `json:"next_after_id"`
 			Delegation  *DelegationSnapshot        `json:"delegation"`
+			Versions    map[string]int64           `json:"versions"`
 		}
 		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&envelope)
 		resp.Body.Close()
@@ -172,6 +176,11 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		if envelope.Delegation != nil {
 			delegation = envelope.Delegation
 		}
+		for id, version := range envelope.Versions {
+			if version > 0 {
+				versions[id] = version
+			}
+		}
 
 		// A malformed key is left out rather than failing the sync: it could not
 		// authenticate anyway, and every other key would go with it.
@@ -201,6 +210,12 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 			return newKeySyncError(keySyncResponseInvalid, resp.StatusCode)
 		}
 		afterID = nextAfter
+	}
+
+	// Each key takes its version from the versions map; a key the map leaves
+	// out loads unversioned, as from a control plane that predates versions.
+	for i := range allKeys {
+		allKeys[i].Version = versions[allKeys[i].ID]
 	}
 
 	// Keys were sent but none could be read: that is not an empty key set.
@@ -246,6 +261,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	ks.syncDelegations(delegation, fetchedAt, ks.now())
 	slog.Info("key sync from control plane completed",
 		"keys_received", totalReceived,
+		"keys_rejected", rejected,
 		"keys_synced", loaded,
 	)
 	return nil

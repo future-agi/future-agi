@@ -112,7 +112,7 @@ def preview(auth_client, monkeypatch):
 
 
 def test_other_org_session_is_refused_like_an_unknown_session(preview, projects):
-    _, other = projects
+    own, other = projects
     # The other org's project is a real row, so the refusal below comes from
     # the ownership check and not from a missing project.
     assert Project.no_workspace_objects.filter(
@@ -129,7 +129,11 @@ def test_other_org_session_is_refused_like_an_unknown_session(preview, projects)
     assert unknown_response.status_code == 400
     assert other_org_response.data == unknown_response.data
     assert f"Session {preview.session_id} not found" in str(other_org_response.data)
-    preview.resolve.assert_any_call([UUID(preview.session_id)])
+    assert len(preview.resolve.call_args_list) == 2
+    for call in preview.resolve.call_args_list:
+        assert call.args == ([UUID(preview.session_id)],)
+        assert str(own.id) in call.kwargs["project_ids"]
+        assert str(other.id) not in call.kwargs["project_ids"]
     preview.process_mapping.assert_not_called()
     preview.run_eval.assert_not_called()
 

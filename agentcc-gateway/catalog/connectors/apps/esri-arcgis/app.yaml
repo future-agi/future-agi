@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "esri-arcgis"
-version: "1.0.0"
+version: "1.0.1"
 name: "Esri ArcGIS"
 description: "Query hosted GIS feature layers, geocoding, spatial analytics, and web maps on Esri ArcGIS Online."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.arcgis.com/rest/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.arcgis.com/rest/"

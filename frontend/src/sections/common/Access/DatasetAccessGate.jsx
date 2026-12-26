@@ -57,7 +57,7 @@ export function DatasetDeniedPage({ denial }) {
       <Stack spacing={2} sx={{ maxWidth: 560, width: "100%" }}>
         <Iconify
           icon="solar:lock-keyhole-bold"
-          width={28}
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         <Typography variant="h5">{deniedTitle(denial)}</Typography>
@@ -67,7 +67,7 @@ export function DatasetDeniedPage({ denial }) {
             component={RouterLink}
             href="/dashboard/develop"
             size="small"
-            startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
+            startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={13} />}
           >
             Back to datasets
           </Button>

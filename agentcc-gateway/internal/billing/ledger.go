@@ -96,8 +96,9 @@ type SettleResult struct {
 	AccountMissing bool
 	// Clamped: the ledger cut a managed tool spend to the account's room; the
 	// cut is on the record's platform_loss_micros.
-	Clamped bool
-	Account Account
+	Clamped            bool
+	PlatformLossMicros int64
+	Account            Account
 }
 
 // GrantPush is credits-granted-push-v1's request.

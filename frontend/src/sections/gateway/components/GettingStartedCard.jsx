@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Typography, Stack, Button, Link } from "@mui/material";
+import { Typography, Stack, Link } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
@@ -74,7 +74,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
       sx={{ mb: 3 }}
       actions={
         <>
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             {completedCount}/{STEPS.length}
           </Typography>
           <Link
@@ -101,7 +101,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
             >
               <Iconify
                 icon={done ? "solar:check-circle-linear" : step.icon}
-                width={16}
+                width={14}
                 sx={{
                   color: done ? "status.success.fg" : "text.secondary",
                   flexShrink: 0,
@@ -110,16 +110,17 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
               <Typography
                 sx={{
                   flex: 1,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: done ? "text.disabled" : "text.primary",
                 }}
               >
                 {step.label}
               </Typography>
               {!done && step.cta && (
-                <Button
-                  size="small"
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
                   onClick={() => {
                     if (step.href) {
                       window.open(step.href, "_blank", "noopener");
@@ -127,13 +128,19 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
                       navigate(step.path);
                     }
                   }}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={16} />
-                  }
-                  sx={{ whiteSpace: "nowrap" }}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    fontSize: 11,
+                    whiteSpace: "nowrap",
+                  }}
                 >
                   {step.cta}
-                </Button>
+                  {step.href && (
+                    <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                  )}
+                </Link>
               )}
             </Stack>
           );

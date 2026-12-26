@@ -58,7 +58,7 @@ const Kbd = ({ children }) => (
       bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       fontFamily: "inherit",
       color: "text.secondary",
@@ -140,7 +140,7 @@ function statusChipSx(color) {
     const tone = statusTone(theme, color);
     return {
       height: 20,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       borderColor: tone.border,
       bgcolor: tone.bg,
@@ -275,7 +275,7 @@ function ShortcutsOverlay({ onClose }) {
           <Stack direction="row" spacing={0.75} alignItems="center">
             <Iconify
               icon="solar:keyboard-bold-duotone"
-              width={20}
+              width={18}
               color="primary.main"
             />
             <Typography variant="subtitle2" fontWeight={600}>
@@ -283,7 +283,7 @@ function ShortcutsOverlay({ onClose }) {
             </Typography>
           </Stack>
           <IconButton size="small" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Box>
         <Stack spacing={1}>
@@ -339,6 +339,7 @@ const LabelPanel = forwardRef(function LabelPanel(
     onViewingAnnotatorChange,
     isAnnotatorSwitchPending = false,
     submitLabel = "Submit & Next",
+    sidesSwapped = false,
   },
   ref,
 ) {
@@ -702,7 +703,7 @@ const LabelPanel = forwardRef(function LabelPanel(
         >
           <Iconify
             icon="solar:lock-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
           <Typography variant="caption" color="text.secondary">
@@ -732,7 +733,7 @@ const LabelPanel = forwardRef(function LabelPanel(
           <Stack direction="row" alignItems="center" spacing={0.75}>
             <Iconify
               icon="solar:flag-bold"
-              width={18}
+              width={16}
               sx={(theme) => ({ color: statusTone(theme, "warning").text })}
             />
             <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
@@ -900,7 +901,7 @@ const LabelPanel = forwardRef(function LabelPanel(
               },
             }}
           >
-            <Iconify icon="solar:keyboard-bold-duotone" width={20} />
+            <Iconify icon="solar:keyboard-bold-duotone" width={18} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -922,7 +923,7 @@ const LabelPanel = forwardRef(function LabelPanel(
             <Stack direction="row" alignItems="center" spacing={0.75}>
               <Iconify
                 icon="solar:document-text-bold"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
               <Typography variant="subtitle2" color="text.secondary">
@@ -935,7 +936,7 @@ const LabelPanel = forwardRef(function LabelPanel(
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={20}
+              width={18}
               sx={{ color: "text.disabled" }}
             />
           </Stack>
@@ -948,10 +949,10 @@ const LabelPanel = forwardRef(function LabelPanel(
                 mt: 1,
                 maxHeight: 280,
                 overflow: "auto",
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
-              <CellMarkdown text={instructions} fontSize={12} spacing={6} />
+              <CellMarkdown text={instructions} fontSize={11} spacing={6} />
             </Box>
           </Collapse>
           <Divider sx={{ mt: 2 }} />
@@ -963,7 +964,7 @@ const LabelPanel = forwardRef(function LabelPanel(
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
             <Iconify
               icon="solar:user-id-bold"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
             <Typography variant="subtitle2" color="text.secondary">
@@ -1187,7 +1188,11 @@ const LabelPanel = forwardRef(function LabelPanel(
       </Stack>
 
       {/* Annotation History */}
-      <AnnotationHistory queueId={queueId} itemId={itemId} />
+      <AnnotationHistory
+        queueId={queueId}
+        itemId={itemId}
+        swapped={sidesSwapped}
+      />
 
       {/* Submit (hidden in read-only mode) */}
       {!readOnly && (
@@ -1263,6 +1268,8 @@ LabelPanel.propTypes = {
   onViewingAnnotatorChange: PropTypes.func,
   isAnnotatorSwitchPending: PropTypes.bool,
   submitLabel: PropTypes.string,
+  /** The item shows A and B exchanged (blindSides.js), for its history. */
+  sidesSwapped: PropTypes.bool,
 };
 
 export default LabelPanel;

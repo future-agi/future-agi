@@ -710,13 +710,13 @@ const EvaluationConfig = () => {
       >
         <Typography
           color={"text.primary"}
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{ mt: 0 }}
         >
           {evalConfig?.name}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{ mb: "1.5rem", mt: "0.2rem" }}
           >
@@ -749,7 +749,7 @@ const EvaluationConfig = () => {
                 <Typography
                   color="text.disabled"
                   fontWeight={600}
-                  fontSize="12px"
+                  fontSize="11px"
                 >
                   Required Inputs
                 </Typography>
@@ -791,7 +791,7 @@ const EvaluationConfig = () => {
                 <Typography
                   color="text.disabled"
                   fontWeight={600}
-                  fontSize="12px"
+                  fontSize="11px"
                 >
                   Optional Inputs
                 </Typography>
@@ -1009,14 +1009,14 @@ const EvaluationConfig = () => {
         <Box>
           <Typography
             color={"text.primary"}
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{ mt: 0 }}
           >
             {"Evaluation Test"}
           </Typography>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{ mb: "2rem", mt: "0.2rem" }}
           >
@@ -1036,7 +1036,7 @@ const EvaluationConfig = () => {
         </Box>
 
         <Box>
-          <Typography fontSize="12px" fontWeight={600} sx={{ mb: 1 }}>
+          <Typography fontSize="11px" fontWeight={600} sx={{ mb: 1 }}>
             <Box
               sx={{
                 display: "flex",

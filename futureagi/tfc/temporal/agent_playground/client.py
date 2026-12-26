@@ -8,10 +8,15 @@ Uses the centralized client from tfc.temporal.common.
 from typing import Any
 from uuid import UUID
 
+import structlog
 from channels.db import database_sync_to_async
 from django.db import transaction
 from django.utils import timezone
 
+from tfc.temporal.agent_playground.types import (
+    DEFAULT_MAX_CONCURRENT_NODES,
+    validate_max_concurrent_nodes,
+)
 from tfc.temporal.common.client import (
     cancel_workflow_async,
     cancel_workflow_sync,
@@ -20,6 +25,8 @@ from tfc.temporal.common.client import (
     start_workflow_async,
     start_workflow_sync,
 )
+
+logger = structlog.get_logger(__name__)
 
 # =============================================================================
 # Graph Execution Workflow Helpers
@@ -36,6 +43,14 @@ class GraphExecutionWorkflowStartError(RuntimeError):
             f"Failed to start graph execution workflow for {graph_execution_id}: "
             f"{original_error}"
         )
+
+
+class GraphExecutionDeletedError(RuntimeError):
+    """Raised when a GraphExecution is deleted before or during Temporal dispatch."""
+
+    def __init__(self, graph_execution_id: str):
+        self.graph_execution_id = graph_execution_id
+        super().__init__(f"Graph execution {graph_execution_id} was deleted")
 
 
 def _get_graph_execution_workflow_id(graph_execution_id: str) -> str:
@@ -143,7 +158,7 @@ def _mark_graph_execution_start_failed(
 async def start_graph_execution_async(
     graph_version_id: str,
     input_payload: dict[str, Any],
-    max_concurrent_nodes: int = 10,
+    max_concurrent_nodes: int = DEFAULT_MAX_CONCURRENT_NODES,
     task_queue: str = "tasks_l",
 ) -> str:
     """
@@ -163,17 +178,22 @@ async def start_graph_execution_async(
         GraphExecutionWorkflow,
     )
 
+    max_concurrent_nodes = validate_max_concurrent_nodes(max_concurrent_nodes)
+
     # Create GraphExecution record
-    graph_execution_id = await database_sync_to_async(_create_graph_execution)(
-        graph_version_id=UUID(graph_version_id),
-        input_payload=input_payload,
+    graph_execution_id: str = str(
+        await database_sync_to_async(_create_graph_execution)(
+            graph_version_id=UUID(graph_version_id),
+            input_payload=input_payload,
+        )
     )
 
     workflow_id = _get_graph_execution_workflow_id(graph_execution_id)
 
+    if not await database_sync_to_async(_execution_is_live)(graph_execution_id):
+        raise GraphExecutionDeletedError(graph_execution_id)
+
     try:
-        if not await database_sync_to_async(_execution_is_live)(graph_execution_id):
-            raise ValueError("Graph execution deleted before dispatch")
         await start_workflow_async(
             workflow_class=GraphExecutionWorkflow,
             workflow_input=ExecuteGraphInput(
@@ -187,15 +207,32 @@ async def start_graph_execution_async(
             workflow_id=workflow_id,
             task_queue=task_queue,
         )
-        # Deletion during the RPC may have tried to cancel before Temporal knew the ID.
-        if not await database_sync_to_async(_execution_is_live)(graph_execution_id):
-            if not await cancel_graph_execution_async(graph_execution_id):
-                raise RuntimeError("Unable to confirm cancellation after dispatch")
     except Exception as exc:
         await database_sync_to_async(_mark_graph_execution_start_failed)(
             graph_execution_id, exc
         )
         raise GraphExecutionWorkflowStartError(graph_execution_id, exc) from exc
+
+    # Deletion during the RPC may have tried to cancel before Temporal knew the ID.
+    # Keep verification errors separate from start failures so a transient DB error
+    # after Temporal accepts the workflow never marks a running execution FAILED.
+    try:
+        is_live = await database_sync_to_async(_execution_is_live)(graph_execution_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Post-dispatch liveness check failed for accepted workflow",
+            graph_execution_id=graph_execution_id,
+            error=str(exc),
+        )
+        return graph_execution_id
+
+    if not is_live:
+        if not await cancel_graph_execution_async(graph_execution_id):
+            logger.warning(
+                "Unable to confirm cancellation after post-dispatch deletion",
+                graph_execution_id=graph_execution_id,
+            )
+        raise GraphExecutionDeletedError(graph_execution_id)
 
     return graph_execution_id
 
@@ -203,7 +240,7 @@ async def start_graph_execution_async(
 def start_graph_execution(
     graph_version_id: str,
     input_payload: dict[str, Any],
-    max_concurrent_nodes: int = 10,
+    max_concurrent_nodes: int = DEFAULT_MAX_CONCURRENT_NODES,
     task_queue: str = "tasks_l",
 ) -> str:
     """
@@ -225,6 +262,8 @@ def start_graph_execution(
         GraphExecutionWorkflow,
     )
 
+    max_concurrent_nodes = validate_max_concurrent_nodes(max_concurrent_nodes)
+
     # Create GraphExecution record
     graph_execution_id = _create_graph_execution(
         graph_version_id=UUID(graph_version_id),
@@ -233,9 +272,10 @@ def start_graph_execution(
 
     workflow_id = _get_graph_execution_workflow_id(graph_execution_id)
 
+    if not _execution_is_live(graph_execution_id):
+        raise GraphExecutionDeletedError(graph_execution_id)
+
     try:
-        if not _execution_is_live(graph_execution_id):
-            raise ValueError("Graph execution deleted before dispatch")
         start_workflow_sync(
             workflow_class=GraphExecutionWorkflow,
             workflow_input=ExecuteGraphInput(
@@ -249,12 +289,30 @@ def start_graph_execution(
             workflow_id=workflow_id,
             task_queue=task_queue,
         )
-        if not _execution_is_live(graph_execution_id):
-            if not cancel_graph_execution(graph_execution_id):
-                raise RuntimeError("Unable to confirm cancellation after dispatch")
     except Exception as exc:
         _mark_graph_execution_start_failed(graph_execution_id, exc)
         raise GraphExecutionWorkflowStartError(graph_execution_id, exc) from exc
+
+    # Deletion during the RPC may have tried to cancel before Temporal knew the ID.
+    # Keep verification errors separate from start failures so a transient DB error
+    # after Temporal accepts the workflow never marks a running execution FAILED.
+    try:
+        is_live = _execution_is_live(graph_execution_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Post-dispatch liveness check failed for accepted workflow",
+            graph_execution_id=graph_execution_id,
+            error=str(exc),
+        )
+        return graph_execution_id
+
+    if not is_live:
+        if not cancel_graph_execution(graph_execution_id):
+            logger.warning(
+                "Unable to confirm cancellation after post-dispatch deletion",
+                graph_execution_id=graph_execution_id,
+            )
+        raise GraphExecutionDeletedError(graph_execution_id)
 
     return graph_execution_id
 
@@ -318,6 +376,7 @@ def cancel_graph_execution(graph_execution_id: str) -> bool:
 
 
 __all__ = [
+    "GraphExecutionDeletedError",
     "GraphExecutionWorkflowStartError",
     "start_graph_execution",
     "start_graph_execution_async",

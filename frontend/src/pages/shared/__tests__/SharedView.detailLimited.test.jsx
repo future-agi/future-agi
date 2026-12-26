@@ -10,6 +10,8 @@ import SharedView from "../SharedView";
 
 const LIMITED_LINE =
   "This trace is large, so evaluations and annotations are not included on this link.";
+const TRUNCATED_LINE =
+  "This trace is long, so this link shows only its first spans.";
 const TRACE_ID = "4b1f6c2e-9d3a-4e57-8a10-2c6d9e8f7a31";
 const STARTED_MS = Date.UTC(2026, 0, 15, 9, 0, 0);
 
@@ -126,6 +128,25 @@ describe("SharedView trace too large for the full read", () => {
     ).toBeInTheDocument();
   });
 
+  it("says so when a long trace comes through with its first spans only", () => {
+    mocks.useResolveSharedLink.mockReturnValue(
+      resolved({
+        observation_spans: largeTraceEntries(),
+        summary: { total_spans: 1001 },
+        spans_truncated: true,
+      }),
+    );
+
+    render(<SharedView />);
+
+    expect(screen.getByText(TRUNCATED_LINE)).toBeInTheDocument();
+    expect(screen.queryByText(LIMITED_LINE)).not.toBeInTheDocument();
+    expect(screen.getByTestId("trace-tree")).toHaveAttribute(
+      "data-span-count",
+      "1001",
+    );
+  });
+
   it("shows no such line for a trace that came through in full", () => {
     mocks.useResolveSharedLink.mockReturnValue(
       resolved({
@@ -136,22 +157,24 @@ describe("SharedView trace too large for the full read", () => {
             eval_rollup: { scope: "trace", evals: [] },
           },
         ],
-        summary: {
-          total_spans: 1,
-          total_duration_ms: 1000,
-          total_tokens: 12,
-          total_cost: 0.002,
-        },
+        // The whole summary the server sends (views/shared_link.py).
+        summary: { total_spans: 1 },
         graph: { nodes: [], edges: [] },
       }),
     );
 
     render(<SharedView />);
 
+    // Only the count: no dash for a duration, tokens or a cost it never sends.
+    expect(screen.getByText("1 spans").parentElement).toHaveTextContent(
+      /^1 spans$/,
+    );
+
     expect(screen.getByTestId("trace-tree")).toHaveAttribute(
       "data-span-count",
       "1",
     );
     expect(screen.queryByText(LIMITED_LINE)).not.toBeInTheDocument();
+    expect(screen.queryByText(TRUNCATED_LINE)).not.toBeInTheDocument();
   });
 });

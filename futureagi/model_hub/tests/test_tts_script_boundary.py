@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from agentic_eval.core_evals.run_prompt.error_handler import AUTH_ERROR_USER_MESSAGE
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
     HandlerResponse,
     ModelHandlerContext,
@@ -348,7 +349,7 @@ class TestStandardSpeechBoundary:
         with patch("litellm.speech", side_effect=Exception("401 invalid api key")):
             result = TTSHandler(context).execute_sync()
 
-        assert result.failure and "401" in result.failure
+        assert result.failure == AUTH_ERROR_USER_MESSAGE
         assert result.response is None
         upload.assert_not_called()
 

@@ -12,6 +12,7 @@ from django.core.cache import cache
 from agentcc.services import delegated_availability
 from agentcc.services.delegated_availability import (
     BATCH_SINGLE_REPLICA_MESSAGE,
+    BATCH_SUBMIT_MESSAGE,
     batch_needs_single_replica,
     delegated_available,
     delegated_enabled,
@@ -241,16 +242,22 @@ def test_refusal_names_the_single_replica_limit_for_a_cluster(switches_unset):
     [(True, None), (True, SERVES_BOTH), (False, CLUSTER), (False, None)],
     ids=["batch-older-gateway", "batch-single", "playground-cluster", "playground"],
 )
-def test_other_refusals_keep_todays_text(switches_unset, batch, report):
+def test_other_refusals_have_one_text_each(switches_unset, batch, report):
     response = unavailable_response(batch=batch, report=report)
     assert response.status_code == 409
     assert response.data == unavailable_response(batch=batch).data
-    assert response.data["message"].startswith("Unavailable in this release:")
+    assert response.data["message"] == (
+        BATCH_SUBMIT_MESSAGE
+        if batch
+        else "Unavailable in this release: Try it and Guardrail test are turned off "
+        "on this deployment."
+    )
     assert response.data["known_issue"] == ("KI-733-BATCH" if batch else "KI-733-PG")
 
 
-def test_switched_off_batch_on_a_cluster_says_it_is_off(settings):
+def test_switched_off_batch_on_a_cluster_says_where_to_send_it(settings):
+    """Turning the switch on would not help: the console never submits."""
     settings.AGENTCC_DELEGATED_BATCH_ENABLED = False
     response = unavailable_response(batch=True, report=CLUSTER)
-    assert response.data["message"] != SINGLE_REPLICA
-    assert "turned off on this deployment" in response.data["message"]
+    assert response.data["message"] == BATCH_SUBMIT_MESSAGE
+    assert "POST /v1/batches" in BATCH_SUBMIT_MESSAGE

@@ -12,12 +12,27 @@ export async function googleFixture() {
   // closes every connection; a second request on a shared context was
   // dropped with "socket hang up" (AUTH-E2E-005), while the first request of
   // every context succeeded.
-  const call = async <T>(run: (api: APIRequestContext) => Promise<T>): Promise<T> => {
+  const once = async <T>(run: (api: APIRequestContext) => Promise<T>): Promise<T> => {
     const api = await request.newContext({ baseURL: url.origin, ignoreHTTPSErrors: true });
     try {
       return await run(api);
     } finally {
       await api.dispose();
+    }
+  };
+  // The host-to-container hop on the standalone stack can drop a fresh TLS
+  // connection mid-handshake (the provider logs SSLEOFError for it). Retry
+  // only that transport drop, up to 3 tries with a short backoff; an HTTP
+  // error status or any other failure is never retried.
+  const call = async <T>(run: (api: APIRequestContext) => Promise<T>): Promise<T> => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await once(run);
+      } catch (error) {
+        const dropped = /socket hang up|ECONNRESET/.test(String((error as Error)?.message ?? error));
+        if (!dropped || attempt >= 3) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+      }
     }
   };
   return {
@@ -33,19 +48,11 @@ export async function googleFixture() {
       return scenario;
     },
     async events(): Promise<GoogleEvent[]> {
-      const read = () => call(async api => {
+      return call(async api => {
         const response = await api.get('/events');
         if (!response.ok()) throw new Error(`Google fixture events unavailable: ${response.status()}`);
         return await response.json() as GoogleEvent[];
       });
-      try {
-        return await read();
-      } catch (error) {
-        // GET /events only reads the witness log, so one retry on a dropped
-        // connection is safe. Any other failure, or a second drop, still fails.
-        if (!/socket hang up|ECONNRESET/.test(String((error as Error)?.message ?? error))) throw error;
-        return await read();
-      }
     },
     dispose: async () => {},
   };

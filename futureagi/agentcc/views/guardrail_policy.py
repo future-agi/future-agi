@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 
 import structlog
@@ -8,12 +9,19 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+from agentcc.serializers.org_config import (
+    MissingEvalId,
+    prepare_global_policy_eval_ids,
+    prepare_key_policy_eval_ids,
+)
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
+    lock_org_payload,
     push_org_config,
     validate_org_config,
 )
@@ -63,11 +71,32 @@ class AgentccGuardrailPolicyViewSet(
             logger.exception("guardrail_policy_retrieve_error", error=str(e))
             return self._gm.not_found("Guardrail policy not found")
 
-    def _save_and_push(self, org, save, old_scope=None, new_scope=None):
+    def _save_and_push(self, org, save, old_scope=None, new_scope=None, instance=None):
         with transaction.atomic():
+            lock_org_payload(org)
+            before = None
+            if instance is not None:
+                # Lock the row before the config, as org-config saves do, and
+                # read what ran from it: saving mutates ``instance`` in place.
+                rows = AgentccGuardrailPolicy.no_workspace_objects
+                before = rows.select_for_update().get(pk=instance.pk)
             policy = save()
             config = get_or_create_org_config(org)
-            if "global" in (old_scope, new_scope):
+            global_write = "global" in (old_scope, new_scope)
+            if isinstance(policy, AgentccGuardrailPolicy):
+                # Refuse creating or turning on a Future AGI check without a Protect
+                # Template where push runs it. Only this policy's rows are
+                # rewritten, and they must be stored before the sync reads them.
+                saved_checks = copy.deepcopy(policy.checks)
+                prepare_key_policy_eval_ids(policy, before)
+                if global_write:
+                    # The active config holds the org-wide checks that ran.
+                    prepare_global_policy_eval_ids(
+                        org.pk, policy, config.guardrails, before=before
+                    )
+                if policy.checks != saved_checks:
+                    policy.save(update_fields=["checks", "updated_at"])
+            if global_write:
                 # Never push from inside the transaction. The global sync only
                 # updates the active config; validation may still reject it.
                 sync_guardrail_policies(org, push=False)
@@ -126,6 +155,8 @@ class AgentccGuardrailPolicyViewSet(
             return self._response(policy, synced)
         except FeatureUnavailable:
             raise
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -153,10 +184,13 @@ class AgentccGuardrailPolicyViewSet(
                 lambda: serializer.save(runs_on_gateway=True),
                 old_scope=instance.scope,
                 new_scope=serializer.validated_data.get("scope", instance.scope),
+                instance=instance,
             )
             return self._response(policy, synced)
         except FeatureUnavailable:
             raise
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -178,12 +212,17 @@ class AgentccGuardrailPolicyViewSet(
                 return instance
 
             _, synced = self._save_and_push(
-                instance.organization, remove, old_scope=instance.scope
+                instance.organization,
+                remove,
+                old_scope=instance.scope,
+                instance=instance,
             )
             data = {"deleted": True, "gateway_synced": synced}
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -272,9 +311,15 @@ class AgentccGuardrailPolicyViewSet(
                 save = save_projects
                 new_scope = "project"
             policy, synced = self._save_and_push(
-                org, save, old_scope=instance.scope, new_scope=new_scope
+                org,
+                save,
+                old_scope=instance.scope,
+                new_scope=new_scope,
+                instance=instance,
             )
             return self._response(policy, synced)
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -293,6 +338,9 @@ class AgentccGuardrailPolicyViewSet(
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            # Nothing was saved or pushed.
+            return self._gm.bad_request(e.detail)
         except OrgConfigRejected as e:
             # Fixed text from validate_org_config; nothing was saved.
             return self._gm.bad_request(str(e))
@@ -303,8 +351,44 @@ class AgentccGuardrailPolicyViewSet(
     def _sync(self, org, user=None):
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
-            return sync_guardrail_policies(org, user=user)
-        except OrgConfigRejected:
+            with transaction.atomic():
+                candidates = AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                running = candidates.select_for_update().first()
+                # At READ COMMITTED a lock wait can skip a replaced active
+                # version without seeing its replacement until the next read.
+                while running is None and candidates.exists():
+                    running = candidates.select_for_update().first()
+                if running is None:
+                    return False  # No active config: there is nothing to sync.
+                # Validate as policy saves do: the sync replaces what the active
+                # config runs with the org-wide winners. No policy is written
+                # here, so pass one that runs nothing.
+                nothing = AgentccGuardrailPolicy(
+                    organization_id=org.pk, is_active=False
+                )
+                prepare_global_policy_eval_ids(org.pk, nothing, running.guardrails)
+                config = sync_guardrail_policies(org, user=user, push=False)
+                if config is False:
+                    return False
+                validate_org_config(config)
+            # Never push from inside the transaction. Deliver the active version
+            # under its lock so a newer version committed after this sync wins.
+            try:
+                synced, pushed = push_active_org_config(org, push_org_config)
+            except ActiveVersionConflictError:
+                synced = False
+            else:
+                synced = synced and pushed == config.version
+            if synced:
+                logger.info(
+                    "guardrail_sync_success",
+                    org_id=str(org.id),
+                    version=config.version,
+                )
+            return synced
+        except (MissingEvalId, OrgConfigRejected):
             raise
         except Exception as e:
             logger.warning(

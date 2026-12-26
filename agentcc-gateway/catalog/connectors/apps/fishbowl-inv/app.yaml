@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fishbowl-inv"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fishbowl Inventory"
 description: "Control SMB manufacturing work orders, warehouse parts, picking tickets, and shipping in Fishbowl."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.fishbowlinventory.com/wiki/API"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.fishbowlinventory.com/wiki/API"

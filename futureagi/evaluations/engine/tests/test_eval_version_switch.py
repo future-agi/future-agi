@@ -1076,7 +1076,7 @@ class TestEmptyVsFilledVersionModelEquivalence:
             assert filled.kwargs["model"] == "gpt-4o"
 
     @pytest.mark.parametrize("with_binding_model", [False, True])
-    def test_user_futureagi_empty_vs_filled_version_model_builds_same_evaluator(
+    def test_user_futureagi_empty_version_model_uses_caller_model_not_row(
         self, with_binding_model
     ):
         org, workspace, user = _make_org_ws_user("model-eq-fi")
@@ -1130,10 +1130,14 @@ class TestEmptyVsFilledVersionModelEquivalence:
                 _CapturingEvaluator, template, **call_kwargs
             )
 
-        assert unfilled.kwargs == filled.kwargs
         assert unfilled_criteria == filled_criteria
-        # User-owned FutureAGI path reads the copy's model column (row's value
-        # whether unfilled or filled).
+        # Empty version.model counts as the version's own under switch=1, so the
+        # caller model wins instead of inheriting the row's model; once filled,
+        # the version's model wins.
+        expected_unfilled_model = (
+            "turing_flash" if with_binding_model else "turing_large"
+        )
+        assert unfilled.kwargs["model_type"] == expected_unfilled_model
         assert filled.kwargs["model_type"] == "turing_small"
 
     @pytest.mark.parametrize("enabled", [0, 1])
@@ -1727,3 +1731,148 @@ def test_decision_branch_setting_off_uses_no_resolved_version_even_when_resolver
     assert built.rule_prompt == "ROW jev {{input}}"
     assert built._model == "jev-latest"
     assert built._pass_threshold == 0.5
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("pinned", [False, True])
+def test_draft_row_values_do_not_leak_through_empty_version_fields_when_switch_on(
+    pinned,
+):
+    org, workspace, user = _make_org_ws_user("empty-ver-no-leak")
+
+    llm_config = {
+        "eval_type_id": "CustomPromptEvaluator",
+        "output": "choices",
+        "required_keys": ["input"],
+        "rule_prompt": "Judge {{input}}",
+    }
+    llm_template = EvalTemplate.no_workspace_objects.create(
+        name=f"empty-ver-llm-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(llm_config),
+        criteria="Judge {{input}}",
+        model="turing_small",
+        pass_threshold=0.91,
+        choice_scores={"DraftYes": 1.0, "DraftNo": 0.0},
+        choices=["DraftYes", "DraftNo"],
+        multi_choice=True,
+        output_type_normalized="deterministic",
+        visible_ui=True,
+    )
+    llm_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=llm_template,
+        config_snapshot=dict(llm_config),
+        criteria="Judge {{input}}",
+        model="",
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        output_type_normalized=None,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=not pinned,
+    )
+    if pinned:
+        EvalTemplateVersion.objects.create_version(
+            eval_template=llm_template,
+            config_snapshot=dict(llm_config),
+            criteria="V2 {{input}}",
+            model="turing_flash",
+            pass_threshold=0.88,
+            choice_scores={"V2Yes": 1.0},
+            choices=["V2Yes"],
+            multi_choice=True,
+            output_type_normalized="deterministic",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+
+    det_config = {
+        "eval_type_id": "DeterministicEvaluator",
+        "output": "Pass/Fail",
+        "required_keys": ["input"],
+        "custom_eval": True,
+    }
+    det_template = EvalTemplate.no_workspace_objects.create(
+        name=f"empty-ver-det-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(det_config),
+        criteria="Judge {{input}}",
+        model="turing_small",
+        pass_threshold=0.91,
+        choice_scores={"DraftYes": 1.0, "DraftNo": 0.0},
+        choices=["DraftYes", "DraftNo"],
+        multi_choice=True,
+        output_type_normalized="deterministic",
+        visible_ui=True,
+    )
+    det_v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=det_template,
+        config_snapshot=dict(det_config),
+        criteria="Judge {{input}}",
+        model="",
+        pass_threshold=None,
+        choice_scores=None,
+        choices=None,
+        multi_choice=None,
+        output_type_normalized=None,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=not pinned,
+    )
+    if pinned:
+        EvalTemplateVersion.objects.create_version(
+            eval_template=det_template,
+            config_snapshot=dict(det_config),
+            criteria="V2 {{input}}",
+            model="turing_flash",
+            pass_threshold=0.88,
+            choice_scores={"V2Yes": 1.0},
+            choices=["V2Yes"],
+            multi_choice=True,
+            output_type_normalized="deterministic",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+
+    with override_settings(**{SETTING_NAME: 1}):
+        llm_built, _ = create_eval_instance(
+            _CapturingEvaluator,
+            llm_template,
+            model="turing_large",
+            organization_id=str(org.id),
+            workspace_id=str(workspace.id),
+            version_number=llm_v1.version_number if pinned else None,
+        )
+        det_built, _ = create_eval_instance(
+            _CapturingEvaluator,
+            det_template,
+            model="turing_large",
+            is_futureagi=True,
+            organization_id=str(org.id),
+            workspace_id=str(workspace.id),
+            version_number=det_v1.version_number if pinned else None,
+        )
+
+    assert llm_built.kwargs["pass_threshold"] == 0.5
+    assert llm_built.kwargs["choice_scores"] is None
+    assert llm_built.kwargs["choices"] == []
+    assert llm_built.kwargs["multi_choice"] is False
+
+    assert det_built.kwargs["model_type"] == "turing_large"
+    assert det_built.kwargs["choices"] is None
+    assert det_built.kwargs["multi_choice"] is None
+    assert det_built.kwargs["pass_threshold"] == 0.5

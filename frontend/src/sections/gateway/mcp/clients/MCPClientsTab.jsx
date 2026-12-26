@@ -16,6 +16,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { useToggleGroupKeyboardNav } from "../../components/useToggleGroupKeyboardNav";
 import EventTime from "../../components/EventTime";
 import GatewayEmptyState from "../../components/GatewayEmptyState";
 import CopyReferenceButton from "../components/CopyReferenceButton";
@@ -66,6 +67,20 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const client = useQueryClient();
+  const selectScope = (nextScope) => {
+    setScope(nextScope);
+    setSelected(null);
+    setError("");
+  };
+  const scopeOptions = [
+    { value: "self", label: "My connections" },
+    { value: "organization", label: "Organization clients" },
+  ];
+  const { getItemProps } = useToggleGroupKeyboardNav({
+    values: scopeOptions.map((opt) => opt.value),
+    value: scope,
+    onSelect: selectScope,
+  });
   const queryKey = ["gateway-mcp-consents", organizationId, userId, scope];
   const query = useQuery({
     queryKey,
@@ -116,16 +131,19 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
           exclusive
           value={scope}
           onChange={(_, value) => {
-            if (value) {
-              setScope(value);
-              setSelected(null);
-              setError("");
-            }
+            if (value) selectScope(value);
           }}
           aria-label="Connections scope"
         >
-          <ToggleButton value="self">My connections</ToggleButton>
-          <ToggleButton value="organization">Organization clients</ToggleButton>
+          {scopeOptions.map((opt, index) => (
+            <ToggleButton
+              key={opt.value}
+              value={opt.value}
+              {...getItemProps(opt.value, index)}
+            >
+              {opt.label}
+            </ToggleButton>
+          ))}
         </ToggleButtonGroup>
       )}
       {notice && (
@@ -145,7 +163,11 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
       {query.isError && (
         <Alert
           severity="error"
-          action={<Button onClick={() => query.refetch()}>Try again</Button>}
+          action={
+            <Button variant="outlined" onClick={() => query.refetch()}>
+              Try again
+            </Button>
+          }
         >
           Could not load MCP clients. Refresh the list to try again.
         </Alert>

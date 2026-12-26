@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "drchrono"
-version: "1.0.0"
+version: "1.0.1"
 name: "DrChrono"
 description: "Run outpatient clinical charting, scheduling, e-prescribing, and medical billing via DrChrono."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://app.drchrono.com/api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://app.drchrono.com/api-docs/"

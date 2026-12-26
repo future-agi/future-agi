@@ -86,6 +86,8 @@ const ExecuteCode = () => {
           position: "fixed",
           // Below md above the app's top bar, so the title and Close show.
           zIndex: (theme) => ({ xs: theme.zIndex.appBar + 2, md: 2 }),
+          borderRadius: "8px",
+          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

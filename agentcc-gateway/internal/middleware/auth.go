@@ -167,13 +167,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 					apiKey, authErr = keyStore.AuthenticateContext(r.Context(), rawKey)
 					if authErr != nil {
 						if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
-							writeGateError(w, r, &models.APIError{
-								Status:     http.StatusServiceUnavailable,
-								Type:       models.ErrTypeServer,
-								Code:       "auth_store_unavailable",
-								Message:    "Unable to verify API key state right now; please retry",
-								RetryAfter: "1",
-							})
+							writeGateError(w, r, ErrAuthStoreUnavailable())
 							return
 						}
 						writeGateError(w, r, &models.APIError{
@@ -304,7 +298,9 @@ func presentedKeys(r *http.Request) []string {
 func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID string, sc keyscope.Scope) {
 	scopes.Refusals.Report(keyscope.Refusal{KeyID: keyID, Code: keyscope.CodeScopeDenied,
 		Method: r.Method, Path: httppath.Canonical(r.URL.Path)})
-	models.WriteError(w, keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path)))
+	apiErr := keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path))
+	writeKeyError(w, r, apiErr)
+	notifyGateRefusal(w, r, apiErr)
 }
 
 type keyIdentityContextKey struct{}
@@ -454,26 +450,36 @@ func RequestAPIKey(r *http.Request) string {
 }
 
 // AuthenticateRequestAPIKey returns the first valid candidate in KeyAuth order.
-func AuthenticateRequestAPIKey(keyStore *auth.KeyStore, r *http.Request) (*auth.APIKey, string) {
+// err wraps auth.ErrAuthStoreUnavailable when no candidate authenticated and
+// at least one could not be checked, so the caller answers 503, not 401.
+func AuthenticateRequestAPIKey(keyStore *auth.KeyStore, r *http.Request) (*auth.APIKey, string, error) {
 	if keyStore == nil || r == nil {
-		return nil, ""
+		return nil, "", nil
+	}
+	var storeErr error
+	try := func(raw string) *auth.APIKey {
+		key, err := keyStore.AuthenticateContext(r.Context(), raw)
+		if err != nil && storeErr == nil {
+			storeErr = err
+		}
+		return key
 	}
 	if raw, ok := AuthorizationAPIKey(r.Header.Get("Authorization")); ok && raw != "" {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
 	for _, raw := range presentedKeys(r) {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
 	if raw := RequestAPIKey(r); raw != "" {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
-	return nil, ""
+	return nil, "", storeErr
 }
 
 // AuthorizationAPIKey parses the schemes accepted by KeyAuth.

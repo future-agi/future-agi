@@ -13,6 +13,7 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from model_hub.models.develop_dataset import Column
 from model_hub.utils.optimization_scope import optimization_metrics
 from model_hub.views.eval_runner import EvaluationRunner
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 
 from .prompts import (
@@ -22,14 +23,12 @@ from .prompts import (
 )
 
 try:
-    from ee.usage.utils.usage_entries import (
-        APICallStatusChoices,
-        APICallTypeChoices,
-        log_api_call,
-    )
+    from ee.usage.utils.usage_entries import log_api_call
 except ImportError:
-    APICallStatusChoices = None
-    APICallTypeChoices = None
+    # Usage metering is not installed (OSS build): evaluations run unlogged.
+    structlog.get_logger(__name__).info(
+        "usage_metering_unavailable", step="optimization_evaluation"
+    )
     log_api_call = None
 from evaluations.engine.refusals import input_too_large_refusal
 
@@ -301,36 +300,38 @@ class PromptOptimizer:
                     config={}, eval_class=eval_class
                 )
 
-                cols = Column.objects.filter(
-                    id__in=user_eval_metric_config["mapping"].values(),
-                    dataset=dataset,
-                    dataset__organization_id=dataset.organization_id,
-                    dataset__workspace_id=dataset.workspace_id,
-                    dataset__deleted=False,
-                ).values("id", "data_type")
-                col_map = {str(col["id"]): col["data_type"] for col in cols}
-                input_types = {
-                    key: col_map.get(str(value))
-                    if col_map.get(str(value)) in ["image", "audio"]
-                    else "text"
-                    for key, value in user_eval_metric_config["mapping"].items()
-                }
-                config = {"mappings": run_params, "input_data_types": input_types}
-                api_call_log_row = log_api_call(
-                    organization=dataset.organization,
-                    api_call_type=APICallTypeChoices.OPTIMISATION_EVALUATION.value,
-                    source="optimization",
-                    source_id=eval_metric.template.id,
-                    config=config,
-                    workspace=dataset.workspace,
-                )
+                # Usage logging needs the EE usage service; without it the
+                # evaluation still runs and is scored, just not logged.
+                if log_api_call is not None:
+                    cols = Column.objects.filter(
+                        id__in=user_eval_metric_config["mapping"].values(),
+                        dataset=dataset,
+                        dataset__organization_id=dataset.organization_id,
+                        dataset__workspace_id=dataset.workspace_id,
+                        dataset__deleted=False,
+                    ).values("id", "data_type")
+                    col_map = {str(col["id"]): col["data_type"] for col in cols}
+                    input_types = {
+                        key: col_map.get(str(value))
+                        if col_map.get(str(value)) in ["image", "audio"]
+                        else "text"
+                        for key, value in user_eval_metric_config["mapping"].items()
+                    }
+                    config = {"mappings": run_params, "input_data_types": input_types}
+                    api_call_log_row = log_api_call(
+                        organization=dataset.organization,
+                        api_call_type=APICallTypeChoices.OPTIMISATION_EVALUATION.value,
+                        source="optimization",
+                        source_id=eval_metric.template.id,
+                        config=config,
+                        workspace=dataset.workspace,
+                    )
 
-                if not api_call_log_row:
-                    api_call_log_row.status = APICallStatusChoices.ERROR.value
-                    api_call_log_row.save(update_fields=["status"])
-
-                if api_call_log_row.status != APICallStatusChoices.PROCESSING:
-                    raise Exception("API call not allowed.")
+                    if (
+                        not api_call_log_row
+                        or api_call_log_row.status != APICallStatusChoices.PROCESSING
+                    ):
+                        raise Exception("API call not allowed.")
 
                 eval_result = eval_instance.run(**run_params)
 
@@ -338,16 +339,17 @@ class PromptOptimizer:
                 output_type = eval_config.get("output", "score")
                 score, reason = self._process_eval_result(eval_result, output_type)
 
-                config_dict = json.loads(api_call_log_row.config)
-                config_dict.update(
-                    {
-                        "input": eval_result.eval_results[0].get("data"),
-                        "output": {"output": score, "reason": reason},
-                    }
-                )
-                api_call_log_row.config = json.dumps(config_dict)
-                api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                api_call_log_row.save(update_fields=["config", "status"])
+                if api_call_log_row is not None:
+                    config_dict = json.loads(api_call_log_row.config)
+                    config_dict.update(
+                        {
+                            "input": eval_result.eval_results[0].get("data"),
+                            "output": {"output": score, "reason": reason},
+                        }
+                    )
+                    api_call_log_row.config = json.dumps(config_dict)
+                    api_call_log_row.status = APICallStatusChoices.SUCCESS.value
+                    api_call_log_row.save(update_fields=["config", "status"])
 
                 # # Normalize score
                 # normalized_score = self._normalize_score(score, output_type)

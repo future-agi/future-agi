@@ -1,6 +1,11 @@
 import structlog
+from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRule
+from model_hub.services.automation_destinations import (
+    PROJECT_DESTINATIONS,
+    rule_actor,
+)
 from model_hub.utils.annotation_queue_helpers import (
     AUTOMATION_RULE_MATCH_LIMIT,
     evaluate_rule,
@@ -36,13 +41,17 @@ def _has_user_scoped_filter(rule):
 def run_due_automation_rules():
     """Evaluate enabled annotation automation rules whose cadence is due."""
     rules = (
-        AutomationRule.objects.select_related(
+        AutomationRule.no_workspace_objects.select_related(
             "queue",
             "queue__workspace",
             "organization",
             "created_by",
         )
-        .filter(deleted=False, enabled=True, queue__deleted=False)
+        .filter(deleted=False, enabled=True)
+        .filter(
+            Q(queue__deleted=False)
+            | Q(destination__in=PROJECT_DESTINATIONS, queue__isnull=True)
+        )
         .exclude(trigger_frequency="manual")
         .order_by("last_triggered_at", "created_at")
     )
@@ -68,9 +77,14 @@ def run_due_automation_rules():
             # Run as the rule's creator so any non-user-scoped filter that
             # still uses request-time context (workspace fallback, etc.)
             # has a sensible identity to fall back on.
+            actor = (
+                rule_actor(rule, rule.created_by)
+                if rule.destination in PROJECT_DESTINATIONS
+                else rule.created_by
+            )
             result = evaluate_rule(
                 rule,
-                user=rule.created_by,
+                user=actor,
                 cap=AUTOMATION_RULE_MATCH_LIMIT,
             )
         except Exception as exc:

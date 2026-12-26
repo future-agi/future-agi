@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "glean"
-version: "1.0.0"
+version: "1.0.1"
 name: "Glean"
 description: "Enterprise Work AI search, custom datasource indexing, and grounded assistant."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.glean.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.glean.com"

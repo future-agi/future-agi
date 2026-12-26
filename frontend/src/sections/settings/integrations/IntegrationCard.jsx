@@ -17,21 +17,30 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { fDateTime } from "src/utils/format-time";
-import {
-  useDeleteConnection,
-  useStartGitHubInstall,
-  useStartSlackInstall,
-} from "src/api/integrations";
+import { useDeleteConnection } from "src/api/integrations";
 import PlatformLogo from "./PlatformLogo";
 import StatusBadge from "./StatusBadge";
 import RunStatusBadge from "src/components/status-badge/StatusBadge";
 import { INSTALL_FLOWS, SKIP_SYNC_SETTINGS_PLATFORMS } from "./constants";
-import { getErrorMessage } from "./utils";
+import useIntegrationOAuthWindow from "./useIntegrationOAuthWindow";
+import IntegrationAdminOnly from "./IntegrationAdminOnly";
+import { useCanManageIntegrations } from "./access";
+import { useAuthContext } from "src/auth/hooks";
+import { ROLES } from "src/utils/rolePermissionMapping";
 
 export default function IntegrationCard({ connection }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  const { role } = useAuthContext();
+  const mayManage = useCanManageIntegrations();
+  // A role not known yet holds nothing back. GitHub belongs to the whole
+  // organization: its Owner or Admin only (can_manage_org_github).
+  const canManage =
+    !role ||
+    (connection.platform === "github"
+      ? [ROLES.OWNER, ROLES.ADMIN].includes(role)
+      : mayManage);
   const isActionOnly = SKIP_SYNC_SETTINGS_PLATFORMS.includes(
     connection.platform,
   );
@@ -51,14 +60,14 @@ export default function IntegrationCard({ connection }) {
   const lastSyncedAt = connection.last_synced_at || connection.lastSyncedAt;
 
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  const [connectionError, setConnectionError] = useState("");
   const { mutate: deleteConnection, isPending: deleting } =
     useDeleteConnection();
-  const startSlackInstall = useStartSlackInstall();
-  const startGitHubInstall = useStartGitHubInstall();
   const installFlow = INSTALL_FLOWS[connection.platform];
-  const startInstall =
-    connection.platform === "github" ? startGitHubInstall : startSlackInstall;
+  const oauthWindow = useIntegrationOAuthWindow({
+    onFinished: () => setDisconnectOpen(false),
+  });
+  const reconnecting =
+    oauthWindow.status === "waiting" || oauthWindow.status === "checking";
 
   const handleClick = () => {
     if (isActionOnly) {
@@ -82,21 +91,7 @@ export default function IntegrationCard({ connection }) {
   };
 
   const handleReconnect = () => {
-    setConnectionError("");
-    startInstall.mutate(connection.id, {
-      onSuccess: (response) => {
-        const installUrl = response.data?.result?.[installFlow.urlField];
-        if (installUrl) window.location.assign(installUrl);
-        else
-          setConnectionError(
-            `Could not start ${installFlow.label} authorization. Please try again.`,
-          );
-      },
-      onError: (error) =>
-        setConnectionError(
-          getErrorMessage(error, `Could not reconnect ${installFlow.label}.`),
-        ),
-    });
+    oauthWindow.open(connection.platform, { connectionId: connection.id });
   };
 
   return (
@@ -132,7 +127,7 @@ export default function IntegrationCard({ connection }) {
           {isActionOnly && connection.status === "active" ? (
             <RunStatusBadge
               status="connected"
-              icon={<Iconify icon="solar:check-circle-bold" width={14} />}
+              icon={<Iconify icon="solar:check-circle-bold" width={13} />}
             />
           ) : (
             <StatusBadge status={connection.status} />
@@ -183,36 +178,113 @@ export default function IntegrationCard({ connection }) {
                 ? `Connected ${createdAt ? fDateTime(createdAt) : "—"}. ${installFlow.manageText}`
                 : `Connected ${createdAt ? fDateTime(createdAt) : "—"}. Disconnecting will remove the API key and disable issue creation from Error Feed.`}
             </Typography>
-            {connectionError && (
-              <Alert severity="error" sx={{ mt: 2 }}>
-                {connectionError}
+            {oauthWindow.status === "waiting" && (
+              <Alert
+                severity="info"
+                sx={{ mt: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={oauthWindow.focus}
+                  >
+                    Focus window
+                  </Button>
+                }
+              >
+                Complete {installFlow?.label || "integration"} authorization in
+                the separate window.
+              </Alert>
+            )}
+            {oauthWindow.status === "closed" && (
+              <Alert
+                severity="warning"
+                sx={{ mt: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={oauthWindow.retry}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                {installFlow?.label || "Integration"} authorization window was
+                closed before completing.
+              </Alert>
+            )}
+            {oauthWindow.status === "blocked" && (
+              <Alert
+                severity="warning"
+                sx={{ mt: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={oauthWindow.retry}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                Your browser blocked the {installFlow?.label || "integration"}{" "}
+                authorization window. Allow pop-ups and try again.
+              </Alert>
+            )}
+            {oauthWindow.status === "error" && (
+              <Alert
+                severity="error"
+                sx={{ mt: 2 }}
+                action={
+                  <Button
+                    color="inherit"
+                    size="small"
+                    onClick={oauthWindow.retry}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                {oauthWindow.error ||
+                  `Could not reconnect ${installFlow?.label || "integration"}. Please try again.`}
               </Alert>
             )}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setDisconnectOpen(false)} size="small">
+            <Button
+              onClick={() => {
+                oauthWindow.dismiss();
+                setDisconnectOpen(false);
+              }}
+              size="small"
+            >
               Cancel
             </Button>
             {installFlow && (
-              <Button
-                onClick={handleReconnect}
-                size="small"
-                disabled={startInstall.isPending}
-              >
-                {startInstall.isPending
-                  ? "Connecting…"
-                  : `Reconnect ${installFlow.label}`}
-              </Button>
+              <IntegrationAdminOnly allowed={canManage}>
+                <Button
+                  onClick={handleReconnect}
+                  size="small"
+                  disabled={reconnecting || !canManage}
+                >
+                  {reconnecting
+                    ? "Connecting…"
+                    : `Reconnect ${installFlow.label}`}
+                </Button>
+              </IntegrationAdminOnly>
             )}
-            <Button
-              onClick={handleDisconnect}
-              color="error"
-              variant="contained"
-              size="small"
-              disabled={deleting}
-            >
-              {deleting ? "Disconnecting…" : "Disconnect"}
-            </Button>
+            <IntegrationAdminOnly allowed={canManage}>
+              <Button
+                onClick={handleDisconnect}
+                color="error"
+                variant="contained"
+                size="small"
+                disabled={deleting || !canManage}
+              >
+                {deleting ? "Disconnecting…" : "Disconnect"}
+              </Button>
+            </IntegrationAdminOnly>
           </DialogActions>
         </ClosableDialog>
       )}

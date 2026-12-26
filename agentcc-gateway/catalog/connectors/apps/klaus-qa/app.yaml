@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "klaus-qa"
-version: "1.0.0"
+version: "1.0.1"
 name: "Klaus"
 description: "Customer support quality assurance platform for conversation reviews, scorecards, and coaching."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.klausapp.com/en/articles/2281915-klaus-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.klausapp.com/en/articles/2281915-klaus-api"

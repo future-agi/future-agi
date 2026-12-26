@@ -40,7 +40,8 @@ export const P22_SWITCHES = Object.freeze([
   {
     part: OMEGA_PART.DEPLOY_NO_DOWNTIME,
     flippedBy: "P19 PX-DEPLOY-BLUEGREEN: no failed request across a switch",
-    shows: "Roll back dialog, settings redeploy note, new revision note",
+    shows:
+      "Redeploy dialog, Roll back dialog, settings redeploy note, new revision note",
   },
   {
     part: OMEGA_PART.DEPLOY_LANGGRAPH_JS,

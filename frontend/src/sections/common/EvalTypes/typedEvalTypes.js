@@ -9,7 +9,15 @@ export const TYPED_EVAL_TYPES = [
   { value: "remote", label: "Remote scorer" },
 ];
 
-const TYPED = new Set(TYPED_EVAL_TYPES.map((t) => t.value));
+/**
+ * The types a dataset, a task, a group, a composite or a tree cannot run: the
+ * server has no evaluator for them there, so every row would fail.
+ */
+export const OWN_PAGE_EVAL_TYPES = Object.freeze(
+  TYPED_EVAL_TYPES.map((t) => t.value),
+);
+
+const TYPED = new Set(OWN_PAGE_EVAL_TYPES);
 
 /** Whether an eval type is one of the typed types (dag, remote). */
 export const isTypedEvalType = (type) => TYPED.has(type);

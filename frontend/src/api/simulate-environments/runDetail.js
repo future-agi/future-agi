@@ -21,8 +21,22 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
-import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import {
+  sanitizeToolPayload,
+  sanitizeTranscriptDetailed,
+} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
+import {
+  fetchRunCalls,
+  refetchWaitingRunOnMount,
+  runSummaryKey,
+  runUpdateMatches,
+} from "./runCalls";
 import { scenarioCountsOf } from "./runs";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The run/execution DETAIL data source.
@@ -189,6 +203,14 @@ export function useRunDetail(
   { envName, callsShown = false } = {},
 ) {
   const queryClient = useQueryClient();
+  const summaryEnabled = !!executionId && !callsShown;
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: summaryEnabled,
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+    },
+  });
   const query = useQuery({
     queryKey: runSummaryKey(executionId),
     queryFn: async () => {
@@ -198,13 +220,24 @@ export function useRunDetail(
       return current?.requestedAt > data.requestedAt ? current : data;
     },
     // The calls table's own polls keep this fresh while it feeds it.
-    enabled: !!executionId && !callsShown,
+    enabled: summaryEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // Like the calls table, a finished run is read again while calls are scoring.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    refetchInterval: (queryState) => {
+      const active =
+        ACTIVE_EXECUTION_STATUSES.has(
+          queryState.state.data?.execution?.status,
+        ) || queryState.state.data?.summary?.scoring?.pending > 0;
+      // With the socket up too, as the calls table: not every change to a run
+      // sends an event, and an Epoch's check run sends almost none.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
+    },
     staleTime: 1000 * 60 * 5,
   });
   const execution = query.data?.execution;
@@ -469,8 +502,9 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} provider      `provider`.
  * @property {?number} durationS     `duration` (seconds).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
- *   at: ?number, toolCalls: ?any }>} turns  From `transcript`
- *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
+ *   thinking?: string, at: ?number, toolCalls: ?any }>} turns  From
+ *   `transcript` (voice `CallTranscriptSerializer`, chat
+ *   `ChatMessageSerializer`); `thinking` is a message's reasoning, if any.
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
  *   aiPct: ?number, words: number, silenceS: ?number, ttfwMs: ?number,
  *   toolCalls: number }} stats  `silenceS` has no backend field (GAP); `ttfwMs` comes from `ttfw_ms`.
@@ -495,8 +529,9 @@ function normalizeRole(role) {
   return r;
 }
 
-const displayJson = (value) =>
-  typeof value === "string" ? value : JSON.stringify(value);
+// Tool arguments and results, with leaked reasoning signatures and Python
+// message reprs taken out.
+const displayJson = (value) => sanitizeToolPayload(value);
 
 const finiteNumber = (value) => {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -564,6 +599,7 @@ export function functionCallTranscriptRows(calls = []) {
         .filter(Boolean)
         .join("\n"),
       start_time_seconds: relativeTime(call),
+      observed_start_time_ms: call.observed_start_time_ms,
       end_time_seconds: relativeTime(call, true),
       tool_calls: actor ? null : [call],
       tool_label: actor ? null : call.tool_label,
@@ -571,28 +607,101 @@ export function functionCallTranscriptRows(calls = []) {
   });
 }
 
-/** One stable timeline shared by the chat and voice drawers. */
-export function callTranscript(raw) {
-  const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
-  return [
-    ...transcript.map((turn) => ({
-      ...turn,
-      start_time_seconds: relativeTime(turn),
-      end_time_seconds: relativeTime(turn, true),
-    })),
-    ...functionCallTranscriptRows(raw?.function_calls),
-  ].sort((a, b) => {
-    const startA = a.start_time_seconds;
-    const startB = b.start_time_seconds;
-    if (startA == null) return startB == null ? 0 : 1;
-    if (startB == null) return -1;
-    // The agent's tool call carries the start of the turn whose reply reports
-    // its result, so on a tie it goes first.
-    return (
-      startA - startB ||
-      Number(a.speaker_role !== "tool") - Number(b.speaker_role !== "tool")
-    );
+function toolCallSummary(calls = []) {
+  return calls
+    .map((call) => {
+      const name = call?.name || call?.function?.name || "tool";
+      const args = call?.arguments ?? call?.function?.arguments;
+      return args != null
+        ? `Function call · ${name}\n→ args: ${displayJson(args)}`
+        : `Function call · ${name}`;
+    })
+    .join("\n");
+}
+
+const SANITIZED_ROLE = { agent: "assistant", customer: "user" };
+
+// One stored turn as display rows. A turn whose content is a Python message
+// repr or a list of reasoning/text/tool blocks becomes one row per message,
+// with the reasoning kept apart from the reply and its signature dropped. A
+// turn that held only redacted reasoning yields no row, never the ciphertext.
+// Voice rows have no reasoning pane: a reasoning-only message is skipped and
+// a tool-only message reads as its calls.
+function sanitizedTurnRows(turn, { voice }) {
+  const start = relativeTime(turn);
+  const end = relativeTime(turn, true);
+  const { handled, messages } = sanitizeTranscriptDetailed(turn?.content);
+  if (!handled) {
+    return [{ ...turn, start_time_seconds: start, end_time_seconds: end }];
+  }
+  return messages.flatMap((entry, idx) => {
+    const toolCalls = [
+      ...(idx === 0 && Array.isArray(turn.tool_calls) ? turn.tool_calls : []),
+      ...(entry.toolCalls || []),
+    ];
+    let content = entry.text;
+    if (voice && !content) {
+      if (!toolCalls.length) return [];
+      content = toolCallSummary(toolCalls);
+    }
+    return [
+      {
+        ...turn,
+        id: idx === 0 ? turn.id : `${turn.id || "turn"}-${idx}`,
+        speaker_role:
+          SANITIZED_ROLE[entry.role] || entry.role || turn.speaker_role,
+        content,
+        ...(entry.thinking && !voice ? { thinking: entry.thinking } : {}),
+        ...(entry.toolName && !turn.tool_label
+          ? { tool_label: `Tool result · ${entry.toolName}` }
+          : {}),
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+        start_time_seconds: start,
+        end_time_seconds: end,
+      },
+    ];
   });
+}
+
+function transcriptRows(raw, { voice }) {
+  const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
+  // A row split out of a stored turn sorts as that turn did, so the rows of
+  // one turn stay together and in their own order.
+  const sortRole = new Map();
+  const turnRows = transcript.flatMap((turn) =>
+    sanitizedTurnRows(turn, { voice }).map((row) => {
+      sortRole.set(row, turn?.speaker_role);
+      return row;
+    }),
+  );
+  const roleOf = (row) =>
+    sortRole.has(row) ? sortRole.get(row) : row.speaker_role;
+  // The shown start is kept inside the call, so rows from after its end share
+  // one; the observed start still tells which came first.
+  const placedAt = (row) => {
+    const observed = finiteNumber(row.observed_start_time_ms);
+    return observed == null ? row.start_time_seconds : observed / 1000;
+  };
+  return [...turnRows, ...functionCallTranscriptRows(raw?.function_calls)].sort(
+    (a, b) => {
+      const startA = placedAt(a);
+      const startB = placedAt(b);
+      if (startA == null) return startB == null ? 0 : 1;
+      if (startB == null) return -1;
+      // The agent's tool call carries the start of the turn whose reply reports
+      // its result, so on a tie it goes first.
+      return (
+        startA - startB ||
+        Number(roleOf(a) !== "tool") - Number(roleOf(b) !== "tool")
+      );
+    },
+  );
+}
+
+/** One stable timeline shared by the voice drawer, the voice compare column
+ * and the shared call view. */
+export function callTranscript(raw) {
+  return transcriptRows(raw, { voice: true });
 }
 
 // One eval cell from an `eval_metrics[evalId]` entry, reusing the product's
@@ -743,6 +852,29 @@ function isConversationPart(part) {
   );
 }
 
+// What was said in a stored turn's content: message reprs unwrapped, and
+// reasoning, tool and system parts left out.
+function conversationText(content) {
+  if (content == null) return "";
+  if (typeof content === "string") {
+    const { handled, messages } = sanitizeTranscriptDetailed(content);
+    if (!handled) return content;
+    return messages
+      .filter((entry) => !NON_CONVERSATION_ROLES.has(entry.role || ""))
+      .map((entry) => entry.text)
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (Array.isArray(content)) {
+    return content.map(conversationText).filter(Boolean).join("\n");
+  }
+  if (typeof content === "object") {
+    if (!isConversationPart(content)) return "";
+    return conversationText(content.content ?? content.text ?? "");
+  }
+  return String(content);
+}
+
 /**
  * Maps one raw `call-executions/{id}/` payload → a `CallDetail`. Pure and
  * exported for unit tests.
@@ -753,25 +885,35 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const transcriptRows = callTranscript(raw);
-  const turns = transcriptRows.map((row) => ({
+  // The chat rows keep each message's reasoning for the transcript's
+  // "Show reasoning" toggle.
+  const rows = transcriptRows(raw, { voice: false });
+  const turns = rows.map((row) => ({
     role: normalizeRole(row.speaker_role),
     speakerName: row.speaker_name || "",
     actorId: row.actor_id || "",
     actorRole: row.actor_role || "",
     channel: row.channel || "",
     text: messageText(row.content),
+    ...(row.thinking ? { thinking: row.thinking } : {}),
     at: row.start_time_seconds ?? null,
     toolCalls: row.tool_calls ?? null,
     toolLabel: row.tool_label ?? null,
   }));
 
-  const words = transcriptRows.reduce((total, row, index) => {
-    const role = turns[index].role || normalizeRole(row.role);
-    if (NON_CONVERSATION_ROLES.has(role)) return total;
-    const text = messageText(row.content, isConversationPart);
-    return total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0);
-  }, 0);
+  // Counted from the stored turns, where each part still says whether it is
+  // conversation; the display rows above have lost that.
+  const words = (Array.isArray(raw.transcript) ? raw.transcript : []).reduce(
+    (total, turn) => {
+      const role = normalizeRole(turn?.speaker_role || turn?.role);
+      if (NON_CONVERSATION_ROLES.has(role)) return total;
+      const text = conversationText(turn?.content);
+      return (
+        total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0)
+      );
+    },
+    0,
+  );
 
   const aiPct = raw.agent_talk_percentage ?? null;
   const evalMetrics = withScoringStatus(
@@ -858,6 +1000,33 @@ export function mapCallDetail(raw) {
  * @param {Object} [options]  Extra react-query options (e.g. `retry`, `meta`).
  */
 export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(enabled && callExecId);
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => {
+      if (event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN) {
+        return false;
+      }
+      if (event.call_execution_id) {
+        return event.call_execution_id === String(callExecId);
+      }
+      const cached = queryClient.getQueryData([
+        "simulation-call-detail-v3",
+        callExecId,
+      ]);
+      return Boolean(
+        cached?.test_execution_id &&
+          event.test_execution_id === String(cached.test_execution_id),
+      );
+    },
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-call-detail-v3", callExecId],
+      });
+    },
+  });
+
   return useQuery({
     ...options,
     queryKey: ["simulation-call-detail-v3", callExecId],
@@ -865,10 +1034,12 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       axios
         .get(endpoints.runResultsV3.callDetail(callExecId))
         .then((response) => response.data),
-    enabled: enabled && !!callExecId,
+    enabled: isEnabled,
     staleTime: 1000 * 60 * 5,
-    refetchInterval: (query) => {
-      const data = query.state.data;
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const data = queryState.state.data;
       // An eval still being scored lands while the drawer is open.
       const isScoring = (data?.evaluations ?? []).some(
         (evaluation) => evaluation?.status === SCORING_STATUS.PENDING,
@@ -883,13 +1054,19 @@ export function useCallExecutionV3Detail(callExecId, enabled = true, options) {
       const liveCall = ["pending", "queued", "ongoing", "analyzing"].includes(
         data?.status?.toLowerCase(),
       );
-      return liveCall ||
+      const active =
+        liveCall ||
         isScoring ||
         isLocalizing ||
         data?.csat_status === "pending" ||
-        data?.scoring_status === "pending"
-        ? 3000
-        : false;
+        data?.scoring_status === "pending";
+      // With the socket up too: a call's start, one of its several verdicts and
+      // a CSAT without a score send no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
     },
   });
 }
@@ -944,7 +1121,7 @@ export function useTrialRoutes(
 }
 
 // The shortest wait before reading a pending worker record again.
-export const READ_AGAIN_MIN_MS = 1000;
+export const READ_AGAIN_MIN_MS = MIN_FALLBACK_POLL_MS;
 
 /**
  * How long until a pending worker record is read again; false when none is due. Never 0, which turns polling off:
@@ -970,6 +1147,19 @@ export function useCallWorkers(
   callStatus = null,
   attempt = null,
 ) {
+  const queryClient = useQueryClient();
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(callExecutionId),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+      event.call_execution_id === String(callExecutionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-call-workers-v3", callExecutionId],
+      });
+    },
+  });
+
   return useQuery({
     queryKey: [
       "simulation-call-workers-v3",
@@ -1010,10 +1200,20 @@ export function useCallWorkers(
         : undefined,
     enabled: !!callExecutionId,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // The panel says so inline; this tab must not toast about a call the user isn't looking at.
     meta: { errorHandled: true },
-    refetchInterval: (query) =>
-      query.state.error ? false : readAgainDelay(query.state.data?.readAgainAt),
+    refetchInterval: (queryState) => {
+      if (queryState.state.error) return false;
+      const waitMs = readAgainDelay(queryState.state.data?.readAgainAt);
+      // With the socket up too: a read that finds no record sends no event.
+      if (connected && waitMs !== false) return waitMs;
+      return fallbackRefetchInterval(queryState, {
+        active: waitMs !== false,
+        baseMs: waitMs || MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
 }
 

@@ -69,7 +69,8 @@ class TestLogoutRetiresRefreshFamily:
         initial_access_id = _token_id(pair["access"])
         refresh_id = _token_id(pair["refresh"])
 
-        # Another independent session (SOS) has its own distinct family.
+        # Another independent session (SOS) is a single access row with no
+        # refresh token, outside every refresh family.
         operator = User.objects.create_user(
             email=f"op-{user.email}",
             password="test-password-123!",
@@ -79,7 +80,7 @@ class TestLogoutRetiresRefreshFamily:
         )
         other_pair = start_sos_session(user, operator=operator, source="test")
         other_access_id = _token_id(other_pair["access"])
-        other_refresh_id = _token_id(other_pair["refresh"])
+        assert "refresh" not in other_pair
 
         client = APIClient()
         with patch("accounts.views.user.verify_recaptcha", return_value=True):
@@ -105,10 +106,8 @@ class TestLogoutRetiresRefreshFamily:
         assert AuthToken.objects.get(id=ref1_id).refresh_family == family
         assert AuthToken.objects.get(id=ref2_id).refresh_family == family
 
-        # The separate session has a different family.
-        other_family = AuthToken.objects.get(id=other_access_id).refresh_family
-        assert other_family is not None
-        assert other_family != family
+        # The separate session is in no family.
+        assert AuthToken.objects.get(id=other_access_id).refresh_family is None
 
         # Seed cache entries to verify logout clears all retired family cache keys.
         cache.set(
@@ -141,9 +140,8 @@ class TestLogoutRetiresRefreshFamily:
         assert cache.get(f"access_token_{ref1_id}") is None
         assert cache.get(f"access_token_{ref2_id}") is None
 
-        # The separate session family stays active and cached.
+        # The separate session stays active and cached.
         assert AuthToken.objects.get(id=other_access_id).is_active is True
-        assert AuthToken.objects.get(id=other_refresh_id).is_active is True
         assert cache.get(f"access_token_{other_access_id}") is not None
 
     def test_logout_closes_socket_on_earlier_family_access_row_only(self):

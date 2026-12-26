@@ -31,6 +31,8 @@ type accountQuotaState struct {
 	cacheWriteTokens         int64
 	totalPromptTokens        int64
 	estimatedCacheSavingsUSD float64
+	reservedTokens           int64   // outstanding pre-dispatch reservations (local store only)
+	reservedUSD              float64 // outstanding pre-dispatch reservations (local store only)
 	cooldownUntil            time.Time
 	cooldownReason           string
 	consecutiveFailures      int
@@ -43,16 +45,28 @@ type accountQuotaState struct {
 // QuotaTracker tracks real-time upstream rate limits, daily/monthly soft caps,
 // and automatic timed cooldowns across pooled accounts.
 type QuotaTracker struct {
-	mu     sync.RWMutex
-	states map[string]*accountQuotaState
-	now    func() time.Time
+	mu           sync.RWMutex
+	states       map[string]*accountQuotaState
+	store        QuotaStore
+	now          func() time.Time
+	reservations map[string]*quotaReservation
+	resvTTL      time.Duration
+}
+
+// SetStore attaches a durable/shared QuotaStore so daily token and monthly USD
+// caps survive restarts and are shared across replicas.
+func (q *QuotaTracker) SetStore(store QuotaStore) {
+	q.mu.Lock()
+	q.store = store
+	q.mu.Unlock()
 }
 
 // NewQuotaTracker constructs a QuotaTracker using time.Now.
 func NewQuotaTracker() *QuotaTracker {
 	return &QuotaTracker{
-		states: make(map[string]*accountQuotaState),
-		now:    time.Now,
+		states:       make(map[string]*accountQuotaState),
+		now:          time.Now,
+		reservations: make(map[string]*quotaReservation),
 	}
 }
 
@@ -154,6 +168,12 @@ func (q *QuotaTracker) RecordUsage(accountID string, tokens int64, usd float64) 
 	if usd > 0 {
 		st.monthlyUSDUsed += usd
 	}
+	if q.store != nil && (tokens > 0 || usd > 0) {
+		if d, m, ok := q.store.IncrementQuotaUsage(accountID, st.dailyResetDay, st.monthlyResetMonth, tokens, usd); ok {
+			st.dailyTokensUsed = d
+			st.monthlyUSDUsed = m
+		}
+	}
 	st.lastUpdatedAt = now
 }
 
@@ -167,13 +187,21 @@ func (q *QuotaTracker) RecordCacheUsage(accountID string, usage CacheUsage) {
 	defer q.mu.Unlock()
 
 	st := q.getOrCreateLocked(accountID, now)
-	if usage.TotalTokens > 0 {
-		st.dailyTokensUsed += usage.TotalTokens
-	} else if usage.PromptTokens > 0 {
-		st.dailyTokensUsed += usage.PromptTokens
+	addedTokens := usage.TotalTokens
+	if addedTokens <= 0 && usage.PromptTokens > 0 {
+		addedTokens = usage.PromptTokens
+	}
+	if addedTokens > 0 {
+		st.dailyTokensUsed += addedTokens
 	}
 	if usage.USDUsed > 0 {
 		st.monthlyUSDUsed += usage.USDUsed
+	}
+	if q.store != nil && (addedTokens > 0 || usage.USDUsed > 0) {
+		if d, m, ok := q.store.IncrementQuotaUsage(accountID, st.dailyResetDay, st.monthlyResetMonth, addedTokens, usage.USDUsed); ok {
+			st.dailyTokensUsed = d
+			st.monthlyUSDUsed = m
+		}
 	}
 	if usage.CacheReadTokens > 0 {
 		st.cacheReadTokens += usage.CacheReadTokens
@@ -289,6 +317,9 @@ func (q *QuotaTracker) Delete(accountID string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	delete(q.states, accountID)
+	if q.store != nil {
+		q.store.DeleteQuotaUsage(accountID)
+	}
 }
 
 // IsCooling reports whether accountID is currently in an active cooldown window.
@@ -326,10 +357,18 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 		return QuotaSnapshot{RPMRemainingPct: 100, TPMRemainingPct: 100, HeadroomPct: 100}
 	}
 	now := q.now()
+	day := now.UTC().Format("2006-01-02")
+	month := now.UTC().Format("2006-01")
 	q.mu.RLock()
 	st, ok := q.states[acct.ID]
-	if !ok {
-		q.mu.RUnlock()
+	store := q.store
+	var cp accountQuotaState
+	if ok {
+		cp = *st
+	}
+	q.mu.RUnlock()
+
+	if !ok && store == nil {
 		return QuotaSnapshot{
 			RPMRemainingPct: 100,
 			TPMRemainingPct: 100,
@@ -338,17 +377,17 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 			MonthlyUSDCap:   acct.MonthlyUSDCap,
 		}
 	}
-	// Copy under read lock to avoid races.
-	cp := *st
-	q.mu.RUnlock()
-
-	day := now.UTC().Format("2006-01-02")
 	if cp.dailyResetDay != day {
 		cp.dailyTokensUsed = 0
 	}
-	month := now.UTC().Format("2006-01")
 	if cp.monthlyResetMonth != month {
 		cp.monthlyUSDUsed = 0
+	}
+	if store != nil {
+		if d, m, storeOK := store.GetQuotaUsage(acct.ID, day, month); storeOK {
+			cp.dailyTokensUsed = d
+			cp.monthlyUSDUsed = m
+		}
 	}
 	if !cp.cooldownUntil.IsZero() && !now.Before(cp.cooldownUntil) {
 		cp.cooldownUntil = time.Time{}

@@ -26,7 +26,7 @@ const NoVariables = () => {
         <Typography typography="body1" fontWeight="fontWeightBold">
           No Variables
         </Typography>
-        <Typography typography="body2" lineHeight="22px" color="text.primary">
+        <Typography typography="body2" lineHeight="20px" color="text.primary">
           Use variables to test the prompt across different scenarios. You can
           create a variable inline like this:
           <Typography

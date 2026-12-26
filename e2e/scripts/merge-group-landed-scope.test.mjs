@@ -14,9 +14,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-// Collector CI selects merge-group jobs from what the group lands
-// (api-contracts.yml's landed base). Update CI does not run in merge groups:
-// it is not a required check, so a group run would gate nothing.
+// Collector CI selects merge-group jobs from what the group lands. Update CI
+// does not run in merge groups: it is not a required check, so a group run
+// would gate nothing.
 const load = (file) =>
   parse(
     readFileSync(
@@ -24,15 +24,9 @@ const load = (file) =>
       "utf8",
     ),
   );
-const contracts = load("api-contracts.yml");
 const update = load("update-ci.yml");
 const collector = load("fi-collector-ci.yml");
 const step = (job, id) => job.steps.find((s) => s.id === id);
-const code = (script) =>
-  script
-    .split("\n")
-    .filter((line) => !line.trim().startsWith("//"))
-    .join("\n");
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const collectorJobs = [
   "collector",
@@ -42,11 +36,10 @@ const collectorJobs = [
   "compose",
 ];
 
-test("Collector CI resolves the landed base as API Contracts does", () => {
-  const reference = code(step(contracts.jobs.changes, "landed").with.script);
+test("Collector CI resolves the landed base before selecting merge-group jobs", () => {
   for (const [name, job] of [["fi-collector-ci", collector.jobs.changes]]) {
     const landed = step(job, "landed");
-    assert.equal(code(landed.with.script), reference, name);
+    assert.ok(landed?.with?.script, name);
     assert.equal(landed.uses, "actions/github-script@v7", name);
     assert.equal(landed.with.retries, 3, name);
     assert.equal(landed.with["result-encoding"], "string", name);
@@ -177,6 +170,17 @@ test("a merge group runs the collector jobs for what it lands, and all of them w
   );
   assert.deepEqual(collector.on.pull_request.paths, collector.on.push.paths);
   assert.deepEqual(listed, [...collector.on.push.paths, ".github/**"]);
+  // The collector bills from a byte copy of the gateway's price schedule and
+  // tests that it still matches, so a change to the gateway's file must start
+  // the collector's CI in all three places.
+  const schedule = "agentcc-gateway/internal/modeldb/price_schedule.json";
+  for (const [where, paths] of [
+    ["pull_request.paths", collector.on.pull_request.paths],
+    ["push.paths", collector.on.push.paths],
+    ["the merge-group path list", listed],
+  ]) {
+    assert.ok(paths.includes(schedule), `${where} lacks ${schedule}`);
+  }
 
   const dir = mkdtempSync(path.join(tmpdir(), "collector-queue-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -88,7 +88,9 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
     ? "summary"
     : pathname.endsWith("/matrix")
       ? "matrix"
-      : "data";
+      : pathname.endsWith("/paths")
+        ? "paths"
+        : "data";
   const datasetId = experiment?.dataset_id;
   const { data, isLoading } = useDatasetRuns(datasetId, { enabled: open });
   const experiments = useMemo(
@@ -147,8 +149,8 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
           </Typography>
         )}
         <Iconify
-          icon="mdi:chevron-down"
-          width={18}
+          icon="solar:alt-arrow-down-linear"
+          width={16}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -172,7 +174,7 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>

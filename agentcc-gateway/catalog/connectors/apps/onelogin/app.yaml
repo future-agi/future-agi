@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "onelogin"
-version: "1.0.0"
+version: "1.0.1"
 name: "OneLogin"
 description: "Cloud identity and access management suite providing workforce SSO, directory sync, and Smart MFA."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"

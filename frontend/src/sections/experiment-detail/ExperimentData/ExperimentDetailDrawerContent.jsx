@@ -11,7 +11,7 @@ import {
   Skeleton,
   Button,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -64,7 +64,7 @@ export const StatusCellRenderer = (props) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         Error
@@ -155,7 +155,7 @@ StatusCellRenderer.propTypes = {
 const EXPERIMENT_DRAWER_THEME_PARAMS = {
   headerColumnBorder: { width: "0px" },
   headerBackgroundColor: "background.paper",
-  fontSize: "12px",
+  fontSize: "11px",
 };
 
 export default function ExperimentDetailDrawerContent({
@@ -630,8 +630,8 @@ export default function ExperimentDetailDrawerContent({
                   src="/assets/icons/ic_copy.svg"
                   alt="Copy"
                   sx={{
-                    width: "12px",
-                    height: "12px",
+                    width: "11px",
+                    height: "11px",
                     color: "text.disabled",
                     cursor: "pointer",
                     flexShrink: 0,
@@ -647,8 +647,8 @@ export default function ExperimentDetailDrawerContent({
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     color: "status.danger.fg",
                   }}
                 />
@@ -664,8 +664,8 @@ export default function ExperimentDetailDrawerContent({
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
                   sx={{
-                    height: "16px",
-                    width: "16px",
+                    height: "14px",
+                    width: "14px",
                     color: "status.success.fg",
                   }}
                 />
@@ -727,7 +727,7 @@ export default function ExperimentDetailDrawerContent({
                 arrow
               >
                 <Iconify
-                  width={16}
+                  width={14}
                   icon="solar:info-circle-linear"
                   sx={{ color: "text.disabled", marginLeft: 0.5 }}
                 />

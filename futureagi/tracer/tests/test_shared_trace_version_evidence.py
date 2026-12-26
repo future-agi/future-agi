@@ -53,9 +53,20 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
 )
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import trace_detail_reads
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
+from tracer.tests.test_recording_trace_detail_parity import (
+    NO_RECORDINGS,
+    RUN_TEST_ID_KEY,
+    _marked,
+    _run,
+)
 from tracer.tests.test_recording_trace_evidence import _client_on, _Driver
 from tracer.tests.test_simulation_call_recordings import (
     CALL_URL,
@@ -342,6 +353,39 @@ def test_a_shared_trace_with_every_stored_row_served_still_reads_the_evidence(
     assert STEREO_URL in _served(served["plain"].json()["data"])
 
 
+def test_a_shared_trace_reads_the_evidence_of_the_spans_it_leaves_out(
+    api_client, auth_client, observe_project, organization, workspace, monkeypatch
+):
+    """A trace past the span limit opens with its first spans; a call or a
+    run that only a later span names, in its attributes or in its resource
+    attributes, still decides its recordings."""
+    call = linked_call(organization, workspace, "traces")
+    run_test, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    seeded = _Seeded(observe_project)
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 1)
+
+    def opened(name, last_span, resources=None):
+        trace_id = seeded.add(
+            name,
+            linked_attributes(None),
+            children=[last_span],
+            children_started=seeded.start + timedelta(minutes=30),
+            child_resource_attributes=resources,
+        )
+        resolved = _open(api_client, _shared_link(auth_client, trace_id))
+        assert resolved.status_code == status.HTTP_200_OK, resolved.content
+        data = resolved.json()["data"]
+        assert data["spans_truncated"] is True
+        (entry,) = data["observation_spans"]
+        assert entry["children"] == []
+        return _served(data)
+
+    assert STEREO_URL in opened("plain", CHILD_ATTRIBUTES)
+    assert "://" not in opened("linked", linked_attributes(call.id))
+    marked = _marked({}, {RUN_TEST_ID_KEY: run_test.id})
+    assert "://" not in opened("marked", CHILD_ATTRIBUTES, marked)
+
+
 # Attributes of a span version that the evidence read selects nothing in
 # (``evidence_aliases_sql``): string values only, so ``attributes_extra``
 # holds none, under keys that are no link spelling, simulation mark, raw
@@ -398,14 +442,23 @@ def _no_row(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The wall the link's reads share has run out before the evidence read.
+    # The wall the link's reads share has run out before the span read.
     monkeypatch.setattr(trace_detail_reads, "TRACE_DETAIL_DEADLINE_MS", 1)
+
+
+def _evidence_out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The span read left the evidence read too little of the wall.
+    def execute(*_args: Any) -> list[dict[str, Any]]:
+        raise ReadDeadlineExceeded("read deadline exceeded")
+
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", execute)
 
 
 FAILURES: dict[str, Callable[[pytest.MonkeyPatch], None]] = {
     "store_error": _store_error,
     "no_row": _no_row,
     "out_of_time": _out_of_time,
+    "evidence_out_of_time": _evidence_out_of_time,
 }
 
 
@@ -428,10 +481,15 @@ def test_a_shared_trace_is_unavailable_when_the_version_evidence_read_fails(
     detail = auth_client.get(f"/tracer/trace/{trace_id}/")
 
     # No verdict, so no trace: the link answers as it does any read it
-    # cannot complete, with no span and no trace header at all.
-    assert resolved.status_code == status.HTTP_404_NOT_FOUND
+    # cannot complete, with no span and no trace header at all. A read that
+    # ran out of time says so: the trace is there.
     body = resolved.json()
-    assert "no longer exists" in body["detail"]
+    if failure in ("out_of_time", "evidence_out_of_time"):
+        assert resolved.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert body["code"] == "service_unavailable"
+    else:
+        assert resolved.status_code == status.HTTP_404_NOT_FOUND
+        assert "no longer exists" in body["detail"]
     assert "data" not in body
     assert "trace" not in body
     text = resolved.content.decode()
@@ -498,7 +556,11 @@ def test_a_shared_trace_is_unavailable_on_a_client_with_server_read_only_mode(
     driver = _Driver(project_id, trace_id)
     client = _client_on(monkeypatch, driver, server_enforced_readonly=True)
     assert client.server_enforced_readonly is True
-    resolved = _open(api_client, path)
+    # Readers off, as this release ships them: the trajectory read-state probe
+    # is not part of this read, and whether it ran here would depend on what
+    # an earlier test left in the process-wide state cache.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        resolved = _open(api_client, path)
 
     # Nothing reached the store: neither the size probe nor the evidence
     # statement.
@@ -604,6 +666,9 @@ def test_a_shared_trace_of_an_unknown_organization_reads_no_version_evidence(
     # A read, were one sent, would find no row and leave the link unavailable.
     monkeypatch.setattr(
         simulation_recordings, "evidence_execute", evidence_execute_for({}, sent)
+    )
+    monkeypatch.setattr(
+        "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
     )
     link = SimpleNamespace(
         id=uuid.uuid4(),

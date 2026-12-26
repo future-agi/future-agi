@@ -76,4 +76,32 @@ describe("KnowledgeBase sheet view failed status", () => {
     expect(screen.getByText("Indexing Failed")).toBeInTheDocument();
     expect(screen.getByText(/2 files failed to index/i)).toBeInTheDocument();
   });
+
+  // A knowledge base made from a dataset has rows and no files: the files read
+  // sends its own status with status_count 0.
+  it("speaks of no files when the knowledge base has none", () => {
+    const { unmount } = renderWithProviders(
+      <Status status={{ status: "Processing", status_count: 0 }} />,
+    );
+    expect(
+      screen.getByText("We're indexing this knowledge base."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You've added/)).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <Status status={{ status: "Failed", status_count: 0 }} />,
+    );
+    expect(
+      screen.getByText(/delete this knowledge base and create a new one/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/this file/)).toBeNull();
+  });
+
+  it("still counts the files being added", () => {
+    renderWithProviders(
+      <Status status={{ status: "Processing", status_count: 1 }} />,
+    );
+    expect(screen.getByText(/You've added 1 file\./)).toBeInTheDocument();
+  });
 });

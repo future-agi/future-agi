@@ -1,6 +1,5 @@
 import ast
 import io
-import json
 import statistics
 from itertools import islice
 
@@ -32,6 +31,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size, enforce_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -39,6 +39,7 @@ from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
 from tfc.routers import primary_required, uses_db
+from tfc.utils.api_contracts import read_only_post
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_rows_q,
@@ -46,6 +47,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import MAX_PAGE_SIZE
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -60,9 +62,10 @@ from tracer.serializers.project_version import (
 )
 from tracer.services.analysis_retention import (
     fence_analysis_sources,
+    read_session_aliases,
     retire_instant_tasks_for_spans,
 )
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, span_writer
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
@@ -76,12 +79,62 @@ from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
 _VERSION_SPAN_BATCH_SIZE = 1000
+# Trace ids bound into one statement of the run insights read. Parameters are
+# inlined (about 40 bytes a UUID) and ClickHouse parses at most max_query_size
+# (256 KiB) of a statement.
+_INSIGHTS_TRACE_BATCH_SIZE = 2500
 
 ## TODO: need a major revamp. queries are wrong.
 
 
+def _widen_range(
+    ranges: dict[str, tuple[float, float]], trace_id: str, value: float
+) -> None:
+    low, high = ranges.get(trace_id, (value, value))
+    ranges[trace_id] = (min(low, value), max(high, value))
+
+
+def _outlier_trace_ids(
+    ranges: dict[str, tuple[float, float]], mean: float, std: float
+) -> set[str]:
+    """The traces with a value more than 1.96 standard deviations from the mean.
+    The one furthest from the mean is the lowest or the highest of a trace."""
+    if not std:
+        return set()
+    return {
+        trace_id
+        for trace_id, (low, high) in ranges.items()
+        if max(abs((low - mean) / std), abs((high - mean) / std)) > 1.96
+    }
+
+
+def _parse_zero_based_pagination(
+    raw_page_number: int | str | None,
+    raw_page_size: int | str | None,
+    *,
+    default_page_size: int = 30,
+    max_page_size: int | None = None,
+) -> tuple[int, int]:
+    """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
+    try:
+        page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
+    except (TypeError, ValueError):
+        page_number = 0
+    page_size = clamp_page_size(
+        raw_page_size, default=default_page_size, max_page_size=max_page_size
+    )
+    return page_number, page_size
+
+
 def _get_request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    if hasattr(request, "organization"):
+        return request.organization
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    from accounts.utils import get_user_organization
+
+    return get_user_organization(user)
 
 
 def _project_workspace_scope_q(request, project_prefix="project__"):
@@ -170,6 +223,19 @@ def _soft_delete_project_version_tree(project_versions):
     project_versions = list(project_versions)
     if not project_versions:
         return []
+    # A ClickHouse read, so before the projects are locked. A trace added to
+    # another session meanwhile leaves that session to the queued retry.
+    session_ids = list(
+        Trace.no_workspace_objects.using("default")
+        .filter(
+            project_version_id__in=[version.id for version in project_versions],
+            session_id__isnull=False,
+        )
+        .order_by()
+        .values_list("session_id", flat=True)
+        .distinct()
+    )
+    session_aliases = read_session_aliases(session_ids)
 
     with transaction.atomic(using="default"):
         # Bulk requests must acquire every project fence before any child lock.
@@ -188,7 +254,7 @@ def _soft_delete_project_version_tree(project_versions):
         )
         # Reuse retirement-before-eval-sweep ordering and the same transaction;
         # capture trace/session lineage before the source rows are tombstoned.
-        _soft_delete_trace_tree(traces)
+        _soft_delete_trace_tree(traces, session_aliases=session_aliases)
         retired_trace_ids = [trace.id for trace in traces]
         # The trace tree advanced the analysis epoch of each of these projects.
         fenced_project_ids = {trace.project_id for trace in traces}
@@ -205,9 +271,18 @@ def _soft_delete_project_version_tree(project_versions):
             # Span and trace version FKs are independently nullable. Preserve
             # the direct version cascade even for spans outside its trace set.
             # Spans of another project keep their own lifecycle.
-            project_version.observation_spans.filter(
+            version_spans = project_version.observation_spans.filter(
                 project_id=project_version.project_id
-            ).update(deleted=True, deleted_at=now)
+            )
+            # Their traces stay live, so no trace tombstone covers them: the
+            # deleted rows go to ClickHouse ``spans`` after commit.
+            span_ids = (
+                list(version_spans.values_list("pk", flat=True))
+                if span_writer.span_dual_write_enabled()
+                else []
+            )
+            version_spans.update(deleted=True, deleted_at=now, updated_at=now)
+            span_writer.mirror_stored_spans_on_commit(span_ids)
 
             project_version.deleted = True
             project_version.deleted_at = now
@@ -222,15 +297,32 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = ProjectVersionSerializer
 
+    _MUTATING_ACTIONS = frozenset(
+        {
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "delete_runs",
+            "project_version_winner",
+            "update_project_version_config",
+            "add_annotations",
+        }
+    )
+
     def check_permissions(self, request: Request) -> None:
         super().check_permissions(request)
-        if self.action not in {"destroy", "delete_runs"}:
+        if self.action not in self._MUTATING_ACTIONS:
             return
+        org = _get_request_organization(request)
+        if org is None:
+            self.permission_denied(
+                request, message="An active organization is required."
+            )
         if getattr(request, "workspace", None) is not None:
             return
-        org = getattr(request, "organization", None)
         has_global_access = getattr(request.user, "has_global_workspace_access", None)
-        if org is None or has_global_access is None or not has_global_access(org):
+        if has_global_access is None or not has_global_access(org):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
@@ -243,11 +335,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         project_version_id = self.kwargs.get("pk")
 
         request_organization = _get_request_organization(self.request)
+        if request_organization is None:
+            return ProjectVersion.objects.none()
 
         # Get base queryset with automatic filtering from mixin, then add an
-        # explicit organization guard for ProjectVersion's indirect project FK.
+        # explicit organization and live-parent guard for ProjectVersion's project FK.
         query_Set = (
-            super().get_queryset().filter(project__organization=request_organization)
+            super()
+            .get_queryset()
+            .filter(project__organization=request_organization, project__deleted=False)
         )
 
         if project_version_id:
@@ -255,7 +351,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = self.request.query_params.get("project_id")
         search_name = self.request.query_params.get("search_name", "")
-        deleted = self.request.query_params.get("deleted", False)
+        deleted_param = self.request.query_params.get("deleted", "false")
+        is_deleted = str(deleted_param).strip().lower() == "true"
 
         if search_name:
             query_Set = query_Set.filter(name__icontains=search_name)
@@ -263,8 +360,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         if project_id:
             query_Set = query_Set.filter(project_id=project_id)
 
-        if deleted:
-            query_Set = query_Set.filter(deleted=deleted)
+        query_Set = query_Set.filter(deleted=is_deleted)
 
         return query_Set
 
@@ -317,10 +413,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(get_error_message("CONFIG_MISSING"))
 
             request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
             project = Project.objects.get(
                 _project_workspace_scope_q(self.request, project_prefix=""),
                 id=project_id,
                 organization=request_organization,
+                deleted=False,
             )
             result = {}
 
@@ -350,6 +449,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             base_query = (
                 ObservationSpan.objects.using("default")
                 .filter(project=project)
+                .exclude(project_version_id__isnull=True)
                 .values("project_version_id")
                 .annotate(
                     avg_latency_ms=Coalesce(
@@ -492,13 +592,29 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            for obj in base_query:
-                sum = 0
+            rows = list(base_query)
+            version_ids = [
+                obj["project_version_id"]
+                for obj in rows
+                if obj.get("project_version_id") is not None
+            ]
+            versions_by_id = ProjectVersion.objects.filter(
+                id__in=version_ids,
+                project=project,
+            ).in_bulk()
+            versions_to_update = []
+
+            for obj in rows:
+                pv_id = obj["project_version_id"]
+                project_version = versions_by_id.get(pv_id)
+                if project_version is None:
+                    continue
+                total_score = 0
                 for key, value in parsed_config.items():
                     if key == "avg_latency_ms":
-                        sum -= obj["avg_latency_ms"] * value
+                        total_score -= obj["avg_latency_ms"] * value
                     elif key == "avg_cost":
-                        sum += obj["avg_cost"] * value
+                        total_score += obj["avg_cost"] * value
                     else:
                         if "**" in key:
                             key_parts = key.split("**")
@@ -510,7 +626,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and choice in req_obj
                             ):
-                                sum += req_obj[choice]["score"] * value
+                                total_score += req_obj[choice]["score"] * value
                         else:
                             req_obj = obj.get(f"metric_{key}")
                             if (
@@ -518,16 +634,16 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and "score" in req_obj
                             ):
-                                sum += req_obj["score"] * value
+                                total_score += req_obj["score"] * value
 
-                # Update the project version with the calculated sum
-                project_version = ProjectVersion.objects.get(
-                    id=obj["project_version_id"],
-                    project=project,
+                project_version.avg_eval_score = total_score
+                versions_to_update.append(project_version)
+                result[project_version.id] = total_score
+
+            if versions_to_update:
+                ProjectVersion.objects.bulk_update(
+                    versions_to_update, ["avg_eval_score"]
                 )
-                project_version.avg_eval_score = sum
-                project_version.save(update_fields=["avg_eval_score"])
-                result[project_version.id] = sum
 
             if not result:
                 return self._gm.bad_request("No project versions found for project")
@@ -556,10 +672,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     current_rank += 1
 
             winner_id = sorted_versions[0][0]
-            winner = ProjectVersion.objects.get(
-                id=winner_id,
-                project=project,
+            winner = next(
+                (pv for pv in versions_to_update if str(pv.id) == winner_id),
+                None,
             )
+            if winner is None:
+                winner = ProjectVersion.objects.get(
+                    id=winner_id,
+                    project=project,
+                )
 
             try:
                 project_version_winner_qs = ProjectVersionWinner.objects.get(
@@ -596,8 +717,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error updating Project Version Winner: {get_error_message('ERROR_UPDATING_PROJECT_VERSION_WINNNER')}"
             )
 
+    # The CSV of the runs the page already shows; nothing is stored.
+    @read_only_post
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
+        # The CSV has no row count or next page to show that rows are missing, so
+        # a page over the limit is refused, never shortened.
+        enforce_page_size(request.query_params.get("page_size"))
         try:
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
@@ -609,12 +735,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             request_organization = _get_request_organization(request)
+            if request_organization is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
             try:
                 project = Project.objects.get(
                     _project_workspace_scope_q(request, project_prefix=""),
                     id=project_id,
                     organization=request_organization,
+                    deleted=False,
                 )
             except Project.DoesNotExist:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
@@ -1077,8 +1206,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 winner_config = project_version_winner.version_mapper
 
             # Apply pagination
-            page_number = int(self.request.query_params.get("page_number", 0))
-            page_size = int(self.request.query_params.get("page_size", 30))
+            page_number, page_size = _parse_zero_based_pagination(
+                self.request.query_params.get("page_number"),
+                self.request.query_params.get("page_size"),
+                default_page_size=30,
+                max_page_size=MAX_PAGE_SIZE,
+            )
             start = page_number * page_size
             end = start + page_size
 
@@ -1185,11 +1318,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         try:
             request_organization = _get_request_organization(self.request)
-            project_versions = ProjectVersion.objects.filter(
-                _project_workspace_scope_q(self.request),
-                id__in=project_version_ids,
-                project__organization=request_organization,
-            )
+            if request_organization is None:
+                project_versions = ProjectVersion.objects.none()
+            else:
+                project_versions = ProjectVersion.objects.filter(
+                    _project_workspace_scope_q(self.request),
+                    id__in=project_version_ids,
+                    project__organization=request_organization,
+                    project__deleted=False,
+                )
             deleted_ids = _soft_delete_project_version_tree(project_versions)
 
             return self._gm.success_response(
@@ -1210,11 +1347,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_version_id = self.request.data.get("project_version_id")
             visibility = self.request.data.get("visibility", {})
+            request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request("Project version not found")
             try:
                 project_version = ProjectVersion.objects.get(
                     _project_workspace_scope_q(self.request),
                     id=project_version_id,
-                    project__organization=_get_request_organization(self.request),
+                    project__organization=request_organization,
+                    project__deleted=False,
                 )
             except ProjectVersion.DoesNotExist:
                 return self._gm.bad_request("Project version not found")
@@ -1257,10 +1398,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 for project_version in serializer.data
             ]
 
-            page_number = self.request.query_params.get("page_number", 0)
-            page_size = self.request.query_params.get("page_size", 30)
-            start = int(page_number) * int(page_size)
-            end = start + int(page_size)
+            page_number, page_size = _parse_zero_based_pagination(
+                self.request.query_params.get("page_number"),
+                self.request.query_params.get("page_size"),
+                default_page_size=30,
+            )
+            start = page_number * page_size
+            end = start + page_size
             total = len(project_version_ids)
 
             project_version_ids = project_version_ids[start:end]
@@ -1284,10 +1428,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             project_version_id = self.request.data.get("project_version_id")
             annotation_values = self.request.data.get("annotation_values")
             organization = _get_request_organization(self.request)
+            if organization is None:
+                return self._gm.bad_request("Project version not found")
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
                 project__organization=organization,
+                project__deleted=False,
             )
 
             if not project_version:
@@ -1351,10 +1498,14 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             if not project_version_id:
                 raise Exception("Project version id is required")
 
+            request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request("Project version not found")
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
-                project__organization=_get_request_organization(self.request),
+                project__organization=request_organization,
+                project__deleted=False,
             )
 
             # Get trace IDs in a single query
@@ -1374,7 +1525,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            # Single CH fetch covers both the window-wide aggregate
+            # One pass over the spans covers both the run-wide aggregate
             # (avg_latency/avg_cost/stddev/avg_tokens) and the per-span
             # outlier scan that used to issue two ORM queries. Python
             # ``statistics.pstdev`` matches Django's default ``StdDev``
@@ -1386,11 +1537,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             trace_ids_str = [str(tid) for tid in trace_ids]
             # Pinned to the version's project: the same trace id can exist in
             # another project, whose spans must not enter these metrics.
-            with get_reader() as reader:
-                ch_spans = reader.list_by_trace_ids(
-                    trace_ids_str, project_id=str(project_version.project_id)
-                )
-
+            # Only scalar metrics are read here (latency, cost, tokens and the
+            # parent/trace ids): no content and no trajectory pointer column
+            # is projected and nothing is hydrated, so an items_v1 span whose
+            # items are not readable yet cannot fail the run's insights.
+            #
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original
             # ``parent_span_id__isnull=True`` filter via ``== ""``.
@@ -1399,19 +1550,38 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # filter null entries OUT of the input lists here. ``latency_ms``
             # is stored as non-nullable Int in CH (schema 001), so the
             # original PG ``filter=Q(parent_span_id__isnull=True)`` restricts
-            # to root spans. The list comprehension below uses
+            # to root spans. The loop below uses
             # ``latency_ms is not None`` — codex wave-3 P3 noted this
             # accepts zero values (matching Django's Avg semantic; nulls
             # are excluded by IS NOT NULL, zero is a valid sample).
-            root_latencies = [
-                int(s.latency_ms)
-                for s in ch_spans
-                if s.parent_span_id == "" and s.latency_ms is not None
-            ]
-            costs_with_value = [float(s.cost) for s in ch_spans if s.cost is not None]
-            tokens_with_value = [
-                int(s.total_tokens) for s in ch_spans if s.total_tokens is not None
-            ]
+            root_latencies: list[int] = []
+            costs_with_value: list[float] = []
+            tokens_with_value: list[int] = []
+            # Each trace's lowest and highest value, all the outlier scan needs.
+            # A batch's spans are dropped once read, so a large run is never
+            # held whole.
+            latency_range: dict[str, tuple[float, float]] = {}
+            cost_range: dict[str, tuple[float, float]] = {}
+            with get_reader() as reader:
+                for start in range(0, len(trace_ids_str), _INSIGHTS_TRACE_BATCH_SIZE):
+                    for span in reader.scalar_metrics_by_trace_ids(
+                        trace_ids_str[start : start + _INSIGHTS_TRACE_BATCH_SIZE],
+                        project_id=str(project_version.project_id),
+                    ):
+                        if span.parent_span_id == "" and span.latency_ms is not None:
+                            root_latencies.append(int(span.latency_ms))
+                            if span.latency_ms:
+                                _widen_range(
+                                    latency_range, span.trace_id, span.latency_ms
+                                )
+                        if span.cost is not None:
+                            costs_with_value.append(float(span.cost))
+                            if span.cost:
+                                _widen_range(
+                                    cost_range, span.trace_id, float(span.cost)
+                                )
+                        if span.total_tokens is not None:
+                            tokens_with_value.append(int(span.total_tokens))
 
             latency_mean = statistics.fmean(root_latencies) if root_latencies else 0
             # ``statistics.pstdev`` matches Django's default ``StdDev``,
@@ -1437,26 +1607,10 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Identify outliers across all spans (root + non-root for cost,
             # root-only for latency — matches the legacy
             # ``parent_span_id__isnull=True`` latency predicate).
-            latency_failed_trace_ids = set()
-            cost_failed_trace_ids = set()
-
-            for span in ch_spans:
-                if span.latency_ms and span.parent_span_id == "":
-                    z_score_latency = (
-                        (span.latency_ms - latency_mean) / latency_std
-                        if latency_std
-                        else 0
-                    )
-
-                    if abs(z_score_latency) > 1.96:
-                        latency_failed_trace_ids.add(span.trace_id)
-
-                if span.cost:
-                    z_score_cost = (
-                        (float(span.cost) - cost_mean) / cost_std if cost_std else 0
-                    )
-                    if abs(z_score_cost) > 1.96:
-                        cost_failed_trace_ids.add(span.trace_id)
+            latency_failed_trace_ids = _outlier_trace_ids(
+                latency_range, latency_mean, latency_std
+            )
+            cost_failed_trace_ids = _outlier_trace_ids(cost_range, cost_mean, cost_std)
 
             # Eval Metrics - Optimize with aggregation
 
@@ -1605,6 +1759,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             project_id = str(query_data["project_id"])
 
             request_organization = _get_request_organization(request)
+            if request_organization is None:
+                return self._gm.bad_request("Project not found")
 
             # Get project and validate access
             try:
@@ -1612,6 +1768,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     _project_workspace_scope_q(request, project_prefix=""),
                     id=project_id,
                     organization=request_organization,
+                    deleted=False,
                 )
             except Project.DoesNotExist:
                 return self._gm.bad_request("Project not found")
@@ -2094,8 +2251,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             total_count = base_query.count()
 
             # Apply pagination
-            page_number = query_data.get("page_number", 0)
-            page_size = query_data.get("page_size", 30)
+            page_number, page_size = _parse_zero_based_pagination(
+                query_data.get("page_number"),
+                query_data.get("page_size"),
+                default_page_size=30,
+            )
             start = page_number * page_size
             end = start + page_size
 

@@ -15,10 +15,11 @@ import {
 import { printModel } from "./printModel";
 
 const cellSx = {
-  border: "1px solid #d0d5dd",
+  border: "1px solid",
+  borderColor: "divider",
   px: 1,
   py: 0.5,
-  fontSize: 12,
+  fontSize: 11,
   fontVariantNumeric: "tabular-nums",
   verticalAlign: "top",
 };
@@ -35,7 +36,7 @@ const PRINT_CSS = {
       inset: "0 auto auto 0 !important",
       width: "100% !important",
       overflow: "visible !important",
-      boxShadow: "none !important",
+      boxShadow: "none",
     },
     "[data-print-hide]": { display: "none !important" },
   },
@@ -68,8 +69,8 @@ const SummaryPrintView = ({
           position: "fixed",
           inset: 0,
           zIndex: 2000,
-          bgcolor: "#fff",
-          color: "#101828",
+          bgcolor: "background.paper",
+          color: "text.primary",
           overflowY: "auto",
           p: 3,
         }}
@@ -93,8 +94,8 @@ const SummaryPrintView = ({
             Close
           </Button>
         </Stack>
-        <Typography sx={{ fontSize: 20, fontWeight: 700 }}>{title}</Typography>
-        <Typography sx={{ fontSize: 12, color: "#475467" }}>
+        <Typography sx={{ fontSize: 18, fontWeight: 600 }}>{title}</Typography>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           {date}
           {model.baselineLabel
             ? ` · baseline ${model.baselineLabel}`
@@ -103,7 +104,7 @@ const SummaryPrintView = ({
 
         {model.verdicts.length > 0 && (
           <Box sx={{ mt: 2 }}>
-            <Typography sx={{ fontSize: 14, fontWeight: 700, mb: 0.5 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.5 }}>
               Verdict
             </Typography>
             {model.verdicts.map((v) => (
@@ -111,12 +112,14 @@ const SummaryPrintView = ({
                 key={v.runId}
                 data-testid="print-verdict"
                 data-reason={v.verdict == null ? "1" : "0"}
-                sx={{ fontSize: 12, mb: 0.25 }}
+                sx={{ fontSize: 11, mb: 0.25 }}
               >
                 <b>{v.label}</b> ·{" "}
                 <Box
                   component="span"
-                  sx={{ color: v.verdict == null ? "#475467" : "inherit" }}
+                  sx={{
+                    color: v.verdict == null ? "text.secondary" : "inherit",
+                  }}
                 >
                   {v.sentence}
                 </Box>
@@ -125,7 +128,7 @@ const SummaryPrintView = ({
           </Box>
         )}
 
-        <Typography sx={{ fontSize: 14, fontWeight: 700, mt: 2, mb: 0.5 }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 600, mt: 2, mb: 0.5 }}>
           Metrics
         </Typography>
         <Box
@@ -167,15 +170,15 @@ const SummaryPrintView = ({
                       textAlign: "right",
                       bgcolor:
                         m.best === c.runId
-                          ? "#ecfdf3"
+                          ? "status.success.bg"
                           : m.worst === c.runId
-                            ? "#fef3f2"
+                            ? "status.danger.bg"
                             : "transparent",
                       color:
                         m.best === c.runId
-                          ? "#067647"
+                          ? "status.success.fg"
                           : m.worst === c.runId
-                            ? "#b42318"
+                            ? "status.danger.fg"
                             : "inherit",
                       WebkitPrintColorAdjust: "exact",
                       printColorAdjust: "exact",
@@ -185,7 +188,7 @@ const SummaryPrintView = ({
                     {c.ci ? (
                       <Box
                         component="div"
-                        sx={{ fontSize: 10, color: "#667085" }}
+                        sx={{ fontSize: 10, color: "text.secondary" }}
                       >
                         {c.ci} · n {c.n}
                       </Box>
@@ -196,18 +199,18 @@ const SummaryPrintView = ({
             ))}
           </tbody>
         </Box>
-        <Typography sx={{ fontSize: 10, color: "#667085", mt: 0.5 }}>
+        <Typography sx={{ fontSize: 10, color: "text.secondary", mt: 0.5 }}>
           Green = best, red = worst per metric · under each value its 95%
           interval (Wilson for rates, ± for means) and n.
         </Typography>
 
         {model.configDiffs.length > 0 && (
           <Box sx={{ mt: 2 }}>
-            <Typography sx={{ fontSize: 14, fontWeight: 700, mb: 0.5 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.5 }}>
               Config differences vs {model.baselineLabel}
             </Typography>
             {model.configDiffs.map((d) => (
-              <Typography key={d.label} sx={{ fontSize: 12 }}>
+              <Typography key={d.label} sx={{ fontSize: 11 }}>
                 <b>{d.label}</b> ·{" "}
                 {d.chips.length ? d.chips.join(" · ") : "same settings"}
               </Typography>
@@ -217,7 +220,7 @@ const SummaryPrintView = ({
 
         {model.worst.length > 0 && (
           <Box sx={{ mt: 2, breakInside: "avoid" }}>
-            <Typography sx={{ fontSize: 14, fontWeight: 700, mb: 0.5 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.5 }}>
               Worst {model.worst.length} rows
               {model.worklistRun ? ` (${model.worklistRun})` : ""}
             </Typography>

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "exotel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Exotel"
 description: "Leading APAC cloud telephony and CPaaS API powering IVR flows, number masking, and SMS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.exotel.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.exotel.com/api/"

@@ -1,13 +1,22 @@
-import React, { useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
 import SosModeBanner from "src/layouts/dashboard/sos-mode-banner";
+import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
+import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 import ProductSwitcher from "./ProductSwitcher";
 import { OmegaConsoleChromeContext } from "./console-chrome";
+
+// The app's one command palette, mounted once for every state of the Console
+// tab (frame, viewer panel, loading screen); loaded after the page paints, in
+// its own chunk. The frame keeps only the bridge to it.
+const ConsolePaletteHost = lazy(
+  () => import("src/sections/common/CommandPalette/ConsolePaletteHost"),
+);
 
 // /dashboard/console/*: a full-width page with no Future AGI sidebar. It has
 // no minimum width, so it works at 390 px. It keeps the host's account-level
@@ -16,6 +25,10 @@ import { OmegaConsoleChromeContext } from "./console-chrome";
 export default function OmegaConsoleLayout({ children }) {
   const [frameShown, setFrameShown] = useState(false);
   const chrome = useMemo(() => ({ frameShown, setFrameShown }), [frameShown]);
+  // Leaving the tab with the palette open (browser Back) must not leave it
+  // marked open: no other page may mount a palette to close it, and while it
+  // counts as open every page shortcut stays off.
+  useEffect(() => () => useShortcutStore.getState().setPaletteOpen(false), []);
 
   return (
     <OmegaConsoleChromeContext.Provider value={chrome}>
@@ -62,6 +75,11 @@ export default function OmegaConsoleLayout({ children }) {
           {children}
         </Box>
       </Box>
+      <PaletteBoundary>
+        <Suspense fallback={null}>
+          <ConsolePaletteHost />
+        </Suspense>
+      </PaletteBoundary>
     </OmegaConsoleChromeContext.Provider>
   );
 }

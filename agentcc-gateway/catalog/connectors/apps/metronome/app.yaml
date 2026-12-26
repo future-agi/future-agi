@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "metronome"
-version: "1.0.0"
+version: "1.0.1"
 name: "Metronome"
 description: "Usage-based billing engine for AI and cloud with real-time metering, rate cards, and commits."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.metronome.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.metronome.com/api/"

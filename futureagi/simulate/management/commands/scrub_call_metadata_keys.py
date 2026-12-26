@@ -1,53 +1,129 @@
-"""Idempotently scrub legacy plaintext  values from simulate call metadata."""
+"""Idempotently scrub legacy plaintext ``user_api_key`` values from simulate call metadata.
+
+On an install that mirrors ``simulate_call_execution`` to ClickHouse, run this
+from the new image before ``migrate``, and repeat it until it reports
+``call_execution=0``. Migration 0186 removes the same keys with an UPDATE of
+``call_metadata`` alone; the rows scrubbed here give it nothing to update. Run it
+once more when no process of the earlier release is left.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from django.core.management.base import BaseCommand
+from django.db import connections, models, router
+from django.db.models import F
+from django.db.models.functions import Cast, Substr
 
 from simulate.models import CallExecution
 from simulate.models.run_test import CreateCallExecution
 
 
+def _long_columns_rewritten(model_cls, scrubbed_field: str) -> dict[str, Any]:
+    """Every other JSON and text column of the table, set to its own value.
+
+    Postgres stores a long value out of line and logs an UPDATE that leaves it
+    alone without the value. A logical replication consumer then receives the
+    row without it unless the table has full replica identity, and the ClickHouse
+    mirror keeps an empty value as the newest version of the row. A plain
+    ``SET column = column`` keeps the stored value too, so each expression builds
+    a new one: the content is the same, and Postgres logs it in full.
+
+    Only columns the table has are named: this runs before the migrations of the
+    release it ships with.
+    """
+    connection = connections[router.db_for_write(model_cls)]
+    with connection.cursor() as cursor:
+        present = {
+            column.name
+            for column in connection.introspection.get_table_description(
+                cursor, model_cls._meta.db_table
+            )
+        }
+    rewritten: dict[str, Any] = {}
+    for field in model_cls._meta.concrete_fields:
+        if field.name == scrubbed_field or field.column not in present:
+            continue
+        if isinstance(field, models.JSONField):
+            rewritten[field.name] = Cast(
+                Cast(F(field.name), models.TextField()), models.JSONField()
+            )
+        elif isinstance(field, (models.CharField, models.TextField)):
+            rewritten[field.name] = Substr(F(field.name), 1)
+    return rewritten
+
+
+def _scrub_table(
+    model_cls,
+    field_name: str,
+    *,
+    batch_size: int,
+    dry_run: bool,
+    rewritten: Mapping[str, Any] | None = None,
+) -> int:
+    """Scrub ``user_api_key`` from JSON field ``field_name`` using keyset pagination.
+
+    ``rewritten`` holds the other columns each UPDATE sets, with their values.
+    """
+    page_size = max(1, int(batch_size))
+    scrubbed = 0
+    last_pk = None
+    has_key_filter = {f"{field_name}__has_key": "user_api_key"}
+
+    while True:
+        qs = (
+            model_cls._base_manager.filter(**has_key_filter)
+            .only("pk", field_name)
+            .order_by("pk")
+        )
+        if last_pk is not None:
+            qs = qs.filter(pk__gt=last_pk)
+        page = list(qs[:page_size])
+        if not page:
+            break
+        for row in page:
+            meta = dict(getattr(row, field_name) or {})
+            if "user_api_key" not in meta:
+                continue
+            scrubbed += 1
+            if not dry_run:
+                meta.pop("user_api_key", None)
+                model_cls._base_manager.filter(pk=row.pk).update(
+                    **{**(rewritten or {}), field_name: meta}
+                )
+        if len(page) < page_size:
+            break
+        last_pk = page[-1].pk
+
+    return scrubbed
+
+
 def scrub_legacy_user_api_keys(
     *, batch_size: int = 500, dry_run: bool = False
 ) -> dict[str, int]:
-    """Remove legacy  entries without touching ."""
-    counts = {"create_call_execution": 0, "call_execution": 0}
-
-    queue_qs = CreateCallExecution._base_manager.filter(
-        metadata__has_key="user_api_key"
-    ).only("pk", "metadata")
-    for queue_row in queue_qs.iterator(chunk_size=batch_size):
-        meta = dict(queue_row.metadata or {})
-        if "user_api_key" not in meta:
-            continue
-        counts["create_call_execution"] += 1
-        if not dry_run:
-            meta.pop("user_api_key", None)
-            CreateCallExecution._base_manager.filter(pk=queue_row.pk).update(
-                metadata=meta
-            )
-
-    call_qs = CallExecution._base_manager.filter(
-        call_metadata__has_key="user_api_key"
-    ).only("pk", "call_metadata")
-    for call_row in call_qs.iterator(chunk_size=batch_size):
-        meta = dict(call_row.call_metadata or {})
-        if "user_api_key" not in meta:
-            continue
-        counts["call_execution"] += 1
-        if not dry_run:
-            meta.pop("user_api_key", None)
-            CallExecution._base_manager.filter(pk=call_row.pk).update(
-                call_metadata=meta
-            )
-
-    return counts
+    """Remove legacy ``user_api_key`` entries without touching other metadata keys."""
+    return {
+        # Not mirrored, so its other columns need no rewrite.
+        "create_call_execution": _scrub_table(
+            CreateCallExecution, "metadata", batch_size=batch_size, dry_run=dry_run
+        ),
+        "call_execution": _scrub_table(
+            CallExecution,
+            "call_metadata",
+            batch_size=batch_size,
+            dry_run=dry_run,
+            rewritten=_long_columns_rewritten(CallExecution, "call_metadata"),
+        ),
+    }
 
 
 class Command(BaseCommand):
     help = (
-        "Idempotently remove legacy user_api_key entries from simulate call metadata."
+        "Idempotently remove legacy user_api_key entries from simulate call metadata. "
+        "Where simulate_call_execution is mirrored to ClickHouse, run it from the new "
+        "image before migrate, and repeat it until it reports call_execution=0."
     )
 
     def add_arguments(self, parser):

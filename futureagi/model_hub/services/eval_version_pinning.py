@@ -11,10 +11,29 @@ from django.db import transaction
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.eval_template_as_of import (
     COMPOSITE,
+    VERSION_CHECK_KEYS,
     save_row_as_first_version,
 )
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.prompt_migration import config_to_prompt_messages
+
+
+def _dedup_json(snapshot):
+    """Canonical snapshot text for the unchanged-edit check.
+
+    A composite version records an empty jury as ``"jury": None``; this check
+    runs only when no jury is live, so that marker and its absence (a version
+    saved before juries were versioned) compare equal.
+    """
+    # A version's check records are not part of what it judges by.
+    canonical = {
+        key: value
+        for key, value in (snapshot or {}).items()
+        if key not in VERSION_CHECK_KEYS
+    }
+    if canonical.get("jury") is None:
+        canonical.pop("jury", None)
+    return json.dumps(canonical, sort_keys=True, default=str)
 
 
 def maybe_pin_new_version(eval_metric, request_data, user, organization, workspace):
@@ -24,6 +43,15 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     for persisting eval_metric via save().
     """
     from model_hub.models.choices import OwnerChoices
+
+    # Jury definitions are versioned in the composite editor, not on mapping edits.
+    if eval_metric.template.template_type == "composite" and (
+        (eval_metric.template.config or {}).get("jury")
+        or (getattr(eval_metric.pinned_version, "config_snapshot", None) or {}).get(
+            "jury"
+        )
+    ):
+        return None
 
     has_config_changes = bool(
         request_data.get("config")
@@ -48,6 +76,10 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     if run_config:
         snap.update(run_config)
     snap["model"] = resolved_model
+    # The editor sends the picked version's whole snapshot, with how that version
+    # was checked: this one was not.
+    for key in VERSION_CHECK_KEYS:
+        snap.pop(key, None)
 
     weight_overrides = request_data.get("composite_weight_overrides")
     if weight_overrides is not None:
@@ -64,10 +96,8 @@ def maybe_pin_new_version(eval_metric, request_data, user, organization, workspa
     # Sorting keys ensures stable comparison regardless of insertion order.
     current_pinned = eval_metric.pinned_version
     if current_pinned:
-        new_snap_json = json.dumps(snap, sort_keys=True, default=str)
-        old_snap_json = json.dumps(
-            current_pinned.config_snapshot or {}, sort_keys=True, default=str
-        )
+        new_snap_json = _dedup_json(snap)
+        old_snap_json = _dedup_json(current_pinned.config_snapshot)
         if new_snap_json == old_snap_json:
             return None
 

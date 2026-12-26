@@ -179,7 +179,7 @@ const CompositeResultView = ({ compositeResult }) => {
                       size="small"
                       label={child.judge_model}
                       variant="outlined"
-                      sx={{ height: 18, typography: "caption" }}
+                      sx={{ typography: "caption" }}
                     />
                   )}
                   {child.level && (
@@ -213,7 +213,7 @@ const CompositeResultView = ({ compositeResult }) => {
                     "& div, pre": { whiteSpace: "pre-wrap" },
                   }}
                 >
-                  <CellMarkdown fontSize={12} text={child.reason} />
+                  <CellMarkdown fontSize={11} text={child.reason} />
                 </Box>
               )}
               {child.steps?.length ? (
@@ -262,7 +262,7 @@ const CompositeResultView = ({ compositeResult }) => {
               "& div, pre": { whiteSpace: "pre-wrap" },
             }}
           >
-            <CellMarkdown fontSize={12} text={summary} />
+            <CellMarkdown fontSize={11} text={summary} />
           </Box>
         </Box>
       )} */}

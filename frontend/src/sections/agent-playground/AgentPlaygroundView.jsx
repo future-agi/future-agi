@@ -3,6 +3,7 @@ import { Outlet, useParams, useSearchParams } from "react-router-dom";
 import Header from "./components/Header";
 import { Divider, Box } from "@mui/material";
 import { LoadingScreen } from "src/components/loading-screen";
+import AgentLoadError from "./components/AgentLoadError";
 import AgentPlayGroundTabs from "./components/AgentPlayGroundTabs";
 import DraftConfirmationDialog from "./components/DraftConfirmationDialog";
 import SaveAgentDialog from "./components/SaveAgentDialog";
@@ -51,14 +52,25 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
 
   // Fetch graph detail only when navigating directly (e.g. row click from list).
   // When coming from create, currentAgent is already set in the store so this is skipped.
-  const { data: agentData } = useGetGraphDetail(agentId, {
+  const {
+    data: agentData,
+    error: agentError,
+    refetch: refetchAgent,
+  } = useGetGraphDetail(agentId, {
     enabled: !!agentId && !currentAgent,
+    // A failed read has its own screen below, so it raises no toast.
+    meta: { errorHandled: true },
   });
 
   // Fetch version detail when URL points to a specific version (needed for correct isDraft/versionName)
   const shouldFetchUrlVersion = !!agentId && !!urlVersionId && !currentAgent;
-  const { data: urlVersionData } = useGetVersionDetail(agentId, urlVersionId, {
+  const {
+    data: urlVersionData,
+    error: urlVersionError,
+    refetch: refetchUrlVersion,
+  } = useGetVersionDetail(agentId, urlVersionId, {
     enabled: shouldFetchUrlVersion,
+    meta: { errorHandled: true },
   });
 
   // ONE-TIME initial setup — once currentAgent is set, this never runs again.
@@ -103,6 +115,27 @@ const AgentPlaygroundView = React.memo(function AgentPlaygroundView() {
       resetTemplateLoadingStore();
     };
   }, []);
+
+  // Without its agent the builder would wait forever.
+  if (!currentAgent && !agentData && agentError) {
+    return <AgentLoadError error={agentError} onRetry={refetchAgent} />;
+  }
+  if (
+    !currentAgent &&
+    agentData &&
+    urlVersionId &&
+    !urlVersionData &&
+    urlVersionError
+  ) {
+    return (
+      <AgentLoadError
+        version
+        agentId={agentId}
+        error={urlVersionError}
+        onRetry={refetchUrlVersion}
+      />
+    );
+  }
 
   return (
     <>

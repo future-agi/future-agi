@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rainforest-qa"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rainforest QA"
 description: "Orchestrate Rainforest QA automated and crowd QA tests, run groups, environments, and suites."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.rainforestqa.com/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.rainforestqa.com/reference/introduction"

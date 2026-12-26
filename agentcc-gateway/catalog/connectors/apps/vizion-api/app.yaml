@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vizion-api"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vizion"
 description: "Normalize global ocean container milestones, transshipments, and predictive vessel ETAs via Vizion."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.vizionapi.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.vizionapi.com/"

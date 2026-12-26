@@ -1,8 +1,31 @@
 import getpass
+import os
+import socket
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+
+
+def _os_invoker():
+    """Who ran the command on this machine, for the privileged-grant audit row.
+
+    ``getpass.getuser()`` raises when the uid has no passwd entry and no login
+    variable is set (some container runtimes), so fall back to the uid.
+    """
+    try:
+        os_user = getpass.getuser()
+    except Exception:  # noqa: BLE001 - KeyError/OSError differ by Python version
+        os_user = f"uid:{os.getuid()}" if hasattr(os, "getuid") else "unknown"
+    try:
+        host = socket.gethostname()
+    except OSError:
+        host = ""
+    return {
+        "os_user": os_user,
+        "sudo_user": os.environ.get("SUDO_USER", ""),
+        "host": host,
+    }
 
 
 class Command(BaseCommand):
@@ -67,6 +90,7 @@ class Command(BaseCommand):
                             metadata={
                                 "source": "create_user_cli",
                                 "email": user.email,
+                                **_os_invoker(),
                             },
                         )
         except ValidationError as exc:

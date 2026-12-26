@@ -57,6 +57,9 @@ class SandboxSlot(BaseModel):
     enqueued_at = models.DateTimeField(default=timezone.now)
     wait_heartbeat_at = models.DateTimeField(null=True, blank=True)
     max_wait_alerted_at = models.DateTimeField(null=True, blank=True)
+    # The heartbeat this row had when the stopped-polling alert for it was sent.
+    # A new heartbeat makes it differ, so a row that dies twice alerts twice.
+    stale_wait_alerted_for = models.DateTimeField(null=True, blank=True)
     retry_after_at = models.DateTimeField(null=True, blank=True)
     acquired_at = models.DateTimeField(null=True, blank=True)
     worker_heartbeat_at = models.DateTimeField(null=True, blank=True)
@@ -89,6 +92,13 @@ class SandboxSlot(BaseModel):
                 condition=Q(deleted=False, state__in=("acquiring", "active"))
                 & ~Q(provider_ref=""),
                 name="idx_sandbox_slot_provider_ref",
+            ),
+            # The newest released row of one job: the lapsed-lease carry reads it on
+            # every first-time admission, under the admission lock.
+            models.Index(
+                fields=["kind", "owner_id", "-released_at"],
+                condition=Q(deleted=False, state="released"),
+                name="idx_sbx_slot_rel_owner",
             ),
             models.Index(
                 fields=["lease_expires_at"],

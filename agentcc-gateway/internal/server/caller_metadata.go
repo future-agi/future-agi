@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/async"
 	"github.com/futureagi/agentcc-gateway/internal/capability"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -269,7 +270,8 @@ func isBlockedMetadataKey(key string) bool {
 // "route_reason." is the routing evidence the router records
 // (routing.RouteReason*).
 // "license_", "inspection_", and "edge_cache" are reserved for server-managed
-// license auth, inspection dispatch, and edge-cache headers/opt-in.
+// license auth, inspection dispatch, and edge-cache headers, opt-in and worker
+// markers (applyCacheHeaders).
 var reservedMetadataPrefixes = []string{
 	"auth_", "key_", "org_", "budget_", "ratelimit_",
 	"cache_", "guardrail_", "credit_", "credits_", "rbac_",
@@ -295,7 +297,7 @@ var reservedMetadataKeys = setOf(
 	"request_unavailable", "request_origin",
 	"a2a_task_id", "a2a_context_id",
 	"account_pool_id", "account_pool_scope", "account_pool_workspace_id", "account_pool_recorded",
-	"timeout_ms",
+	"timeout_ms", async.MetaGatewayTimeoutMS,
 
 	// Cost and billing. audio_seconds and input_characters are the units the
 	// cost plugin prices a transcription, translation or speech request on;
@@ -324,7 +326,8 @@ var reservedMetadataKeys = setOf(
 	// Routing evidence; several come back as x-agentcc-* response headers.
 	metaModelAliasRequested,                        // the gateway's record of an omega alias (applyAgentContext)
 	metaRoutingOptions, metaUpstreamProviderObject, // Gateway-written routing evidence
-	metaSourceChoice, // The auto pool's managed source choice
+	metaSourceChoice,      // The auto pool's managed source choice
+	metaQueuedOrgProvider, // Pinned org provider selected before async enqueue
 	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
 	"provider_locked", "provider_lock_target", "race_winner",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
@@ -353,6 +356,10 @@ var reservedMetadataKeys = setOf(
 	"tools_requested", "tools_filtered",
 	"assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary",
+	// The conditional request is set by the server from the If-None-Match
+	// header (applyCacheHeaders) and gates a 304: only a current edge worker's
+	// synchronous revalidation gets one.
+	"if_none_match",
 	capability.MetaNoPerfDisclosure,
 )
 
@@ -362,7 +369,6 @@ var reservedMetadataKeys = setOf(
 var callerSettableMetadataKeys = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
 	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",

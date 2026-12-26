@@ -33,9 +33,9 @@ export default function EnterpriseMark({ compact = false, sx }) {
         borderRadius: "4px",
         bgcolor: "action.hover",
         color: "text.secondary",
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: 500,
-        lineHeight: "18px",
+        lineHeight: "16px",
         whiteSpace: "nowrap",
         ...sx,
       }}

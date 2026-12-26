@@ -166,7 +166,13 @@ def update_persisted_account(org_id, gateway_account_id, patch):
         "strategy",
     ):
         if field in patch:
-            setattr(rec, field, patch[field])
+            if field == "scope":
+                raw_scope = patch[field]
+                if raw_scope is None or not str(raw_scope).strip():
+                    continue
+                setattr(rec, field, str(raw_scope).strip())
+            else:
+                setattr(rec, field, patch[field])
     models_changed = False
     if isinstance(patch.get("user_models"), list):
         rec.user_models = _normalize_model_ids(patch["user_models"])
@@ -295,6 +301,28 @@ def persist_oauth_client_config(
     return cfg
 
 
+def list_persisted_oauth_client_configs(org_id):
+    """Return bounded, secret-free saved OAuth client app configs for ``org_id``."""
+    rows = (
+        AgentccAccountPoolOAuthConfig.objects.filter(
+            organization_id=org_id, deleted=False
+        )
+        .only("provider", "client_id", "redirect_uri", "encrypted_client_secret")
+        .order_by("provider")[:50]
+    )
+    return [
+        {
+            "provider": str(cfg.provider or "").strip().lower(),
+            "client_id": str(cfg.client_id or "").strip(),
+            "redirect_uri": str(cfg.redirect_uri or "").strip(),
+            "configured": bool(str(cfg.client_id or "").strip()),
+            "has_secret": bool(cfg.encrypted_client_secret),
+        }
+        for cfg in rows
+        if str(cfg.client_id or "").strip()
+    ]
+
+
 def get_persisted_pool_policy(org_id):
     policy = AgentccAccountPoolPolicy.objects.filter(
         organization_id=org_id, deleted=False
@@ -335,8 +363,9 @@ def rehydrate_org_policy_to_gateway(client, org_id, headers, gateway_policy=None
     if all(current.get(k) == v for k, v in persisted.items()):
         return {**current, **persisted}
     try:
+        # The gateway serves this path as GET and POST only; a PUT is a 405.
         gw_status, _ = client.account_pools_request(
-            "PUT",
+            "POST",
             "/-/account-pools/policy",
             headers=headers,
             json_body=persisted,
@@ -412,7 +441,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "provider": rec.provider,
             "label": rec.label,
             "auth_type": rec.auth_type,
-            "scope": rec.scope,
+            "scope": (rec.scope or "").strip() or "personal",
             "owner_user_id": rec.owner_user_id,
             "models": effective_models,
             "user_models": user_models,
@@ -420,12 +449,16 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "models_verified": bool(getattr(rec, "models_verified", False)),
             "paused": rec.paused,
             "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
             "priority": rec.priority,
             "weight": rec.weight,
             "daily_token_cap": rec.daily_token_cap,
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            payload["base_url"] = base_url
         try:
             gw_status, _ = client.account_pools_request(
                 "POST",
@@ -441,3 +474,102 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
             )
     return rehydrated
+
+
+def _positive_float(value, default: float) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _positive_int(value, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def export_internal_rehydration_state() -> dict[str, list[dict]]:
+    """Export active durable pool policies and encrypted OAuth accounts for gateway
+    startup rehydration after a Redis/file store wipe (served only over the
+    admin-token internal route)."""
+    policies: list[dict] = []
+    for pol in AgentccAccountPoolPolicy.objects.filter(deleted=False):
+        cfg = pol.policy_config if isinstance(pol.policy_config, dict) else {}
+        gw_pol = gateway_policy_payload(cfg)
+        strategy = (
+            str(
+                gw_pol.get("strategy")
+                or gw_pol.get("default_strategy")
+                or "cache_sticky_balanced"
+            ).strip()
+            or "cache_sticky_balanced"
+        )
+        managed_prompt_caching = gw_pol.get("managed_prompt_caching")
+        if managed_prompt_caching is None:
+            managed_prompt_caching = True
+        policies.append(
+            {
+                "workspace_id": str(pol.organization_id),
+                "fallback_to_byok": bool(gw_pol.get("fallback_to_byok", True)),
+                "strategy": strategy,
+                "managed_prompt_caching": bool(managed_prompt_caching),
+                "soft_balance_cap_pct": _positive_float(
+                    gw_pol.get("soft_balance_cap_pct"), 80.0
+                ),
+                "sticky_affinity_ttl_sec": _positive_int(
+                    gw_pol.get("sticky_affinity_ttl_sec"), 600
+                ),
+            }
+        )
+
+    accounts: list[dict] = []
+    for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
+        if not rec.encrypted_credentials:
+            continue
+        if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
+            continue
+        creds = _decrypt_payload(rec.encrypted_credentials)
+        if not isinstance(creds, dict) or not creds:
+            continue
+        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
+        discovered_models = _normalize_model_ids(
+            getattr(rec, "discovered_models", None)
+        )
+        effective_models = _merge_model_ids(
+            user_models, discovered_models, getattr(rec, "models_list", None)
+        )
+        account_payload = {
+            "id": rec.gateway_account_id,
+            "provider": rec.provider,
+            "label": rec.label,
+            "auth_type": rec.auth_type,
+            "scope": (rec.scope or "").strip() or "personal",
+            "models": effective_models,
+            "paused": bool(rec.paused),
+            "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
+            "priority": rec.priority,
+            "weight": rec.weight,
+            "daily_token_cap": rec.daily_token_cap,
+            "monthly_usd_cap": rec.monthly_usd_cap,
+            "credentials": creds,
+        }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            account_payload["base_url"] = base_url
+        accounts.append(
+            {
+                "workspace_id": str(rec.organization_id),
+                "owner_user_id": str(rec.owner_user_id or ""),
+                "account": account_payload,
+            }
+        )
+    return {"policies": policies, "accounts": accounts}

@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -164,7 +168,53 @@ func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestCont
 	if match := rc.Metadata["org_provider_model_match"]; match != "" {
 		model = match
 	}
+	if pinned := rc.Metadata[metaQueuedOrgProvider]; pinned != "" {
+		return h.resolvePinnedQueuedOrgProvider(ctx, rc, orgID, orgCfg, pinned, model)
+	}
+	if cur, bound := authpkg.CurrentScheduledKey(ctx); bound {
+		if cur == nil {
+			return nil, "", models.ErrUnauthorized("Invalid or missing API key")
+		}
+		if len(cur.AllowedProviders) > 0 && rc.Metadata[metaKeyAllowedProviders] == "" {
+			rc.Metadata[metaKeyAllowedProviders] = strings.Join(cur.AllowedProviders, ",")
+		}
+	}
 	return h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, model)
+}
+
+func (h *Handlers) resolvePinnedQueuedOrgProvider(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, pinned, model string) (providers.Provider, string, error) {
+	if cur, bound := authpkg.CurrentScheduledKey(ctx); bound {
+		if cur == nil {
+			return nil, "", models.ErrUnauthorized("Invalid or missing API key")
+		}
+		if len(cur.AllowedProviders) > 0 && !slices.Contains(cur.AllowedProviders, pinned) {
+			return nil, "", errKeyNoAllowedProvider()
+		}
+	}
+	if allowedCSV := rc.Metadata[metaKeyAllowedProviders]; allowedCSV != "" && !eligibility.CSVContains(allowedCSV, pinned) {
+		return nil, "", errKeyNoAllowedProvider()
+	}
+	if orgCfg == nil || h.orgProviderCache == nil {
+		return nil, "", models.ErrNotFound("provider_not_found", "pinned provider is no longer available")
+	}
+	pcfg := orgCfg.Providers[pinned]
+	if !orgProviderUsable(pcfg) {
+		return nil, "", models.ErrNotFound("provider_not_found", "pinned provider is no longer available")
+	}
+	p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, pinned, pcfg.APIKey, pcfg, rc.Flags.AdmissionDryRun != nil)
+	if err != nil {
+		return nil, "", orgProviderError(model, pinned, err)
+	}
+	host, _ := orgProviderListing(pcfg, pinned, model)
+	upstream := orgModelFor(p, model, host)
+	rc.Provider = pinned
+	rc.Metadata["org_provider_model_match"] = model
+	rc.Metadata["billing_mode"] = billingBYOK
+	noteOrgUpstreamModel(rc, model, host)
+	if rc.Request != nil {
+		rc.Request.Model = upstream
+	}
+	return p, upstream, nil
 }
 
 func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.RequestContext, model string, orgCfg *tenant.OrgConfig) (providers.Provider, string, error) {

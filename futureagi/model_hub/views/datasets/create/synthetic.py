@@ -6,6 +6,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -23,9 +26,11 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
+    knowledge_base_has_indexed_content,
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import (
+    clear_synthetic_generation_error,
     create_synthetic_dataset,
     generate_new_columns,
     generate_new_rows,
@@ -36,8 +41,6 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_limit_reached_response,
 )
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
@@ -56,6 +59,126 @@ except ImportError:
     log_and_deduct_cost_for_resource_request = None
 
 logger = structlog.get_logger(__name__)
+
+SYNTHETIC_CONFIG_VERSION = 1
+SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL = "total"
+SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH = "batch"
+
+
+def _coerce_non_negative_int(value):
+    """Return a non-negative integer for valid numeric values, else None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            parsed = int(stripped)
+        except ValueError:
+            return None
+        return parsed if parsed >= 0 else None
+    return None
+
+
+def normalize_synthetic_dataset_config(raw_config, *, live_row_count=None):
+    """Return a backward- and forward-compatible view of ``synthetic_dataset_config``.
+
+    Tolerates:
+    - Legacy pre-versioned rows (no ``config_version`` / ``num_rows_semantics``
+      marker) where ``num_rows`` is an int, a numeric string, or missing/null.
+    - Batch-marked rows (``num_rows_semantics == "batch"`` or
+      ``config_version >= 2``) where ``num_rows`` may hold an append batch size
+      rather than total dataset rows; resolves ``num_rows`` to
+      ``total_num_rows`` or ``live_row_count`` so readers expecting total rows
+      never truncate existing rows on a round-trip save.
+    """
+    if not isinstance(raw_config, dict) or not raw_config:
+        return {}
+
+    config = dict(raw_config)
+    version = _coerce_non_negative_int(config.get("config_version"))
+    if version is None or version < 1:
+        version = SYNTHETIC_CONFIG_VERSION
+
+    raw_semantics = config.get("num_rows_semantics")
+    raw_num_rows = _coerce_non_negative_int(config.get("num_rows"))
+
+    is_batch_semantics = raw_semantics == SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH or (
+        version >= 2 and raw_semantics != SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+
+    if is_batch_semantics:
+        total_rows = _coerce_non_negative_int(config.get("total_num_rows"))
+        active_rows = (
+            max(int(live_row_count), 0) if live_row_count is not None else None
+        )
+        if total_rows is None:
+            if active_rows is not None:
+                total_rows = active_rows
+            else:
+                total_rows = raw_num_rows if raw_num_rows is not None else 0
+        elif active_rows is not None and total_rows < active_rows:
+            total_rows = active_rows
+        if "batch_num_rows" not in config and raw_num_rows is not None:
+            config["batch_num_rows"] = raw_num_rows
+        if "total_num_rows" in config:
+            config["total_num_rows"] = total_rows
+        config["num_rows"] = total_rows
+        config["num_rows_semantics"] = SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    else:
+        resolved_rows = raw_num_rows
+        if resolved_rows is None and live_row_count is not None:
+            resolved_rows = max(int(live_row_count), 0)
+        if resolved_rows is None:
+            resolved_rows = 0
+        config["num_rows"] = resolved_rows
+        config["num_rows_semantics"] = SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+
+    config["config_version"] = version
+    return config
+
+
+def read_synthetic_dataset_config(dataset):
+    """Read and normalize ``dataset.synthetic_dataset_config`` without mutating DB state."""
+    raw_config = getattr(dataset, "synthetic_dataset_config", None)
+    if not isinstance(raw_config, dict) or not raw_config:
+        return {}
+
+    version = _coerce_non_negative_int(raw_config.get("config_version"))
+    raw_semantics = raw_config.get("num_rows_semantics")
+    raw_num_rows = _coerce_non_negative_int(raw_config.get("num_rows"))
+    is_batch_semantics = raw_semantics == SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH or (
+        version is not None
+        and version >= 2
+        and raw_semantics != SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+    needs_live_count = raw_num_rows is None or is_batch_semantics
+    live_row_count = (
+        Row.objects.filter(dataset=dataset, deleted=False).count()
+        if needs_live_count and getattr(dataset, "pk", None) is not None
+        else None
+    )
+    return normalize_synthetic_dataset_config(
+        raw_config,
+        live_row_count=live_row_count,
+    )
+
+
+def stamp_synthetic_dataset_config(
+    config_data,
+    *,
+    semantics=SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL,
+):
+    """Stamp ``config_version`` and ``num_rows_semantics`` on persisted config dicts."""
+    stamped = dict(config_data)
+    if stamped.get("kb_id"):
+        stamped["kb_id"] = str(stamped["kb_id"])
+    stamped["config_version"] = SYNTHETIC_CONFIG_VERSION
+    stamped["num_rows_semantics"] = semantics
+    return stamped
 
 
 def _request_organization(request):
@@ -100,9 +223,13 @@ def _knowledge_base_refusal(gm, request, validated_data):
     if not kb_id:
         return None
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 
@@ -259,12 +386,12 @@ class CreateSyntheticDataset(APIView):
                         workspace=getattr(request, "workspace", None)
                     )
 
-                    # Store the validated_data for future editing
-                    config_data = validated_data.copy()
-                    if config_data.get("kb_id"):
-                        config_data["kb_id"] = str(config_data["kb_id"])
-
-                    dataset.synthetic_dataset_config = config_data
+                    # Store the validated_data with explicit schema version markers
+                    dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                        validated_data
+                    )
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                     column_order = []
@@ -384,7 +511,7 @@ class GetSyntheticDatasetConfigView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Synthetic dataset configuration retrieved successfully",
-                    "data": dataset.synthetic_dataset_config,
+                    "data": read_synthetic_dataset_config(dataset),
                 }
             )
 
@@ -496,23 +623,45 @@ class UpdateSyntheticDatasetConfigView(APIView):
                                 status=CellStatus.RUNNING.value,
                             )
 
-                    config_data = dict(validated_data)
-                    if config_data.get("kb_id"):
-                        config_data["kb_id"] = str(config_data["kb_id"])
-                    dataset.synthetic_dataset_config = config_data
+                    dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                        validated_data
+                    )
+                    if isinstance(dataset.dataset_config, dict):
+                        dataset.dataset_config.pop("synthetic_generation_error", None)
+                        dataset.dataset_config.pop("synthetic_generation_status", None)
                     dataset.save()
 
-                request_uuid = task_manager.start_task(str(dataset.id))
-                create_synthetic_dataset.delay(
-                    validated_data=validated_data,
-                    dataset_id=dataset.id,
-                    organization_id=(
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id,
-                    creating_synthetic_dataset=True,
-                    request_uuid=request_uuid,
-                )
+                    # One unit: a job that cannot be started leaves the dataset as
+                    # it was. A job that starts before the commit waits for it, as
+                    # it locks the dataset first.
+                    request_uuid = task_manager.start_task(str(dataset.id))
+                    try:
+                        # Clear again after registering request_uuid so a replaced
+                        # run that failed before start_task cannot leave a stale
+                        # error behind.
+                        clear_synthetic_generation_error(dataset.id, request_uuid)
+                        # The dataset stays locked until the job is accepted, so
+                        # the wait for a slow job queue has an end.
+                        create_synthetic_dataset.apply_async(
+                            kwargs={
+                                "validated_data": validated_data,
+                                "dataset_id": dataset.id,
+                                "organization_id": (
+                                    getattr(request, "organization", None)
+                                    or request.user.organization
+                                ).id,
+                                "creating_synthetic_dataset": True,
+                                "request_uuid": request_uuid,
+                            },
+                            dispatch_timeout_seconds=10,
+                        )
+                    except Exception:
+                        # The page must not wait for a run that never started, and
+                        # one that did start after all must not replace the rows.
+                        task_manager.stop_task(str(dataset.id), request_uuid)
+                        task_manager.clear_task_data(str(dataset.id))
+                        task_manager.operation_regenerate_key(str(dataset.id), "remove")
+                        raise
                 return self._gm.success_response(
                     {
                         "message": "Synthetic dataset configuration updated successfully. Data generation started.",
@@ -737,10 +886,9 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 if Column.objects.filter(id=col_id, deleted=False).exists()
             }
 
-            config_data = validated_data.copy()
-            if config_data.get("kb_id"):
-                config_data["kb_id"] = str(config_data["kb_id"])
-            dataset.synthetic_dataset_config = config_data
+            dataset.synthetic_dataset_config = stamp_synthetic_dataset_config(
+                validated_data
+            )
             dataset.save()
 
             return self._gm.success_response(

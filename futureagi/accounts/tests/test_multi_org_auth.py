@@ -1240,3 +1240,89 @@ class TestE2EAuthScenarios:
         request2 = _make_request(headers={"X-Organization-Id": str(org_invited.id)})
         auth_instance._set_workspace_context(request2, auth_user)
         assert request2.workspace.id == ws_invited.id
+
+
+# ---------------------------------------------------------------------------
+# Codes the web app recovers from when a scope is taken away mid-session
+# ---------------------------------------------------------------------------
+
+
+def test_revoked_workspace_seat_is_refused_as_workspace_unavailable(
+    auth_user, org_invited, ws_invited
+):
+    """A member whose seat in the selected workspace is removed while the tab is
+    open gets the code the web app moves the tab on from."""
+    clear_workspace_context()
+    set_workspace_context(organization=org_invited)
+    revoked = Workspace.objects.create(
+        name="Invited Revoked",
+        organization=org_invited,
+        is_default=False,
+        is_active=True,
+        created_by=auth_user,
+    )
+    seat = WorkspaceMembership.no_workspace_objects.create(
+        workspace=revoked,
+        user=auth_user,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=OrganizationMembership.no_workspace_objects.get(
+            user=auth_user, organization=org_invited
+        ),
+        is_active=True,
+    )
+    client = _client_for(auth_user, None, None, "session")
+    selection = {
+        "HTTP_X_ORGANIZATION_ID": str(org_invited.pk),
+        "HTTP_X_WORKSPACE_ID": str(revoked.pk),
+    }
+    url = "/accounts/organizations/current/"
+    assert client.get(url, **selection).status_code == 200
+
+    seat.is_active = False
+    seat.save()
+
+    def assert_moves_the_tab_on():
+        for response in (
+            client.get(url, **selection),
+            client.post(url, {}, **selection),
+        ):
+            assert response.status_code == 403, response.data
+            assert response.data["code"] == "workspace_unavailable"
+            assert response.data["detail"] == "Access denied to this workspace"
+
+    assert_moves_the_tab_on()
+    # The start-up read keeps its own answer; the web app signs the tab out.
+    response = client.get("/accounts/user-info/", **selection)
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "permission_denied"
+
+    # Losing the last seat too still moves the tab on; only the start-up read
+    # answers that the selection alone is unavailable.
+    WorkspaceMembership.no_workspace_objects.filter(user=auth_user).update(
+        is_active=False
+    )
+    assert_moves_the_tab_on()
+    response = client.get("/accounts/user-info/", **selection)
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "tenant_selection_unavailable"
+
+
+def test_user_in_no_organization_is_refused_as_no_active_organization(
+    db, auth_instance
+):
+    """Someone whose last organization membership is removed gets the code that
+    opens the organization-removed screen, for reads and writes alike."""
+    user = User.objects.create_user(
+        email="orgless-code@test.com",
+        password="testpass123",
+        name="No Org",
+        config={},
+    )
+    for request in (
+        _make_request(),
+        _make_request(method="POST", path="/accounts/organizations/current/"),
+    ):
+        with pytest.raises(PermissionDenied) as exc_info:
+            auth_instance._set_workspace_context(request, user)
+        assert exc_info.value.get_codes() == "no_active_organization"

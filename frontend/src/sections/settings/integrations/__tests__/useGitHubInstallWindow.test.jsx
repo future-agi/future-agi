@@ -360,6 +360,29 @@ describe("useGitHubInstallWindow", () => {
     expect(result.current.status).toBe("idle");
   });
 
+  it.each([
+    ["error", "error"],
+    ["connected", "idle"],
+  ])(
+    "keeps the window's %s outcome when the closed check runs right after it",
+    async (outcome, status) => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useGitHubInstallWindow(), {
+        wrapper,
+      });
+      act(() => result.current.open());
+
+      // One act: the outcome is not rendered yet when the timer fires.
+      await act(async () => {
+        fromGitHubWindow({ outcome });
+        popup.closed = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(result.current.status).toBe(status);
+    },
+  );
+
   it("leaves another tab's pending install alone when it unmounts", () => {
     const { result, unmount } = renderHook(() => useGitHubInstallWindow(), {
       wrapper,

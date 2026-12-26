@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mineral-tree"
-version: "1.0.0"
+version: "1.0.1"
 name: "MineralTree"
 description: "End-to-end TotalAP automation platform connecting ERP invoice workflows with virtual card rebates."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.mineraltree.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.mineraltree.com/"

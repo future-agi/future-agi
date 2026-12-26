@@ -1,14 +1,20 @@
 """Verify synthetic dataset regeneration soft-deletes prior structure cleanly."""
 
+import threading
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from django.db import connections
 from rest_framework import status
 
 from model_hub.models.choices import CellStatus, DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.tasks.develop_dataset import create_synthetic_dataset
+from model_hub.tasks.develop_dataset import (
+    clear_synthetic_generation_error,
+    create_synthetic_dataset,
+)
+from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 
 
 def _synthetic_payload(name, num_rows=10, columns=None, regenerate=True):
@@ -83,7 +89,7 @@ def test_regenerate_soft_deletes_prior_columns_rows_and_cells(
     )
     queued = []
     monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
         lambda *args, **kwargs: queued.append(kwargs),
     )
 
@@ -116,6 +122,131 @@ def test_regenerate_soft_deletes_prior_columns_rows_and_cells(
     assert all(r.id != old_row.id for r in active_rows)
     assert len(active_cells) == 10
     assert all(c.id != old_cell.id for c in active_cells)
+
+
+@pytest.fixture
+def finished_cell(db, organization, workspace, user, monkeypatch):
+    """The one value of a synthetic dataset that was generated earlier."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
+    _allow_entitlements(monkeypatch)
+    name = "Generated Earlier Dataset"
+    dataset = Dataset.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        synthetic_dataset_config=_synthetic_payload(name, regenerate=False),
+    )
+    column = Column.objects.create(
+        name="answer",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(column.id)]
+    dataset.save(update_fields=["column_order"])
+    return Cell.objects.create(
+        dataset=dataset,
+        column=column,
+        row=Row.objects.create(dataset=dataset, order=0),
+        value="earlier value",
+        status=CellStatus.PASS.value,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("the job queue is down"), TimeoutError("the job queue is slow")],
+)
+def test_regenerate_that_cannot_start_keeps_the_dataset(
+    auth_client, finished_cell, monkeypatch, error
+):
+    cell = finished_cell
+    dataset, column, row = cell.dataset, cell.column, cell.row
+    config = dataset.synthetic_dataset_config
+    queued = []
+
+    def job_queue_is_down(*, kwargs, dispatch_timeout_seconds):
+        # The dataset is locked meanwhile, so the wait has an end.
+        assert dispatch_timeout_seconds == 10
+        queued.append(kwargs)
+        raise error
+
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
+        job_queue_is_down,
+    )
+
+    response = auth_client.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        _synthetic_payload(dataset.name),
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert len(queued) == 1
+    active = {"dataset": dataset, "deleted": False}
+    assert list(Column.objects.filter(**active)) == [column]
+    assert list(Row.objects.filter(**active)) == [row]
+    assert list(Cell.objects.filter(**active)) == [cell]
+    cell.refresh_from_db()
+    assert (cell.value, cell.status) == ("earlier value", CellStatus.PASS.value)
+    dataset.refresh_from_db()
+    assert dataset.column_order == [str(column.id)]
+    assert dataset.synthetic_dataset_config == config
+
+    # The page shows the rows, not a generation that never started; a job that
+    # was accepted after all stops.
+    manager = SyntheticTaskManager()
+    assert manager.get_task_info(str(dataset.id)) is None
+    assert manager.operation_regenerate_key(str(dataset.id), "get") is False
+    assert manager.is_cancelled(str(dataset.id), queued[0]["request_uuid"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_job_faster_than_the_commit_waits_for_the_new_rows(
+    auth_client, finished_cell, monkeypatch
+):
+    dataset = finished_cell.dataset
+    values_seen = []
+    finished_early = []
+    jobs = []
+
+    def start(*, kwargs, **_options):
+        def job():
+            try:
+                # The first write step of create_synthetic_dataset.
+                clear_synthetic_generation_error(
+                    kwargs["dataset_id"], kwargs["request_uuid"]
+                )
+                cells = Cell.no_workspace_objects.filter(
+                    dataset_id=kwargs["dataset_id"], deleted=False
+                )
+                values_seen.extend(cells.values_list("value", flat=True))
+            finally:
+                connections.close_all()
+
+        jobs.append(threading.Thread(target=job))
+        jobs[0].start()
+        jobs[0].join(1)
+        finished_early.append(not jobs[0].is_alive())
+
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.apply_async",
+        start,
+    )
+
+    response = auth_client.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        _synthetic_payload(dataset.name),
+        format="json",
+    )
+    jobs[0].join(10)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert finished_early == [False]
+    assert values_seen == [None] * 10
 
 
 @pytest.mark.django_db

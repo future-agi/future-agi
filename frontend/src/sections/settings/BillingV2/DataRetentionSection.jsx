@@ -165,8 +165,8 @@ function buildRows(apiData, normalizedPlan) {
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),
+        // Logged in a month. The row's stored_gb covers its whole window.
         estimated_gb_30d:
-          finiteNumber(row.stored_gb) ??
           finiteNumber(row.estimated_gb_30d) ??
           (dataType === "gateway_logs"
             ? finiteNumber(apiData?.gateway_log_storage?.gb_month)
@@ -189,6 +189,18 @@ function buildRows(apiData, normalizedPlan) {
       base.data_type === "gateway_logs" ? topLevelLogMode : undefined,
     allow_custom_days: topLevelAllowCustomDays,
   }));
+}
+
+// A free organization from before the V2 plans keeps longer windows than
+// Developer includes today: its rows say so, the plan's own number does not. A
+// row that is not enforced counts every day it keeps as included, so it says
+// nothing about the plan.
+function headingIncludedDays(rows, planDays, isDeveloper) {
+  if (!isDeveloper) return planDays;
+  const kept = rows
+    .filter((row) => row.enforced !== false && row.included_days > 0)
+    .map((row) => row.included_days);
+  return kept.length > 0 ? Math.max(planDays, Math.min(...kept)) : planDays;
 }
 
 function computeCostBreakdown(retentionData, includedDays) {
@@ -337,6 +349,11 @@ export default function DataRetentionSection({ plan }) {
     Array.isArray(retentionData?.gateway_log_storage_modes) &&
     retentionData.gateway_log_storage_modes.length > 0;
   const rows = buildRows(retentionData, normalizedPlan);
+  const shownIncludedDays = headingIncludedDays(
+    rows,
+    includedDays,
+    isDeveloper,
+  );
 
   const {
     showRetentionLine,
@@ -389,7 +406,9 @@ export default function DataRetentionSection({ plan }) {
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={TABULAR}>
           Included on {PLAN_LABELS[normalizedPlan]}:{" "}
-          {normalizedPlan === "enterprise" ? "1 year+" : `${includedDays} days`}
+          {normalizedPlan === "enterprise"
+            ? "1 year+"
+            : `${shownIncludedDays} days`}
         </Typography>
       </Stack>
 
@@ -450,7 +469,12 @@ export default function DataRetentionSection({ plan }) {
                         ? "Fixed"
                         : "Read-only");
                 const canChangeRow = canEdit && !isReadOnly;
-                const hasPendingShortening = row.pending_change?.days != null;
+                // Cancelling keeps the window in force, which the server
+                // accepts only while the plan offers that window.
+                const canCancelShortening =
+                  canChangeRow &&
+                  row.pending_change?.days != null &&
+                  row.options.includes(row.days);
 
                 return (
                   <TableRow
@@ -489,7 +513,7 @@ export default function DataRetentionSection({ plan }) {
                         justifyContent="flex-end"
                         alignItems="center"
                       >
-                        {canEdit && hasPendingShortening && (
+                        {canCancelShortening && (
                           <Button
                             size="small"
                             variant="text"

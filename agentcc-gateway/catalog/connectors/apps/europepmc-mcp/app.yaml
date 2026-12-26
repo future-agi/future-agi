@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "europepmc-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Europe PMC MCP"
 description: "Mine 44M+ biomedical full-text articles, text-mined gene entities, and grants via Europe PMC MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://europepmc.org/RestfulWebService"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://europepmc.org/RestfulWebService"

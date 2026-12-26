@@ -26,6 +26,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services.agent_fix_runs import close_fix_run, drop_variation_rows
 from simulate.services.agent_fix_sandbox import promote_queued_fix_runs, release
+from simulate.services.agent_fix_variations import sweep_pending_workspace_outdates
 from simulate.temporal.client import (
     agent_fix_workflow_running,
     signal_agent_fix_admitted,
@@ -89,6 +90,12 @@ def sweep_lost_fix_runs() -> dict[str, int]:
         counts["variation_rows_left"] = sweep_variation_rows(now)
     except Exception:
         logger.exception("agent_fix_variation_rows_sweep_failed")
+    try:
+        retried = sweep_pending_workspace_outdates()
+        if retried:
+            logger.info("agent_fix_workspace_outdates_retried", retried=retried)
+    except Exception:  # noqa: BLE001 - outdate recovery must not fail the sweep
+        logger.exception("agent_fix_workspace_outdates_sweep_failed")
     try:
         promote_queued_fix_runs()
     except Exception:  # noqa: BLE001 - promotion recovery must not fail the sweep

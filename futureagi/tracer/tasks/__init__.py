@@ -12,7 +12,9 @@ Tasks are organized by domain:
 # Dataset Tasks
 from tracer.tasks.dataset import (
     CHUNK_SIZE,
+    SpansUnavailableForExport,
     process_spans_chunk_task,
+    write_spans_to_dataset,
 )
 
 # Derived metric jobs
@@ -45,6 +47,9 @@ from tracer.tasks.external_eval import (
     process_external_evals,
 )
 
+# Trajectory store canary report (hourly schedule; read-only)
+from tracer.tasks.trajectory_canary import trajectory_canary_report
+
 __all__ = [
     # Error Analysis
     "analyze_single_trace",
@@ -57,6 +62,8 @@ __all__ = [
     "process_external_evals",
     # Dataset
     "process_spans_chunk_task",
+    "SpansUnavailableForExport",
+    "write_spans_to_dataset",
     "CHUNK_SIZE",
     "refresh_exact_aggregation_snapshot",
     "capture_derived_metric_snapshot",
@@ -64,4 +71,5 @@ __all__ = [
     "compute_derived_metric",
     "dispatch_derived_metrics",
     "refresh_derived_metric_project",
+    "trajectory_canary_report",
 ]

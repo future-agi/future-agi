@@ -61,7 +61,7 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+          style: { colors: theme.palette.text.secondary, fontSize: "10px" },
         },
       },
       yaxis: {
@@ -69,7 +69,7 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         forceNiceScale: true,
         tickAmount: 4,
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+          style: { colors: theme.palette.text.secondary, fontSize: "10px" },
           formatter: (val) => Math.round(val).toLocaleString(),
         },
       },

@@ -75,7 +75,7 @@ const Broken = ({ url, what = "image" }) => (
       color: "text.secondary",
     }}
   >
-    <Iconify icon="solar:gallery-remove-linear" width={16} />
+    <Iconify icon="solar:gallery-remove-linear" width={14} />
     <Typography typography="s2">{`Couldn't load this ${what}`}</Typography>
     {url && !url.startsWith("data:") && (
       <>
@@ -373,7 +373,7 @@ export const PdfPreview = ({ url, width = 360 }) => {
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <Iconify
           icon="solar:document-text-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.error.fg" }}
         />
         <Typography

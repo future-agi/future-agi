@@ -46,6 +46,11 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
   useAuthContext: () => ({ role: "Owner" }),
 }));
 
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: { voice_provider_import_enabled: true } }),
+}));
+
 const enqueueSnackbar = vi.fn();
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),

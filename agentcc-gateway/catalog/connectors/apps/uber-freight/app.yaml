@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uber-freight"
-version: "1.0.0"
+version: "1.0.1"
 name: "Uber Freight"
 description: "Quote instant FTL spot freight rates, tender truckloads, and download signed BOLs via Uber Freight."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.uberfreight.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.uberfreight.com/"

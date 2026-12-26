@@ -732,6 +732,27 @@ def test_compare_own_datasets_returns_rows(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_compare_without_a_common_value_returns_its_columns(
+    auth_client, comparison_page_store, organization, workspace
+):
+    base, compared = _new_compare_pair(organization, workspace, "No match")
+
+    response = _compare_request(auth_client, base, compared, base_column_name="judge")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.data["result"]
+    assert result["table"] == []
+    assert [c["group"]["name"] for c in result["column_config"]] == [
+        "judge",
+        "input",
+        "input",
+    ]
+    assert result["metadata"]["total_rows"] == 0
+    # Nothing is stored, so there is nothing for the page to delete either.
+    assert comparison_page_store == {}
+
+
+@pytest.mark.django_db(transaction=True)
 def test_compare_cached_page_checks_dataset_scope(
     auth_client,
     user,
@@ -1895,7 +1916,8 @@ def test_compare_cached_id_with_another_base_column_is_not_served(
             base_column_name="judge",
         )
     body = _body(response)
-    assert "Joined pair" not in body
+    # A stored cell value; an answer without rows still names its columns.
+    assert "Joined pair-" not in body
     if download:
         assert response.status_code == status.HTTP_400_BAD_REQUEST, body
         assert "Unable to download dataset" in body
@@ -2070,6 +2092,136 @@ def test_compare_row_reads_only_comparisons_in_the_request_scope(
         assert "stored-row-value" in body
 
 
+def _judge_cells_by_row_input(client, built, base, compared):
+    """Open every row of a built comparison. Return the judge cells of
+    ``base`` and ``compared`` under the row's input value."""
+    result = built.data["result"]
+    compare_id = result["metadata"]["compare_id"]
+    base_input = Column.objects.get(dataset=base, name="input")
+    judges = [Column.objects.get(dataset=ds, name="judge") for ds in (base, compared)]
+    cells = {}
+    for row in result["table"]:
+        response = client.get(
+            f"/model-hub/datasets/get-compare-row/{compare_id}/{row['row_id']}/"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        opened = response.json()["result"]["table"][0]
+        cells[opened[str(base_input.id)]["cell_value"]] = [
+            opened[str(judge.id)] for judge in judges
+        ]
+    return cells
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_row_with_a_prompt_column_only_in_the_compared_dataset(
+    auth_client, comparison_page_store, organization, workspace
+):
+    base, compared = _new_compare_pair(organization, workspace, "Answer")
+    Column.objects.filter(dataset=compared, name="judge").update(
+        source=SourceChoices.RUN_PROMPT.value
+    )
+    built = _compare_request(auth_client, base, compared)
+    assert built.status_code == status.HTTP_200_OK, built.content
+
+    cells = _judge_cells_by_row_input(auth_client, built, base, compared)
+
+    base_cell, compared_cell = cells["alpha"]
+    assert base_cell["cell_value"] == "Answer-0"
+    assert compared_cell["cell_value"] == "Answer-1"
+    assert compared_cell["cell_diff_value"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_reads_a_row_without_a_base_value_again(
+    auth_client, comparison_page_store, organization, workspace
+):
+    base, compared = (
+        _compare_dataset(
+            organization,
+            workspace,
+            f"Empty base value {name}",
+            [(None, f"empty {name}"), ("alpha", f"alpha {name}")],
+        )
+        for name in ("one", "two")
+    )
+    Column.objects.filter(dataset__in=[base, compared], name="judge").update(
+        source=SourceChoices.RUN_PROMPT.value
+    )
+    built = _compare_request(auth_client, base, compared)
+    assert built.status_code == status.HTTP_200_OK, built.content
+    compare_id = built.data["result"]["metadata"]["compare_id"]
+
+    # The stored comparison is JSON, where the key None became "null".
+    again = _compare_request(auth_client, base, compared, compare_id=compare_id)
+    assert again.status_code == status.HTTP_200_OK, again.content
+    assert again.data["result"]["metadata"]["compare_id"] == compare_id
+    assert "empty two" in again.content.decode()
+
+    cells = _judge_cells_by_row_input(auth_client, again, base, compared)
+    assert {
+        value: [cell["cell_value"] for cell in pair] for value, pair in cells.items()
+    } == {None: ["empty one", "empty two"], "alpha": ["alpha one", "alpha two"]}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_row_with_an_evaluation_that_failed_before_it_ran(
+    auth_client, comparison_page_store, organization, workspace
+):
+    base, compared = _new_compare_pair(organization, workspace, "Limit")
+    Column.objects.filter(dataset__in=[base, compared], name="judge").update(
+        source=SourceChoices.EVALUATION.value
+    )
+    # As _mark_cells_usage_limit_error stores it: an object, not JSON text.
+    limit_infos = {
+        "error_code": "USAGE_LIMIT_EXCEEDED",
+        "reason": "Usage limit exceeded",
+        "dimension": "ai_credits",
+        "current_usage": 100,
+        "limit": 100,
+        "upgrade_cta": None,
+    }
+    Cell.objects.filter(dataset=base, column__name="judge").update(
+        status=CellStatus.ERROR.value,
+        value=limit_infos["reason"],
+        value_infos=limit_infos,
+    )
+    # A finished evaluation is stored as JSON text.
+    Cell.objects.filter(dataset=compared, column__name="judge").update(
+        value_infos=json.dumps({"reason": "It matches"})
+    )
+    built = _compare_request(auth_client, base, compared)
+    assert built.status_code == status.HTTP_200_OK, built.content
+
+    cells = _judge_cells_by_row_input(auth_client, built, base, compared)
+
+    assert [cell["value_infos"] for cell in cells["alpha"]] == [
+        limit_infos,
+        {"reason": "It matches"},
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_builds_when_a_failed_cell_stored_its_details_as_an_object(
+    auth_client, comparison_page_store, organization, workspace
+):
+    base, compared = _new_compare_pair(organization, workspace, "Synthetic")
+    # As a failed synthetic value is stored, here in the column compared by.
+    details = {"reason": "Generation failed"}
+    Cell.objects.filter(dataset__in=[base, compared], column__name="input").update(
+        status=CellStatus.ERROR.value, value_infos=details
+    )
+
+    built = _compare_request(auth_client, base, compared)
+
+    assert built.status_code == status.HTTP_200_OK, built.content
+    assert built.data["result"]["metadata"]["total_rows"] == 1
+    cells = _judge_cells_by_row_input(auth_client, built, base, compared)
+    assert [cell["cell_value"] for cell in cells["alpha"]] == [
+        "Synthetic-0",
+        "Synthetic-1",
+    ]
+
+
 @pytest.mark.django_db
 def test_compare_delete_with_dataset_of_another_organization_returns_not_found(
     auth_client, compare_datasets, monkeypatch, tmp_path
@@ -2191,7 +2343,7 @@ def preview_rows_evaluated(monkeypatch):
     """The rows the compare preview sends for evaluation. No evaluation runs."""
     rows = []
 
-    def evaluate(runner, user, row, mapping, *args):
+    def evaluate(runner, user, row, mapping, *args, **kwargs):
         rows.append(row.id)
         return {"row_id": str(row.id)}
 
@@ -2307,7 +2459,7 @@ def preview_runner_class(monkeypatch):
     )
     monkeypatch.setattr(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
-        lambda runner, user, row, *args: {"row_id": str(row.id)},
+        lambda runner, user, row, *args, **kwargs: {"row_id": str(row.id)},
     )
     return runner_class
 
@@ -2420,3 +2572,307 @@ def test_compare_stats_on_own_datasets_returns_stats(
     expected = {str(base.id), str(other.id)}
     assert set(response.data["result"]) == expected
     assert set(compare_stats_reads) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_without_matching_rows_cover_every_row(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    Cell.objects.filter(dataset=other, column__name="input").update(value="beta")
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # An empty list would select no rows at all.
+    row_ids = [call.args[row_ids_position] for call in stats.call_args_list]
+    assert row_ids == [None, None]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("stat_type", "stats_reader", "row_ids_position"),
+    [("evaluation", "get_eval_stats", 3), ("run_prompt", "get_prompt_stats", 2)],
+)
+def test_compare_stats_read_each_dataset_with_its_own_matched_rows(
+    auth_client,
+    compare_datasets,
+    compare_eval_metrics,
+    monkeypatch,
+    stat_type,
+    stats_reader,
+    row_ids_position,
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    stats = Mock(return_value={})
+    monkeypatch.setattr(f"model_hub.views.develop_dataset.{stats_reader}", stats)
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    row_ids = {
+        call.args[1]: call.args[row_ids_position] for call in stats.call_args_list
+    }
+    assert row_ids == {
+        str(dataset.id): [str(Row.objects.get(dataset=dataset).id)]
+        for dataset in (base, other)
+    }
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_stats_of_a_choices_eval_are_the_shares_of_every_choice(
+    auth_client, organization, workspace, user
+):
+    """The shape the comparison's choices card reads: numbers, 0 for a choice
+    nobody gave."""
+    template = EvalTemplate.objects.create(
+        name="compare-tone",
+        organization=organization,
+        workspace=workspace,
+        config={"output": "choices"},
+        choices=["good", "bad"],
+    )
+    datasets = []
+    for name, answers in (
+        ("Tone base", ('["good"]', '["good"]', '["bad"]')),
+        ("Tone other", ('["bad"]', '["bad"]', '["bad"]')),
+    ):
+        dataset = _compare_dataset(
+            organization, workspace, name, [("alpha", "-"), ("beta", "-"), ("c", "-")]
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Tone",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            dataset=dataset,
+            template=template,
+            config={"mapping": {}},
+        )
+        column = Column.objects.create(
+            name="Tone",
+            dataset=dataset,
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        for row, value in zip(
+            Row.objects.filter(dataset=dataset).order_by("order"), answers, strict=True
+        ):
+            Cell.objects.create(dataset=dataset, column=column, row=row, value=value)
+        datasets.append(dataset)
+    base, other = datasets
+
+    response = _compare_stats(auth_client, base, [other], "evaluation")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    for dataset, shares in (
+        (base, {"good": 66.67, "bad": 33.33}),
+        (other, {"good": 0.0, "bad": 100.0}),
+    ):
+        assert result[str(dataset.id)] == [
+            {
+                "name": "compare-tone",
+                "total_choices_avg": shares,
+                "result": [{"name": "Tone", "total_cells": 3, "output": shares}],
+                "output_type": "choices",
+                "id": str(template.id),
+            }
+        ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compare_stats_average_every_matched_row(
+    auth_client, organization, workspace, user
+):
+    """The figures cover each base value that every dataset holds, not only the
+    last one read, and no row that one dataset lacks."""
+    from model_hub.models.run_prompt import RunPrompter
+
+    templates = {
+        output: EvalTemplate.objects.create(
+            name=f"compare-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            config={"output": output},
+        )
+        for output in ("Pass/Fail", "numeric")
+    }
+    datasets = []
+    for name, own_value, verdicts, latencies in (
+        (
+            "Matched base",
+            "base only",
+            ("Passed", "Failed", "Passed"),
+            (1.0, 3000.0, 9000.0),
+        ),
+        (
+            "Matched other",
+            "other only",
+            ("Passed", "Passed", "Failed"),
+            (500.0, 700.0, 9000.0),
+        ),
+    ):
+        dataset = _compare_dataset(
+            organization,
+            workspace,
+            name,
+            [("alpha", "-"), ("beta", "-"), (own_value, "-")],
+        )
+        rows = list(Row.objects.filter(dataset=dataset).order_by("order"))
+        for output, values in (
+            ("Pass/Fail", verdicts),
+            ("numeric", ("1", "2", "3")),
+        ):
+            metric = UserEvalMetric.objects.create(
+                name=output,
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                dataset=dataset,
+                template=templates[output],
+                config={"mapping": {}},
+            )
+            column = Column.objects.create(
+                name=output,
+                dataset=dataset,
+                data_type=DataTypeChoices.TEXT.value,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(metric.id),
+            )
+            for row, value in zip(rows, values, strict=True):
+                Cell.objects.create(
+                    dataset=dataset, column=column, row=row, value=value
+                )
+        prompter = RunPrompter.objects.create(
+            name="Answer",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            model="gpt-4o-mini",
+        )
+        column = Column.objects.create(
+            name="Answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(prompter.id),
+        )
+        for row, latency in zip(rows, latencies, strict=True):
+            Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=row,
+                value="ok",
+                response_time=latency,
+                prompt_tokens=10,
+                completion_tokens=20,
+            )
+        datasets.append(dataset)
+    base, other = datasets
+
+    evals = _compare_stats(auth_client, base, [other], "evaluation")
+    assert evals.status_code == status.HTTP_200_OK, evals.content
+    result = evals.json()["result"]
+    # The numeric eval has no figures and is left out, not sent as null.
+    assert [
+        [(entry["output_type"], entry["total_pass_rate"]) for entry in result[key]]
+        for key in (str(base.id), str(other.id))
+    ] == [[("Pass/Fail", 50.0)], [("Pass/Fail", 100.0)]]
+
+    prompts = _compare_stats(auth_client, base, [other], "run_prompt")
+    assert prompts.status_code == status.HTTP_200_OK, prompts.content
+    result = prompts.json()["result"]
+    assert result[str(base.id)]["avg_time"] == 2000.0
+    assert result[str(other.id)]["avg_time"] == 600.0
+    assert result[str(base.id)]["avg_tokens"] == 30
+    # 10 + 20 tokens of a small model cost less than $0.0001, but not nothing.
+    assert 0 < result[str(base.id)]["avg_cost"] < 0.0001
+
+
+@pytest.mark.django_db
+def test_get_compare_evals_list_keeps_eval_when_dataset_has_duplicate_named_metric(
+    auth_client, compare_datasets, compare_eval_metrics
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+    base_metric = compare_eval_metrics[0]
+
+    # A second metric row with the same name on one dataset (or repeated
+    # dataset_ids) must not hide the shared evaluation on reload.
+    UserEvalMetric.objects.create(
+        name=base_metric.name,
+        organization=base.organization,
+        dataset=base,
+        template=base_metric.template,
+        config=base_metric.config,
+        status=StatusType.INACTIVE.value,
+        user=base_metric.user,
+    )
+
+    response = auth_client.post(
+        "/model-hub/datasets/compare/get-evals-list/",
+        {
+            "eval_type": "user",
+            "dataset_ids": [str(base.id), str(other.id)],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    names = [item["name"] for item in response.data["result"]["evals"]]
+    assert base_metric.name in names
+
+
+@pytest.mark.django_db(transaction=True)
+def test_get_compare_evals_list_asks_for_datasets_of_the_workspace(
+    compare_member_client, compare_datasets, compare_eval_metrics, organization, user
+):
+    from accounts.models.workspace import Workspace
+
+    base = compare_datasets["base_dataset"]
+    other_workspace = Workspace.objects.create(
+        name="Additional workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    elsewhere = _compare_dataset(
+        organization, other_workspace, "Elsewhere", [("alpha", "elsewhere-alpha")]
+    )
+    metric = compare_eval_metrics[0]
+    UserEvalMetric.no_workspace_objects.create(
+        name=metric.name,
+        organization=organization,
+        workspace=other_workspace,
+        dataset=elsewhere,
+        template=metric.template,
+        config=metric.config,
+        status=StatusType.INACTIVE.value,
+        show_in_sidebar=True,
+        user=metric.user,
+    )
+
+    for dataset_ids in ([base.id, elsewhere.id], [elsewhere.id], [uuid.uuid4()]):
+        response = compare_member_client.post(
+            "/model-hub/datasets/compare/get-evals-list/",
+            {"eval_type": "user", "dataset_ids": [str(pk) for pk in dataset_ids]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content

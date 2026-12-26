@@ -1,8 +1,12 @@
-import { ROW_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  withClassicDensity,
+} from "src/theme/classic-density";
 import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
+  useContext,
   useEffect,
   useRef,
   forwardRef,
@@ -12,6 +16,8 @@ import React, {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
@@ -64,6 +70,10 @@ function formatLastActive(value, { hourly = false } = {}) {
   const parsed = toValidDate(value);
   if (!parsed) return null;
   if (hourly && isCurrentUtcHour(parsed)) return "Within the last hour";
+  // An hourly value is the start of the hour that holds the newest trace: in
+  // the hour after it, that trace can be minutes old.
+  if (hourly && differenceInHours(new Date(), parsed) < 2)
+    return "Within the last 2 hours";
   return formatDistanceToNow(parsed, { addSuffix: true });
 }
 
@@ -86,6 +96,12 @@ const ObserveListView = forwardRef(
     const navigate = useNavigate();
     const theme = useTheme();
     const sdkUrls = useSdkUrls();
+    const role = useContext(AuthContext)?.role;
+    const canEditProject = role
+      ? Boolean(
+          RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT][role],
+        )
+      : true;
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -239,6 +255,7 @@ const ObserveListView = forwardRef(
               variant="list"
               listRefreshFailed={isError}
               onRetryList={() => refetch()}
+              readOnly={!canEditProject}
             />
           ),
         },
@@ -287,7 +304,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme, isError, refetch],
+      [canEditProject, theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */
@@ -355,7 +372,7 @@ const ObserveListView = forwardRef(
           }
           getRowId={(row) => row.id}
           enableSelection
-          rowHeight={ROW_HEIGHT.default}
+          rowHeight={CLASSIC_ROW_HEIGHT.default}
           emptyMessage={isError ? "" : EMPTY_MESSAGE}
         />
         <DataTablePagination
@@ -384,4 +401,5 @@ ObserveListView.propTypes = {
   filters: PropTypes.array,
 };
 
-export default ObserveListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ObserveListView);

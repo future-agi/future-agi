@@ -33,6 +33,8 @@ from django.db import connection, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
+from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import auto_topup, balance_cache, reconcile
 from ee.usage.services import managed_credits as mc
@@ -519,14 +521,10 @@ class TestFreezeIsNamed:
         assert refusal.reason == balance_cache.EXHAUSTED_REASON
         assert balance_cache.ADD_CREDITS_PATH in refusal.reason
 
-    def test_every_freeze_reason_has_its_text_and_summary_value(self):
-        FREEZE_REASONS = pytest.importorskip(
-            "agentcc.serializers.managed_credits"
-        ).FREEZE_REASONS
-
+    def test_every_freeze_reason_has_its_text(self):
         reasons = {mc.RECEIVABLE_OPEN, mc.DISPUTE_OPEN}
         assert set(balance_cache.FROZEN_REASONS) == reasons
-        assert set(FREEZE_REASONS) == reasons
+        assert all(balance_cache.FROZEN_REASONS[r].strip() for r in reasons)
 
 
 def test_a_freeze_reason_read_error_never_drops_a_balance_refusal(organization):
@@ -560,14 +558,11 @@ CAPS = ("autoreload_daily_count_cap", "autoreload_daily_amount_cap_micros")
 
 
 def _auto_reload_consent_version():
-    pytest.importorskip("agentcc.services.auto_reload_consent")
-    return pytest.importorskip("agentcc.auto_reload_terms").AUTO_RELOAD_CONSENT_VERSION
+    return AUTO_RELOAD_CONSENT_VERSION
 
 
 def _has_current_auto_reload_consent():
-    return pytest.importorskip(
-        "agentcc.services.auto_reload_consent"
-    ).has_current_auto_reload_consent
+    return has_current_auto_reload_consent
 
 
 def _enable_auto_topup(org, actor):

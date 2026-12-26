@@ -16,6 +16,9 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
+from model_hub.services.dataset_schema import copied_rows_refusal
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
@@ -85,6 +88,7 @@ class AddRowsFromExistingView(APIView):
             data = request.validated_data
             source_dataset_id = data.get("source_dataset_id")
             column_mapping = data.get("column_mapping")
+            num_rows = data.get("num_rows")
 
             if source_dataset_id == dataset_id:
                 return self._gm.bad_request(
@@ -158,21 +162,44 @@ class AddRowsFromExistingView(APIView):
                 deleted=False,
             ).count() != len(source_column_ids):
                 return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
-            if Column.objects.filter(
-                id__in=target_column_ids,
-                dataset=target_dataset,
-                deleted=False,
-            ).count() != len(target_column_ids):
+            target_names = dict(
+                Column.objects.filter(
+                    id__in=target_column_ids,
+                    dataset=target_dataset,
+                    deleted=False,
+                ).values_list("id", "name")
+            )
+            if len(target_names) != len(target_column_ids):
                 return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
+
+            # The rows the source's grid shows: a copy keeps no row status, so an
+            # archived row would come back as a live one.
+            source_rows = shown_rows(
+                Row.objects.filter(dataset=source_dataset, deleted=False)
+            ).order_by("order")
+
+            schema_refusal = copied_rows_refusal(
+                target_dataset,
+                # The rows copied below: all of them, or the first num_rows.
+                source_rows[:num_rows],
+                {
+                    str(source_id): target_names[target_id]
+                    for source_id, target_id in column_mapping.items()
+                },
+            )
+            if schema_refusal is not None:
+                return schema_refusal
 
             # --- Row Limit Check Start ---
 
             existing_rows_count = Row.objects.filter(
                 dataset=target_dataset, deleted=False
             ).count()
-            new_rows_count = Row.objects.filter(
-                dataset=source_dataset, deleted=False
-            ).count()
+            new_rows_count = source_rows.count()
+            # Without num_rows every source row is imported; with it, only the
+            # first num_rows by order.
+            if num_rows is not None:
+                new_rows_count = min(new_rows_count, num_rows)
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     getattr(request, "organization", None) or request.user.organization,
@@ -205,14 +232,11 @@ class AddRowsFromExistingView(APIView):
                 max_order = -1
 
             # Copy rows and cells in batches
-            source_rows = Row.objects.filter(
-                dataset=source_dataset, deleted=False
-            ).order_by("order")
             batch_size = 1000
             current_order = max_order + 1
 
-            for i in range(0, source_rows.count(), batch_size):
-                batch_rows = source_rows[i : i + batch_size]
+            for i in range(0, new_rows_count, batch_size):
+                batch_rows = source_rows[i : min(i + batch_size, new_rows_count)]
                 new_rows = []
                 new_cells = []
                 row_id_mapping = {}
@@ -273,10 +297,11 @@ class AddRowsFromExistingView(APIView):
                 if new_cells:
                     Cell.objects.bulk_create(new_cells)
 
+            mark_dataset_updated(target_dataset.pk)
             return self._gm.success_response(
                 {
                     "message": "Rows Imported successfully",
-                    "rows_added": source_rows.count(),
+                    "rows_added": new_rows_count,
                 }
             )
 

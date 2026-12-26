@@ -19,9 +19,11 @@ export function hostRejection(error) {
     statusCode: error.response?.status,
     transportCode: error.code,
     // Host intent: 69a61655d6 (via 9119be230c), transport request-id only.
-    responseHeaders: {
-      "x-request-id": error.response?.headers?.["x-request-id"],
-    },
+    ...(error.response?.headers?.["x-request-id"] !== undefined && {
+      responseHeaders: {
+        "x-request-id": error.response.headers["x-request-id"],
+      },
+    }),
     // The host keeps only the validated Retry-After seconds of a 429.
     ...(error.response?.status === 429 && {
       retryAfterSeconds: retryAfterSeconds(

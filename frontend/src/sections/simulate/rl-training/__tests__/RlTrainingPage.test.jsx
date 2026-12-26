@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { runsFixture } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/runs";
+import {
+  LOCAL_ENV,
+  workspaceRunsFixture,
+} from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/workspaceRuns";
+import { workspaceRunsFromApi } from "src/api/rl-training/trainingRuns";
+
+const read = vi.hoisted(() => ({ current: null, args: [] }));
+vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useWorkspaceRuns: (args) => {
+    read.args.push(args);
+    return read.current;
+  },
+}));
+
+const { default: RlTrainingPage } = await import("../RlTrainingPage");
+
+const ok = (rows, count = rows.length) => ({
+  data: workspaceRunsFromApi({ count, page: 1, page_size: 10, results: rows }),
+  isError: false,
+});
+const Where = () => {
+  const { pathname, search } = useLocation();
+  return <output>{`${pathname}${search}`}</output>;
+};
+const renderPage = () =>
+  render(
+    <ThemeProvider theme={createTheme({ palette: palette("light") })}>
+      <MemoryRouter initialEntries={["/dashboard/simulate/rl-training"]}>
+        <RlTrainingPage />
+        <Where />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+
+// The handler's local group (its runs/ rows on its lock), then the fixture's other rows.
+const LOCK = {
+  id: "lock-3",
+  label: "2026.12.3",
+  locked_at: "2026-12-13T09:00:00Z",
+  unlocked_at: null,
+};
+const ROWS = [
+  ...runsFixture.full.results.slice(0, 5).map((run) => ({
+    ...LOCAL_ENV,
+    active_lock: LOCK,
+    run: { ...run, lock: LOCK },
+  })),
+  ...workspaceRunsFixture.full.map(([, row]) => row),
+];
+
+beforeEach(() => {
+  read.current = ok(ROWS);
+});
+
+describe("RlTrainingPage", () => {
+  it("groups runs by environment and folds a group", async () => {
+    renderPage();
+    const name = screen.getByRole("link", {
+      name: "Airline Rebooking Assistant",
+    });
+    expect(name).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/823adfb3-9dad-4b38-ace9-12c8ce25825b?tab=rl-training",
+    );
+    expect(screen.getByText("rebook-ppo-1")).toBeInTheDocument();
+    expect(screen.getAllByText(/^2026\.12\.3 · locked /)).toHaveLength(5);
+    // Untagged attempts read as in Training runs, not as what they train.
+    expect(
+      screen.getByRole("row", { name: "Open Untagged attempts" }),
+    ).toHaveTextContent("add run and round to see a curve");
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Collapse Airline Rebooking Assistant",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("rebook-ppo-1")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Refund Desk")).toBeInTheDocument();
+  });
+
+  it("shows an environment with no runs with its active lock, or Not locked", () => {
+    renderPage();
+    const [refunds, loyalty] = screen
+      .getAllByText(/^No runs yet/)
+      .map((cell) => cell.closest("tr"));
+    expect(refunds).toHaveTextContent(
+      /^No runs yet · 2026\.11\.3 · locked \w+ \d+$/,
+    );
+    expect(loyalty).toHaveTextContent("No runs yet · Not locked");
+  });
+
+  it("opens a run in its environment's Training runs", async () => {
+    renderPage();
+    await userEvent.click(
+      screen.getByRole("row", { name: "Open rebook-ppo-3" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "?tab=rl-training&rlRun=tr_2a4c6e80-1b3d-4f5a-8c7e-000000000003",
+    );
+  });
+
+  it("shows a skeleton while loading, and one Try again on error", async () => {
+    read.current = { data: undefined, isError: false };
+    const loading = renderPage();
+    expect(screen.getByTestId("rl-training-skeleton")).toBeInTheDocument();
+    loading.unmount();
+
+    const refetch = vi.fn();
+    read.current = { data: undefined, isError: true, refetch };
+    renderPage();
+    const tryAgain = screen.getAllByRole("button", { name: "Try again" });
+    expect(tryAgain).toHaveLength(1);
+    await userEvent.click(tryAgain[0]);
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it("says what's missing when there are no environments", () => {
+    read.current = ok([]);
+    renderPage();
+    expect(screen.getByText("No chat environments yet")).toBeInTheDocument();
+  });
+
+  it("pages rows ten at a time, in the URL, and a new size starts at page 1", async () => {
+    read.current = ok(ROWS, 12);
+    renderPage();
+    const pager = screen.getByRole("button", { name: /next page/i });
+    await userEvent.click(pager);
+    expect(screen.getByRole("status")).toHaveTextContent("?page=2");
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Rows per page" }),
+      "25",
+    );
+    expect(read.args.at(-1)).toEqual({ page: 1, pageSize: 25 });
+    expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
+  });
+});

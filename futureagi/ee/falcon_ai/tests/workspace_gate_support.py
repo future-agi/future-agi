@@ -44,6 +44,7 @@ def active_context(scope_state):
         scope_state.org,
         scope_state.private,
         interactive_falcon_socket=True,
+        support_session=False,
     )
 
 

@@ -11,7 +11,8 @@ It is short on purpose. Read it once.
 Bug fixes under ~50 lines can go straight to a PR. Everything else needs an issue that a
 maintainer has labelled `accepted` before you write code. PRs for un-accepted work are closed
 with a pointer to open the issue; the code isn't lost, but we won't review it until the
-problem is agreed on. This is the rule that would have saved you the most time in the past.
+problem is agreed on. This is the rule that would have saved you the most time in the past. Issues labelled `in-flight`, assigned, or with a linked open PR are
+already being worked on; pick one without those (see [CONTRIBUTING](CONTRIBUTING.md#which-issues-are-open-for-pickup)).
 
 **2. You must understand and have run your change.**
 If you can't explain what the diff does and how it interacts with the rest of the system

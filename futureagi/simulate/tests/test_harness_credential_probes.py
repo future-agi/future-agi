@@ -21,6 +21,7 @@ from simulate.services.harness_credential_probes import (
     LIVEKIT_MAX_RESPONSE_BYTES,
     LIVEKIT_PROBE_BUDGET_SECONDS,
     LIVEKIT_URL_REFUSED_MESSAGE,
+    PROVIDER_PROBES,
     ProbeResult,
     _cloud_phone_numbers,
     _livekit_call,
@@ -718,6 +719,288 @@ def test_gemini_gateway_fallback_prefers_configured_model(provider_request):
         "POST",
         "https://gateway.example.com/v1beta/models/gemini-2.5-pro:generateContent",
     )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_retries_prefixed_configured_model_on_404(provider_request):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 4
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_passes_on_404_when_invalid_key_control_is_rejected(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import (
+        GEMINI_FALLBACK_MODEL,
+        INVALID_PROBE_KEY,
+    )
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[2].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_404_on_both_real_and_invalid_key_reports_base_url_error(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com/wrong",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.unverified is False
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+    assert result.reason_code == "provider_error"
+    assert (
+        result.message
+        == "Gemini at GOOGLE_GEMINI_BASE_URL returned HTTP 404 for GEMINI_API_KEY"
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    "unsafe_model",
+    [
+        "vertex_ai/../../admin",
+        "vertex_ai/gemini-..foo",
+        "evil/gemini-3.7-flash",
+        "vertex_ai/gemini-3.7-flash?foo=bar",
+    ],
+)
+def test_gemini_gateway_ignores_unsafe_prefixed_model_names(
+    provider_request, unsafe_model
+):
+    from simulate.services.harness_credential_probes import GEMINI_FALLBACK_MODEL
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": unsafe_model,
+        },
+    )
+
+    assert result.ok is False
+    assert [call.args[1] for call in provider_request.call_args_list] == [
+        "https://gateway.example.com/v1beta/models?pageSize=1",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    ]
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_prefixed_retry_timeout_reports_retryable_unreachable(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        requests.ReadTimeout("timed out"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is False
+    assert result.retryable is True
+    assert result.rejected is False
+    assert result.reason_code == "unreachable"
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize("refusal_kind", ["http_401", "api_key_invalid"])
+def test_gemini_gateway_prefixed_retry_auth_refusal_is_rejected(
+    provider_request, refusal_kind
+):
+    refusal = (
+        Mock(status_code=401)
+        if refusal_kind == "http_401"
+        else _google_error("API_KEY_INVALID")
+    )
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        refusal,
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "bad-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert result.reason_code == "auth_rejected"
+    assert result.aliases == ("GEMINI_API_KEY",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_prefixed_404_sends_invalid_key_control_to_prefixed_url(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert provider_request.call_count == 4
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_404_control_exception_does_not_pass(provider_request):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        requests.ConnectionError("reset"),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.reason_code == "provider_error"
+    assert result.aliases == ("GOOGLE_GEMINI_BASE_URL",)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_non_gemini_compatible_fallback_404_skips_invalid_key_control(provider_request):
+    provider_request.side_effect = [Mock(status_code=404), Mock(status_code=404)]
+
+    result = probe(
+        "openai",
+        {
+            "OPENAI_API_KEY": "gateway-key",
+            "OPENAI_BASE_URL": "https://gateway.example.com/v1",
+        },
+    )
+
+    assert result.ok is False
+    assert result.aliases == ("OPENAI_BASE_URL",)
+    assert result.reason_code == "provider_error"
+    assert provider_request.call_count == 2
 
 
 @pytest.mark.usefixtures("gateway_dns")
@@ -2358,16 +2641,552 @@ def test_an_elevenlabs_key_under_its_alternate_name_is_probed():
     assert "ELEVENLABS_API_KEY" not in result.message
 
 
-def test_the_elevenlabs_name_wins_when_both_names_are_given():
+def _elevenlabs_response(spec):
+    if spec == "connection_error":
+        return requests.ConnectionError("down")
+    if spec == "scoped":
+        return Mock(
+            status_code=401, content=jsonlib.dumps(ELEVENLABS_NO_USER_READ).encode()
+        )
+    if spec == 401:
+        return Mock(status_code=401, content=b'{"detail":"invalid"}')
+    return Mock(status_code=spec, content=b"{}")
+
+
+def _elevenlabs_by_key(specs):
+    def send(_method, _url, *, headers, **_kwargs):
+        answer = _elevenlabs_response(specs[headers["xi-api-key"]])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return send
+
+
+def test_both_distinct_elevenlabs_names_are_probed():
+    values = {"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"}
     with patch(
         "simulate.services.harness_credential_probes.requests.request",
         return_value=Mock(status_code=200, content=b"{}"),
     ) as direct:
+        (result,) = probe_all(values)
+
+    assert direct.call_count == 2
+    keys = {call.kwargs["headers"]["xi-api-key"] for call in direct.call_args_list}
+    assert keys == {"main", "other"}
+    assert result.ok is True
+    assert result.rejected is False
+    assert result.retryable is False
+    assert result.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert result.message == "ElevenLabs accepted ELEVENLABS_API_KEY and ELEVEN_API_KEY"
+
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=200, content=b"{}"),
+    ) as direct_single:
+        direct_result = probe("elevenlabs", values)
+
+    assert direct_single.call_count == 2
+    assert direct_result == result
+
+
+@pytest.mark.parametrize(
+    ("values", "used"),
+    [
+        ({"ELEVENLABS_API_KEY": "labs-key"}, "ELEVENLABS_API_KEY"),
+        ({"ELEVEN_API_KEY": "eleven-key"}, "ELEVEN_API_KEY"),
+    ],
+)
+def test_elevenlabs_probe_checks_either_single_key_name(values, used):
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=401, content=b'{"detail":"invalid"}'),
+    ) as direct:
+        (batch_result,) = probe_all(values)
+        direct_result = probe("elevenlabs", values)
+
+    assert direct.call_count == 2
+    for result in (batch_result, direct_result):
+        assert result.ok is False
+        assert result.rejected is True
+        assert result.retryable is False
+        assert result.reason_code == "auth_rejected"
+        assert result.aliases == (used,)
+        assert result.message == f"ElevenLabs rejected {used} (HTTP 401)"
+
+
+def test_elevenlabs_probe_ignores_blank_or_missing_keys():
+    assert not PROVIDER_PROBES["elevenlabs"].applies({})
+    assert not PROVIDER_PROBES["elevenlabs"].applies({"ELEVEN_API_KEY": "  "})
+    assert not PROVIDER_PROBES["elevenlabs"].applies(
+        {"ELEVENLABS_API_KEY": "  ", "ELEVEN_API_KEY": ""}
+    )
+    assert not PROVIDER_PROBES["livekit"].applies(
+        {"LIVEKIT_URL": "wss://x", "LIVEKIT_API_KEY": "k"}
+    )
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request"
+    ) as direct:
+        assert probe_all({"ELEVENLABS_API_KEY": "  ", "ELEVEN_API_KEY": ""}) == []
+    direct.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("values", "used", "expected_key"),
+    [
+        (
+            {"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "   "},
+            "ELEVENLABS_API_KEY",
+            "main",
+        ),
+        (
+            {"ELEVENLABS_API_KEY": "   ", "ELEVEN_API_KEY": "alt"},
+            "ELEVEN_API_KEY",
+            "alt",
+        ),
+    ],
+)
+def test_elevenlabs_probe_skips_blank_sibling_alias(values, used, expected_key):
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=200, content=b"{}"),
+    ) as direct:
+        (result,) = probe_all(values)
+
+    assert direct.call_count == 1
+    assert direct.call_args.kwargs["headers"]["xi-api-key"] == expected_key
+    assert result.ok is True
+    assert result.aliases == (used,)
+    assert result.message == f"ElevenLabs accepted {used}"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected_aliases", "expected_message"),
+    [
+        (
+            (200, 401),
+            ("ELEVEN_API_KEY",),
+            "ElevenLabs rejected ELEVEN_API_KEY (HTTP 401)",
+        ),
+        (
+            (401, 200),
+            ("ELEVENLABS_API_KEY",),
+            "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401)",
+        ),
+        (
+            (401, 401),
+            ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY"),
+            "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401); "
+            "ElevenLabs rejected ELEVEN_API_KEY (HTTP 401)",
+        ),
+    ],
+)
+def test_elevenlabs_distinct_keys_report_each_rejected_alias(
+    monkeypatch, statuses, expected_aliases, expected_message
+):
+    from simulate.services import harness_agent_versions
+
+    values = {"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"}
+    specs = {"main": statuses[0], "other": statuses[1]}
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        side_effect=_elevenlabs_by_key(specs),
+    ) as direct:
+        (result,) = probe_all(values)
+        direct_result = probe("elevenlabs", values)
+
+    assert direct.call_count == 4
+    for outcome in (result, direct_result):
+        assert outcome.ok is False
+        assert outcome.rejected is True
+        assert outcome.retryable is False
+        assert outcome.unverified is False
+        assert outcome.reason_code == "auth_rejected"
+        assert outcome.aliases == expected_aliases
+        assert outcome.message == expected_message
+
+    monkeypatch.setattr(harness_agent_versions, "_probe_values", probe_all)
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        side_effect=_elevenlabs_by_key(specs),
+    ):
+        assert rejected_value_names(values) == sorted(expected_aliases)
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "ok", "rejected", "reason_code", "expected_snippet"),
+    [
+        (
+            200,
+            b"{}",
+            True,
+            False,
+            "",
+            "ElevenLabs accepted ELEVENLABS_API_KEY + ELEVEN_API_KEY",
+        ),
+        (
+            401,
+            b'{"detail":"invalid"}',
+            False,
+            True,
+            "auth_rejected",
+            "ElevenLabs rejected ELEVENLABS_API_KEY + ELEVEN_API_KEY (HTTP 401)",
+        ),
+        (
+            401,
+            jsonlib.dumps(ELEVENLABS_NO_USER_READ).encode(),
+            True,
+            False,
+            "",
+            "ElevenLabs recognised ELEVENLABS_API_KEY + ELEVEN_API_KEY, "
+            "but the key lacks permission for this check (HTTP 401); treated as valid",
+        ),
+    ],
+)
+def test_shared_elevenlabs_key_probes_once_and_names_both_aliases(
+    status, body, ok, rejected, reason_code, expected_snippet
+):
+    values = {"ELEVENLABS_API_KEY": " one-key ", "ELEVEN_API_KEY": "one-key"}
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=status, content=body),
+    ) as direct:
+        (batch_result,) = probe_all(values)
+
+    assert direct.call_count == 1
+    assert direct.call_args.kwargs["headers"]["xi-api-key"] == "one-key"
+    assert batch_result.ok is ok
+    assert batch_result.rejected is rejected
+    assert batch_result.reason_code == reason_code
+    assert batch_result.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert batch_result.message == expected_snippet
+
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        return_value=Mock(status_code=status, content=body),
+    ) as direct_single:
+        direct_result = probe("elevenlabs", values)
+
+    assert direct_single.call_count == 1
+    assert direct_result == batch_result
+
+
+@pytest.mark.parametrize(
+    ("main_spec", "other_spec"),
+    [
+        (200, "scoped"),
+        ("scoped", 200),
+        ("scoped", "scoped"),
+    ],
+)
+def test_elevenlabs_distinct_keys_treat_scoped_missing_permissions_as_valid(
+    main_spec, other_spec
+):
+    values = {"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"}
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        side_effect=_elevenlabs_by_key({"main": main_spec, "other": other_spec}),
+    ):
+        (result,) = probe_all(values)
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert result.retryable is False
+    assert result.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert "ELEVENLABS_API_KEY" in result.message
+    assert "ELEVEN_API_KEY" in result.message
+    assert "lacks permission for this check (HTTP 401)" in result.message
+
+
+@pytest.mark.parametrize(
+    (
+        "main_spec",
+        "other_spec",
+        "expected_aliases",
+        "expected_rejected",
+        "expected_retryable",
+        "expected_reason",
+        "expected_fragments",
+    ),
+    [
+        (
+            200,
+            500,
+            ("ELEVEN_API_KEY",),
+            False,
+            True,
+            "provider_error",
+            ("ElevenLabs returned HTTP 500; try again",),
+        ),
+        (
+            200,
+            "connection_error",
+            ("ELEVEN_API_KEY",),
+            False,
+            True,
+            "unreachable",
+            ("Couldn't reach ElevenLabs (ConnectionError); try again",),
+        ),
+        (
+            401,
+            "connection_error",
+            ("ELEVENLABS_API_KEY",),
+            True,
+            False,
+            "auth_rejected",
+            (
+                "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401)",
+                "Couldn't reach ElevenLabs (ConnectionError); try again",
+            ),
+        ),
+        (
+            "connection_error",
+            401,
+            ("ELEVEN_API_KEY",),
+            True,
+            False,
+            "auth_rejected",
+            (
+                "Couldn't reach ElevenLabs (ConnectionError); try again",
+                "ElevenLabs rejected ELEVEN_API_KEY (HTTP 401)",
+            ),
+        ),
+        (
+            401,
+            500,
+            ("ELEVENLABS_API_KEY",),
+            True,
+            False,
+            "auth_rejected",
+            (
+                "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401)",
+                "ElevenLabs returned HTTP 500; try again",
+            ),
+        ),
+        (
+            "connection_error",
+            "connection_error",
+            ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY"),
+            False,
+            True,
+            "unreachable",
+            ("Couldn't reach ElevenLabs (ConnectionError); try again",),
+        ),
+    ],
+    ids=[
+        "200-and-500",
+        "200-and-connection-error",
+        "401-and-connection-error",
+        "connection-error-and-401",
+        "401-and-500",
+        "connection-error-and-connection-error",
+    ],
+)
+def test_elevenlabs_distinct_keys_aggregate_mixed_and_retryable_failures(
+    main_spec,
+    other_spec,
+    expected_aliases,
+    expected_rejected,
+    expected_retryable,
+    expected_reason,
+    expected_fragments,
+):
+    values = {"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"}
+    specs = {"main": main_spec, "other": other_spec}
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        side_effect=_elevenlabs_by_key(specs),
+    ):
+        (batch_result,) = probe_all(values)
+        direct_result = probe("elevenlabs", values)
+
+    for result in (batch_result, direct_result):
+        assert result.ok is False
+        assert result.rejected is expected_rejected
+        assert result.retryable is expected_retryable
+        assert result.unverified is False
+        assert result.reason_code == expected_reason
+        assert result.aliases == expected_aliases
+        assert result.message == "; ".join(expected_fragments)
+
+
+def test_elevenlabs_distinct_keys_run_concurrently_as_sole_provider():
+    barrier = threading.Barrier(2, timeout=2.0)
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def concurrent_request(_method, _url, *, headers, **_kwargs):
+        with lock:
+            seen.append(headers["xi-api-key"])
+        barrier.wait()
+        return Mock(status_code=200, content=b"{}")
+
+    with patch(
+        "simulate.services.harness_credential_probes.requests.request",
+        side_effect=concurrent_request,
+    ):
         (result,) = probe_all({"ELEVENLABS_API_KEY": "main", "ELEVEN_API_KEY": "other"})
 
-    assert direct.call_args.kwargs["headers"]["xi-api-key"] == "main"
-    assert result.aliases == ("ELEVENLABS_API_KEY",)
     assert result.ok is True
+    assert result.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert set(seen) == {"main", "other"}
+
+
+def test_elevenlabs_timeout_preserves_alternate_alias():
+    release = threading.Event()
+
+    def hang_on_slow(name, values):
+        key = values["ELEVENLABS_API_KEY"]
+        if key == "slow":
+            release.wait(timeout=5.0)
+        if key == "bad":
+            return ProbeResult(
+                name,
+                "ElevenLabs",
+                ("ELEVENLABS_API_KEY",),
+                False,
+                "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401)",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        if key == "server_error":
+            return ProbeResult(
+                name,
+                "ElevenLabs",
+                ("ELEVENLABS_API_KEY",),
+                False,
+                "ElevenLabs returned HTTP 500; try again",
+                retryable=True,
+                reason_code="provider_error",
+            )
+        return ProbeResult(
+            name,
+            "ElevenLabs",
+            ("ELEVENLABS_API_KEY",),
+            True,
+            "ElevenLabs accepted ELEVENLABS_API_KEY",
+        )
+
+    try:
+        with (
+            patch(
+                "simulate.services.harness_credential_probes.PROBE_ALL_BUDGET_SECONDS",
+                0.05,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe",
+                side_effect=hang_on_slow,
+            ),
+        ):
+            (sole_alt,) = probe_all({"ELEVEN_API_KEY": "slow"})
+            (ok_and_timeout,) = probe_all(
+                {"ELEVENLABS_API_KEY": "good", "ELEVEN_API_KEY": "slow"}
+            )
+            (rejected_and_timeout,) = probe_all(
+                {"ELEVENLABS_API_KEY": "bad", "ELEVEN_API_KEY": "slow"}
+            )
+            (timeout_and_500,) = probe_all(
+                {"ELEVENLABS_API_KEY": "slow", "ELEVEN_API_KEY": "server_error"}
+            )
+            (server_error_and_timeout,) = probe_all(
+                {"ELEVENLABS_API_KEY": "server_error", "ELEVEN_API_KEY": "slow"}
+            )
+    finally:
+        release.set()
+
+    assert sole_alt.ok is False
+    assert sole_alt.retryable is True
+    assert sole_alt.rejected is False
+    assert sole_alt.aliases == ("ELEVEN_API_KEY",)
+    assert sole_alt.message == "ElevenLabs did not answer in time; try again"
+
+    assert ok_and_timeout.ok is False
+    assert ok_and_timeout.retryable is True
+    assert ok_and_timeout.rejected is False
+    assert ok_and_timeout.aliases == ("ELEVEN_API_KEY",)
+    assert ok_and_timeout.message == "ElevenLabs did not answer in time; try again"
+
+    assert rejected_and_timeout.ok is False
+    assert rejected_and_timeout.rejected is True
+    assert rejected_and_timeout.retryable is False
+    assert rejected_and_timeout.reason_code == "auth_rejected"
+    assert rejected_and_timeout.aliases == ("ELEVENLABS_API_KEY",)
+    assert rejected_and_timeout.message == (
+        "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401); "
+        "ElevenLabs did not answer in time; try again"
+    )
+
+    for transient in (timeout_and_500, server_error_and_timeout):
+        assert transient.ok is False
+        assert transient.retryable is True
+        assert transient.rejected is False
+        assert transient.unverified is False
+        assert transient.reason_code == "provider_error"
+        assert transient.aliases == ("ELEVENLABS_API_KEY", "ELEVEN_API_KEY")
+    assert timeout_and_500.message == (
+        "ElevenLabs did not answer in time; try again; "
+        "ElevenLabs returned HTTP 500; try again"
+    )
+    assert server_error_and_timeout.message == (
+        "ElevenLabs returned HTTP 500; try again; "
+        "ElevenLabs did not answer in time; try again"
+    )
+
+
+def test_elevenlabs_merge_preserves_unverified_when_only_failed_outcome_is_unverified():
+    def fake_probe(name, values):
+        key = values["ELEVENLABS_API_KEY"]
+        if key == "unverified":
+            return ProbeResult(
+                name,
+                "ElevenLabs",
+                ("ELEVENLABS_API_KEY",),
+                False,
+                "ElevenLabs could not verify ELEVENLABS_API_KEY",
+                unverified=True,
+            )
+        if key == "bad":
+            return ProbeResult(
+                name,
+                "ElevenLabs",
+                ("ELEVENLABS_API_KEY",),
+                False,
+                "ElevenLabs rejected ELEVENLABS_API_KEY (HTTP 401)",
+                rejected=True,
+                reason_code="auth_rejected",
+            )
+        return ProbeResult(
+            name,
+            "ElevenLabs",
+            ("ELEVENLABS_API_KEY",),
+            True,
+            "ElevenLabs accepted ELEVENLABS_API_KEY",
+        )
+
+    with patch(
+        "simulate.services.harness_credential_probes.probe",
+        side_effect=fake_probe,
+    ):
+        (ok_and_unverified,) = probe_all(
+            {"ELEVENLABS_API_KEY": "good", "ELEVEN_API_KEY": "unverified"}
+        )
+        (rejected_and_unverified,) = probe_all(
+            {"ELEVENLABS_API_KEY": "bad", "ELEVEN_API_KEY": "unverified"}
+        )
+
+    assert ok_and_unverified.ok is False
+    assert ok_and_unverified.unverified is True
+    assert ok_and_unverified.rejected is False
+    assert ok_and_unverified.retryable is False
+    assert ok_and_unverified.aliases == ("ELEVEN_API_KEY",)
+    assert ok_and_unverified.message == "ElevenLabs could not verify ELEVEN_API_KEY"
+
+    assert rejected_and_unverified.ok is False
+    assert rejected_and_unverified.rejected is True
+    assert rejected_and_unverified.unverified is False
+    assert rejected_and_unverified.retryable is False
+    assert rejected_and_unverified.reason_code == "auth_rejected"
+    assert rejected_and_unverified.aliases == ("ELEVENLABS_API_KEY",)
 
 
 def test_a_rejected_alternate_elevenlabs_name_is_named(monkeypatch):
@@ -2383,3 +3202,185 @@ def test_a_rejected_alternate_elevenlabs_name_is_named(monkeypatch):
         )
 
     assert rejected == ["ELEVEN_API_KEY"]
+
+
+def test_a_google_generative_ai_key_is_probed_as_a_gemini_key(provider_request):
+    (result,) = probe_all({"GOOGLE_GENERATIVE_AI_API_KEY": "k"})
+
+    assert result.ok is True
+    assert result.label == "Gemini"
+    assert result.aliases == ("GOOGLE_GENERATIVE_AI_API_KEY",)
+    assert provider_request.call_args.args == (
+        "GET",
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+    )
+    assert provider_request.call_args.kwargs["headers"] == {"x-goog-api-key": "k"}
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_each_google_key_is_probed_at_its_own_base(provider_request):
+    results = probe_all(
+        {
+            "GEMINI_API_KEY": "direct-key",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "gateway-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+        }
+    )
+
+    assert [result.aliases for result in results] == [
+        ("GEMINI_API_KEY",),
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+    ]
+    assert {
+        call.kwargs["headers"]["x-goog-api-key"]: call.args[1]
+        for call in provider_request.call_args_list
+    } == {
+        "direct-key": (
+            "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+        ),
+        "gateway-key": "https://gateway.example.com/v1beta/models?pageSize=1",
+    }
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_a_google_generative_ai_gateway_without_model_list_is_asked_to_generate(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import GEMINI_FALLBACK_MODEL
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    (result,) = probe_all(
+        {
+            "GOOGLE_GENERATIVE_AI_API_KEY": "gateway-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+        }
+    )
+
+    assert result.ok is True
+    assert provider_request.call_args_list[1].args == (
+        "POST",
+        f"https://gateway.example.com/v1beta/models/{GEMINI_FALLBACK_MODEL}:generateContent",
+    )
+
+
+GOOGLE_GENERATIVE_AI_GATEWAY = {
+    "GOOGLE_GENERATIVE_AI_API_KEY": "gateway-key",
+    "GOOGLE_GENERATIVE_AI_BASE_URL": "https://gateway.example.com/v1beta",
+}
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_a_google_generative_ai_gateway_is_checked_with_a_key_no_provider_issues(
+    provider_request,
+):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        _google_error("API_KEY_INVALID"),
+    ]
+
+    result = probe("google_generative_ai", GOOGLE_GENERATIVE_AI_GATEWAY)
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert (
+        provider_request.call_args_list[2].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_a_google_generative_ai_key_answered_api_key_invalid_is_rejected(
+    provider_request,
+):
+    provider_request.return_value = _google_error("API_KEY_INVALID")
+
+    result = probe("google_generative_ai", GOOGLE_GENERATIVE_AI_GATEWAY)
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert provider_request.call_count == 1
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_a_refused_google_generative_ai_base_is_not_called(provider_request):
+    result = probe(
+        "google_generative_ai",
+        {
+            "GOOGLE_GENERATIVE_AI_API_KEY": "k",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://metadata.example.com",
+        },
+    )
+
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.aliases == ("GOOGLE_GENERATIVE_AI_BASE_URL",)
+    provider_request.assert_not_called()
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_google_generative_ai_gateway_retries_prefixed_model_on_404(provider_request):
+    from simulate.services.harness_credential_probes import INVALID_PROBE_KEY
+
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(
+            status_code=400,
+            json=Mock(return_value={"error": {"status": "INVALID_ARGUMENT"}}),
+        ),
+        Mock(status_code=401),
+    ]
+
+    result = probe(
+        "google_generative_ai",
+        {
+            **GOOGLE_GENERATIVE_AI_GATEWAY,
+            "GEMINI_MODEL": "vertex_ai/gemini-3.7-flash",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_args_list[2].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert provider_request.call_args_list[3].args == (
+        "POST",
+        "https://gateway.example.com/v1beta/models/vertex_ai/gemini-3.7-flash:generateContent",
+    )
+    assert (
+        provider_request.call_args_list[3].kwargs["headers"]["x-goog-api-key"]
+        == INVALID_PROBE_KEY
+    )
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_google_generative_ai_gateway_passes_on_404_when_invalid_key_is_rejected(
+    provider_request,
+):
+    provider_request.side_effect = [
+        Mock(status_code=404),
+        Mock(status_code=404),
+        Mock(status_code=401),
+    ]
+
+    result = probe("google_generative_ai", GOOGLE_GENERATIVE_AI_GATEWAY)
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 3

@@ -7,6 +7,7 @@
 import { useRunConfigs } from "src/api/develop/r2";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { useCandidateRunId } from "src/api/develop/analysis";
+import { useRefusedRuns } from "../matrix/runCatalog";
 import { experimentDefaultBaseline } from "../results/useResultsUrlState";
 import { pageCandidate } from "../results/pageCandidate";
 
@@ -35,9 +36,11 @@ export default function usePagePair({
     ? experimentDefaultBaseline(runIds, requested, datasetRuns?.pinned_run_id)
     : baselineProp ?? null;
   const cand = sp.get("cand");
+  const refused = useRefusedRuns(runIds);
   const best = useCandidateRunId(datasetId, {
     runIds,
     baselineId,
+    enabled: !refused,
     // The same analysis read (cache entry) as the page header.
     analysisBaselineId: experimentId
       ? requested === "none" || runIds.includes(requested)

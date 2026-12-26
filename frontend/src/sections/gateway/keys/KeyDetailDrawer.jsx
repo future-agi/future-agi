@@ -20,8 +20,11 @@ import { RouterLink } from "src/routes/components";
 
 import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import WhyDisabled from "../components/WhyDisabled";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import SecretRotationSection from "./SecretRotationSection";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -39,7 +42,9 @@ import { copyText } from "../models/copyText";
 import { RESERVED_KEY_METADATA, canRotate } from "./rotate";
 import {
   KEY_STATUS,
+  effectiveKeyStatus,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   sentenceCase,
 } from "./key-format";
@@ -54,6 +59,7 @@ import {
   DORMANT_POLICY_LABEL,
   isDormantPolicy,
 } from "../guardrails/policyStatus";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 // The key settings the console knows by name; any other plain setting reads
 // as sentence-case words. Identity and authority names (id, team, owner,
@@ -142,6 +148,7 @@ const KeyDetailDrawer = ({
   gatewayId,
   onEdit,
   onRotate,
+  onRotateSecret,
   onRevoke,
   revokeWarning,
   paperRef,
@@ -269,15 +276,19 @@ const KeyDetailDrawer = ({
     () => (keyData ? policiesForKey(guardrailPolicies, keyData.id) : []),
     [guardrailPolicies, keyData],
   );
+  const effectiveStatus = keyData ? effectiveKeyStatus(keyData) : null;
   const revokedLocally =
-    keyData?.status === "revoked" || Boolean(revokeWarning);
+    effectiveStatus === "revoked" || Boolean(revokeWarning);
   const status =
-    KEY_STATUS[revokedLocally ? "revoked" : keyData?.status] || null;
-  const live = keyData?.status === "active" && !revokedLocally;
+    KEY_STATUS[revokedLocally ? "revoked" : effectiveStatus] || null;
+  const live = effectiveStatus === "active" && !revokedLocally;
   const revocable =
-    ["active", "pending", "failed"].includes(keyData?.status) &&
+    ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
+  // Secret rotation (TH-14033): who may revoke the key may end its grace
+  // period and, unless it belongs to another person, rotate its secret.
+  const rotatable = live && canRotateSecret(keyData, canRevoke, userId);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -322,6 +333,18 @@ const KeyDetailDrawer = ({
                 </Button>
               </GatewayAdminOnly>
             )}
+            {live && canRevoke(keyData) && (
+              <WhyDisabled reason={rotateSecretRefusal(keyData, userId)}>
+                <Button
+                  variant="outlined"
+                  startIcon={<FaIcon name="reload" />}
+                  onClick={() => rotatable && onRotateSecret?.(keyData)}
+                  disabled={!rotatable}
+                >
+                  Rotate secret
+                </Button>
+              </WhyDisabled>
+            )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
                 variant="outlined"
@@ -347,6 +370,7 @@ const KeyDetailDrawer = ({
           severity="error"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -377,6 +401,7 @@ const KeyDetailDrawer = ({
             action={
               keyData.gatewayKeyId ? (
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="copy" />}
                   onClick={() =>
@@ -404,7 +429,9 @@ const KeyDetailDrawer = ({
               <DetailRow label="Key" mono>
                 {keyPrefixLabel(keyData.keyPrefix)}
               </DetailRow>
-              <DetailRow label="Owner">{keyData.owner || "—"}</DetailRow>
+              <DetailRow label="Owner">
+                {keyOwnerName(keyData) || "—"}
+              </DetailRow>
               <DetailRow label="Created">
                 <EventTime value={keyData.created_at} fallback="—" />
               </DetailRow>
@@ -419,6 +446,15 @@ const KeyDetailDrawer = ({
               </DetailRow>
             </Box>
           </DetailSection>
+
+          {keyData.secretRotatedAt && (
+            <SecretRotationSection
+              keyData={keyData}
+              live={live}
+              canEndGrace={canRevoke(keyData)}
+              onChanged={refetch}
+            />
+          )}
 
           <Divider />
 
@@ -451,6 +487,7 @@ const KeyDetailDrawer = ({
             action={
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Button
+                  variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="reload" />}
                   disabled={!resolvedKeyId || usageFetching}
@@ -577,6 +614,7 @@ const KeyDetailDrawer = ({
                       {isDormantPolicy(policy) && (
                         <Chip
                           size="small"
+                          variant="outlined"
                           color="warning"
                           label={DORMANT_POLICY_LABEL}
                           data-testid={`key-policy-dormant-${policy.id}`}
@@ -595,6 +633,7 @@ const KeyDetailDrawer = ({
             title="Key self-check (GET /v1/key)"
             action={
               <Button
+                variant="outlined"
                 size="small"
                 startIcon={<FaIcon name="copy" />}
                 onClick={async () => {
@@ -622,6 +661,7 @@ const KeyDetailDrawer = ({
             <Box
               component="code"
               sx={{
+                fontFamily: GATEWAY_MONO,
                 display: "block",
                 m: 0,
                 p: 1.25,
@@ -654,6 +694,7 @@ KeyDetailDrawer.propTypes = {
   gatewayId: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
+  onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,
   paperRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),

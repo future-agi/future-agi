@@ -13,6 +13,7 @@ from PIL import Image
 
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     _EvalConversation,
@@ -419,7 +420,7 @@ class ErrorLocalizer:
         self.evaluation_explanation = evaluation_explanation
         self.choices = choices
         self.organization_id = organization_id
-        self.cost = {"total_cost": 0.0}
+        self.cost: dict[str, Any] = {"total_cost": 0.0}
 
     @cached_property
     def _llm(self) -> LLM:
@@ -430,7 +431,21 @@ class ErrorLocalizer:
             provider=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
         )
 
+    def _mark_cost_unknown(self, *, stage: str, source: str) -> None:
+        """A stage's model has no known price: the run's cost is unknown, in the
+        same form as an LLM object's cost (no total, source "unknown"), and stays
+        unknown whatever a later stage adds."""
+        self.cost = {
+            "total_cost": None,
+            "prompt_cost": None,
+            "completion_cost": None,
+            "pricing_source": "unknown",
+        }
+        logger.warning("el_cost_unknown", stage=stage, source=source)
+
     def _accumulate_cost(self, *, stage: str, source: str, contribution: float) -> None:
+        if cost_is_unknown(self.cost):
+            return
         running = float(self.cost.get("total_cost", 0) or 0) + float(contribution or 0)
         self.cost["total_cost"] = running
         logger.debug(
@@ -538,14 +553,17 @@ class ErrorLocalizer:
             input_keys=keys,
             picked=picked,
         )
-        picker_cost = float(
-            (getattr(self._llm, "cost", {}) or {}).get("total_cost", 0) or 0
-        )
-        self._accumulate_cost(
-            stage="picker_llm",
-            source="self._llm.cost.total_cost",
-            contribution=picker_cost,
-        )
+        picker_llm_cost = getattr(self._llm, "cost", {}) or {}
+        if cost_is_unknown(picker_llm_cost):
+            self._mark_cost_unknown(
+                stage="picker_llm", source="self._llm.cost.total_cost"
+            )
+        else:
+            self._accumulate_cost(
+                stage="picker_llm",
+                source="self._llm.cost.total_cost",
+                contribution=float(picker_llm_cost.get("total_cost", 0) or 0),
+            )
         return picked
 
     def _localize(
@@ -669,8 +687,8 @@ class ErrorLocalizer:
         run_id: str,
     ) -> list[dict[str, Any]]:
         from ai_tools.base import ToolContext
+        from ee.agent_runtime import AgentLoop
         from ee.evals.llm.agent_evaluator.context.client import EvalLLMClient
-        from ee.falcon_ai.agent import AgentLoop
 
         try:
             rendered_rule_prompt = AgentEvaluator.render_eval_prompt(
@@ -684,12 +702,16 @@ class ErrorLocalizer:
             )
             rendered_rule_prompt = self.rule_prompt or ""
 
+        # Set by the task that runs the localizer; media in the platform's own
+        # bucket is read for that organization only.
+        metadata = getattr(self, "gateway_metadata", None) or {}
         try:
             _, media_blocks = AgentEvaluator.build_eval_input_blocks(
                 rule_prompt="",
                 input_dict=self.input,
                 input_types=self.input_type,
                 tag_keys=True,
+                organization_id=metadata.get("organization_id"),
             )
         except Exception as exc:
             logger.warning(
@@ -728,7 +750,7 @@ class ErrorLocalizer:
         )
 
         agent = AgentLoop(
-            ToolContext(user=None, organization=None, workspace=None),
+            ToolContext.unauthenticated(),
             _EvalConversation(),
         )
         agent.MAX_ITERATIONS = 1
@@ -740,38 +762,39 @@ class ErrorLocalizer:
         )
         agent.llm_client.max_iterations = 1
         agent.llm_client.output_type = "structured"
-        agent.llm_client.response_format = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": "error_localizer_result",
-                "schema": {
-                    "type": "object",
-                    "properties": {
-                        "entries": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "unit_key": {"type": "string"},
-                                    "rank": {"type": "string"},
-                                    "reason": {"type": "string"},
-                                    "improvement": {"type": "string"},
-                                    "rank_reason": {"type": "string"},
-                                },
-                                "required": [
-                                    "unit_key",
-                                    "rank",
-                                    "reason",
-                                    "improvement",
-                                    "rank_reason",
-                                ],
+        from agentic_eval.core.utils.llm_payloads import (
+            strict_json_schema_response_format,
+        )
+
+        agent.llm_client.response_format = strict_json_schema_response_format(
+            "error_localizer_result",
+            {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "unit_key": {"type": "string"},
+                                "rank": {"type": "string"},
+                                "reason": {"type": "string"},
+                                "improvement": {"type": "string"},
+                                "rank_reason": {"type": "string"},
                             },
-                        }
-                    },
-                    "required": ["entries"],
+                            "required": [
+                                "unit_key",
+                                "rank",
+                                "reason",
+                                "improvement",
+                                "rank_reason",
+                            ],
+                        },
+                    }
                 },
+                "required": ["entries"],
             },
-        }
+        )
 
         async def _run():
             async def _no_op(_):
@@ -791,16 +814,21 @@ class ErrorLocalizer:
         result = asyncio.run(_run())
 
         from agentic_eval.core.utils.json_utils import extract_dict_from_string
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+            platform_price_instant,
+        )
 
         gateway_cost = float(getattr(agent.llm_client, "_gateway_cost", 0) or 0)
         if gateway_cost > 0:
             self._accumulate_cost(
                 stage="agentloop_llm",
                 source="agent.llm_client._gateway_cost",
-                contribution=gateway_cost,
+                contribution=platform_model_cost(self._llm.model_name, gateway_cost),
             )
         else:
             agentloop_cost = 0.0
+            agentloop_unknown = False
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -822,18 +850,30 @@ class ErrorLocalizer:
                     token_usage["prompt_tokens"] + token_usage["completion_tokens"]
                 )
                 calculated = (
-                    calculate_total_cost(self._llm.model_name, token_usage) or {}
+                    calculate_total_cost(
+                        self._llm.model_name, token_usage, at=platform_price_instant()
+                    )
+                    or {}
                 )
+                agentloop_unknown = cost_is_unknown(calculated)
                 agentloop_cost = float(calculated.get("total_cost", 0) or 0)
             except Exception as exc:
+                # No price came back: the cost is unknown, not 0.
+                agentloop_unknown = True
                 logger.warning(
                     "el_cost_token_fallback_failed", run_id=run_id, error=str(exc)
                 )
-            self._accumulate_cost(
-                stage="agentloop_llm",
-                source="token_count_helper.calculate_total_cost",
-                contribution=agentloop_cost,
-            )
+            if agentloop_unknown:
+                self._mark_cost_unknown(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                )
+            else:
+                self._accumulate_cost(
+                    stage="agentloop_llm",
+                    source="token_count_helper.calculate_total_cost",
+                    contribution=agentloop_cost,
+                )
         content = result.get("content") if isinstance(result, dict) else None
 
         entries = []

@@ -72,7 +72,40 @@ def native_session_builder():
     hydration usage SQL). It is exported from dev, never from the merged
     candidate, so its source and SQL helper closure are not current snapshots.
     """
-    return _load_frozen_session_builder(baseline_fixture()["native_dev_closure"])
+    return _load_frozen_session_builder(
+        _with_approved_native_deltas(baseline_fixture()["native_dev_closure"])
+    )
+
+
+# Approved native SQL changes made after the pinned dev base. Each entry is
+# (module, old text, new text, expected count); the frozen source stays as
+# exported and the delta is applied here, in the open, so a reviewer sees every
+# intentional divergence from 8ddeb72ab0.
+APPROVED_NATIVE_DELTAS = (
+    (
+        # Session duration is fractional seconds, so a session shorter than its
+        # longest trace no longer rounds down to whole seconds.
+        "tracer.services.clickhouse.query_builders.session_list",
+        "dateDiff('second', min(start_time), max(end_time))",
+        "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0",
+        5,
+    ),
+)
+
+
+def _with_approved_native_deltas(closure):
+    changed = {**closure, "modules": dict(closure["modules"])}
+    for module, old, new, count in APPROVED_NATIVE_DELTAS:
+        entry = changed["modules"][module]
+        source = entry["source"]
+        assert source.count(old) == count, f"approved delta no longer applies: {module}"
+        source = source.replace(old, new)
+        changed["modules"][module] = {
+            **entry,
+            "source": source,
+            "sha256": hashlib.sha256(source.encode()).hexdigest(),
+        }
+    return changed
 
 
 def old_session_builder():
@@ -460,24 +493,36 @@ class ApplicationQueries:
         return self.query(sql, parameters=params)
 
 
-def native_label_schema(client, *, sessions, users):
-    """Real dictionary-backed label helpers, using only synthetic fixture rows."""
+def native_label_schema(client, *, project_id, sessions, users):
+    """Label tables shaped like ``trace_sessions`` / ``end_users`` (and the
+    dictionaries over them), using only synthetic fixture rows."""
     client.execute(
-        "CREATE TABLE bl01_session_labels (trace_session_id UUID, external_session_id String) "
-        "ENGINE=MergeTree ORDER BY trace_session_id"
+        "CREATE TABLE trace_sessions (project_id UUID, trace_session_id UUID, "
+        "external_session_id String, version UInt64 DEFAULT 1, "
+        "is_deleted UInt8 DEFAULT 0) "
+        "ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, trace_session_id)"
     )
     client.execute(
-        "CREATE TABLE bl01_user_labels (end_user_id UUID, user_id String, "
-        "user_id_type Nullable(String), user_id_hash String) "
-        "ENGINE=MergeTree ORDER BY end_user_id"
+        "CREATE TABLE end_users (project_id UUID, end_user_id UUID, user_id String, "
+        "user_id_type Nullable(String), user_id_hash String, "
+        "version UInt64 DEFAULT 1, is_deleted UInt8 DEFAULT 0) "
+        "ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, end_user_id)"
     )
-    client.execute("INSERT INTO bl01_session_labels VALUES", sessions)
-    client.execute("INSERT INTO bl01_user_labels VALUES", users)
+    client.execute(
+        "INSERT INTO trace_sessions "
+        "(project_id, trace_session_id, external_session_id) VALUES",
+        [(project_id, *row) for row in sessions],
+    )
+    client.execute(
+        "INSERT INTO end_users (project_id, end_user_id, user_id, user_id_type, "
+        "user_id_hash) VALUES",
+        [(project_id, *row) for row in users],
+    )
     client.execute(
         """CREATE DICTIONARY trace_sessions_dict (
         trace_session_id UUID, external_session_id String DEFAULT ''
     ) PRIMARY KEY trace_session_id
-    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'bl01_session_labels'))
+    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'trace_sessions'))
     LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)""",
         {
             "dictionary_user": client.connection.user,
@@ -489,7 +534,7 @@ def native_label_schema(client, *, sessions, users):
         end_user_id UUID, user_id String DEFAULT '',
         user_id_type Nullable(String), user_id_hash String DEFAULT ''
     ) PRIMARY KEY end_user_id
-    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'bl01_user_labels'))
+    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'end_users'))
     LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)""",
         {
             "dictionary_user": client.connection.user,

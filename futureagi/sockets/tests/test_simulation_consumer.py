@@ -787,3 +787,236 @@ class TestSimulationUpdateConsumerEpochRBAC:
         consumer.send_json.assert_not_called()
         consumer.close.assert_awaited_once_with(code=4403)
         await consumer.disconnect(4403)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestSimulationUpdateConsumerEnvironments:
+    """Tests for Environment status push over SimulationUpdateConsumer."""
+
+    @patch("sockets.simulation_consumer.WorkspaceAccessGate")
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_workspace_scoped_socket_joins_workspace_group_only_for_non_default(
+        self, mock_get_org, mock_gate_cls
+    ):
+        mock_get_org.return_value = "org-123"
+        gate = MagicMock()
+        gate.resolve = AsyncMock(
+            return_value=MagicMock(
+                ok=True,
+                org_id="org-123",
+                reason=None,
+                workspace=MagicMock(is_default=False),
+            )
+        )
+        mock_gate_cls.return_value = gate
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(
+            query_string="scope=environments&workspace_id=ws-2", user=user
+        )
+
+        await consumer.connect()
+
+        consumer.accept.assert_called_once()
+        assert consumer.epoch_group_name is None
+        assert consumer.environment_group_names == ["env_updates_org-123_ws-2"]
+        consumer.channel_layer.group_add.assert_any_call(
+            "env_updates_org-123_ws-2", "synthetic-channel"
+        )
+        added_groups = [
+            call.args[0] for call in consumer.channel_layer.group_add.call_args_list
+        ]
+        assert "env_updates_org-123" not in added_groups
+
+        await consumer.disconnect(1000)
+        consumer.channel_layer.group_discard.assert_any_call(
+            "env_updates_org-123_ws-2", "synthetic-channel"
+        )
+
+    @patch("sockets.simulation_consumer.WorkspaceAccessGate")
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_default_workspace_socket_also_joins_org_env_group(
+        self, mock_get_org, mock_gate_cls
+    ):
+        mock_get_org.return_value = "org-123"
+        gate = MagicMock()
+        gate.resolve = AsyncMock(
+            return_value=MagicMock(
+                ok=True,
+                org_id="org-123",
+                reason=None,
+                workspace=MagicMock(is_default=True),
+            )
+        )
+        mock_gate_cls.return_value = gate
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(
+            query_string="scope=epochs&workspace_id=ws-default", user=user
+        )
+
+        await consumer.connect()
+
+        assert consumer.epoch_group_name == "epoch_updates_org-123"
+        assert consumer.environment_group_names == [
+            "env_updates_org-123_ws-default",
+            "env_updates_org-123",
+        ]
+        await consumer.disconnect(1000)
+
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    async def test_environment_scoped_epoch_socket_joins_no_environment_status_group(
+        self, mock_get_org
+    ):
+        mock_get_org.return_value = "org-123"
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(
+            query_string="scope=epochs&environment_id=env-9", user=user
+        )
+        consumer._authorize_environment_subscription = AsyncMock(
+            return_value=(True, "ws-9", False)
+        )
+
+        await consumer.connect()
+
+        consumer.accept.assert_called_once()
+        assert consumer.epoch_group_name == "epoch_updates_org-123_env_env-9"
+        assert consumer.environment_group_names == []
+        added_groups = [
+            call.args[0] for call in consumer.channel_layer.group_add.call_args_list
+        ]
+        assert not [name for name in added_groups if name.startswith("env_updates_")]
+
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=True))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+        await consumer.environment_update(
+            {
+                "payload": {
+                    "type": "environment_update",
+                    "data": {
+                        "resource": "harness_job",
+                        "organization_id": "org-123",
+                        "workspace_id": "ws-9",
+                        "environment_id": "env-9",
+                    },
+                }
+            }
+        )
+        consumer.send_json.assert_not_called()
+
+    @patch.object(
+        SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
+    )
+    @patch.object(
+        SimulationUpdateConsumer,
+        "_has_global_workspace_access",
+        new_callable=AsyncMock,
+    )
+    async def test_environment_status_socket_with_environment_id_still_needs_global_access(
+        self, mock_global, mock_get_org
+    ):
+        mock_get_org.return_value = "org-123"
+        mock_global.return_value = False
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        user.id = "user-1"
+        consumer = _make_consumer(
+            query_string="scope=environments&environment_id=env-9", user=user
+        )
+
+        await consumer.connect()
+
+        mock_global.assert_awaited_once()
+        consumer.close.assert_awaited_once_with(code=4403)
+        assert consumer.environment_group_names == []
+
+    async def test_environment_update_enforces_org_workspace_and_guards(self):
+        user = _make_user(is_authenticated=True, organization=_make_org())
+        consumer = _make_consumer(
+            query_string="scope=epochs&workspace_id=ws-1", user=user
+        )
+        consumer.organization_id = "org-123"
+        consumer.workspace_id = "ws-1"
+        consumer.workspace_is_default = False
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=True))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+
+        # Cross-org, cross-workspace, and null-workspace (for non-default ws) all drop
+        for data in (
+            {
+                "resource": "harness_job",
+                "organization_id": "org-other",
+                "workspace_id": "ws-1",
+                "environment_id": "env-1",
+            },
+            {
+                "resource": "harness_job",
+                "organization_id": "org-123",
+                "workspace_id": "ws-2",
+                "environment_id": "env-2",
+            },
+            {
+                "resource": "harness_job",
+                "organization_id": "org-123",
+                "workspace_id": None,
+                "environment_id": "env-null",
+            },
+        ):
+            await consumer.environment_update(
+                {"payload": {"type": "environment_update", "data": data}}
+            )
+        consumer.send_json.assert_not_called()
+
+        # Matching org + workspace delivers
+        matching = {
+            "type": "environment_update",
+            "data": {
+                "resource": "harness_job",
+                "organization_id": "org-123",
+                "workspace_id": "ws-1",
+                "environment_id": "env-1",
+                "state": "completed",
+            },
+        }
+        await consumer.environment_update({"payload": matching})
+        consumer.send_json.assert_awaited_once_with(matching)
+
+        # Default workspace receives null-workspace org events, still drops other workspaces
+        consumer.send_json.reset_mock()
+        consumer.workspace_is_default = True
+        null_ws_payload = {
+            "type": "environment_update",
+            "data": {
+                "resource": "harness_job",
+                "organization_id": "org-123",
+                "workspace_id": None,
+                "environment_id": "env-legacy",
+                "state": "completed",
+            },
+        }
+        await consumer.environment_update({"payload": null_ws_payload})
+        consumer.send_json.assert_awaited_once_with(null_ws_payload)
+
+        # Guard or membership failure blocks forwarding
+        consumer.send_json.reset_mock()
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=False))
+        await consumer.environment_update({"payload": matching})
+        consumer.send_json.assert_not_called()
+
+        consumer._guard = MagicMock(ensure_live=AsyncMock(return_value=True))
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=False))
+        await consumer.environment_update({"payload": matching})
+        consumer.send_json.assert_not_called()
+
+        # Single fix_run_id socket drops environment updates
+        consumer._membership = MagicMock(ensure_member=AsyncMock(return_value=True))
+        consumer.fix_run_id = "fix-1"
+        await consumer.environment_update({"payload": matching})
+        consumer.send_json.assert_not_called()

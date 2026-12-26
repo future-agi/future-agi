@@ -185,15 +185,33 @@ class WebSocketDirectManager:
         }
         await self._send_to_channel(message)
 
+    def _streaming_status_key(self, template_id: str, version: str) -> str:
+        return (
+            f"streaming_status_{self.organization_id}_{self.session_uuid}"
+            f"_{template_id}_{version}"
+        )
+
+    def _improve_prompt_status_key(self, improve_id: str) -> str:
+        return (
+            f"improve_prompt_status_{self.organization_id}_{self.session_uuid}"
+            f"_{improve_id}"
+        )
+
+    def _generate_prompt_status_key(self, generation_id: str) -> str:
+        return (
+            f"generate_prompt_status_{self.organization_id}_{self.session_uuid}"
+            f"_{generation_id}"
+        )
+
     @database_sync_to_async
     def is_streaming_stopped(self, template_id: str, version: str):
-        key = f"streaming_status_{self.organization_id}_{template_id}_{version}"
+        key = self._streaming_status_key(template_id, version)
         return cache.get(key) == "stopped"
 
     @database_sync_to_async
     def set_stop_streaming(self, template_id: str, version: str):
         """Set stop streaming flag for a specific template/version"""
-        key = f"streaming_status_{self.organization_id}_{template_id}_{version}"
+        key = self._streaming_status_key(template_id, version)
         cache.set(key, "stopped", timeout=60)
         logger.info(
             f"Stop streaming flag set for template {template_id}, version {version}, session UUID: {self.session_uuid}"
@@ -210,7 +228,7 @@ class WebSocketDirectManager:
 
     @database_sync_to_async
     def cleanup_streaming_data(self, template_id: str, version: str):
-        status_key = f"streaming_status_{self.organization_id}_{template_id}_{version}"
+        status_key = self._streaming_status_key(template_id, version)
         cache.delete(status_key)
 
     @database_sync_to_async
@@ -267,13 +285,13 @@ class WebSocketDirectManager:
     @database_sync_to_async
     def is_improve_prompt_stopped(self, improve_id: str):
         """Check if improve_prompt streaming is stopped"""
-        key = f"improve_prompt_status_{self.organization_id}_{improve_id}"
+        key = self._improve_prompt_status_key(improve_id)
         return cache.get(key) == "stopped"
 
     @database_sync_to_async
     def set_stop_improve_prompt(self, improve_id: str):
         """Set stop flag for improve_prompt"""
-        key = f"improve_prompt_status_{self.organization_id}_{improve_id}"
+        key = self._improve_prompt_status_key(improve_id)
         cache.set(key, "stopped", timeout=60)
         logger.info(
             f"Stop improve_prompt flag set for improve_id {improve_id}, session UUID: {self.session_uuid}"
@@ -327,13 +345,13 @@ class WebSocketDirectManager:
     @database_sync_to_async
     def is_generate_prompt_stopped(self, generation_id: str):
         """Check if generate_prompt streaming is stopped"""
-        key = f"generate_prompt_status_{self.organization_id}_{generation_id}"
+        key = self._generate_prompt_status_key(generation_id)
         return cache.get(key) == "stopped"
 
     @database_sync_to_async
     def set_stop_generate_prompt(self, generation_id: str):
         """Set stop flag for generate_prompt"""
-        key = f"generate_prompt_status_{self.organization_id}_{generation_id}"
+        key = self._generate_prompt_status_key(generation_id)
         cache.set(key, "stopped", timeout=60)
         logger.info(
             f"Stop generate_prompt flag set for generation_id {generation_id}, session UUID: {self.session_uuid}"

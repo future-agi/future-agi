@@ -1,6 +1,9 @@
 import json
 import os
+from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -18,6 +21,8 @@ from tfc.ee_loader import is_cloud_env
 logger = structlog.get_logger(__name__)
 
 DEFAULT_TIMEOUT = 10.0
+# A channel test waits out the gateway's 10 s delivery bound.
+ALERT_CHANNEL_TEST_TIMEOUT = 20.0
 
 
 def resolve_gateway_public_url():
@@ -69,11 +74,32 @@ def _note_missing_admin_token(token):
 _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
+_GATEWAY_PUBLIC_MESSAGES = {
+    "decisions_not_supported": (
+        "This gateway version doesn't list decision models. "
+        "Update the gateway to use them."
+    ),
+}
+
+
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None, error_code=None):
+    def __init__(
+        self, message, status_code=None, error_code=None, plain_error_code=None
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+        self.plain_error_code = plain_error_code
+
+    @property
+    def code(self):
+        return self.error_code
+
+    @property
+    def public_message(self):
+        return _GATEWAY_PUBLIC_MESSAGES.get(
+            self.error_code, "The gateway service is temporarily unavailable."
+        )
 
 
 class GatewayClient:
@@ -90,11 +116,19 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=DEFAULT_TIMEOUT,
+    ):
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -104,6 +138,7 @@ class GatewayClient:
                 )
             if resp.status_code >= 400:
                 error_code = None
+                plain_error_code = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -112,7 +147,9 @@ class GatewayClient:
                             err_obj.get("code"), str
                         ):
                             error_code = err_obj["code"]
-                        elif isinstance(payload.get("code"), str):
+                        elif isinstance(err_obj, str):
+                            plain_error_code = err_obj
+                        if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
                     pass
@@ -120,6 +157,7 @@ class GatewayClient:
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
                     error_code=error_code,
+                    plain_error_code=plain_error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -178,15 +216,41 @@ class GatewayClient:
     def get_key(self, key_id):
         return self._request("GET", f"/-/keys/{key_id}")
 
-    def revoke_key(self, key_id):
-        return self._request("DELETE", f"/-/keys/{key_id}")
+    def revoke_key(self, key_id, sync_version=None, timeout=None):
+        """Disable a key. ``sync_version`` is the key's version as disabled
+        (see _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT
+        when not given."""
+        return self._request(
+            "DELETE",
+            f"/-/keys/{key_id}",
+            **_key_notice_options(sync_version, timeout),
+        )
+
+    def import_committed_key(self, payload):
+        """Import one committed key hash and return True when the gateway accepted it."""
+        res = self.import_keys([payload])
+        return isinstance(res, dict) and not res.get("error")
+
+    def revoke_key_confirmed(self, key_id):
+        """Revoke a gateway key and return True when the gateway accepted or had already removed it."""
+        try:
+            self.revoke_key(key_id)
+            return True
+        except GatewayClientError as exc:
+            if exc.status_code == 404:
+                return True
+            return False
 
     def import_keys(self, keys):
         """Load keys the gateway lacks, by hash; see gateway_key_payload."""
         body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys/sync", json_body=body)
 
-    def update_key(self, key_id, **kwargs):
+    def update_key(self, key_id, sync_version=None, timeout=None, **kwargs):
+        """Send the update-contract fields given in ``kwargs``.
+        ``sync_version`` is the key's version as updated (see
+        _key_notice_options); ``timeout`` is in seconds, DEFAULT_TIMEOUT when
+        not given."""
         body = {}
         for field in (
             "name",
@@ -203,7 +267,12 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
-        return self._request("PUT", f"/-/keys/{key_id}", json_body=body)
+        return self._request(
+            "PUT",
+            f"/-/keys/{key_id}",
+            json_body=body,
+            **_key_notice_options(sync_version, timeout),
+        )
 
     # --- Config Management ---
 
@@ -235,27 +304,34 @@ class GatewayClient:
 
     # --- Chat Completions (for playground testing) ---
 
-    def send_chat_completion(
-        self,
+    @staticmethod
+    def _build_chat_completion_request(
         prompt,
         model,
         api_key,
+        *,
         system_prompt=None,
         cache_control=None,
         tools=None,
         tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+        stream=False,
     ):
-        """Send a real chat completion request through the gateway.
-
-        Returns (status_code, body_dict, headers_dict) — does NOT raise on
-        guardrail blocks (446) or warnings (246) so the caller can inspect them.
-        """
-        url = f"{self.base_url}/v1/chat/completions"
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
         body: dict = {"model": model, "messages": messages}
+        if stream:
+            body["stream"] = True
+        if temperature is not None:
+            body["temperature"] = temperature
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if top_p is not None:
+            body["top_p"] = top_p
         if tools:
             body["tools"] = tools
         if tool_choice is not None:
@@ -266,12 +342,85 @@ class GatewayClient:
         }
         if cache_control:
             headers["Cache-Control"] = cache_control
+        return body, headers
+
+    def send_chat_completion(
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+    ):
+        """Send a real chat completion request through the gateway.
+
+        Returns (status_code, body_dict, headers_dict) — does NOT raise on
+        guardrail blocks (446) or warnings (246) so the caller can inspect them.
+        """
+        url = f"{self.base_url}/v1/chat/completions"
+        body, headers = self._build_chat_completion_request(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            system_prompt=system_prompt,
+            cache_control=cache_control,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stream=False,
+        )
         try:
             with httpx.Client(timeout=30.0) as client:
                 resp = client.post(url, json=body, headers=headers)
             resp_body = resp.json() if resp.content else {}
             resp_headers = dict(resp.headers)
             return resp.status_code, resp_body, resp_headers
+        except httpx.ConnectError as e:
+            raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
+        except httpx.TimeoutException as e:
+            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+
+    @contextmanager
+    def stream_chat_completion(
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
+        temperature=None,
+        max_tokens=None,
+        top_p=None,
+    ):
+        """Open a streaming chat completion response through the gateway."""
+        url = f"{self.base_url}/v1/chat/completions"
+        body, headers = self._build_chat_completion_request(
+            prompt=prompt,
+            model=model,
+            api_key=api_key,
+            system_prompt=system_prompt,
+            cache_control=cache_control,
+            tools=tools,
+            tool_choice=tool_choice,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stream=True,
+        )
+        timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                with client.stream("POST", url, json=body, headers=headers) as resp:
+                    yield resp
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
@@ -295,31 +444,53 @@ class GatewayClient:
             extra_headers=self._batch_owner_headers(owner),
         )
 
-    def get_batch(self, batch_id, owner=None):
+    @staticmethod
+    def _batch_lookup_params(batch_id, org_id):
+        # The admin token reads and cancels a batch as the organization named
+        # by org_id; the gateway finds only a batch of exactly that
+        # organization. Without one it finds only batches of no organization.
+        params = {"batch_id": batch_id}
+        if org_id:
+            params["org_id"] = str(org_id)
+        return params
+
+    def get_batch(self, batch_id, org_id=None):
         return self._request(
             "GET",
-            f"/-/batches/{batch_id}",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
-    def cancel_batch(self, batch_id, owner=None):
+    def list_delegated_batches(self):
+        """List batches tracked on the gateway for reconciliation."""
+        return self._request("GET", "/-/batches")
+
+    def cancel_batch(self, batch_id, org_id=None):
         return self._request(
             "POST",
-            f"/-/batches/{batch_id}/cancel",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}/cancel",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
     # --- MCP ---
 
-    def mcp_status(self):
+    def mcp_status(self, org_id=None):
         """Get MCP gateway status: enabled, sessions, tools, servers."""
-        return self._request("GET", "/-/mcp/status")
+        params = {"org_id": str(org_id)} if org_id else None
+        return self._request("GET", "/-/mcp/status", params=params)
 
-    def mcp_tools(self):
-        """Get all registered MCP tools with stats."""
-        return self._request("GET", "/-/mcp/tools")
+    def mcp_probe(self, payload):
+        """Probe an upstream MCP server through the gateway egress guard."""
+        return self._request("POST", "/-/mcp/probe", json_body=payload)
+
+    def mcp_tools(self, org_id=None, vs=None):
+        """Get registered MCP tools for an organization and optional virtual server."""
+        params = {}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+        if vs:
+            params["vs"] = vs
+        return self._request("GET", "/-/mcp/tools", params=params or None)
 
     def mcp_test_tool(self, name, arguments=None):
         """Execute an MCP tool call in the playground."""
@@ -329,13 +500,83 @@ class GatewayClient:
             json_body={"name": name, "arguments": arguments or {}},
         )
 
-    def mcp_resources(self):
-        """Get all registered MCP resources."""
-        return self._request("GET", "/-/mcp/resources")
+    def mcp_call_tool(
+        self,
+        *,
+        org_id: str,
+        name: str,
+        arguments: Mapping[str, object] | None = None,
+        vs: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, object]:
+        """Execute an org-scoped MCP tool call through the gateway."""
+        normalized_org_id = str(org_id or "").strip()
+        normalized_name = str(name or "").strip()
+        if not normalized_org_id:
+            raise ValueError("org_id is required")
+        if not normalized_name:
+            raise ValueError("tool name is required")
+        body: dict[str, object] = {
+            "org_id": normalized_org_id,
+            "name": normalized_name,
+            "arguments": dict(arguments) if arguments else {},
+        }
+        if vs:
+            body["vs"] = vs
+        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        return result if isinstance(result, dict) else {}
 
-    def mcp_prompts(self):
-        """Get all registered MCP prompts."""
-        return self._request("GET", "/-/mcp/prompts")
+    def mcp_resources(self, org_id):
+        """The resources an organization's MCP servers list."""
+        return self._request("GET", "/-/mcp/resources", params={"org_id": str(org_id)})
+
+    def mcp_prompts(self, org_id):
+        """The prompts an organization's MCP servers list."""
+        return self._request("GET", "/-/mcp/prompts", params={"org_id": str(org_id)})
+
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
+
+    def get_run_guard(self, org_id: str, run_id: str):
+        """Read run-guard state for ``run_id`` under ``org_id``."""
+        return self._request(
+            "GET",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/guard",
+        )
+
+    def stop_run(self, org_id: str, run_id: str, *, reason: str | None = None):
+        """Stop ``run_id`` under ``org_id`` with an optional operator reason."""
+        body = {"reason": reason} if reason is not None else {}
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/stop",
+            json_body=body,
+        )
+
+    def resume_run(self, org_id: str, run_id: str):
+        """Resume ``run_id`` under ``org_id`` with a fresh tool-call allowance."""
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/resume",
+            json_body={},
+        )
 
     # --- Account Pools (Connected Accounts) ---
 
@@ -356,7 +597,8 @@ class GatewayClient:
                 status_code=503,
                 error_code="gateway_unavailable",
             )
-        url = f"{self.base_url}{path}"
+        target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
+        url = f"{target_base}{path}"
         request_headers = self._headers()
         request_headers["X-Gateway-Admin-Token"] = self.admin_token
         for name, value in (headers or {}).items():
@@ -394,6 +636,66 @@ class GatewayClient:
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
 
+    def get_org_models(self, org_id):
+        """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_decision_models(self, org_id):
+        """The org's BYOK decision catalog, using the gateway's public projection.
+
+        An internal key cannot list /v1/decisions/models: that route needs a
+        customer key. The admin sibling reads the same catalog for this org
+        without creating a key or falling back to node-wide providers.
+        """
+        encoded_org = quote(str(org_id), safe="")
+        try:
+            listing = self._request("GET", f"/-/orgs/{encoded_org}/decisions/models")
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise GatewayClientError("Invalid gateway response.", 502) from error
+        except GatewayClientError as error:
+            if error.status_code == 404 and error.error_code == "not_found":
+                raise GatewayClientError(
+                    "Gateway has no decision-model listing.",
+                    501,
+                    "decisions_not_supported",
+                ) from error
+            raise
+        if (
+            not isinstance(listing, dict)
+            or listing.get("object") != "list"
+            or not isinstance(listing.get("data"), list)
+        ):
+            raise GatewayClientError("Invalid gateway response.", 502)
+        return listing
+
+    def get_catalog(self):
+        return self._request("GET", "/-/catalog")
+
+    def test_alert_channel(self, org_id, channel):
+        """POST /-/orgs/{org_id}/alerting/channels/test -- send one sample alert.
+
+        The gateway gives a delivery up to 10 s, so this waits longer.
+        """
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "POST",
+            f"/-/orgs/{encoded_org}/alerting/channels/test",
+            json_body={"channel": channel},
+            timeout=ALERT_CHANNEL_TEST_TIMEOUT,
+        )
+
+    def get_org_credits(self, org_id):
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/credits")
+
+    def get_cap_daily(self, org_id, day):
+        """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "GET", f"/-/orgs/{encoded_org}/caps/daily", params={"day": str(day)}
+        )
+
 
 def get_gateway_client():
     """Factory: create a GatewayClient from environment variables."""
@@ -407,6 +709,23 @@ def get_gateway_client():
         admin_token=AGENTCC_ADMIN_TOKEN,
         admin_base_url=admin_url,
     )
+
+
+def _key_notice_options(sync_version, timeout):
+    """The extra request options of a key notice: the key's version as the
+    ``sync_version`` query parameter, and a timeout. Empty when neither is
+    given, so an unversioned notice is sent exactly as before.
+
+    The version travels as a query parameter, not in the body: a gateway that
+    predates versions refuses a body field it does not know, but ignores a
+    parameter and applies the notice as before.
+    """
+    options = {}
+    if sync_version is not None:
+        options["params"] = {"sync_version": str(int(sync_version))}
+    if timeout is not None:
+        options["timeout"] = timeout
+    return options
 
 
 def _stringify_metadata(metadata):

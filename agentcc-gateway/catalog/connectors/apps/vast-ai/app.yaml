@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vast-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vast.ai"
 description: "Search GPU marketplace offers and manage Vast.ai GPU container instances, templates, and SSH keys."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.vast.ai/api-reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.vast.ai/api-reference/introduction"

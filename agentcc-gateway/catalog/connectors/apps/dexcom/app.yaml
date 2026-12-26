@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dexcom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dexcom"
 description: "Read continuous glucose monitor (CGM) EGV readings, alerts, calibrations, and stats from Dexcom."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dexcom.com/docs/dexcomv3/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dexcom.com/docs/dexcomv3/"

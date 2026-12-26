@@ -14,8 +14,13 @@ REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "deploy" / "helm" / "futureagi"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _render(*args: str) -> list[dict[str, Any]]:
-    cmd = ["helm", "template", "futureagi", str(CHART), *args]
+    cmd = ["helm", "template", "futureagi", str(CHART), *RENDER_ONLY_PEPPER, *args]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
     return [doc for doc in yaml.safe_load_all(proc.stdout) if doc]
 
@@ -68,6 +73,27 @@ def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
 
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
+    def test_in_worker_code_evals_without_the_sandbox_are_refused(self) -> None:
+        # Up to v1.68 these values ran code evals; they would now all fail.
+        fallback = (
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set",
+            "codeExecutor.localFallback=true",
+        )
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            _render(*fallback, "--set", "codeExecutor.enabled=false")
+        self.assertIn(
+            "codeExecutor.localFallback=true no longer runs code evals in the worker pods",
+            refused.exception.stderr,
+        )
+        _render(*fallback, "--set", "codeExecutor.enabled=true")
+        _render(
+            *fallback,
+            "--set-string",
+            "config.extraEnv.CODE_EXECUTOR_URL=http://sandbox.example:8060",
+        )
+
     def test_code_executor_network_isolated_by_default(self) -> None:
         docs = _render(
             "-f",
@@ -96,6 +122,9 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         allowed = _code_executor_allowed_callers(docs)
         expected = _rendered_backend_and_worker_components(docs)
+        # `helm test` (component "test") checks code-executor health.
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(
             allowed,
             {"backend", "worker", "worker-exact-aggregation", "worker-sql-workbench"},
@@ -121,6 +150,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,
@@ -183,6 +214,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,
@@ -297,6 +330,17 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_notes_warn_builtin_code_evals_disabled_by_default(self) -> None:
+        notes_template = (CHART / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+        marker = "{{- if $v.codeExecutor.enabled }}"
+        self.assertIn(marker, notes_template)
+        section = notes_template.split(marker, 1)[1]
+        enabled_branch, rest = section.split("{{- else }}", 1)
+        disabled_branch = rest.split("{{- end }}", 1)[0]
+        self.assertIn("built-in function evals such as is_json", disabled_branch)
+        self.assertIn("codeExecutor.enabled=true", disabled_branch)
+        self.assertNotIn("built-in function evals such as is_json", enabled_branch)
 
 
 if __name__ == "__main__":

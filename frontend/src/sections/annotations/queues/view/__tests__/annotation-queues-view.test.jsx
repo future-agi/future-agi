@@ -1,11 +1,12 @@
 import PropTypes from "prop-types";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import AnnotationQueuesView from "../annotation-queues-view";
 
 const mocks = vi.hoisted(() => ({
   useAnnotationQueuesList: vi.fn(),
   restoreQueue: vi.fn(),
+  role: "Owner",
 }));
 
 vi.mock("src/components/iconify", () => ({
@@ -24,7 +25,7 @@ vi.mock("notistack", () => ({
 }));
 
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Owner" }),
+  useAuthContext: () => ({ role: mocks.role }),
 }));
 
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
@@ -35,8 +36,13 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 }));
 
 // The real table renders through AG Grid; this stand-in shows each queue
-// name and, in the archived view, the Restore action the row menu offers.
-function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
+// name and the Archive or, in the archived view, Restore action of its menu.
+function MockAnnotationQueueTable({
+  data,
+  archivedView,
+  onArchive,
+  onRestore,
+}) {
   return (
     <div data-testid="queue-table">
       {data.map((queue) => (
@@ -46,7 +52,11 @@ function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
             <button type="button" onClick={() => onRestore(queue)}>
               {`Restore ${queue.name}`}
             </button>
-          ) : null}
+          ) : (
+            <button type="button" onClick={() => onArchive(queue)}>
+              {`Archive ${queue.name}`}
+            </button>
+          )}
         </div>
       ))}
     </div>
@@ -56,6 +66,7 @@ function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
 MockAnnotationQueueTable.propTypes = {
   data: PropTypes.array.isRequired,
   archivedView: PropTypes.bool,
+  onArchive: PropTypes.func,
   onRestore: PropTypes.func,
 };
 
@@ -75,6 +86,68 @@ const ARCHIVED_QUEUE = {
   completed_count: 4,
 };
 
+describe("AnnotationQueuesView: archiving a default queue", () => {
+  it("says that a queue manager has to restore it", async () => {
+    vi.clearAllMocks();
+    mocks.useAnnotationQueuesList.mockReturnValue({
+      data: {
+        results: [{ id: "queue-1", name: "Default - Shop", is_default: true }],
+        count: 1,
+      },
+      isLoading: false,
+    });
+    const user = userEvent.setup();
+    render(<AnnotationQueuesView />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Archive Default - Shop" }),
+    );
+
+    expect(
+      await screen.findByText(/until a queue manager restores it/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/automatically/)).not.toBeInTheDocument();
+  });
+});
+
+describe("AnnotationQueuesView: Create Queue by role", () => {
+  const REASON =
+    "Viewers can't create annotation queues. Ask a workspace admin for Member access.";
+  beforeEach(() => {
+    mocks.useAnnotationQueuesList.mockReturnValue({
+      data: { results: [ARCHIVED_QUEUE], count: 1 },
+      isLoading: false,
+    });
+  });
+  afterEach(() => {
+    mocks.role = "Owner";
+  });
+  const create = () => screen.getByRole("button", { name: "Create Queue" });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "is off for %s, with the reason",
+    (role) => {
+      mocks.role = role;
+      render(<AnnotationQueuesView />);
+      expect(create()).toBeDisabled();
+      expect(screen.getByLabelText(REASON)).toContainElement(create());
+    },
+  );
+
+  it.each(["workspace_member", "Member"])("is on for %s", (role) => {
+    mocks.role = role;
+    render(<AnnotationQueuesView />);
+    expect(create()).toBeEnabled();
+    expect(screen.queryByLabelText(REASON)).toBeNull();
+  });
+
+  it("does not call someone a Viewer before the role has loaded", () => {
+    mocks.role = undefined;
+    render(<AnnotationQueuesView />);
+    expect(screen.queryByLabelText(REASON)).toBeNull();
+  });
+});
+
 describe("AnnotationQueuesView: archiving the last active queue", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -85,6 +158,16 @@ describe("AnnotationQueuesView: archiving the last active queue", () => {
         : { results: [], count: 0 },
       isLoading: false,
     }));
+  });
+
+  it("puts the controls on more lines when they do not fit on one", () => {
+    // At phone width the search field was 16 px wide and the button 27 px.
+    render(<AnnotationQueuesView />);
+    const [create] = screen.getAllByRole("button", { name: "Create Queue" });
+    const search = screen.getByPlaceholderText("Search");
+    const toolbar = create.parentElement;
+    expect(toolbar).toContainElement(search);
+    expect(getComputedStyle(toolbar).flexWrap).toBe("wrap");
   });
 
   it("keeps the Archived toggle next to the empty state", () => {

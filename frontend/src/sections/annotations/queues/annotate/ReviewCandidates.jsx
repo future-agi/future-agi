@@ -272,9 +272,9 @@ function Candidate({ candidate, blind, mode, trajectoryUrl, colorIndex }) {
               gap: 0.5,
             }}
           >
-            <Iconify icon="mdi:source-branch" width={14} />
+            <Iconify icon="solar:git-branch-linear" width={13} />
             View trajectory
-            <Iconify icon="mdi:open-in-new" width={12} />
+            <Iconify icon="solar:arrow-right-up-linear" width={11} />
           </Link>
         </CustomTooltip>
       ) : null}
@@ -303,7 +303,7 @@ function Checklist({ list }) {
         >
           <Iconify
             icon="solar:check-circle-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", mt: "2px", flexShrink: 0 }}
           />
           <Box sx={{ minWidth: 0 }}>
@@ -490,8 +490,12 @@ export default function ReviewCandidates({ context, datasetName }) {
           data-testid="review-task-details"
           startIcon={
             <Iconify
-              icon={detailsOpen ? "mdi:chevron-down" : "mdi:chevron-right"}
-              width={18}
+              icon={
+                detailsOpen
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
+              width={16}
             />
           }
           sx={{
@@ -551,7 +555,7 @@ export default function ReviewCandidates({ context, datasetName }) {
                       }}
                     >
                       Edit in dataset
-                      <Iconify icon="mdi:open-in-new" width={12} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={11} />
                     </Link>
                   }
                 >

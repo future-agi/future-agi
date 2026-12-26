@@ -127,3 +127,59 @@ describe("ChatListPanel reopening a conversation", () => {
     expect(screen.getByTitle("Stop")).toBeInTheDocument();
   });
 });
+
+// The chat list asked for the stream status only after the history loaded, so
+// a failed or slow history lookup showed a running reply as idle, and the
+// chat being left kept the composer locked until both lookups finished.
+describe("ChatListPanel stream status does not wait for the history", () => {
+  const running = { status: true, result: { stream_status: "running" } };
+
+  it("locks the message box when the history lookup fails", async () => {
+    vi.mocked(checkStreamStatus).mockResolvedValue(running);
+    vi.mocked(getConversation).mockReset().mockRejectedValue(new Error("x"));
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText(CONV.title));
+
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(useFalconStore.getState().currentConversationId).toBe(CONV.id);
+    expect(screen.getByTitle("Stop")).toBeInTheDocument();
+  });
+
+  it("locks the message box while the history lookup is still loading", async () => {
+    vi.mocked(checkStreamStatus).mockResolvedValue(running);
+    vi.mocked(getConversation)
+      .mockReset()
+      .mockImplementation(() => new Promise(() => {}));
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText(CONV.title));
+
+    await waitFor(() =>
+      expect(useFalconStore.getState().isStreaming).toBe(true),
+    );
+    expect(screen.getByTitle("Stop")).toBeInTheDocument();
+  });
+
+  it("gives the message box back as soon as another chat is picked", async () => {
+    useFalconStore.getState().setStreaming(true, "other-message");
+    vi.mocked(checkStreamStatus).mockImplementation(
+      () => new Promise(() => {}),
+    );
+    vi.mocked(getConversation)
+      .mockReset()
+      .mockImplementation(() => new Promise(() => {}));
+    renderSidebarAndComposer();
+    fireEvent.click(await screen.findByText(CONV.title));
+
+    expect(useFalconStore.getState()).toMatchObject({
+      currentConversationId: CONV.id,
+      isStreaming: false,
+      streamingMessageId: null,
+    });
+    expect(
+      screen.getByPlaceholderText("Ask a follow-up..."),
+    ).not.toBeDisabled();
+    expect(screen.queryByTitle("Stop")).not.toBeInTheDocument();
+  });
+});

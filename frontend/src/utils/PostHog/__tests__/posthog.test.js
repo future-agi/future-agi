@@ -68,6 +68,13 @@ describe("PostHog replay route policy", () => {
     },
   );
 
+  it("pins session_recording.recordBody to false", async () => {
+    await initAt("/dashboard/develop");
+    expect(mocks.posthog.init.mock.calls[0][1].session_recording.recordBody).toBe(
+      false,
+    );
+  });
+
   it("stops on entry to authentication pages", async () => {
     const navigate = await initAt("/dashboard/develop");
     expect(recordingDisabled()).toBe(false);
@@ -140,6 +147,9 @@ describe("PostHog replay masking", () => {
     // No maskTextSelector or blockSelector: a project-level setting still applies.
     expect(config.session_recording).toEqual({
       maskAllInputs: false,
+      recordHeaders: false,
+      recordBody: false,
+      maskNetworkRequestFn: expect.any(Function),
       maskInputOptions: policy.REPLAY_MASK_INPUT_TYPES,
       maskInputFn: policy.maskReplayInput,
       maskTextClass: policy.AUTH_REPLAY_MASK_CLASS,
@@ -155,7 +165,10 @@ describe("PostHog replay masking", () => {
       autocapture: true,
       capture_pageview: "history_change",
       capture_pageleave: true,
-      capture_performance: true,
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
     });
   });
 });
@@ -290,6 +303,22 @@ describe("PostHog shared-link token", () => {
     );
     expect(sent.properties.count).toBe(3);
     expect(sent.event).toBe("$pageview");
+  });
+
+  it("replaces the token of an outside review link", async () => {
+    const send = await beforeSend();
+
+    const sent = send({
+      event: "$pageview",
+      properties: {
+        $current_url: `https://app.example.test/review/${TOKEN}?item=i1`,
+        $pathname: `/review/${TOKEN}`,
+      },
+    });
+
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(sent.properties.$pathname).toMatch(/^\/review\/./);
+    expect(sent.properties.$current_url).toMatch(/\?item=i1$/);
   });
 
   it("leaves events without a shared-link path as they were", async () => {
@@ -519,5 +548,213 @@ describe("PostHog replay policy on callback and token-carrying landings", () => 
     const { initPostHog } = await import("../posthog");
     initPostHog();
     expect(mocks.posthog.init.mock.calls[0][1].disable_session_recording).toBe(true);
+  });
+});
+
+
+describe("PostHog session replay network capture and page titles", () => {
+  const originalUrl = window.location.href;
+  const originalTitle = document.title;
+
+  afterEach(() => {
+    window.history.replaceState(null, "", originalUrl);
+    document.title = originalTitle;
+  });
+
+  it("disables network timing in replay while keeping web vitals and replay enabled", async () => {
+    window.history.replaceState(null, "", "/dashboard/develop");
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+
+    const config = mocks.posthog.init.mock.calls[0][1];
+    expect(config.disable_session_recording).toBe(false);
+    expect(config.capture_performance).toEqual({
+      network_timing: false,
+      web_vitals: true,
+    });
+    expect(config.session_recording.recordHeaders).toBe(false);
+    expect(config.session_recording.recordBody).toBe(false);
+    expect(
+      config.session_recording.maskNetworkRequestFn({
+        url: "https://app.example.test/api/traces?project=proj-1",
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["$pageview", "$pageleave"])(
+    "replaces record values in page titles on %s without changing document.title",
+    async (eventName) => {
+      const recordId = "user-record-98765";
+      window.history.replaceState(null, "", `/dashboard/users/${recordId}`);
+      document.title = `${recordId} - User Details`;
+      const { initPostHog } = await import("../posthog");
+      initPostHog();
+      const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+      const sent = send({
+        event: eventName,
+        properties: {
+          $pathname: `/dashboard/users/${recordId}`,
+          title: document.title,
+        },
+      });
+
+      expect(sent.properties.title).toBe("User Details");
+      expect(sent.properties.title).not.toContain(recordId);
+      expect(document.title).toBe(`${recordId} - User Details`);
+    },
+  );
+
+  it("keeps static page titles unchanged and sanitizes other dynamic record titles", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    const staticSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop",
+        title: "Datasets",
+      },
+    });
+    expect(staticSent.properties.title).toBe("Datasets");
+
+    const traceSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/observe/obs-1/trace/tr-abc12345",
+        title: "Trace — tr-abc12",
+      },
+    });
+    expect(traceSent.properties.title).toBe("Trace");
+    expect(traceSent.properties.title).not.toContain("tr-abc12");
+
+    const rowSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop/ds-1",
+        title: "Row 4 · Customer Billing Dataset · Future AGI",
+      },
+    });
+    expect(rowSent.properties.title).toBe("Dataset Row");
+    expect(rowSent.properties.title).not.toContain("Customer Billing Dataset");
+
+    const datasetSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop/ds-1",
+        title: "Customer Billing Dataset · Data · Future AGI",
+      },
+    });
+    expect(datasetSent.properties.title).toBe("Dataset");
+    expect(datasetSent.properties.title).not.toContain(
+      "Customer Billing Dataset",
+    );
+
+    const compareSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop/ds-1",
+        title: "Compare · Customer Billing Dataset · Future AGI",
+      },
+    });
+    expect(compareSent.properties.title).toBe("Dataset");
+    expect(compareSent.properties.title).not.toContain(
+      "Customer Billing Dataset",
+    );
+  });
+
+  it("sanitizes stale record titles from $prev_pageview_pathname and additional record-named pages", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    const prevRouteSent = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/develop",
+        $prev_pageview_pathname: "/dashboard/models/m1/datasets/Acme Eval",
+        title: "Acme Eval",
+      },
+    });
+    expect(prevRouteSent.properties.title).toBe("Dataset Detail");
+    expect(prevRouteSent.properties.title).not.toContain("Acme Eval");
+
+    const cases = [
+      ["Quarterly Revenue Analysis | Chat", "Chat", "Quarterly Revenue Analysis"],
+      ["Shared dataset — Customer Churn", "Shared View", "Customer Churn"],
+      ["Shared Trace — tr-99999", "Shared View", "tr-99999"],
+      ["Shared Dashboard — Exec KPIs", "Shared View", "Exec KPIs"],
+      ["Shared Voice Call — call-42", "Shared View", "call-42"],
+      ["Prod Billing API · Deployments", "Deployments", "Prod Billing API"],
+      ["Staging Runner · Sandboxes", "Sandboxes", "Staging Runner"],
+      ["Agent · Support Triage Bot", "Agent", "Support Triage Bot"],
+      ["Acme Custom FineTune · Models", "Model", "Acme Custom FineTune"],
+    ];
+
+    for (const [rawTitle, expected, secret] of cases) {
+      const sent = send({
+        event: "$pageview",
+        properties: {
+          $pathname: "/dashboard/develop",
+          title: rawTitle,
+        },
+      });
+      expect(sent.properties.title).toBe(expected);
+      expect(sent.properties.title).not.toContain(secret);
+    }
+  });
+
+  it("remembers sanitized record titles across two-hop SPA redirects", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    // Hop 1: compare/data -> /dashboard/workbench (redirecting route)
+    const hop1 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/workbench",
+        $prev_pageview_pathname: "/dashboard/develop/ds-1/compare/data",
+        title: "#1 Secret run · Secret board",
+      },
+    });
+    expect(hop1.properties.title).toBe("Dataset");
+    expect(hop1.properties.title).not.toContain("Secret");
+
+    // Hop 2: /dashboard/workbench -> <Navigate to="all" replace /> -> /dashboard/workbench/all
+    const hop2 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/workbench/all",
+        $prev_pageview_pathname: "/dashboard/workbench",
+        title: "#1 Secret run · Secret board",
+      },
+    });
+    expect(hop2.properties.title).toBe("Dataset");
+    expect(hop2.properties.title).not.toContain("Secret");
+
+    // Same for optimize detail -> /dashboard -> /dashboard/observe/proj-1
+    const optHop1 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard",
+        $prev_pageview_pathname: "/dashboard/models/m-1/optimize/opt-1",
+        title: "Customer Pricing Optimization",
+      },
+    });
+    expect(optHop1.properties.title).toBe("Optimize Detail");
+    expect(optHop1.properties.title).not.toContain("Customer Pricing");
+
+    const optHop2 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/observe/proj-1",
+        $prev_pageview_pathname: "/dashboard",
+        title: "Customer Pricing Optimization",
+      },
+    });
+    expect(optHop2.properties.title).toBe("Optimize Detail");
+    expect(optHop2.properties.title).not.toContain("Customer Pricing");
   });
 });

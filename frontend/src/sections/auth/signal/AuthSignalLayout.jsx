@@ -1,6 +1,8 @@
 import React, { useContext, useEffect, useRef } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
+import LanguagePopover from "src/layouts/common/language-popover";
+import { useAuthTranslate } from "src/locales/use-locales";
 import useSignalCanvas from "./use-signal-canvas";
 import "./signal.css";
 
@@ -31,8 +33,11 @@ export default function AuthSignalLayout({
   wide = false,
   selfHosted,
   stepKey,
+  showLanguageSwitcher = false,
   children,
 }) {
+  const { t, currentLang, dir } = useAuthTranslate();
+  const htmlLang = currentLang.value === "cn" ? "zh" : currentLang.value;
   const canvasRef = useSignalCanvas(mode);
   const bodyRef = useRef(null);
   const firstStep = useRef(true);
@@ -66,24 +71,32 @@ export default function AuthSignalLayout({
     : SITE_LINKS;
 
   return (
-    <div className="sg" data-mode={mode}>
+    <div
+      className="sg"
+      data-mode={mode}
+      lang={showLanguageSwitcher ? htmlLang : undefined}
+      dir={showLanguageSwitcher ? dir : undefined}
+    >
       <canvas ref={canvasRef} className="sg-canvas" aria-hidden="true" />
       <header className="sg-top">
         <a href="https://futureagi.com" aria-label="Future AGI home">
           <SignalBrand />
         </a>
-        <nav className="sg-nav" aria-label="Future AGI">
-          {links.map((l) => (
-            <a
-              key={l.label}
-              href={l.href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {l.label}
-            </a>
-          ))}
-        </nav>
+        <div className="sg-top-right">
+          <nav className="sg-nav" aria-label="Future AGI">
+            {links.map((l) => (
+              <a
+                key={l.label}
+                href={l.href}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {l.label}
+              </a>
+            ))}
+          </nav>
+          {showLanguageSwitcher && <LanguagePopover />}
+        </div>
       </header>
       <main className={`sg-stage ${legal ? "with-legal" : ""}`}>
         <section className={`sg-card ${wide ? "wide" : ""}`}>
@@ -94,21 +107,31 @@ export default function AuthSignalLayout({
       </main>
       {legal && (
         <p className="sg-legal">
-          By continuing, you agree to the{" "}
+          {showLanguageSwitcher
+            ? t("auth.legalPrefix", {
+                defaultValue: "By continuing, you agree to the",
+              })
+            : "By continuing, you agree to the"}{" "}
           <a
             href="https://futureagi.com/terms"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Terms of Service
+            {showLanguageSwitcher
+              ? t("auth.termsOfService", { defaultValue: "Terms of Service" })
+              : "Terms of Service"}
           </a>{" "}
-          and{" "}
+          {showLanguageSwitcher
+            ? t("auth.legalAnd", { defaultValue: "and" })
+            : "and"}{" "}
           <a
             href="https://futureagi.com/privacy"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Privacy Policy
+            {showLanguageSwitcher
+              ? t("auth.privacyPolicy", { defaultValue: "Privacy Policy" })
+              : "Privacy Policy"}
           </a>
           .
         </p>
@@ -123,5 +146,6 @@ AuthSignalLayout.propTypes = {
   wide: PropTypes.bool,
   selfHosted: PropTypes.bool,
   stepKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  showLanguageSwitcher: PropTypes.bool,
   children: PropTypes.node,
 };

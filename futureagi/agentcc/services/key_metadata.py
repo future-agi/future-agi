@@ -58,6 +58,12 @@ RESERVED_KEY_METADATA_MESSAGE = (
 )
 
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"
+PLATFORM_BYOK_RELAY = "auth_platform_byok"
+KEY_BILLING_METADATA = "billing"
+PLATFORM_FUNDED_BILLING = "platform_funded"
+# The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
+# the platform's simulator calls, charged on the episode, never billed as gateway requests.
+RL_SESSION_METERING_PURPOSE = "rl_session_metering"
 
 
 def platform_speech_marker(gateway_key_id):
@@ -84,6 +90,29 @@ def platform_speech_relay(metadata, gateway_key_id):
     )
 
 
+def platform_byok_marker(gateway_key_id):
+    """The value the platform stores to mark an org-bound platform key for
+    per-request BYOK header routing.
+
+    Bound to the key and to this deployment's secret, so it cannot be copied
+    to another key or guessed.
+    """
+    message = f"platform-byok:{gateway_key_id}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
+
+
+def platform_byok_relay(metadata, gateway_key_id):
+    """Whether a key's stored metadata carries the platform's BYOK marker
+    for that key."""
+    if not gateway_key_id or not isinstance(metadata, dict):
+        return False
+    value = metadata.get(PLATFORM_BYOK_RELAY)
+    return isinstance(value, str) and hmac.compare_digest(
+        value.encode("utf-8", "surrogatepass"),
+        platform_byok_marker(gateway_key_id).encode(),
+    )
+
+
 def reserved_key_metadata_names(metadata):
     """The reserved names present in ``metadata``, sorted."""
     if not isinstance(metadata, dict):
@@ -97,7 +126,12 @@ def reserved_key_metadata_names(metadata):
 
 
 def platform_key_metadata(
-    metadata, organization_id, *, user_id=None, speech_relay=False
+    metadata,
+    organization_id,
+    *,
+    user_id=None,
+    speech_relay=False,
+    byok_relay=False,
 ):
     """Key metadata as the platform sends it to the gateway.
 
@@ -118,4 +152,8 @@ def platform_key_metadata(
         cleaned["user_id"] = str(user_id)
     if speech_relay:
         cleaned[PLATFORM_SPEECH_RELAY] = "true"
+    if byok_relay:
+        cleaned[PLATFORM_BYOK_RELAY] = "true"
+        if not user_id and organization_id:
+            cleaned["user_id"] = f"platform:{organization_id}"
     return cleaned

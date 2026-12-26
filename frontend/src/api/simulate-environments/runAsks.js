@@ -1,6 +1,15 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // The limits the run page holds an ask to: up to 5 questions, up
 // to 8 categories a question, up to 500 calls an ask. The backend refuses past
@@ -48,6 +57,18 @@ const QUIET = { errorHandled: true };
  * read again.
  */
 export function useRunAsks(executionId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = !!executionId && enabled;
+  useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+    },
+  });
+
   return useInfiniteQuery({
     queryKey: runAsksKey(executionId),
     queryFn: ({ pageParam }) =>
@@ -59,7 +80,12 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
     initialPageParam: 1,
     getNextPageParam: (last) =>
       last.current_page < last.total_pages ? last.current_page + 1 : undefined,
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    // Polled with the socket up too: an answer that lands sends no event, only
+    // the ask's start, finish and stop do.
     refetchInterval: (query) => asksPollInterval(query.state.data),
     meta: QUIET,
   });
@@ -67,13 +93,31 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
 
 /** One ask: its counts per question and a row per call and question. */
 export function useRunAsk(executionId, askId) {
+  const queryClient = useQueryClient();
+  const isEnabled = !!executionId && !!askId;
+  useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
+      (event.ask_id === String(askId) ||
+        event.test_execution_id === String(executionId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: runAskKey(executionId, askId),
+      });
+    },
+  });
+
   return useQuery({
     queryKey: runAskKey(executionId, askId),
     queryFn: () =>
       axios
         .get(endpoints.runResultsV3.askDetail(executionId, askId))
         .then((response) => response.data),
-    enabled: !!executionId && !!askId,
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    // As the list: answers, also those that land after a stop, send no event.
     refetchInterval: (query) => askPollInterval(query.state.data),
     meta: QUIET,
   });

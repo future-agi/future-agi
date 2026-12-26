@@ -18,6 +18,7 @@ from tfc.utils.lazy_extras import (
     _MissingExtra,
     _try_import,
     extra_available,
+    is_missing_extra,
     load_extra,
 )
 
@@ -102,3 +103,11 @@ def test_extra_available_true_for_installed_package():
 
 def test_extra_available_false_for_missing_package():
     assert extra_available(_BOGUS) is False
+
+
+# ── is_missing_extra() ────────────────────────────────────────────────────
+def test_is_missing_extra_true_for_proxy_and_false_for_real_module():
+    proxy = _MissingExtra(_BOGUS, "audio")
+    real = _try_import("json", "audio")
+    assert is_missing_extra(proxy) is True
+    assert is_missing_extra(real) is False

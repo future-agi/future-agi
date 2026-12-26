@@ -1,6 +1,7 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
-import { Box } from "@mui/material";
+import { Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
@@ -32,15 +33,18 @@ import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
 import { getSelectionCountState } from "../LLMTracing/listTotalMetadata";
-import { singleProjectIdFromFilters } from "../LLMTracing/GraphSection/graphFilterUtils";
+import {
+  isCreatedAtFilter,
+  singleProjectIdFromFilters,
+} from "../LLMTracing/GraphSection/graphFilterUtils";
 import { toBackendFilters } from "../LLMTracing/common";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
 
 // Lazy-load graph
-const PrimaryGraph = lazy(
-  () => import("../LLMTracing/GraphSection/PrimaryGraph"),
+const CompareGraphPair = lazy(
+  () => import("../LLMTracing/GraphSection/CompareGraphPair"),
 );
 const AddToQueueDialog = lazy(
   () =>
@@ -253,6 +257,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     "sessionShowCompare",
     false,
   );
+  const [compareDateFilter, setCompareDateFilter] = useState(defaultDateFilter);
+  const [compareExtraFilters, setCompareExtraFilters] = useState([]);
+  const [filterTarget, setFilterTarget] = useState("primary");
+
+  const handleCompareFilterToggle = useCallback(
+    (e, target = "primary") => {
+      if (isFilterOpen && filterTarget === target) {
+        setIsFilterOpen(false);
+        setExternalFilterAnchor(null);
+      } else {
+        setFilterTarget(target);
+        setExternalFilterAnchor(e?.currentTarget || null);
+        setIsFilterOpen(true);
+      }
+    },
+    [filterTarget, isFilterOpen, setIsFilterOpen],
+  );
 
   // In user mode expose an extra "Project" filter so the user can narrow
   // the cross-project session list to a subset of projects.
@@ -299,6 +320,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (!extraFilters.length) return base;
     return [...base, ...extraFilters];
   }, [userScopeFilter, validatedFilters, extraFilters]);
+
+  const compareFinalFilters = useMemo(() => {
+    const base = [
+      ...userScopeFilter,
+      ...validatedFilters.filter((f) => !isCreatedAtFilter(f)),
+    ];
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
+  }, [userScopeFilter, validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the sessions the grid shows (Session-grid sends
@@ -790,9 +820,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const idsFromNodes = nodes
       .map((n) => n.data?.session_id || n.data?.id)
       .filter(Boolean);
+    // With a select-all, toggledNodes are the rows left out, so an empty list
+    // means none. Community tables also mark the loaded rows as selected.
     const toggled =
-      Array.isArray(ssState.toggledNodes) && ssState.toggledNodes.length > 0
-        ? ssState.toggledNodes
+      ssState.selectAll || ssState.toggledNodes?.length > 0
+        ? ssState.toggledNodes || []
         : idsFromNodes;
     useSessionsGridStore.setState({
       toggledNodes: toggled,
@@ -841,27 +873,44 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     setSessionFilterSelectionMode(false);
   }, [finalFilters]);
 
+  // For a select-all the server replays every session of the project: it reads
+  // neither the filters and dates nor the unticked rows. So the page asks.
+  const [askReplayAll, setAskReplayAll] = useState(false);
+  const startReplay = useCallback(() => {
+    setAskReplayAll(false);
+    const replayData = {
+      project_id: observeId,
+      replay_type: REPLAY_MODULES.SESSIONS,
+      ids: toggledNodes,
+      select_all: selectAll,
+    };
+    createReplaySessions(replayData, {
+      onSuccess: (data) => {
+        setCreatedReplay(data?.data?.result);
+        setReplayType(REPLAY_TYPES.NEW_GROUP);
+        setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
+      },
+      onError: () => {
+        enqueueSnackbar("Failed to start replay", { variant: "error" });
+      },
+    });
+  }, [
+    observeId,
+    toggledNodes,
+    selectAll,
+    createReplaySessions,
+    setCreatedReplay,
+    setReplayType,
+    setOpenReplaySessionDrawer,
+  ]);
+
   const handleBulkAction = useCallback(
     (action, event) => {
       if (action === EVIDENCE_ACTION_ID) {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
-        const replayData = {
-          project_id: observeId,
-          replay_type: REPLAY_MODULES.SESSIONS,
-          ids: toggledNodes,
-          select_all: selectAll,
-        };
-        createReplaySessions(replayData, {
-          onSuccess: (data) => {
-            setCreatedReplay(data?.data?.result);
-            setReplayType(REPLAY_TYPES.NEW_GROUP);
-            setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
-          },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
-          },
-        });
+        if (selectAll) setAskReplayAll(true);
+        else startReplay();
       } else if (action === "annotation-queue") {
         // Choosing the queue action is an explicit request to operate on the
         // header's inverted select-all set. Switch to the server-side filter
@@ -872,16 +921,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setQueueAnchorEl(event?.currentTarget || null);
       }
     },
-    [
-      observeId,
-      toggledNodes,
-      selectAll,
-      sessionFilterSelectionMode,
-      createReplaySessions,
-      setCreatedReplay,
-      setReplayType,
-      setOpenReplaySessionDrawer,
-    ],
+    [selectAll, sessionFilterSelectionMode, startReplay],
   );
 
   // --- Refresh ---
@@ -1063,12 +1103,16 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
         onSaveView={handleSaveView}
-        graphFilters={extraFilters}
+        graphFilters={
+          filterTarget === "compare" ? compareExtraFilters : extraFilters
+        }
+        filterTarget={filterTarget}
         isFilterOpen={isFilterOpen}
         externalFilterAnchor={externalFilterAnchor}
         onFilterToggle={() => {
           // Clear any chip-row anchor so the popover re-anchors to the
           // toolbar Filter button on the next open.
+          setFilterTarget("primary");
           setExternalFilterAnchor(null);
           setIsFilterOpen(!isFilterOpen);
         }}
@@ -1077,6 +1121,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
         }}
+        onApplyCompareExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setCompareExtraFilters(filters);
+        }}
+        onClearCompareExtraFilters={() => setCompareExtraFilters([])}
         // Columns
         columns={displayColumns}
         onColumnVisibilityChange={(e) => {
@@ -1090,7 +1139,16 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setCellHeight={setCellHeight}
         // Compare
         isCompareActive={showCompare}
-        onCompareToggle={() => setShowCompare(!showCompare)}
+        onCompareToggle={() => {
+          const next = !showCompare;
+          setShowCompare(next);
+          if (!next) setFilterTarget("primary");
+        }}
+        compareDisabledReason={
+          isUserMode
+            ? "Compare graph is available on a project's sessions page."
+            : undefined
+        }
         // Group
         groupBy="sessions"
         hiddenGroupByOptions={isUserMode ? ["users"] : []}
@@ -1231,13 +1289,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       {!isUserMode && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
-            <PrimaryGraph
-              filters={finalFilters}
-              dateFilter={dateFilter}
+            <CompareGraphPair
+              showCompare={showCompare}
+              observeId={observeId}
               graphEndpoint={endpoints.project.getSessionGraphData()}
               defaultMetric="latency"
-              graphLabel="Session Metrics"
+              primaryGraphLabel="Session Metrics"
               trafficLabel="sessions"
+              primaryFilters={finalFilters}
+              primaryExtraFilters={extraFilters}
+              primaryDateFilter={dateFilter}
+              onPrimaryDateFilterChange={(update) => {
+                startObserveDateRangeTimer();
+                setDateFilter(update);
+              }}
+              compareFilters={compareFinalFilters}
+              compareExtraFilters={compareExtraFilters}
+              compareDateFilter={compareDateFilter}
+              onCompareDateFilterChange={setCompareDateFilter}
+              onCompareFilterToggle={handleCompareFilterToggle}
             />
           </Suspense>
         </Box>
@@ -1245,6 +1315,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
       <SelectAllBanner
         visible={selectAll && !sessionFilterSelectionMode}
+        everyPageSelected
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1306,6 +1377,18 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+      />
+
+      <ConfirmDialog
+        open={askReplayAll}
+        onClose={() => setAskReplayAll(false)}
+        title="Replay all sessions of this project?"
+        content="This takes every session of the project, also those outside the current filters and dates and the rows you unticked. To replay only some, clear the selection and tick them."
+        action={
+          <Button size="small" variant="contained" onClick={startReplay}>
+            Replay all sessions
+          </Button>
+        }
       />
     </>
   );

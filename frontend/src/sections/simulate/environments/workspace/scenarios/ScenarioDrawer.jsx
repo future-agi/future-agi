@@ -79,6 +79,7 @@ function initialsOf(name) {
 }
 
 function ConnectedDrawerMoreMenu({
+  isBenchmark = false,
   envId,
   row,
   onLifecycleChange,
@@ -147,8 +148,12 @@ function ConnectedDrawerMoreMenu({
     }
   };
 
+  // Benchmark tasks are graded by the benchmark, so they are never proved here.
   const canValidate = Boolean(
-    row.lifecycle && row.scenarioKey && isProvable(row.lifecycle),
+    !isBenchmark &&
+      row.lifecycle &&
+      row.scenarioKey &&
+      isProvable(row.lifecycle),
   );
 
   return (
@@ -198,6 +203,7 @@ function ConnectedDrawerMoreMenu({
   );
 }
 ConnectedDrawerMoreMenu.propTypes = {
+  isBenchmark: PropTypes.bool,
   envId: PropTypes.string.isRequired,
   row: SCENARIO_SHAPE.isRequired,
   onLifecycleChange: PropTypes.func,
@@ -208,6 +214,7 @@ ConnectedDrawerMoreMenu.propTypes = {
 export default function ScenarioDrawer({
   envId,
   worldSurface = null,
+  isBenchmark = false,
   row,
   onClose,
   onEdit,
@@ -223,8 +230,11 @@ export default function ScenarioDrawer({
     row?.qualityReview && QUALITY_REVIEW_BADGE_MAP[row.qualityReview.status]
       ? QUALITY_REVIEW_BADGE_MAP[row.qualityReview.status]
       : null;
+  // Benchmark tasks carry no proof lifecycle of their own: the summary says
+  // they are graded by the benchmark, so the header shows no proof state.
+  const showLifecycle = Boolean(row?.lifecycle && !isBenchmark);
   const showHeaderRow2 = Boolean(
-    row && (row.lifecycle || (!locked && onToggleMustPass) || qualityBadge),
+    row && (showLifecycle || (!locked && onToggleMustPass) || qualityBadge),
   );
 
   return (
@@ -263,12 +273,13 @@ export default function ScenarioDrawer({
                     onClick={() => onEdit(row)}
                     sx={{ color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:pen-new-square-linear" width={18} />
+                    <Iconify icon="solar:pen-new-square-linear" width={16} />
                   </IconButton>
                 </Tooltip>
               )}
               {!locked && envId ? (
                 <ConnectedDrawerMoreMenu
+                  isBenchmark={isBenchmark}
                   envId={envId}
                   row={row}
                   onLifecycleChange={onLifecycleChange}
@@ -285,7 +296,7 @@ export default function ScenarioDrawer({
                 onClick={onClose}
                 sx={{ color: "text.secondary" }}
               >
-                <Iconify icon="solar:close-linear" width={18} />
+                <Iconify icon="solar:close-linear" width={16} />
               </IconButton>
             </Stack>
 
@@ -298,7 +309,7 @@ export default function ScenarioDrawer({
                 rowGap={0.5}
                 sx={{ mt: 1 }}
               >
-                <LifecycleHeaderLine row={row} />
+                {showLifecycle && <LifecycleHeaderLine row={row} />}
                 {!locked && onToggleMustPass && (
                   <MustPassButton
                     variant="pill"
@@ -330,6 +341,7 @@ export default function ScenarioDrawer({
             <ScenarioSheet
               envId={envId}
               worldSurface={worldSurface}
+              isBenchmark={isBenchmark}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -345,6 +357,7 @@ export default function ScenarioDrawer({
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
   worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -450,6 +463,7 @@ SheetCard.propTypes = {
 function ScenarioSheet({
   envId,
   worldSurface = null,
+  isBenchmark = false,
   row,
   testConditions = false,
   locked = false,
@@ -653,7 +667,8 @@ function ScenarioSheet({
       row.suite,
   );
   const canValidateInBody = Boolean(
-    !locked &&
+    !isBenchmark &&
+      !locked &&
       envId &&
       row.scenarioKey &&
       row.lifecycle &&
@@ -664,7 +679,7 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} />}
+      {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -785,13 +800,15 @@ function ScenarioSheet({
         </Box>
       )}
 
-      <LifecycleSection
-        envId={envId}
-        lifecycle={row.lifecycle}
-        Row={Row}
-        sectionSx={SECTION_HEAD}
-        locked={locked}
-      />
+      {!isBenchmark && (
+        <LifecycleSection
+          envId={envId}
+          lifecycle={row.lifecycle}
+          Row={Row}
+          sectionSx={SECTION_HEAD}
+          locked={locked}
+        />
+      )}
     </Stack>
   );
 }
@@ -799,6 +816,7 @@ function ScenarioSheet({
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
   worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

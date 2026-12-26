@@ -1,0 +1,352 @@
+import React, { forwardRef, useMemo } from "react";
+import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
+import {
+  Button,
+  Chip,
+  ListItemIcon,
+  ListItemText,
+  MenuItem,
+  Tooltip,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
+import {
+  useTopicsConfig,
+  useTopicsMode,
+} from "src/sections/topics/explore/api/configApi";
+import { invalidateTopics } from "src/sections/topics/explore/api/topicsKeys";
+import {
+  trackKeys,
+  useTrackTopic,
+  useTrackedCategories,
+} from "src/sections/topics/explore/api/trackApi";
+import {
+  TOPIC_LENSES,
+  topicLens,
+} from "src/sections/topics/explore/topicsFromInsights";
+
+// "Track as a topic" on a report's category: the row ⋯ item that adds the
+// category to Topics, its toasts, and the "In Topics" chip of a category
+// already tracked. CategoryTracking is the gate a report wraps around its
+// rows: outside the Insights hub, with the Topics flag off, or with Topics
+// not live, it hands its children null and nothing of this renders.
+
+const ICON = "solar:widget-4-linear";
+const MAX_NAME = 255;
+const MAX_DESCRIPTION = 2000;
+const DEFAULT_LENS = "want";
+
+const lensIdOf = (lens) => (typeof lens === "string" ? lens : lens?.id);
+
+function lensEntry(config, lensId) {
+  const lenses = Array.isArray(config?.lenses) ? config.lenses : [];
+  return lenses.find((lens) => lensIdOf(lens) === lensId) ?? null;
+}
+
+const lensOn = (config, lensId) => {
+  const entry = lensEntry(config, lensId);
+  if (!entry) return false;
+  return typeof entry === "string" || entry.enabled !== false;
+};
+
+function lensNameOf(config, lensId) {
+  const entry = lensEntry(config, lensId);
+  return (
+    (typeof entry === "object" && entry?.name) ||
+    topicLens(lensId)?.name ||
+    lensId
+  );
+}
+
+/**
+ * The Topics lens a report's category goes to: the one its report's lens
+ * runs as (usage → want, failures → short, experience → feel) when that
+ * lens is on, else "What users want".
+ */
+export function targetLens(reportLens, config) {
+  const match = TOPIC_LENSES.find((lens) => lens.insightsLens === reportLens);
+  const lensId = match?.id;
+  return lensId && lensOn(config, lensId) ? lensId : DEFAULT_LENS;
+}
+
+// A toast's button: closes the toast, then opens `href`.
+const toastAction = (label, href, navigate) =>
+  function ToastAction(key) {
+    return (
+      <Button
+        size="small"
+        color="inherit"
+        onClick={() => {
+          closeSnackbar(key);
+          navigate(href);
+        }}
+      >
+        {label}
+      </Button>
+    );
+  };
+
+/** The "In Topics" chip of a category already tracked. Not a button. */
+export function InTopicsChip({ item, lensName, unitOne = "session" }) {
+  if (!item) return null;
+  return (
+    <Tooltip
+      arrow
+      describeChild
+      title={
+        item.sorting
+          ? `Sorting the last 30 days into ${lensName}`
+          : `Topics counts this on every new ${unitOne}`
+      }
+    >
+      <Chip
+        size="small"
+        label="In Topics"
+        data-testid="in-topics-chip"
+        sx={{
+          flexShrink: 0,
+          bgcolor: "status.discovery.bg",
+          color: "status.discovery.fg",
+        }}
+      />
+    </Tooltip>
+  );
+}
+
+InTopicsChip.propTypes = {
+  item: PropTypes.shape({ sorting: PropTypes.bool }),
+  lensName: PropTypes.string,
+  unitOne: PropTypes.string,
+};
+
+/**
+ * The menu item. `tracked` is the category's tracked item when it is
+ * already in Topics; then a click only says so. Extra props (from the Menu)
+ * reach the MenuItem, so keyboard focus works.
+ */
+export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
+  {
+    projectId,
+    config,
+    run,
+    category,
+    lensId = DEFAULT_LENS,
+    tracked = null,
+    lensName,
+    unitOne = "session",
+    onClose,
+    ...other
+  },
+  ref,
+) {
+  const track = useTrackTopic();
+  const canAdd = useCanStartRuns();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const name = lensName || topicLens(lensId)?.name || lensId;
+  const configId = config?.id || run?.config_id || null;
+  // A tracked topic is a live one: without `source=live` the topic page
+  // looks the id up in a report's sample instead.
+  const topicHref = (lens, topicId) =>
+    `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
+  const topicsHref = `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens: lensId })}`;
+
+  // The server refuses a Viewer the add; opening a tracked one stays.
+  const blocked = !canAdd && !tracked;
+  let tip = blocked
+    ? "Viewers can't add topics."
+    : `Adds it to Topics · ${name}, counted on every new ${unitOne}`;
+  if (tracked)
+    tip = tracked.sorting
+      ? `Already in Topics · ${name}, sorting the last 30 days`
+      : `Already in Topics · ${name}`;
+
+  const add = async () => {
+    onClose?.();
+    if (tracked) {
+      enqueueSnackbar(`Already added to Topics · ${name}`, {
+        variant: "info",
+        action: toastAction(
+          "Open topic",
+          topicHref(tracked.lens || lensId, tracked.topic_id),
+          navigate,
+        ),
+      });
+      return;
+    }
+    try {
+      const result =
+        (await track.mutateAsync({
+          project_id: projectId,
+          lens: lensId,
+          name: String(category?.name ?? "").slice(0, MAX_NAME),
+          description: String(category?.description ?? "").slice(
+            0,
+            MAX_DESCRIPTION,
+          ),
+          force: false,
+          from: {
+            kind: "insights",
+            config_id: configId,
+            run_id: run?.id,
+            category_id: category?.id,
+          },
+        })) || {};
+      const existing = result.existing ?? null;
+      if (
+        result.already_exists &&
+        existing &&
+        existing.reason !== "same_source"
+      ) {
+        const where =
+          topicLens(existing.lens)?.name ||
+          (existing.lens === lensId ? name : existing.lens);
+        enqueueSnackbar(`Already a topic in ${where}: ${existing.name}`, {
+          variant: "info",
+          action: toastAction(
+            "Open topic",
+            topicHref(existing.lens, existing.topic_id),
+            navigate,
+          ),
+        });
+      } else if (result.already_exists) {
+        enqueueSnackbar(`Already added to Topics · ${name}`, {
+          variant: "info",
+          action: toastAction(
+            "Open topic",
+            topicHref(lensId, result.topic_id),
+            navigate,
+          ),
+        });
+      } else {
+        const near = result.near_duplicate;
+        const close = near?.name
+          ? `. It looks close to “${near.name}”: merge them in Edit topics if they are the same.`
+          : "";
+        enqueueSnackbar(
+          `Added to Topics · ${name} · sorting the last 30 days${close}`,
+          {
+            variant: "success",
+            action: toastAction("Open Topics", topicsHref, navigate),
+          },
+        );
+      }
+      queryClient.invalidateQueries({
+        queryKey: trackKeys.tracked(projectId, configId),
+      });
+      invalidateTopics(queryClient, projectId);
+    } catch (error) {
+      enqueueSnackbar(
+        getSafeActionErrorMessage(
+          error,
+          "Couldn't add it to Topics. Try again.",
+        ),
+        { variant: "error" },
+      );
+    }
+  };
+
+  return (
+    <Tooltip title={tip} placement="left" arrow describeChild>
+      {/* aria-disabled, not disabled: the reason in the tooltip still shows. */}
+      <MenuItem
+        ref={ref}
+        {...other}
+        aria-disabled={blocked || undefined}
+        onClick={blocked ? undefined : add}
+        sx={blocked ? { opacity: 0.5, cursor: "default" } : undefined}
+      >
+        <ListItemIcon>
+          <Iconify icon={ICON} width={14} />
+        </ListItemIcon>
+        <ListItemText primary="Track as a topic" />
+      </MenuItem>
+    </Tooltip>
+  );
+});
+
+TrackCategoryMenuItem.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  // The report: `{id}` (its config id).
+  config: PropTypes.object,
+  // The run the category is from: `{id, config_id}`.
+  run: PropTypes.object.isRequired,
+  category: PropTypes.shape({
+    id: PropTypes.string,
+    name: PropTypes.string,
+    description: PropTypes.string,
+  }).isRequired,
+  lensId: PropTypes.string,
+  tracked: PropTypes.object,
+  lensName: PropTypes.string,
+  unitOne: PropTypes.string,
+  onClose: PropTypes.func,
+};
+
+function CategoryTrackingLive({ projectId, configId, reportLens, children }) {
+  const mode = useTopicsMode(projectId);
+  const config = useTopicsConfig(projectId).data;
+  const live = mode === "live";
+  const tracked = useTrackedCategories(projectId, configId, { enabled: live });
+  const value = useMemo(() => {
+    if (!live) return null;
+    const lensId = targetLens(reportLens, config);
+    return {
+      lensId,
+      lensName: lensNameOf(config, lensId),
+      unitOne: config?.unit_label?.one || "session",
+      byCategory: new Map(
+        (Array.isArray(tracked.data) ? tracked.data : []).map((item) => [
+          String(item.category_id),
+          item,
+        ]),
+      ),
+    };
+  }, [live, reportLens, config, tracked.data]);
+  return children(value);
+}
+
+/**
+ * `children(tracking)`: tracking is `{lensId, lensName, unitOne,
+ * byCategory: Map(category id → tracked item)}` while Topics is live for
+ * the project and the report is open in the Insights hub, else null.
+ * Outside the hub, or with the Topics flag off, it reads nothing.
+ */
+export function CategoryTracking({
+  projectId,
+  configId,
+  reportLens,
+  children,
+}) {
+  const { inHub } = useInsightsHub();
+  const topics = useTopicsTabEnabled();
+  if (!inHub || !topics || !projectId || !configId) return children(null);
+  return (
+    <CategoryTrackingLive
+      projectId={projectId}
+      configId={configId}
+      reportLens={reportLens}
+    >
+      {children}
+    </CategoryTrackingLive>
+  );
+}
+
+CategoryTracking.propTypes = {
+  projectId: PropTypes.string,
+  configId: PropTypes.string,
+  reportLens: PropTypes.string,
+  children: PropTypes.func.isRequired,
+};
+
+CategoryTrackingLive.propTypes = CategoryTracking.propTypes;
+
+export default TrackCategoryMenuItem;

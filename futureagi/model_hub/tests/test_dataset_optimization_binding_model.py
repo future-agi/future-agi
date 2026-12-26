@@ -146,6 +146,23 @@ def test_binding_with_model_sets_both_binding_model_and_model(
 
 
 @pytest.mark.django_db
+def test_archived_rows_are_not_optimized_on(dataset_with_row):
+    dataset, column = dataset_with_row
+    live = Row.objects.get(dataset=dataset)
+    archived = Row.objects.create(
+        dataset=dataset, order=1, metadata={"status": "archived"}
+    )
+    Cell.objects.create(dataset=dataset, column=column, row=archived, value="bad")
+
+    execution_data = _prepare_dataset_execution_data(
+        column, dataset, [], "Answer {{Prompt Output}}"
+    )
+
+    (call,) = execution_data["call_executions"]
+    assert call["call_execution_id"] == str(live.id)
+
+
+@pytest.mark.django_db
 def test_evaluation_dict_adds_only_binding_model_key(
     organization, workspace, dataset_with_row, eval_template
 ):

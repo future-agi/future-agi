@@ -23,7 +23,7 @@ export default function EvalErrorCause({ ev, sx }) {
       data-testid="eval-error-cause"
       title={text || undefined}
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         lineHeight: 1.5,
         color: "text.secondary",
         overflowWrap: "anywhere",

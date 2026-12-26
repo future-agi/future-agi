@@ -23,8 +23,20 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import OperationalError, connection, transaction
-from model_hub.services.row_source_gate import row_source_enabled
-from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
+
+try:
+    from model_hub.services.row_source_gate import row_source_enabled
+except ImportError:
+    from tfc.utils.default_on import on_unless_turned_off
+
+    def row_source_enabled() -> bool:
+        return on_unless_turned_off("DSX_DATASET_ROW_SOURCE_ENABLED")
+
+
+try:
+    from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
+except ImportError:
+    SOURCE_CONTEXT_VERSION = 1
 
 import tracer.tasks.dataset as _dataset_tasks
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
@@ -216,6 +228,8 @@ def _validation_error(exc: Exception) -> bool:
     """A refusal the route answers with a 400 and its message, as the view does."""
     import tracer.views.dataset as _dataset_views
 
+    if isinstance(exc, _dataset_tasks.RowsRefusedBySchema):
+        return True
     bulk_validation_messages = getattr(_dataset_views, "_BULK_VALIDATION_MESSAGES", ())
     if not isinstance(exc, ValueError) or len(exc.args) != 1:
         return False
@@ -304,7 +318,7 @@ def add_dataset_items(
                     "public_dataset_items_chunk_failed",
                     dataset_id=str(dataset.id),
                     error_type=type(exc).__name__,
-                    # A fixed, allow-listed refusal text (no request data).
+                    # A refusal the caller may read: no trace content in it.
                     reason=exc.args[0] if _validation_error(exc) else None,
                     chunk_size=len(chunk),
                     exc_info=not _expected(exc),

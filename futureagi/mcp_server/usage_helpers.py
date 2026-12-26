@@ -1,10 +1,13 @@
 """Shared helpers for MCP usage tracking (used by both transport.py and mcp_app.py)."""
 
+import hashlib
 import json
+import re
 import uuid
 
 import structlog
 
+from mcp_server.exceptions import SessionRevokedError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
@@ -14,19 +17,45 @@ from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 logger = structlog.get_logger(__name__)
 
 
+def owned_connections(user, organization):
+    """Owner + tenant boundary, including legacy NULL-workspace rows.
+
+    Workspace compatibility/default-manager rules are not an ownership check.
+    Callers may further narrow this queryset, but may never omit either owner.
+    """
+    queryset = MCPConnection.no_workspace_objects.all()
+    if not user or not user.is_authenticated or not organization:
+        return queryset.none()
+    return queryset.filter(user=user, organization=organization, deleted=False)
+
+
+class MCPConnectionOrganizationConflictError(ValueError):
+    """Raised when a (user, workspace) MCPConnection belongs to another organization."""
+
+
 def get_or_create_connection(user, organization, workspace, *, connection_mode="stdio"):
-    """Get or create an MCPConnection for the given user, organization, and workspace."""
+    """Get or create an MCPConnection for the given user, organization, and workspace.
+
+    When ``workspace`` is set, looks up by the same ``(user, workspace)`` key as
+    ``unique_mcp_connection_per_user_workspace`` so a row belonging to another
+    organization raises ``MCPConnectionOrganizationConflictError`` rather than
+    colliding with an unhandled ``IntegrityError``.
+    """
     from django.db import IntegrityError, transaction
 
-    lookup = {
-        "user": user,
-        "organization": organization,
-        "deleted": False,
-    }
     if workspace is None:
-        lookup["workspace__isnull"] = True
+        lookup = {
+            "user": user,
+            "organization": organization,
+            "workspace__isnull": True,
+            "deleted": False,
+        }
     else:
-        lookup["workspace"] = workspace
+        lookup = {
+            "user": user,
+            "workspace": workspace,
+            "deleted": False,
+        }
 
     connection = (
         MCPConnection.no_workspace_objects.filter(**lookup)
@@ -50,6 +79,10 @@ def get_or_create_connection(user, organization, workspace, *, connection_mode="
             )
             if connection is None:
                 raise
+    if workspace is not None and connection.organization_id != organization.id:
+        raise MCPConnectionOrganizationConflictError(
+            "MCPConnection for this user and workspace belongs to another organization"
+        )
     try:
         with transaction.atomic():
             MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
@@ -58,12 +91,91 @@ def get_or_create_connection(user, organization, workspace, *, connection_mode="
     return connection
 
 
+STREAMABLE_HTTP_REUSE_WINDOW_MINUTES = 30
+
+
+def _parse_session_uuid(session_id) -> uuid.UUID | None:
+    if session_id is None:
+        return None
+    if isinstance(session_id, uuid.UUID):
+        return session_id
+    try:
+        return uuid.UUID(str(session_id))
+    except (TypeError, ValueError):
+        return None
+
+
+def _has_recently_revoked_http_session(connection, *, now=None) -> bool:
+    """Return whether the latest streamable_http session was revoked in-window."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    resolved_now = timezone.now() if now is None else now
+    cutoff = resolved_now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
+    sessions = MCPSession.objects.filter(
+        connection=connection,
+        transport="streamable_http",
+    )
+    if sessions.filter(status="active", last_activity_at__gte=cutoff).exists():
+        return False
+    latest = sessions.order_by("-started_at", "-pk").first()
+    if latest is None or latest.status != "revoked":
+        return False
+    revoked_at = latest.ended_at or latest.last_activity_at
+    return bool(revoked_at >= cutoff)
+
+
+def is_session_revoked(connection, session_id=None, *, transport="stdio") -> bool:
+    """Return whether a tool call targets a revoked MCPSession for ``connection``.
+
+    Explicitly naming a revoked ``session_id`` for ``connection`` is always
+    refused. For stateless ``streamable_http`` calls without a ``session_id``,
+    a recently revoked latest HTTP session within the reuse window is refused
+    rather than silently replaced. Omitting ``session_id`` on ``stdio`` starts
+    a fresh session under normal authorization.
+    """
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is not None:
+        return MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    if transport == "streamable_http":
+        return _has_recently_revoked_http_session(connection)
+    return False
+
+
+def get_existing_session(connection, session_id, transport="stdio"):
+    """Return an existing non-revoked MCPSession without allocating a new row."""
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is None:
+        return None
+    return (
+        MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            transport=transport,
+        )
+        .exclude(status="revoked")
+        .first()
+    )
+
+
 def get_or_create_session(connection, session_id=None, transport="stdio"):
     """Get or create an MCPSession.
 
-    For stateless transports (streamable_http), reuses the most recent active
-    session for the same connection instead of creating a new one per request.
-    A session is considered "current" if it was active in the last 30 minutes.
+    Explicitly naming a revoked session for ``connection`` raises
+    ``SessionRevokedError`` rather than reusing or silently replacing it.
+    Omitting ``session_id`` on ``stdio`` starts a new session under normal
+    authorization because session revocation invalidates that session ID, not
+    its connection or credential.
+
+    For stateless transports (``streamable_http``), reuses the most recent
+    active session for the same connection within the 30-minute reuse window
+    and raises ``SessionRevokedError`` if the latest HTTP session was revoked
+    within that window rather than silently creating a replacement.
     """
     from datetime import timedelta
 
@@ -72,8 +184,19 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     from django.db.models.functions import Greatest
     from django.utils import timezone
 
+    parsed_id = _parse_session_uuid(session_id)
+    if (
+        parsed_id is not None
+        and MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            status="revoked",
+        ).exists()
+    ):
+        raise SessionRevokedError("Session has been revoked")
+
     sessions = MCPSession.objects.filter(connection=connection, transport=transport)
-    session = sessions.filter(pk=session_id).first() if session_id else None
+    session = sessions.filter(pk=parsed_id).first() if parsed_id else None
     if transport != "streamable_http":
         if session:
             if session.status == "disconnected":
@@ -86,7 +209,7 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         return session
 
     now = timezone.now()
-    cutoff = now - timedelta(minutes=30)
+    cutoff = now - timedelta(minutes=STREAMABLE_HTTP_REUSE_WINDOW_MINUTES)
     active = sessions.filter(status="active")
     reusable = active.filter(last_activity_at__gte=cutoff)
     with transaction.atomic():
@@ -119,6 +242,10 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
         ):
             recent.last_activity_at = max(recent.last_activity_at, now)
             return recent
+        if parsed_id is None and _has_recently_revoked_http_session(
+            connection, now=now
+        ):
+            raise SessionRevokedError("Session has been revoked")
         return _create_session(connection, transport)
 
 
@@ -134,6 +261,11 @@ def _create_session(connection, transport):
 
 def get_enabled_tools(connection):
     """Get the set of enabled tool names for a connection."""
+    if not getattr(connection, "is_active", True) or getattr(
+        connection, "deleted", False
+    ):
+        return set()
+
     from mcp_server.generated_registry import registry
 
     try:
@@ -192,6 +324,14 @@ class _UUIDEncoder(json.JSONEncoder):
 
 REDACTED = "[Filtered]"
 
+# The tool-argument check in the executor starts its error text with this.
+ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
+# Tools whose ``files`` argument carries whole file texts.
+FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+# Argument names such a tool does not define are never stored, only counted
+# under this key: a name can itself be text or a key.
+FILTERED_NAMES_KEY = "[Filtered names]"
+
 
 def _param_name(key: object) -> str:
     return str(key).lower().replace("-", "_")
@@ -199,11 +339,18 @@ def _param_name(key: object) -> str:
 
 def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
+    from tfc.telemetry.middleware import PRIVATE_SEARCH_PARAMS
 
     name = _param_name(key)
     return any(
         part in name
-        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+        for part in (
+            *SENSITIVE_KEY_SUBSTRINGS,
+            *PRIVATE_SEARCH_PARAMS,
+            "credential",
+            "headers",
+            "config_json",
+        )
     )
 
 
@@ -270,11 +417,222 @@ def redact_params(value: object) -> object:
     return value
 
 
+def holds_redacted_value(value: object, *, secret: bool = False) -> bool:
+    """Whether arguments send the filter text back where ``redact_params`` puts it.
+
+    Under any other name the same text is ordinary data, such as a dataset cell
+    copied from a scrubbed log.
+    """
+    if secret and isinstance(value, str) and REDACTED in value:
+        # A model may write a map or a list as JSON text, which tools decode.
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value == REDACTED
+    if isinstance(value, dict):
+        return any(
+            holds_redacted_value(item, secret=secret or is_redacted_param(key))
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(holds_redacted_value(item, secret=secret) for item in value)
+    return secret and value == REDACTED
+
+
 def _sanitize_params(params):
     """Serialize audit parameters without persisting credentials or env values."""
     if params is None:
         return {}
     return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
+
+
+def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
+    """The tool's own non-file argument names, from its input schema."""
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return frozenset()
+    properties = tool.input_schema.get("properties") or {}
+    return frozenset(name for name in properties if name != "files")
+
+
+def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
+    """Whether a value is valid for the tool's own schema of that argument."""
+    from jsonschema import Draft7Validator
+    from jsonschema.exceptions import SchemaError
+    from referencing.exceptions import Unresolvable
+
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return False
+    schema = tool.input_schema
+    prop = (schema.get("properties") or {}).get(key)
+    if not isinstance(prop, dict):
+        return False
+    single = {
+        "type": "object",
+        "properties": {key: prop},
+        "definitions": schema.get("definitions", {}),
+    }
+    try:
+        # check_schema turns a malformed keyword into SchemaError before any
+        # value is evaluated; a dangling $ref is Unresolvable during validation.
+        Draft7Validator.check_schema(single)
+        valid = Draft7Validator(single).is_valid({key: value})
+    except (SchemaError, Unresolvable):
+        # A schema that cannot be evaluated accepts nothing.
+        return False
+    if not valid:
+        return False
+    # Format keywords are not enforced by the validator, so check uuids here.
+    return prop.get("format") != "uuid" or _is_uuid_string(value)
+
+
+def _without_secrets(text: str) -> str:
+    """The text with each match of the skills checker's secret patterns redacted.
+
+    Only known token shapes are caught: the checker also redacts secrets it found
+    elsewhere in the files, which this does not see.
+    """
+    from model_hub.services.skills_hub.checks import _redact
+
+    return _redact(text)
+
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _file_summary(item: object) -> object:
+    """A file argument reduced to its path, size and sha256.
+
+    Only a path the skills API accepts is kept, with known token shapes in it
+    redacted.
+    """
+    from model_hub.services.skills_hub.checks import path_is_valid
+
+    if not isinstance(item, dict):
+        return REDACTED
+    path = item.get("path")
+    if isinstance(path, str) and path_is_valid(path):
+        path = _without_secrets(path)
+    else:
+        path = REDACTED
+    summary: dict[str, object] = {"path": path}
+    content = item.get("content")
+    if isinstance(content, str):
+        data = content.encode("utf-8", "surrogatepass")
+        summary["size_bytes"] = len(data)
+        summary["sha256"] = hashlib.sha256(data).hexdigest()
+    elif content is None:
+        # A file sent by reference carries its hash and may carry its size;
+        # keep only well-formed values, never a caller-forged string. Keeping
+        # the size also leaves an already-scrubbed record unchanged.
+        size_bytes = item.get("size_bytes")
+        if (
+            isinstance(size_bytes, int)
+            and not isinstance(size_bytes, bool)
+            and size_bytes >= 0
+        ):
+            summary["size_bytes"] = size_bytes
+        digest = item.get("sha256")
+        if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest.lower()):
+            summary["sha256"] = digest.lower()
+    return summary
+
+
+def _file_summaries(files: object) -> object:
+    """A summary of each file, for at most as many files as one publish may
+    carry; past that, one REDACTED entry stands for the rest."""
+    from model_hub.services.skills_hub.limits import MAX_FILES
+
+    if not isinstance(files, list):
+        return REDACTED
+    summaries = [_file_summary(item) for item in files[:MAX_FILES]]
+    if len(files) > MAX_FILES:
+        summaries.append(REDACTED)
+    return summaries
+
+
+def _keep_file_digests_only(tool_name: str, params: object) -> object:
+    """Drop the text of the files a publishing tool was called with.
+
+    The usage record is an audit log, not a copy of the skill. Text that a
+    secret warning flagged would otherwise be stored verbatim. Dry runs send the
+    same files, so they are covered too. Neither transport validates the
+    arguments before recording, so only the tool's own argument names keep
+    their values, and only when the value fits that argument's schema (``note``
+    is free text, kept as sent within its schema's length); any other value is
+    stored as REDACTED. A name the tool does not define is not stored at all,
+    only counted under FILTERED_NAMES_KEY. Each file keeps its path (only a
+    valid one, and redacted, as in _file_summary), size and sha256.
+    """
+    if tool_name not in FILE_TEXT_TOOLS:
+        return params
+    if not isinstance(params, dict):
+        return params if not params else REDACTED
+    allowed = _file_text_tool_keys(tool_name)
+    kept: dict[object, object] = {}
+    filtered_names = 0
+    for key, value in params.items():
+        if key == "files":
+            kept[key] = _file_summaries(value)
+        elif key in allowed:
+            kept[key] = value if _schema_accepts(tool_name, key, value) else REDACTED
+        else:
+            filtered_names += 1
+    if filtered_names:
+        kept[FILTERED_NAMES_KEY] = filtered_names
+    return kept
+
+
+def scrub_publish_skill_usage_records(
+    *, using: str = "default", batch_size: int = 500
+) -> int:
+    """Idempotently scrub raw file contents/invalid-arg leaks from legacy publish_skill MCPUsageRecords."""
+    from django.db import transaction
+
+    scrubbed = 0
+    last_id: uuid.UUID | None = None
+    while True:
+        qs = MCPUsageRecord._base_manager.using(using).filter(
+            tool_name__in=FILE_TEXT_TOOLS,
+        )
+        if last_id is not None:
+            qs = qs.filter(id__gt=last_id)
+        batch = list(qs.order_by("id")[:batch_size])
+        if not batch:
+            break
+        last_id = batch[-1].id
+        to_update = []
+        for row in batch:
+            sanitized = _keep_file_digests_only(
+                row.tool_name, _sanitize_params(row.request_params)
+            )
+            err = row.error_message
+            if (
+                err
+                and row.tool_name in FILE_TEXT_TOOLS
+                and err.startswith(ARGUMENT_ERROR_PREFIX)
+            ):
+                err = "Tool call failed; invalid arguments omitted from audit log."
+            if sanitized != row.request_params or err != row.error_message:
+                row.request_params = sanitized
+                row.error_message = err
+                to_update.append(row)
+        if to_update:
+            with transaction.atomic(using=using):
+                MCPUsageRecord._base_manager.using(using).bulk_update(
+                    to_update,
+                    ["request_params", "error_message"],
+                    batch_size=batch_size,
+                )
+            scrubbed += len(to_update)
+        if len(batch) < batch_size:
+            break
+    return scrubbed
 
 
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
@@ -288,46 +646,28 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_msg = (
             "Tool call failed; credential-bearing details omitted from audit log."
         )
-    record = MCPUsageRecord.objects.create(
+    elif (
+        error_msg
+        and tool_name in FILE_TEXT_TOOLS
+        and error_msg.startswith(ARGUMENT_ERROR_PREFIX)
+    ):
+        # Argument validation quotes the offending value, here a file's text.
+        error_msg = "Tool call failed; invalid arguments omitted from audit log."
+    # Calls to the platform's own MCP server are not metered. The BYO MCP
+    # meter covers only customer-owned servers proxied through the gateway,
+    # so this audit row is the only record a platform call leaves.
+    MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
         workspace=session.workspace,
         user=session.user,
         tool_name=tool_name,
         tool_group=tool_group,
-        request_params=sanitized,
+        request_params=_keep_file_digests_only(tool_name, sanitized),
         response_status=status,
         error_message=error_msg,
         latency_ms=latency_ms,
     )
-    org_id = getattr(session, "organization_id", None)
-    if org_id:
-        try:
-            from uuid import NAMESPACE_URL, uuid5
-
-            from ee.usage.schemas.event_types import V2BillingEventType
-            from ee.usage.schemas.events import UsageEvent
-            from ee.usage.services.emitter import emit
-
-            emit(
-                UsageEvent(
-                    event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record.id}")),
-                    org_id=str(org_id),
-                    event_type=V2BillingEventType.MCP_BYO_CALLS.value,
-                    amount=1,
-                    properties={
-                        "source": "mcp_server",
-                        "tool_name": str(tool_name or ""),
-                        "tool_group": str(tool_group or ""),
-                        "workspace_id": str(getattr(session, "workspace_id", "") or ""),
-                        "status": str(status or ""),
-                    },
-                )
-            )
-        except ImportError:
-            pass
-        except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
-            logger.debug("mcp_usage_event_emit_failed", exc_info=True)
 
 
 def update_session_counters(session, is_error: bool):

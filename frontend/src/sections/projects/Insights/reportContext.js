@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo } from "react";
 import { useTheme } from "@mui/material/styles";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { buildPreviewIndex, buildRefIndex } from "./insightsCitations";
 import { changeByCategory } from "./insightsChanges";
 import {
@@ -44,6 +45,8 @@ export function useReportModel(config, run) {
     [config, categories],
   );
   const otherColor = OTHER_COLOR[mode] || OTHER_COLOR.light;
+  // In the hub, the hub's twelve hues, as its bar and trend draw them.
+  const { inHub } = useInsightsHub();
   const colorOf = useCallback(
     (id) => {
       const category = categoriesById.get(id);
@@ -51,9 +54,9 @@ export function useReportModel(config, run) {
         category?.level === 2 ? category.parent_id : category?.id || id;
       const top = categoriesById.get(topId) || category;
       if (top && isMutedCategory(top)) return otherColor;
-      return colorFor(topId, order, mode) || otherColor;
+      return colorFor(topId, order, mode, { hub: inHub }) || otherColor;
     },
-    [categoriesById, order, mode, otherColor],
+    [categoriesById, order, mode, otherColor, inHub],
   );
   const refIndex = useMemo(
     () => buildRefIndex(result?.summary),

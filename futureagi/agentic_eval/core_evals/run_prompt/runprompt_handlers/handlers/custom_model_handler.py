@@ -132,10 +132,12 @@ class CustomModelHandler(BaseModelHandler):
             custom_goes_to_http=True,
         )
 
-        # Remove provider-specific fields that build_llm_payload might have added
+        # Remove provider-specific and client-control fields that build_llm_payload might have added
         payload.pop("custom_llm_provider", None)
         payload.pop("api_key", None)
         payload.pop("vertex_credentials", None)
+        payload.pop("timeout", None)
+        payload.pop("num_retries", None)
 
         # Custom models don't support streaming
         payload["stream"] = False
@@ -256,11 +258,15 @@ class CustomModelHandler(BaseModelHandler):
             )
 
             # Make POST request to custom endpoint
-            response = post_custom_endpoint(
-                url=endpoint_url,
-                headers=headers,
-                payload=payload,
-            )
+            post_kwargs: dict[str, Any] = {
+                "url": endpoint_url,
+                "headers": headers,
+                "payload": payload,
+            }
+            timeout = getattr(self.context, "timeout", None)
+            if timeout is not None:
+                post_kwargs["timeout"] = timeout
+            response = post_custom_endpoint(**post_kwargs)
 
             if response.status_code >= 400:
                 raise CustomEndpointError(

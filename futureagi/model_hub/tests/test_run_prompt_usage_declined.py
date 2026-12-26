@@ -200,7 +200,8 @@ def test_a_run_with_one_answered_row_completes(prompt_run, limiter):
     limiter.client.assert_called_once()
 
 
-@pytest.mark.django_db
+# Reruns use the full run's worker threads, which need committed rows.
+@pytest.mark.django_db(transaction=True)
 def test_a_rerun_of_rows_all_declined_ends_failed(prompt_run, limiter):
     column = saved_column(prompt_run)
 

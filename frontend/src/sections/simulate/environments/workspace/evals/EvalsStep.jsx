@@ -15,6 +15,7 @@ import Iconify from "src/components/iconify";
 import { getEval } from "src/api/simulate-environments/_fixtures/evalCatalog";
 import {
   useAddSuggestedEvaluation,
+  useEnvironmentRunTest,
   useRemoveAppliedEvaluation,
   useSetEvaluationRequirement,
 } from "src/api/simulate-environments/environments";
@@ -89,6 +90,11 @@ export default function EvalsStep({
   const detailQuery = useQuery(
     harnessEnvironmentQuery(env.id, { enabled: backed }),
   );
+  // Loaded here so Add evaluations opens straight into the picker, with no
+  // loading drawer swapped out under it.
+  useEnvironmentRunTest(detailQuery.data?.overview?.run?.run_test_id || "", {
+    enabled: backed,
+  });
   // Each `selected[]` row is a full catalogue entry plus `id` and
   // `runnable`. Kept
   // whole — the tab shows `source`, the cost line (`credits_per_run` /
@@ -476,7 +482,7 @@ export default function EvalsStep({
                   disabled={!canEdit || needsScenarios || locked}
                   onClick={() => setPickerOpen(true)}
                   startIcon={
-                    <Iconify icon="solar:add-circle-linear" width={15} />
+                    <Iconify icon="solar:add-circle-linear" width={14} />
                   }
                 >
                   {EVALS_COPY.add}
@@ -551,7 +557,7 @@ export default function EvalsStep({
                     }
                     endIcon={
                       needsScenarios ? (
-                        <Iconify icon="solar:arrow-right-linear" width={15} />
+                        <Iconify icon="solar:arrow-right-linear" width={14} />
                       ) : null
                     }
                   >
@@ -583,7 +589,7 @@ export default function EvalsStep({
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.subtitle" }}
                       />
                     </IconButton>
@@ -625,7 +631,7 @@ export default function EvalsStep({
                     >
                       <Iconify
                         icon="solar:pen-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.subtitle" }}
                       />
                     </IconButton>

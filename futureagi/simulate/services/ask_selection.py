@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -27,6 +27,7 @@ from typing import Any
 import structlog
 from django.db.models import Q
 
+from simulate.constants.hosted_harness import SCENARIO_KEY
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services.call_evidence import (
     CallDeleted,
@@ -496,7 +497,8 @@ def check_before_launch(
             "Some calls can't be read right now. Please retry in a moment.",
             calls=unreadable,
         )
-    counted = [_count(question, states) for question in questions]
+    labels = _trial_labels(selection.call_ids, calls)
+    counted = [_count(question, states, labels) for question in questions]
     priced = [
         one["ready"]
         for question, one in zip(questions, counted, strict=True)
@@ -507,7 +509,9 @@ def check_before_launch(
         "questions": counted,
         "answers": sum(one["ready"] for one in counted),
         # The answers with a price per answer; None where they are not billed.
-        "credits_estimate": _credits(sum(priced)) if priced else None,
+        "credits_estimate": (
+            _credits(sum(priced), organization.id) if priced else None
+        ),
         # Questions billed on what they use, with no price before they run.
         "priced_by_use": [q.name for q in questions if q.priced_by_use],
     }
@@ -534,20 +538,71 @@ def _checked_questions(questions: Sequence[Question]) -> list[Question]:
     return checked
 
 
-def _count(question: Question, states: list[dict]) -> dict[str, Any]:
+UNTITLED_SCENARIO = "Untitled scenario"
+
+
+def format_call_label(
+    *,
+    harness_scenario_key: Any = None,
+    scenario_name: Any = None,
+    trial_index: Any = None,
+) -> str:
+    """The call as the run's table and ask results name it: its scenario, and its trial."""
+    name = harness_scenario_key or scenario_name or UNTITLED_SCENARIO
+    return f"{name} · Trial {trial_index}" if trial_index else str(name)
+
+
+def _trial_labels(
+    call_ids: Sequence[str], calls: Mapping[str, CallExecution]
+) -> list[str]:
+    labels: list[str] = []
+    for cid in call_ids:
+        call = calls[cid]
+        metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+        scenario = getattr(call, "scenario", None)
+        labels.append(
+            format_call_label(
+                harness_scenario_key=metadata.get(SCENARIO_KEY),
+                scenario_name=getattr(scenario, "name", None),
+                trial_index=metadata.get("harness_trial_index"),
+            )
+        )
+    return labels
+
+
+def _count(
+    question: Question,
+    states: list[dict],
+    labels: Sequence[str] | None = None,
+) -> dict[str, Any]:
     by_kind: dict[str, dict[str, Any]] = {
-        kind.value: {"present": 0, "not_applicable": 0, "not_captured": Counter()}
+        kind.value: {
+            "present": 0,
+            "not_applicable": 0,
+            "not_captured": Counter(),
+            "trials_by_cause": {},
+            "not_applicable_trials": [],
+        }
         for kind in question.kinds
     }
     ready = unmeasured = not_applicable = 0
-    for call in states:
+    paired = (
+        zip(states, labels, strict=True)
+        if labels is not None
+        else ((call, None) for call in states)
+    )
+    for call, label in paired:
         seen = [call[kind] for kind in question.kinds]
         for kind, (state, cause) in zip(question.kinds, seen, strict=True):
             row = by_kind[kind.value]
             if state == State.NOT_CAPTURED:
                 row["not_captured"][cause.value] += 1
+                if label is not None:
+                    row["trials_by_cause"].setdefault(cause.value, []).append(label)
             else:
                 row[state.value] += 1
+                if state == State.NOT_APPLICABLE and label is not None:
+                    row["not_applicable_trials"].append(label)
         if any(state == State.NOT_CAPTURED for state, _ in seen):
             unmeasured += 1
         elif any(state == State.NOT_APPLICABLE for state, _ in seen):
@@ -566,12 +621,12 @@ def _count(question: Question, states: list[dict]) -> dict[str, Any]:
     }
 
 
-def _credits(answers: int) -> float | None:
+def _credits(answers: int, organization_id: Any) -> float | None:
     """What the answers cost on Instant Eval's price, or None where it is not billed."""
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = instant_eval_run.credits_per_answer(organization_id)
     except instant_eval_run.CreditCheckUnavailable:
         return None
     return None if rate is None else round(answers * rate, 2)
@@ -727,7 +782,7 @@ def _check_credits(organization: Any, answers: int) -> None:
     from tracer.services import instant_eval_run
 
     try:
-        rate = instant_eval_run.credits_per_answer()
+        rate = instant_eval_run.credits_per_answer(organization.id)
         credits = None if rate is None else round(answers * rate, 2)
         refused = instant_eval_run.check_credits(organization, credits)
     except instant_eval_run.CreditCheckUnavailable:
@@ -740,11 +795,17 @@ def _check_credits(organization: Any, answers: int) -> None:
         from tracer.views.instant_eval_scale import CREDIT_MESSAGES
 
         code = getattr(refused, "error_code", None) or "INSTANT_EVAL_CREDITS"
+        # In the $1 credits the run page shows; ``credits`` are cents.
+        needed = (
+            "more credits"
+            if credits is None
+            else f"about {credits / 100:g} credits, more"
+        )
         raise LaunchRefused(
             code,
             CREDIT_MESSAGES.get(code)
-            or getattr(refused, "reason", None)
-            or f"This ask needs about {credits:g} credits, more than your "
-            "organization has left this month.",
+            # The free tier's own reason names cents as credits.
+            or (code != "FREE_TIER_LIMIT" and getattr(refused, "reason", None))
+            or f"This ask needs {needed} than your organization has left this month.",
             credits_estimate=credits,
         )

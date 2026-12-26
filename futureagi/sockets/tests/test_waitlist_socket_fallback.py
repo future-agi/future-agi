@@ -34,8 +34,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 NO_ORGANIZATION_CLOSE_CODE = 4002
 APPLICATION = JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
-# Routes whose connect resolves the org through sockets.org_scope.
-ORG_ROUTES = ("/ws/connect/", "/ws/graphs/", "/ws/simulation-updates/")
+# Routes whose connect resolves the org through sockets.org_scope. dev serves
+# no /ws/graphs/ route (sockets.routing), so it is not listed.
+ORG_ROUTES = ("/ws/connect/", "/ws/simulation-updates/")
 
 
 @pytest.fixture(autouse=True)

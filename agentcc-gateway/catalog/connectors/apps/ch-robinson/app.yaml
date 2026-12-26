@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ch-robinson"
-version: "1.0.0"
+version: "1.0.1"
 name: "C.H. Robinson Navisphere"
 description: "Rate, book, and track multimodal freight and customs documents on C.H. Robinson Navisphere."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.chrobinson.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.chrobinson.com/"

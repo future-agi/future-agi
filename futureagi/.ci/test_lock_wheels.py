@@ -340,7 +340,9 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertIn(self.ACTION, job)
                     self.assertLess(job.index(command), job.index(self.ACTION))
                     self.assertRegex(job, r"\n    needs: \[[^\]]*\bplan\b")
-        self.assertCountEqual(selecting, ["saml-multiworker", "agentic-eval"])
+        self.assertCountEqual(
+            selecting, ["saml-multiworker", "agentic-eval", "owned-session"]
+        )
         # The base-only jobs do not select the wheel; if one starts to, the
         # loop above makes it adopt the same wiring.
         for name in ("update-safety", "slim-smoke"):
@@ -365,7 +367,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertIn(skip, command)
                     self.assertIn(takes, job)
                     self.assertLess(job.index(command), job.index(takes))
-        self.assertEqual(selecting, ["saml-multiworker"])
+        self.assertCountEqual(selecting, ["saml-multiworker", "owned-session"])
         # agentic-eval syncs without the ml extra: its install skips the wheel.
         self.assertNotIn('built: "true"', self.jobs["agentic-eval"])
         (command,) = syncs(self.setup)

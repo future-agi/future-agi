@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import decrypt_message, generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -81,26 +81,26 @@ def test_refreshed_access_token_logout_also_revokes_refresh_token():
     assert second_refresh.status_code == 400
 
 
-def test_sos_access_only_logout_revokes_sos_refresh_without_touching_user_session():
+def test_sos_logout_ends_the_support_session_without_touching_user_session():
     user = _make_user()
     user_tokens = issue_tokens(user, accept_invites=False)
-    sos_tokens = start_sos_session(user, source="test")
+    sos_session = start_sos_session(user, source="test")
+    # A support session is one access token; there is no refresh to retire.
+    assert set(sos_session) == {"access"}
+    sos_row_id = decrypt_message(sos_session["access"])["id"]
 
     client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {sos_tokens['access']}")
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {sos_session['access']}")
     with patch("sockets.membership.revalidate_user_sockets"):
         logout_resp = client.post(reverse("user-logout"), {}, format="json")
     assert logout_resp.status_code == 200
+    assert AuthToken.objects.get(id=sos_row_id).is_active is False
 
     client.credentials()
     with patch("accounts.views.user.verify_recaptcha", return_value=True):
-        sos_refresh = client.post(
-            reverse("token_refresh"), {"refresh": sos_tokens["refresh"]}, format="json"
-        )
         user_refresh = client.post(
             reverse("token_refresh"), {"refresh": user_tokens["refresh"]}, format="json"
         )
-    assert sos_refresh.status_code == 400
     assert user_refresh.status_code == 200
 
 

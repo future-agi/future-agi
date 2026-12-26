@@ -26,6 +26,7 @@ import {
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useParams } from "react-router";
 import SwitchField from "src/components/Switch/SwitchField";
+import CallDirectionField from "../CallDirectionField";
 import LanguageMultiSelect from "../CreateNewAgent/AgentBasicInfoStep/LanguageMultiSelect";
 import { useWatch } from "react-hook-form";
 import {
@@ -33,7 +34,6 @@ import {
   AUTH_METHODS_BY_PROVIDER,
   defaultAuthMethodForProvider,
   VOICE_CHAT_PROVIDERS,
-  INBOUND_OUTBOUND_COPY,
   TARGET_SPEAKS_FIRST_COPY,
   VOICE_TRANSPORT,
   VOICE_TRANSPORT_COPY,
@@ -48,11 +48,13 @@ import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { spin } from "../../../animations/animations";
 import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { MODEL_TYPES } from "../../develop-detail/RunPrompt/common";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import ProviderConnectionHealth from "./ProviderConnectionHealth.jsx";
 
 const EditAgentDetails = ({
@@ -230,12 +232,29 @@ const EditAgentDetails = ({
     }
   };
 
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isSourceAgent && !isLoadingCapabilities && !voiceProviderImportEnabled;
+
   const canEnableObservability =
-    isSourceAgent || Boolean(apiKey && assistantId);
+    isSourceAgent ||
+    (voiceProviderImportEnabled && Boolean(apiKey && assistantId));
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
+  // The form seeds an empty string, the API gives null, and a blank string is
+  // no provider either.
+  const hasProvider =
+    typeof selectedProvider === "string" && selectedProvider.trim() !== "";
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
@@ -253,13 +272,42 @@ const EditAgentDetails = ({
     [knowledgeBaseList],
   );
 
+  // True while the form itself keeps import off because the API key or the
+  // assistant id was emptied.
+  const offForEmptyField = useRef(false);
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
-      setValue("observabilityEnabled", false);
+    // Import that is already on keeps running on this deployment, so saving
+    // the form must not turn it off; only turning it on is unavailable.
+    const savedOn = control?._defaultValues?.observabilityEnabled === true;
+    const fieldEmpty = !apiKey || !assistantId;
+    if (observabilityEnabled) {
+      offForEmptyField.current = fieldEmpty;
+      if (fieldEmpty || (voiceProviderImportUnavailable && !savedOn)) {
+        setValue("observabilityEnabled", false);
+      }
+      return;
     }
-  }, [apiKey, assistantId, isSourceAgent, observabilityEnabled, setValue]);
+    // Where import can't be turned on, the checkbox is disabled: replacing
+    // the key must give a saved import back, or the save would end it.
+    if (
+      offForEmptyField.current &&
+      !fieldEmpty &&
+      savedOn &&
+      voiceProviderImportUnavailable
+    ) {
+      setValue("observabilityEnabled", true);
+    }
+  }, [
+    apiKey,
+    assistantId,
+    control,
+    isSourceAgent,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   return (
     <Box>
@@ -432,110 +480,37 @@ const EditAgentDetails = ({
                 !isLiveKitProvider(selectedProvider)
               }
             >
-              <Stack direction={"column"} gap={0.75}>
-                <Stack direction={"row"} alignItems={"center"} gap={2}>
-                  <FormTextFieldV2
-                    control={control}
-                    fieldName="assistantId"
-                    placeholder="asst_xxx"
-                    required={
-                      (!isSourceAgent && observabilityEnabled) || keysRequired
-                    }
-                    label="Assistant ID"
-                    fullWidth
-                    size="small"
-                    disabled={isPending}
-                    error={errors && !!errors.assistantId?.message}
-                    helperText={errors && errors.assistantId?.message}
-                    sx={{
-                      "& .MuiInputLabel-root": {
-                        fontWeight: 500,
-                      },
-                    }}
-                    onChange={(e) => {
-                      trigger("assistantId");
-                      const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
-                        debouncedMutate({
-                          api_key: apiKey,
-                          assistant_id: value,
-                          provider: selectedProvider,
-                          agent_id: agentDefinitionId,
-                        });
-                      }
-                    }}
-                  />
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    disabled={isPending}
-                    sx={{
-                      flexShrink: 0,
-                    }}
-                    startIcon={
-                      <SvgColor
-                        src="/assets/icons/ic_refresh.svg"
-                        sx={{
-                          animation: isPending
-                            ? `${spin} 1s linear infinite`
-                            : "none",
-                        }}
-                      />
-                    }
-                    onClick={handleSyncWithProvider}
-                  >
-                    Sync with provider
-                  </Button>
-                </Stack>
-                <ShowComponent condition={isPending}>
-                  <Box
-                    sx={{
-                      display: "flex",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 1,
-                      color: "status.info.fg",
-                    }}
-                  >
-                    <SvgColor
-                      src="/assets/icons/ic_refresh.svg"
-                      sx={{
-                        animation: `${spin} 1s linear infinite`,
-                        width: "16px",
-                        height: "16px",
-                      }}
-                    />
-                    <Typography
-                      typography={"s3"}
-                      fontWeight={"fontWeightMedium"}
-                    >
-                      {`Syncing with ${selectedProvider}...`}
-                    </Typography>
-                  </Box>
-                </ShowComponent>
-                <ShowComponent condition={showSyncSuccess && !isPending}>
-                  <Box
-                    sx={{
-                      display: "flex",
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 0.5,
-                      color: "status.success.fg",
-                    }}
-                  >
-                    <SvgColor
-                      src="/assets/icons/ic_success_fill.svg"
-                      sx={{ width: 16, height: 16, color: "status.success.fg" }}
-                    />
-                    <Typography
-                      typography={"s3"}
-                      fontWeight={"fontWeightMedium"}
-                    >
-                      {`Synced with ${selectedProvider}`}
-                    </Typography>
-                  </Box>
-                </ShowComponent>
-              </Stack>
+              <FormTextFieldV2
+                control={control}
+                fieldName="assistantId"
+                placeholder="asst_xxx"
+                required={
+                  (!isSourceAgent && observabilityEnabled) || keysRequired
+                }
+                label="Assistant ID"
+                fullWidth
+                size="small"
+                disabled={isPending}
+                error={errors && !!errors.assistantId?.message}
+                helperText={errors && errors.assistantId?.message}
+                sx={{
+                  "& .MuiInputLabel-root": {
+                    fontWeight: 500,
+                  },
+                }}
+                onChange={(e) => {
+                  trigger("assistantId");
+                  const value = e.target.value;
+                  if (apiKey && value && hasProvider) {
+                    debouncedMutate({
+                      api_key: apiKey,
+                      assistant_id: value,
+                      provider: selectedProvider,
+                      agent_id: agentDefinitionId,
+                    });
+                  }
+                }}
+              />
             </ShowComponent>
             <ShowComponent
               condition={
@@ -565,32 +540,108 @@ const EditAgentDetails = ({
                 !isLiveKitProvider(selectedProvider)
               }
             >
-              <FormTextFieldV2
-                control={control}
-                fieldName="apiKey"
-                fieldType="password"
-                placeholder="Enter API key"
-                label="Provider API Key"
-                required={
-                  (!isSourceAgent && observabilityEnabled) || keysRequired
-                }
-                error={errors && !!errors.apiKey?.message}
-                helperText={errors && errors.apiKey?.message}
-                fullWidth
-                size="small"
-                onChange={(e) => {
-                  trigger("apiKey");
-                  const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
-                    debouncedMutate({
-                      api_key: value,
-                      assistant_id: assistantId,
-                      provider: selectedProvider,
-                      agent_id: agentDefinitionId,
-                    });
-                  }
-                }}
-              />
+              <Stack direction={"column"} gap={0.75}>
+                <Stack direction={"row"} alignItems={"center"} gap={2}>
+                  <FormTextFieldV2
+                    control={control}
+                    fieldName="apiKey"
+                    fieldType="password"
+                    placeholder="Enter API key"
+                    label="Provider API Key"
+                    required={
+                      (!isSourceAgent && observabilityEnabled) || keysRequired
+                    }
+                    error={errors && !!errors.apiKey?.message}
+                    helperText={errors && errors.apiKey?.message}
+                    fullWidth
+                    size="small"
+                    onChange={(e) => {
+                      trigger("apiKey");
+                      const value = e.target.value;
+                      if (assistantId && value && hasProvider) {
+                        debouncedMutate({
+                          api_key: value,
+                          assistant_id: assistantId,
+                          provider: selectedProvider,
+                          agent_id: agentDefinitionId,
+                        });
+                      }
+                    }}
+                  />
+                  {/* A repo or upload agent has no provider, so nothing to sync with. */}
+                  <ShowComponent condition={hasProvider}>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      disabled={isPending}
+                      sx={{
+                        flexShrink: 0,
+                      }}
+                      startIcon={
+                        <SvgColor
+                          src="/assets/icons/ic_refresh.svg"
+                          sx={{
+                            animation: isPending
+                              ? `${spin} 1s linear infinite`
+                              : "none",
+                          }}
+                        />
+                      }
+                      onClick={handleSyncWithProvider}
+                    >
+                      Sync with provider
+                    </Button>
+                  </ShowComponent>
+                </Stack>
+                <ShowComponent condition={isPending}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 1,
+                      color: "status.info.fg",
+                    }}
+                  >
+                    <SvgColor
+                      src="/assets/icons/ic_refresh.svg"
+                      sx={{
+                        animation: `${spin} 1s linear infinite`,
+                        width: "14px",
+                        height: "14px",
+                      }}
+                    />
+                    <Typography
+                      typography={"s3"}
+                      fontWeight={"fontWeightMedium"}
+                    >
+                      {`Syncing with ${selectedProvider}...`}
+                    </Typography>
+                  </Box>
+                </ShowComponent>
+                <ShowComponent condition={showSyncSuccess && !isPending}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 0.5,
+                      color: "status.success.fg",
+                    }}
+                  >
+                    <SvgColor
+                      src="/assets/icons/ic_success_fill.svg"
+                      sx={{ width: 14, height: 14, color: "status.success.fg" }}
+                    />
+                    <Typography
+                      typography={"s3"}
+                      fontWeight={"fontWeightMedium"}
+                    >
+                      {`Synced with ${selectedProvider}`}
+                    </Typography>
+                  </Box>
+                </ShowComponent>
+              </Stack>
             </ShowComponent>
           </ShowComponent>
           {/* LiveKit-specific fields */}
@@ -732,6 +783,7 @@ const EditAgentDetails = ({
                 required
               />
               <FormTextFieldV2
+                {...replayBlockProps()}
                 control={control}
                 fieldName="password"
                 label="Password"
@@ -749,6 +801,7 @@ const EditAgentDetails = ({
             }
           >
             <FormTextFieldV2
+              {...replayBlockProps()}
               control={control}
               fieldName="token"
               label="Token"
@@ -953,62 +1006,14 @@ const EditAgentDetails = ({
         {/* Inbound Switch */}
         <ShowComponent condition={agentType === AGENT_TYPES.VOICE}>
           <Stack spacing={1}>
-            <Box
-              display="flex"
-              justifyContent="space-between"
-              alignItems="center"
-              border={"1px solid"}
-              borderColor={"background.neutral"}
-              borderRadius={"8px !important"}
-              p={1.5}
-              zIndex={999}
-            >
-              <Box display={"flex"} flexDirection={"column"}>
-                <Typography
-                  typography="s1"
-                  fontWeight={"fontWeightMedium"}
-                  color={"text.primary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.title
-                    : INBOUND_OUTBOUND_COPY.outbound.title}
-                </Typography>
-                <Typography
-                  typography="s2_1"
-                  fontWeight={"fontWeightRegular"}
-                  color={"text.primary"}
-                >
-                  {inbound
-                    ? INBOUND_OUTBOUND_COPY.inbound.description
-                    : INBOUND_OUTBOUND_COPY.outbound.description}
-                </Typography>
-              </Box>
-              <CustomTooltip
-                show={true}
-                title={
-                  outboundLocked
-                    ? "Outbound calls aren't supported for the Others provider. The agent uses your own endpoint, so only inbound is available."
-                    : inbound
-                      ? INBOUND_OUTBOUND_COPY.inbound.tooltip
-                      : INBOUND_OUTBOUND_COPY.outbound.tooltip
-                }
-                placement="bottom"
-                arrow
-                size="small"
-                type="black"
-              >
-                <Box>
-                  <SwitchField
-                    control={control}
-                    fieldName="inbound"
-                    label=""
-                    onChange={() => trigger(["apiKey", "assistantId"])}
-                    labelPlacement="end"
-                    disabled={outboundLocked}
-                  />
-                </Box>
-              </CustomTooltip>
-            </Box>
+            <CallDirectionField
+              inbound={Boolean(inbound)}
+              outboundLocked={outboundLocked}
+              onChange={(nextInbound) => {
+                setValue("inbound", nextInbound, { shouldDirty: true });
+                trigger(["apiKey", "assistantId"]);
+              }}
+            />
             {outboundLocked && (
               <Typography
                 typography="s2_1"
@@ -1075,7 +1080,13 @@ const EditAgentDetails = ({
         >
           <Stack>
             <CustomTooltip
-              title="You need to add api key and assistant id to enable observability"
+              title={
+                voiceProviderImportUnavailable
+                  ? isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                    : "Provider-import observability is unavailable on this deployment"
+                  : "You need to add api key and assistant id to enable observability"
+              }
               show={!canEnableObservability}
               size="small"
               arrow
@@ -1089,12 +1100,18 @@ const EditAgentDetails = ({
                 <FormCheckboxField
                   control={control}
                   fieldName="observabilityEnabled"
-                  label="Enable Observability"
+                  label={
+                    voiceProviderImportUnavailable
+                      ? "Enable Observability (Unavailable on this deployment)"
+                      : "Enable Observability"
+                  }
                   labelPlacement="end"
                   helperText={""}
                   defaultValue={true}
                   onChange={() => {
-                    if (!isSourceAgent) trigger(["apiKey", "assistantId"]);
+                    if (!isSourceAgent && voiceProviderImportEnabled) {
+                      trigger(["apiKey", "assistantId"]);
+                    }
                   }}
                   disabled={!canEnableObservability}
                 />
@@ -1106,7 +1123,11 @@ const EditAgentDetails = ({
               sx={{ marginLeft: 1 }}
               fontWeight="500"
             >
-              Enable if you want to monitor this agent
+              {voiceProviderImportUnavailable
+                ? isCapabilitiesError
+                  ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                  : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."
+                : "Enable if you want to monitor this agent"}
             </Typography>
             {!isSourceAgent && (
               <ProviderConnectionHealth agentDefinitionId={agentDefinitionId} />

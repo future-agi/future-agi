@@ -45,7 +45,7 @@ def test_every_picker_site_reads_the_registered_message_with_the_typed_code():
     calls = list(_unavailable_calls())
 
     assert MESSAGE not in source
-    assert len(calls) == 21
+    assert len(calls) == 22
     for call in calls:
         assert ast.unparse(call.args[0]) == "status.HTTP_503_SERVICE_UNAVAILABLE"
         codes = [kw.value for kw in call.keywords if kw.arg == "code"]

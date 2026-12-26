@@ -22,8 +22,13 @@ import Iconify from "src/components/iconify";
 import { useScoresForSource, useBulkCreateScores } from "src/api/scores/scores";
 import LabelInput from "src/sections/annotations/queues/annotate/label-input";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
-import { useGetOrCreateDefaultQueue } from "src/api/annotation-queues/annotation-queues";
+import {
+  extractErrorMessage,
+  useQueueItemsForSource,
+} from "src/api/annotation-queues/annotation-queues";
 import ContentSkeleton from "src/components/content-skeleton";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 // ---------------------------------------------------------------------------
 // Score value display (read-only chip for existing scores)
@@ -69,9 +74,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   const [values, setValues] = useState({});
   const [labelNotes, setLabelNotes] = useState({});
   const [addLabelDrawerOpen, setAddLabelDrawerOpen] = useState(false);
-  const [queueLabels, setQueueLabels] = useState([]);
-  const [labelsFetchKey, setLabelsFetchKey] = useState(0);
-  const getOrCreateDefault = useGetOrCreateDefaultQueue();
+  const readOnly = !useCanStartRuns();
 
   useImperativeHandle(ref, () => ({
     startEditing: () => setEditing(true),
@@ -94,26 +97,34 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     if (editTrigger > 0) setEditing(true);
   }, [editTrigger]);
 
-  // Fetch labels from the project's default annotation queue
-  useEffect(() => {
-    if (!projectId) return;
-    getOrCreateDefault.mutate(
-      { projectId },
-      {
-        onSuccess: (response) => {
-          const result = response.data?.result || response.data;
-          setQueueLabels(result?.labels || []);
-        },
-      },
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, labelsFetchKey]);
-
-  const refetchQueueLabels = useCallback(() => {
-    setLabelsFetchKey((k) => k + 1);
-  }, []);
-
-  const labels = queueLabels;
+  // The labels of the default queues that cover this source: the ones a saved
+  // score belongs to. This only reads, so opening a session creates nothing;
+  // AddLabelDrawer makes the default queue when somebody opens it to add a
+  // label, and a label added or removed there refreshes this list.
+  const {
+    data: queueEntries,
+    error: queueReadError,
+    isLoading: labelsLoading,
+  } = useQueueItemsForSource([{ sourceType, sourceId }], {
+    projectId,
+    enabled: Boolean(projectId && sourceType && sourceId),
+  });
+  const labels = useMemo(() => {
+    const byId = new Map();
+    for (const entry of queueEntries || []) {
+      if (!entry.queue?.is_default) continue;
+      for (const label of entry.labels || [])
+        if (!byId.has(label.id)) byId.set(label.id, label);
+    }
+    return [...byId.values()];
+  }, [queueEntries]);
+  // Without that answer the labels are unknown, not absent.
+  const queueError = queueReadError
+    ? extractErrorMessage(
+        queueReadError,
+        "Couldn't load the annotation labels.",
+      )
+    : "";
 
   // Fetch existing scores for this source
   const { data: existingScores, isLoading: scoresLoading } = useScoresForSource(
@@ -214,9 +225,27 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     ({ id }) => values[id] != null && values[id] !== "",
   );
   const hasScores = Boolean(existingScores?.length);
+  // A disabled button fires no pointer events, so the reason a Viewer can't
+  // use it sits on a wrapper.
+  const addLabelButton = (sx) => (
+    <Tooltip title={readOnly ? viewerCant("add labels") : ""} arrow>
+      <span>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
+          onClick={() => setAddLabelDrawerOpen(true)}
+          disabled={readOnly}
+          sx={sx}
+        >
+          Add Label
+        </Button>
+      </span>
+    </Tooltip>
+  );
 
   // Loading state
-  if (scoresLoading) {
+  if (scoresLoading || (labelsLoading && !hasScores)) {
     return (
       <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
         <ContentSkeleton variant="panel" />
@@ -229,27 +258,16 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
     return (
       <Box sx={{ textAlign: "center", py: 3 }}>
         <Typography variant="body2" color="text.secondary">
-          No annotation labels added to this project.
+          {queueError || "No annotation labels added to this project."}
         </Typography>
         {projectId && (
           <>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
-              onClick={() => setAddLabelDrawerOpen(true)}
-              sx={{ mt: 1 }}
-            >
-              Add Label
-            </Button>
+            {addLabelButton({ mt: 1 })}
             <AddLabelDrawer
               open={addLabelDrawerOpen}
               onClose={() => setAddLabelDrawerOpen(false)}
               projectId={projectId}
-              onLabelsChanged={() => {
-                refetchQueueLabels();
-                onScoresChanged?.();
-              }}
+              onLabelsChanged={() => onScoresChanged?.()}
             />
           </>
         )}
@@ -258,7 +276,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
   }
 
   // ── Read mode: show existing scores ──────────────────────────────────
-  if (!editing || labels.length === 0) {
+  if (!editing || readOnly || labels.length === 0) {
     return (
       <Box>
         {/* Header */}
@@ -272,26 +290,25 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             Annotations
           </Typography>
           <Stack direction="row" spacing={0.5}>
-            {projectId && (
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
-                onClick={() => setAddLabelDrawerOpen(true)}
-              >
-                Add Label
-              </Button>
-            )}
+            {projectId && addLabelButton()}
             {labels.length > 0 && (
-              <Button
-                size="small"
-                variant="outlined"
-                data-inline-annotator-edit
-                startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-                onClick={() => setEditing(true)}
+              <Tooltip
+                title={readOnly ? viewerCant("save annotations here") : ""}
+                arrow
               >
-                {hasScores ? "Edit" : "Annotate"}
-              </Button>
+                <span>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    data-inline-annotator-edit
+                    startIcon={<Iconify icon="solar:pen-linear" width={13} />}
+                    onClick={() => setEditing(true)}
+                    disabled={readOnly}
+                  >
+                    {hasScores ? "Edit" : "Annotate"}
+                  </Button>
+                </span>
+              </Tooltip>
             )}
           </Stack>
         </Stack>
@@ -350,10 +367,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
             open={addLabelDrawerOpen}
             onClose={() => setAddLabelDrawerOpen(false)}
             projectId={projectId}
-            onLabelsChanged={() => {
-              refetchQueueLabels();
-              onScoresChanged?.();
-            }}
+            onLabelsChanged={() => onScoresChanged?.()}
           />
         )}
       </Box>
@@ -373,7 +387,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
           Annotate
         </Typography>
         <IconButton size="small" onClick={handleCancel}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
 
@@ -423,10 +437,7 @@ const InlineAnnotator = forwardRef(function InlineAnnotator(
           open={addLabelDrawerOpen}
           onClose={() => setAddLabelDrawerOpen(false)}
           projectId={projectId}
-          onLabelsChanged={() => {
-            refetchQueueLabels();
-            onScoresChanged?.();
-          }}
+          onLabelsChanged={() => onScoresChanged?.()}
         />
       )}
     </Box>

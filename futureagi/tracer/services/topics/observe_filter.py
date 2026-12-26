@@ -1,0 +1,297 @@
+"""The topic filter on the Sessions and Trace lists (CONTRACT §2.2.11, E58).
+
+A list request may carry ``topic=<lens>:<topic_uuid>``. The topic does not
+travel inside ``filters``: the list views validate filter columns strictly.
+The list action calls ``apply_topic_filter`` first in its body, after
+validation; it turns the topic into the id-list filter the lists already
+accept (``session_id`` or ``trace_id`` ``in`` the newest MAX_IDS units of the
+topic in the list's window). The action passes its 200 response through
+``attach_topic_meta``, which adds ``metadata.topic_filter`` so the page can
+say what it shows. These are calls, not a decorator: the list deadline
+wrappers expect ``@action`` to sit directly on the handler.
+
+An unknown topic, a topic of another project, or Topics off for the caller
+leaves the list as it is, with no ``topic_filter`` in the response.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import structlog
+from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
+
+if TYPE_CHECKING:
+    from tracer.models.topics import Topic
+
+logger = structlog.get_logger(__name__)
+
+TOPIC_PARAM = "topic"
+# The most unit ids one filter carries: the topic's newest, and the meta says
+# when it has more (``truncated``). ClickHouse parses at most 256 KiB of a
+# statement, and the lists write the ids into it up to three times at about 40
+# bytes each, so 1,500 leave room for the rest of the statement.
+MAX_IDS = 1500
+# An empty topic matches nothing rather than everything.
+NIL_ID = "00000000-0000-0000-0000-000000000000"
+LENS_CHARS = 64
+DEFAULT_DAYS = 30
+SESSIONS = "sessions"
+TRACES = "traces"
+SUB_TOPIC_SEPARATOR = " › "
+_DATE_COLUMNS = ("created_at", "start_time")
+
+
+def parse_topic_param(param) -> tuple[str, str] | None:
+    """``(lens, topic uuid)`` from ``<lens>:<topic_uuid>`` (split at the last
+    colon, so a lens id may hold one); None for anything else."""
+    text = str(param or "").strip()
+    lens, sep, topic = text.rpartition(":")
+    if not sep or not lens or len(lens) > LENS_CHARS:
+        return None
+    try:
+        topic_id = str(uuid.UUID(topic))
+    except ValueError:
+        return None
+    if len(topic) != 36:
+        return None
+    return lens, topic_id
+
+
+def _parse_time(value, *, end: bool = False) -> datetime | None:
+    if isinstance(value, datetime):
+        moment = value
+    else:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        parsed = (
+            None if len(text) == 10 else parse_datetime(text.replace("Z", "+00:00"))
+        )
+        if parsed is None:
+            day = parse_date(text[:10])
+            if day is None:
+                return None
+            parsed = datetime.combine(day, datetime.min.time())
+            if end:
+                parsed += timedelta(days=1)
+        moment = parsed
+    if timezone.is_naive(moment):
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
+def window_from_filters(
+    filters, now: datetime | None = None
+) -> tuple[datetime, datetime]:
+    """The list's date window from its ``created_at``/``start_time`` filter
+    (between, after, before); the last 30 days without one, as the list
+    reads by default."""
+    now = now or timezone.now()
+    lo, hi = now - timedelta(days=DEFAULT_DAYS), now
+    for item in filters or []:
+        if not isinstance(item, dict):
+            continue
+        column = item.get("column_id") or item.get("columnId")
+        if column not in _DATE_COLUMNS:
+            continue
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        op = config.get("filter_op") or config.get("filterOp")
+        value = config.get("filter_value", config.get("filterValue"))
+        if op == "between" and isinstance(value, list | tuple) and len(value) == 2:
+            start, stop = _parse_time(value[0]), _parse_time(value[1], end=True)
+            if start and stop:
+                return start, stop
+        elif op in ("greater_than", "greater_than_or_equal", "gt", "gte", "after"):
+            start = _parse_time(value[0] if isinstance(value, list) else value)
+            if start:
+                return start, now
+        elif op in ("less_than", "less_than_or_equal", "lt", "lte", "before"):
+            stop = _parse_time(value[0] if isinstance(value, list) else value, end=True)
+            if stop:
+                return stop - timedelta(days=DEFAULT_DAYS), stop
+    return lo, hi
+
+
+def _unit_label(project_id: str, unit: str) -> dict:
+    if unit == SESSIONS:
+        return {"one": "session", "many": "sessions"}
+    try:
+        from tracer.models.project import Project
+        from tracer.services.topics.setup_preview import unit_label
+
+        project = Project._base_manager.filter(pk=project_id).first()
+        if project is not None:
+            return unit_label(project, unit)
+    except Exception:  # noqa: BLE001 - the neutral words stand in
+        logger.warning("topics_filter_unit_label_unread", project_id=str(project_id))
+    return {"one": "run", "many": "runs"}
+
+
+def _name(topic: Topic) -> str:
+    """A topic's name; a subtopic's as "<parent> › <subtopic>"."""
+    from tracer.models.topics import Topic
+
+    if not topic.parent_id:
+        return topic.name
+    parent = Topic._base_manager.filter(pk=topic.parent_id).values_list(
+        "name", flat=True
+    )
+    parent_name = parent.first()
+    return (
+        f"{parent_name}{SUB_TOPIC_SEPARATOR}{topic.name}" if parent_name else topic.name
+    )
+
+
+def topic_filter_entries(
+    project_id: str, topic_param: str | None, unit: str, window
+) -> tuple[list[dict], dict]:
+    """``([], {})`` for an empty or unknown topic. Otherwise one id-list
+    filter (the topic's newest MAX_IDS units in the window, newest first;
+    a topic with none matches nothing) and ``{"topic_filter": {topic_id,
+    lens, name, matched, truncated, sorting, share, total_sorted,
+    unit_label}}``. A subtopic id filters to the subtopic."""
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    parsed = parse_topic_param(topic_param)
+    if parsed is None:
+        return [], {}
+    lens, topic_id = parsed
+    topic = Topic.no_workspace_objects.filter(
+        project_id=project_id, id=topic_id, lens=lens
+    ).first()
+    if topic is None:
+        return [], {}
+    resolved = store.resolve_topic(topic)
+    window = window or window_from_filters([])
+    ids, truncated = store.unit_ids_for_topic(
+        project_id, lens, str(resolved.pk), window=window, limit=MAX_IDS
+    )
+    matched = store.assignments(
+        project_id,
+        lens,
+        window=window,
+        topic_ids=[str(resolved.pk)],
+        include_other=False,
+    ).count()
+    total_sorted = store.facts(project_id, unit=unit, window=window).count()
+    config = store.config_for(project_id)
+    column = "session_id" if unit == SESSIONS else "trace_id"
+    entries = [
+        {
+            "column_id": column,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": list(ids) or [NIL_ID],
+            },
+        }
+    ]
+    meta = {
+        "topic_filter": {
+            "topic_id": str(resolved.pk),
+            "lens": lens,
+            "name": _name(resolved),
+            "matched": matched,
+            "truncated": bool(truncated),
+            "sorting": store.topic_sorting(resolved, getattr(config, "status", None)),
+            "share": round(matched / total_sorted, 4) if total_sorted else None,
+            "total_sorted": total_sorted,
+            "unit_label": _unit_label(project_id, unit),
+        }
+    }
+    return entries, meta
+
+
+def attach_topic_meta(response, meta: dict):
+    """Puts ``meta["topic_filter"]`` into ``result.metadata`` of a 200 list
+    response; any other response is left as it is."""
+    if not meta or getattr(response, "status_code", None) != 200:
+        return response
+    data = getattr(response, "data", None)
+    result = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(result, dict):
+        return response
+    metadata = result.setdefault("metadata", {})
+    if isinstance(metadata, dict):
+        metadata["topic_filter"] = meta.get("topic_filter")
+    return response
+
+
+def project_of_version(request, data) -> str | None:
+    """The project of the list's project version (the trace list)."""
+    from tracer.models.project_version import ProjectVersion
+
+    version_id = (data or {}).get("project_version_id")
+    if not version_id:
+        return None
+    row = (
+        ProjectVersion.no_workspace_objects.filter(id=version_id)
+        .values_list("project_id", flat=True)
+        .first()
+    )
+    return str(row) if row else None
+
+
+def project_of_query(request, data) -> str | None:
+    """The list query's own ``project_id`` (the session and observe lists)."""
+    return (data or {}).get("project_id")
+
+
+def _topic_of(request, data) -> str | None:
+    """The request's topic parameter: taken out of the validated query (so
+    the list never sees it), else read from the URL."""
+    value = None
+    if isinstance(data, dict) and TOPIC_PARAM in data:
+        value = data.pop(TOPIC_PARAM)
+    else:
+        getter = getattr(getattr(request, "query_params", None), "get", None)
+        if callable(getter):
+            value = getter(TOPIC_PARAM)
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _apply(request, project_from) -> dict:
+    """Appends the topic's id-list filter to the validated list query;
+    returns the meta for the response ({} for none)."""
+    data = getattr(request, "validated_query_data", None)
+    param = _topic_of(request, data)
+    if not param or not isinstance(data, dict):
+        return {}
+    from tracer.models.topics import TopicConfig
+    from tracer.services.topics.gate import topics_enabled
+    from tracer.views.topics._common import scoped_project
+
+    if not topics_enabled(request):
+        return {}
+    project_id = project_from(request, data)
+    if not project_id:
+        return {}
+    project = scoped_project(request, project_id)
+    if project is None:
+        return {}
+    config = TopicConfig.no_workspace_objects.filter(project=project).first()
+    unit = getattr(config, "unit", None) or SESSIONS
+    filters = list(data.get("filters") or [])
+    entries, meta = topic_filter_entries(
+        str(project.pk), param, unit, window_from_filters(filters)
+    )
+    if entries:
+        data["filters"] = [*filters, *entries]
+    return meta
+
+
+def apply_topic_filter(request, project_from) -> dict:
+    """Reads the ``topic`` parameter and narrows the validated list query to
+    the topic's units; returns the meta for ``attach_topic_meta`` ({} for
+    none). Without a topic the query is left untouched. A failure leaves the
+    filters as they are: a topic never breaks the list."""
+    try:
+        return _apply(request, project_from)
+    except Exception:  # noqa: BLE001 - a topic never breaks the list
+        logger.exception("topics_list_filter_failed")
+        return {}

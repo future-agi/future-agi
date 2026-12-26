@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "enphase-solar-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Enphase Solar MCP"
 description: "Monitor rooftop microinverter solar output, IQ Battery storage, and telemetry via Enphase MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer-v4.enphase.com/docs.html"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer-v4.enphase.com/docs.html"

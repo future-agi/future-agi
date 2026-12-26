@@ -293,3 +293,19 @@ class TestEncryptAgentApiKeysCommand:
             call_command("encrypt_agent_api_keys", stdout=StringIO())
 
         assert _raw(agent.id) == KEY
+
+    def test_a_key_made_up_for_the_process_is_refused_and_writes_nothing(
+        self, organization, workspace, settings
+    ):
+        agent = self._legacy(organization, workspace, "Legacy", KEY)
+        settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+
+        with pytest.raises(CommandError, match="not an ephemeral key"):
+            call_command("encrypt_agent_api_keys", stdout=StringIO())
+        assert _raw(agent.id) == KEY
+
+        # Counting needs no key.
+        out = StringIO()
+        call_command("encrypt_agent_api_keys", "--dry-run", stdout=out)
+        assert '"found": 1' in out.getvalue()

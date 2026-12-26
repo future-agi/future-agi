@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hologram-iot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hologram"
 description: "Manage global IoT SIM lifecycles, data plans, SMS commands, and cellular routing in Hologram."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.hologram.io/references/http/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.hologram.io/references/http/"

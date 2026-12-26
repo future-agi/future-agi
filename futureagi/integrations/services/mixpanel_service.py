@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 import logging
 import time
 import uuid
@@ -33,6 +34,52 @@ def _insert_id(request_id: str | None) -> str:
 def _basic_auth(api_secret: str) -> str:
     """The project secret as the Basic auth username, with an empty password."""
     return "Basic " + base64.b64encode(f"{api_secret}:".encode()).decode()
+
+
+def _accepted(body: object, expected: int) -> str:
+    """How many of the batch's events /import says it took, for an error."""
+    count = body.get("num_records_imported") if isinstance(body, dict) else None
+    if type(count) is int and 0 <= count <= expected:
+        return f"accepted {count} of {expected}"
+    return "accepted count unknown"
+
+
+def _check_import_acknowledgement(resp: requests.Response, expected: int) -> None:
+    """Raise unless strict /import took every event in the batch.
+
+    Strict /import answers 400 when any event fails validation, after it has
+    ingested the valid ones; each event's $insert_id deduplicates the retry.
+    Its JSON answer (https://docs.mixpanel.com/reference/import-events) must
+    say OK and count every event of the batch, with no failed records. A 2xx
+    that is not a JSON object is taken as before. Mixpanel's own error text is
+    never repeated: it can carry event data.
+    """
+    try:
+        body = json.loads(resp.text)
+    except (TypeError, ValueError):
+        body = None
+    if resp.status_code == 400:
+        raise requests.exceptions.HTTPError(
+            "Mixpanel /import rejected the batch "
+            f"(HTTP 400; {_accepted(body, expected)}).",
+            response=resp,
+        )
+    resp.raise_for_status()
+    if not isinstance(body, dict):
+        return
+    count = body.get("num_records_imported")
+    if (
+        body.get("code") != 200
+        or body.get("status") != "OK"
+        or body.get("error")
+        or body.get("failed_records")
+        or type(count) is not int
+        or count != expected
+    ):
+        raise RuntimeError(
+            "Incomplete Mixpanel /import acknowledgement "
+            f"({_accepted(body, expected)})."
+        )
 
 
 class MixpanelService(BaseIntegrationService):
@@ -172,8 +219,9 @@ class MixpanelService(BaseIntegrationService):
 
         Uses /import (strict, with the project secret as Basic auth) if
         api_secret is provided, otherwise /track (with project_token in each
-        event). Raises when Mixpanel takes none of them: /import answers a
-        non-2xx status, /track answers anything but 1.
+        event). Raises unless Mixpanel took the batch: /import answers a
+        non-2xx status or acknowledges other than every event, /track answers
+        anything but 1.
 
         Args:
             credentials: Mixpanel credentials with project_token and optional api_secret.
@@ -217,7 +265,7 @@ class MixpanelService(BaseIntegrationService):
                 },
                 timeout=self.TIMEOUT,
             )
-            resp.raise_for_status()
+            _check_import_acknowledgement(resp, len(batch))
             return {"sent": len(batch)}
 
         # /track with the token in each event: it answers 1 when it took the

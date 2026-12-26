@@ -168,9 +168,15 @@ describe("skill filter scope, operators and lookup window", () => {
 describe("skill breakdowns in the widget editor (SKILL-TRACES §6.6)", () => {
   const catalog = [{ id: "model", name: "Model", type: "system" }];
 
-  it("adds Skill, Skill version and Skill agent to the breakdown picker while the flag is on", () => {
+  it("adds Skill, Skill version, Skill agent and Skill file read to the breakdown picker while the flag is on", () => {
     const breakdowns = withDashboardSkillOptions(catalog, { enabled: true, pickerMode: "breakdown" });
-    expect(breakdowns.map(({ id }) => id)).toEqual(["model", "skill", "skill_version", "skill_agent"]);
+    expect(breakdowns.map(({ id, name }) => [id, name])).toEqual([
+      ["model", "Model"],
+      ["skill", "Skill"],
+      ["skill_version", "Skill version"],
+      ["skill_agent", "Skill agent"],
+      ["skill_file", "Skill file read"],
+    ]);
     expect(SKILL_BREAKDOWN_OPTIONS.every((option) => option.type === "system" && option.source === "traces")).toBe(true);
   });
 
@@ -184,6 +190,8 @@ describe("skill breakdowns in the widget editor (SKILL-TRACES §6.6)", () => {
   it("filters by the picker search and never duplicates a catalog option", () => {
     const agentSearch = withDashboardSkillOptions(catalog, { enabled: true, pickerMode: "breakdown", search: "agent" });
     expect(agentSearch.map(({ id }) => id)).toEqual(["model", "skill_agent"]);
+    const fileSearch = withDashboardSkillOptions(catalog, { enabled: true, pickerMode: "breakdown", search: "file" });
+    expect(fileSearch.map(({ id }) => id)).toEqual(["model", "skill_file"]);
     const served = [...catalog, { id: "skill_version", name: "Skill version", type: "system" }];
     const withServed = withDashboardSkillOptions(served, { enabled: true, pickerMode: "breakdown" });
     expect(withServed.filter(({ id }) => id === "skill_version")).toHaveLength(1);

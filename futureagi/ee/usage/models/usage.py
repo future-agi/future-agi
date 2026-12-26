@@ -810,6 +810,11 @@ class PlanEntitlement(BaseModel):
                 fields=["feature", "plan", "organization"],
                 name="uq_entitlement_feature_plan_org",
             ),
+            models.UniqueConstraint(
+                fields=["feature", "plan"],
+                condition=models.Q(organization__isnull=True, deleted=False),
+                name="uq_entitlement_feature_plan_default_null_org",
+            ),
         ]
         indexes = [
             models.Index(

@@ -349,7 +349,8 @@ def test_a6_rubric_edit_and_tool_flip_trigger_regrade_banner_with_credits(
         "tool_evaluation_added": False,
         "regrade_call_count": 1,
         "scenario_count": 1,
-        "estimated_credits": 2.0,
+        # In the $1 credits the run's own cost is shown in.
+        "estimated_credits": 0.02,
     }
 
     # Flip enable_tool_evaluation ON too -> banner includes both.
@@ -364,7 +365,7 @@ def test_a6_rubric_edit_and_tool_flip_trigger_regrade_banner_with_credits(
     both = both_resp.json()["execution"]["regrade_available"]
     assert both["changed_evals"] == [{"id": str(cfg.id), "name": "Policy Check"}]
     assert both["tool_evaluation_added"] is True
-    assert both["estimated_credits"] == 4.0
+    assert both["estimated_credits"] == 0.04
 
     # OSS omits credit estimate cleanly.
     with patch(

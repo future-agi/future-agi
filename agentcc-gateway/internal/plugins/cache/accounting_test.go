@@ -2,14 +2,17 @@ package cache
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 )
@@ -25,10 +28,17 @@ func TestCachedProviderWorkIsChargedOnce(t *testing.T) {
 	db := modeldb.New(map[string]*modeldb.ModelInfo{
 		model: {ID: model, Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: 0.001, OutputPerToken: 0.002}},
 	}, nil)
+	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		Org:           &config.BudgetLevelConfig{Limit: 1, Period: "monthly"},
+	})
 	p, _, _ := newTestSemanticPlugin()
 	p.SetEdgeHandler(NewEdgeCacheHandler(config.CacheEdgeConfig{Enabled: true}))
 	engine := pipeline.NewEngine(
-		authplugin.New(keys, true), p,
+		authplugin.New(keys, true),
+		budgetplugin.New(tracker, budgetplugin.NewPricingLookup(nil), true, nil),
+		p,
 		cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil),
 		credits.New(true, keys),
 	)
@@ -63,8 +73,12 @@ func TestCachedProviderWorkIsChargedOnce(t *testing.T) {
 	key := keys.Get(first.Metadata["auth_key_id"])
 	// One dollar less two input tokens at $0.001 and three output tokens at $0.002.
 	const wantBalance = 992_000
+	const wantSpend = 0.008
 	if got := key.BalanceMicros(); got != wantBalance {
 		t.Fatalf("first request: balance = %d micros, want %d", got, wantBalance)
+	}
+	if spend, _ := tracker.GetSpend("org", ""); math.Abs(spend-wantSpend) > 1e-9 {
+		t.Fatalf("first request: budget spend = %v, want %v", spend, wantSpend)
 	}
 	for _, tc := range []struct{ status, prompt, etag string }{
 		{"hit_exact", prompt, ""},
@@ -82,6 +96,9 @@ func TestCachedProviderWorkIsChargedOnce(t *testing.T) {
 		}
 		if got := key.BalanceMicros(); got != wantBalance {
 			t.Errorf("%s: balance = %d micros, want %d", tc.status, got, wantBalance)
+		}
+		if spend, _ := tracker.GetSpend("org", ""); math.Abs(spend-wantSpend) > 1e-9 {
+			t.Errorf("%s: budget spend = %v, want %v", tc.status, spend, wantSpend)
 		}
 	}
 	if providerCalls != 1 {

@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -32,6 +33,7 @@ import {
   downloadSandboxLog,
   mapSandboxLog,
   mergeSandboxLogPages,
+  resolveSandboxLogParams,
   shouldPollSandboxLog,
   useRunSandboxLogs,
 } from "src/api/simulate-environments/sandboxLogs";
@@ -546,6 +548,69 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
     expect(result.current.loadingMore).toBe(false);
   });
 
+  it("opts live sandbox log fetches into tail=1 while preserving explicit overrides and completed forward windows", async () => {
+    expect(resolveSandboxLogParams({}, true)).toEqual({ tail: 1 });
+    expect(resolveSandboxLogParams({ level: "error" }, true)).toEqual({
+      level: "error",
+      tail: 1,
+    });
+    expect(resolveSandboxLogParams({}, false)).toEqual({});
+    expect(resolveSandboxLogParams({ tail: 0 }, true)).toEqual({ tail: 0 });
+    expect(resolveSandboxLogParams({ cursor: 2000 }, true)).toEqual({
+      cursor: 2000,
+    });
+    expect(resolveSandboxLogParams({ after_sequence: 500 }, true)).toEqual({
+      after_sequence: 500,
+    });
+    expect(resolveSandboxLogParams({ before_sequence: 500 }, true)).toEqual({
+      before_sequence: 500,
+    });
+
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValue({
+      data: {
+        scope: "run",
+        available: true,
+        live: true,
+        outcome: "running",
+        steps: [],
+      },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { rerender, unmount } = renderHook(
+      ({ live }) => useRunSandboxLogs("exec-live-tail", { enabled: true, live }),
+      { initialProps: { live: true }, wrapper },
+    );
+
+    try {
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith(
+          endpoints.sandboxLogs.run("exec-live-tail"),
+          { params: { tail: 1 } },
+        );
+      });
+
+      getSpy.mockClear();
+      rerender({ live: false });
+
+      await waitFor(() => {
+        expect(getSpy).toHaveBeenCalledWith(
+          endpoints.sandboxLogs.run("exec-live-tail"),
+          { params: {} },
+        );
+      });
+    } finally {
+      unmount();
+      queryClient.clear();
+      getSpy.mockRestore();
+    }
+  });
+
   it("merges paginated sandbox log pages and clears truncated on the final page", () => {
     const page1 = makeSampleLog({
       truncated: true,
@@ -763,7 +828,7 @@ describe("LogViewer", () => {
     expect(screen.getByText("Exit 1")).toBeInTheDocument();
     expect(screen.getByText(/1m 35s/)).toBeInTheDocument();
     expect(screen.getByText(/2 CPU · 4 GB/)).toBeInTheDocument();
-    expect(screen.getByText("sbx_abc1234567")).toBeInTheDocument();
+    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
 
     // Failed step auto-opens and shows its lines; consecutive error lines count as 1 error.
     expect(document.querySelector('[data-line-id="run-4"]')).toHaveTextContent(
@@ -775,8 +840,8 @@ describe("LogViewer", () => {
     // Closed step shows its one-line summary.
     expect(screen.getByText("Sandbox ready")).toBeInTheDocument();
 
-    // Copy sandbox ID button calls copyToClipboard.
-    fireEvent.click(screen.getByRole("button", { name: "Copy sandbox ID" }));
+    // Copy debug details button copies the sandbox ID for support without rendering it.
+    fireEvent.click(screen.getByRole("button", { name: "Copy debug details" }));
     await waitFor(() => {
       expect(mockCopyToClipboard).toHaveBeenCalledWith("sbx_abc1234567");
     });
@@ -1282,7 +1347,9 @@ describe("LogsDrawer", () => {
         subtitle="Environment v2"
       />,
     );
-    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy debug details" }),
+    ).not.toBeInTheDocument();
 
     rerender(
       <LogsDrawer
@@ -1295,7 +1362,10 @@ describe("LogsDrawer", () => {
     );
     expect(screen.getByText("Build log")).toBeInTheDocument();
     expect(screen.getByText("Environment v2")).toBeInTheDocument();
-    expect(screen.getByText("sbx_abc1234567")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close logs" }));
     expect(onClose).toHaveBeenCalledTimes(1);

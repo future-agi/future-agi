@@ -7,18 +7,35 @@ from django.db.models import Count, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
-from model_hub.models.develop_dataset import Cell, Column, Row
+from common.utils.page_limits import PageSizeIntegerField
+from model_hub.models.develop_dataset import Row
 from model_hub.services.error_localizer_service import error_localizer_enabled
 from simulate.models import (
     CallExecution,
     CallExecutionSnapshot,
     CallTranscript,
+    ChatMessageModel,
     TestExecution,
 )
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
-from simulate.services.call_provider import call_agent_provider
+from simulate.services.call_provider import (
+    call_agent_provider,
+    public_provider_call_data,
+)
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    text_timeline_source,
+    wall_window_ms,
+)
+from simulate.utils.ended_reason import call_metadata_for_answer
 from simulate.utils.eval_summary import iter_live_eval_outputs
+from simulate.utils.owned_relations import (
+    owned_call_scenario_map,
+    owned_scenario_graphs,
+)
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -27,6 +44,8 @@ from simulate.utils.recording_visibility import (
     withhold_every_url,
     without_urls,
 )
+from simulate.utils.scenario_rows import org_cells, org_columns, org_rows
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -199,9 +218,8 @@ class TestExecutionListQuerySerializer(serializers.Serializer):
     search = serializers.CharField(required=False, allow_blank=True, default="")
     status = serializers.CharField(required=False, allow_blank=True, default="")
     page = serializers.IntegerField(required=False, min_value=1)
-    # The list never capped `limit`; documenting it must not start rejecting
-    # callers that already passed values above 100.
-    limit = serializers.IntegerField(required=False, min_value=1)
+    # Keep historical >100 pages supported, up to the shared read ceiling.
+    limit = PageSizeIntegerField(required=False, min_value=1)
 
 
 class ExecutionDetailQuerySerializer(StrictInputSerializer):
@@ -210,7 +228,7 @@ class ExecutionDetailQuerySerializer(StrictInputSerializer):
     row_groups = JsonArrayQueryParamField(required=False, default=list)
     group_keys = JsonArrayQueryParamField(required=False, default=list)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = serializers.IntegerField(required=False, default=30, min_value=1)
+    limit = PageSizeIntegerField(required=False, default=30, min_value=1)
 
 
 class CallTranscriptSerializer(serializers.ModelSerializer):
@@ -301,7 +319,17 @@ class CallBranchDeviationCreateResponseSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
 
 
-class CallExecutionSnapshotSerializer(serializers.ModelSerializer):
+class _PublicCallDataSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if "provider_call_data" in result:
+            result["provider_call_data"] = public_provider_call_data(
+                result["provider_call_data"]
+            )
+        return result
+
+
+class CallExecutionSnapshotSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecutionSnapshot model"""
 
     # Return customer_call_id from parent CallExecution for frontend compatibility
@@ -477,6 +505,20 @@ def _normalize_eval_value(value, output_type):
     return value
 
 
+def _execution_organization_id(call_execution):
+    """The organization of the call's own run test; None when it has none.
+
+    Only a ``CallExecution`` instance carries one. A plain dict (a grouping
+    row) gives None, so ``get_scenario_columns``' per-row fallback reads
+    nothing for it: grouped rows already return ``{}``, and no caller passes
+    any other dict today. A new dict caller must pass a model instance, or
+    prefetch its rows into ``rows_map`` from its own organization.
+    """
+    test_execution = getattr(call_execution, "test_execution", None)
+    run_test = getattr(test_execution, "run_test", None)
+    return getattr(run_test, "organization_id", None)
+
+
 class CallExecutionDetailSerializer(serializers.ModelSerializer):
     """Serializer for CallExecution model with new payload structure"""
 
@@ -484,9 +526,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     timestamp = serializers.DateTimeField(source="updated_at", read_only=True)
     call_type = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
+    reported_duration_ms = serializers.SerializerMethodField()
+    text_timeline_source = serializers.SerializerMethodField()
     start_time = serializers.SerializerMethodField()
     transcript = serializers.SerializerMethodField()
-    scenario = serializers.CharField(source="scenario.name", read_only=True)
+    scenario = serializers.SerializerMethodField(allow_null=True)
     overall_score = serializers.SerializerMethodField()
     response_time = serializers.SerializerMethodField()
     audio_url = serializers.URLField(source="recording_url", read_only=True)
@@ -573,6 +617,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "status",
             "duration",
             "duration_seconds",
+            "reported_duration_ms",
+            "text_timeline_source",
             "start_time",
             "transcript",
             "scenario",
@@ -653,11 +699,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         # field, its rerun snapshots included.
         if not self._recordings_kept(instance):
             withhold_call_recordings(data, call_recording_source(instance))
-        meta = data.get("call_metadata")
-        if isinstance(meta, dict) and "user_api_key" in meta:
-            data["call_metadata"] = {
-                k: v for k, v in meta.items() if k != "user_api_key"
-            }
+        if "call_metadata" in data:
+            # Where the end reason came from, and secrets, are not sent; every
+            # other key is sent as stored.
+            data["call_metadata"] = call_metadata_for_answer(data["call_metadata"])
         return data
 
     def get_source_scenario_key(self, obj):
@@ -665,7 +710,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_harness_outcome_status(self, obj):
         metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
-        return metadata.get("harness_outcome_status")
+        status = metadata.get("harness_outcome_status")
+        if (
+            is_harness_verdict_withheld(metadata)
+            and str(status or "").strip().lower() in HARNESS_PASSED
+        ):
+            return None
+        return status
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
@@ -794,7 +845,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
             provider = SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             )
             is_outbound = SpeakerRoleResolver.detect_is_outbound(obj)
             if not hosted_speaker_tracks and SpeakerRoleResolver.is_simulator(
@@ -844,7 +896,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             and "chat_messages" in obj._prefetched_objects_cache
         ):
             return list(obj._prefetched_objects_cache["chat_messages"])
-        return list(obj.chat_messages.all().order_by("created_at"))
+        return list(obj.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER))
 
     def _get_first_last_chat_message_times(self, obj):
         """
@@ -890,6 +942,28 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         visual = meta.get("alk_visual_artifacts")
         return isinstance(visual, dict) and bool(visual)
 
+    def get_text_timeline_source(self, obj) -> str | None:
+        return text_timeline_source(obj)
+
+    def get_reported_duration_ms(self, obj) -> int | None:
+        metadata = getattr(obj, "call_metadata", None)
+        if not isinstance(metadata, dict):
+            return None
+        if text_timeline_source(obj) == "alk_result":
+            duration = metadata.get(ALK_REPORTED_DURATION_MS)
+        else:
+            receipt = metadata.get("hosted_harness_receipt")
+            call = receipt.get("call") if isinstance(receipt, dict) else None
+            duration = call.get("duration_ms") if isinstance(call, dict) else None
+        if isinstance(duration, str):
+            try:
+                duration = int(duration)
+            except ValueError:
+                return None
+        if isinstance(duration, bool) or not isinstance(duration, int):
+            return None
+        return duration if duration >= 0 else None
+
     def get_duration(self, obj):
         """Calculate duration in seconds from duration_seconds / timestamps, or chat messages for chat agents."""
         # Handle grouped/flattened data
@@ -911,6 +985,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
+            direct = text_timeline_source(obj) == "alk_result"
+            if direct and self.get_reported_duration_ms(obj) is None:
+                elapsed = wall_window_ms(obj.started_at, obj.ended_at)
+                if elapsed is not None:
+                    return elapsed / 1000
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
@@ -957,7 +1036,13 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             if hasattr(obj, "chat_messages"):
                 chat_messages = sorted(
                     self._get_chat_messages_prefetch_aware(obj),
-                    key=lambda m: (m.created_at is None, m.created_at),
+                    key=lambda m: (
+                        m.created_at is None,
+                        m.created_at,
+                        m.receipt_ordinal is None,
+                        m.receipt_ordinal,
+                        str(m.pk),
+                    ),
                 )
                 return ChatMessageSerializer(chat_messages, many=True).data
             return []
@@ -990,7 +1075,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )
@@ -1120,6 +1206,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             if hasattr(self, "context") and self.context
             else False
         )
+        visible_eval_template_ids = (
+            self.context.get("visible_eval_template_ids")
+            if hasattr(self, "context") and self.context
+            else None
+        )
         if eval_configs is None:
             logger.debug(
                 "eval_outputs_serialized_without_live_config_context",
@@ -1165,6 +1256,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                             getattr(eval_config.eval_template, "template_type", None)
                             if eval_config
                             and getattr(eval_config, "eval_template", None)
+                            and (
+                                visible_eval_template_ids is None
+                                or str(eval_config.eval_template_id)
+                                in visible_eval_template_ids
+                            )
                             else None
                         )
                     ),
@@ -1236,6 +1332,31 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         if isinstance(obj, dict) and "count" in obj:
             return {}
 
+        # Reconciled external calls must never leak unrelated template row cells.
+        if is_detached_from_template_row(call_metadata, obj):
+            row_data = call_metadata.get("row_data")
+            if not isinstance(row_data, dict):
+                return {}
+            scenario_data = {}
+            for raw_key, value in row_data.items():
+                if raw_key == "outcome" and "ideal_outcome" in row_data:
+                    continue
+                col_name = canonical_scenario_column_name(str(raw_key))
+                if col_name == "persona":
+                    data_type = "persona"
+                elif isinstance(value, (dict, list)):
+                    data_type = "json"
+                else:
+                    data_type = "text"
+                scenario_data[col_name] = {
+                    "value": value,
+                    "visible": True,
+                    "dataset_column_id": None,
+                    "column_name": col_name,
+                    "data_type": data_type,
+                }
+            return scenario_data
+
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these
         # columns for the reran row. obj.row_id survives the reset.
@@ -1261,12 +1382,16 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 dataset_columns = columns_by_dataset.get(ds_id, []) if ds_id else []
                 row_cells = cells_by_row.get(row_id_str, {})
             else:
-                # Fallback: individual queries (for grouped results or missing context)
+                # Fallback: individual queries (for grouped results or missing
+                # context). The row id can come from caller-written
+                # call_metadata, so only live rows, columns and cells of the
+                # call's own organization are read.
+                organization_id = _execution_organization_id(obj)
                 try:
-                    row = Row.all_objects.get(id=row_id)
+                    row = org_rows(organization_id).get(id=row_id)
                 except Row.DoesNotExist:
                     return {}
-                dataset_columns = Column.all_objects.filter(
+                dataset_columns = org_columns(organization_id).filter(
                     id__in=row.dataset.column_order
                 )
                 row_cells = None
@@ -1278,11 +1403,15 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                         # Use prefetched cells
                         cell = row_cells.get(str(dataset_column.id))
                     else:
-                        # Fallback: individual query
-                        cell = Cell.all_objects.filter(
-                            column=dataset_column,
-                            row_id=row.id,
-                        ).first()
+                        # Fallback: individual query scoped to owning organization
+                        cell = (
+                            org_cells(_execution_organization_id(obj))
+                            .filter(
+                                column=dataset_column,
+                                row_id=row.id,
+                            )
+                            .first()
+                        )
                     cell_value = cell.value or "" if cell else ""
                 except Exception:
                     cell_value = ""
@@ -1318,9 +1447,56 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         return scenario_data
 
+    def _get_owned_scenario(self, obj):
+        call_id = getattr(obj, "pk", None)
+        if call_id is None:
+            return None
+        scenarios = self.context.get("owned_call_scenarios")
+        if scenarios is not None:
+            # A missing page-map entry is an authoritative negative result.
+            return scenarios.get(str(call_id))
+
+        request = self.context.get("request")
+        caller_tenant = None
+        workspace_id = getattr(getattr(request, "workspace", None), "pk", None)
+        if request is not None and workspace_id is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+            caller_tenant = (getattr(organization, "pk", None), workspace_id)
+        # With no request workspace (an Admin or Owner reading across
+        # workspaces), the view has already authorized the run, so the run's
+        # own organization and workspace are the floor the scenario must meet.
+        cache = self.__dict__.setdefault("_owned_scenario_cache", {}).setdefault(
+            caller_tenant, {}
+        )
+        if str(call_id) not in cache:
+            instances = (
+                getattr(self.parent, "instance", None)
+                if isinstance(self.parent, serializers.ListSerializer)
+                else None
+            )
+            call_ids = (
+                {getattr(item, "pk", None) for item in instances}
+                if instances is not None
+                else {call_id}
+            )
+            call_ids = (call_ids | {call_id}) - {None}
+            projection = owned_call_scenario_map(call_ids, caller_tenant=caller_tenant)
+            cache.update({str(pk): projection.get(str(pk)) for pk in call_ids})
+        return cache[str(call_id)]
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_scenario(self, obj):
+        scenario = self._get_owned_scenario(obj)
+        return scenario["name"] if scenario is not None else None
+
     def get_scenario_id(self, obj):
-        """Get scenario ID"""
-        return str(obj.scenario.id) if obj.scenario_id else None
+        """Keep the existing string-id type without traversing the raw FK."""
+        scenario = self._get_owned_scenario(obj)
+        return scenario["id"] if scenario is not None else None
 
     def _get_active_scenario_graph(self, obj):
         scenario_id = getattr(obj, "scenario_id", None)
@@ -1328,27 +1504,39 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             return None
 
         ctx = self.context if hasattr(self, "context") and self.context else {}
+        if "owned_scenario_graphs" in ctx and ctx["owned_scenario_graphs"] is not None:
+            return ctx["owned_scenario_graphs"].get(str(scenario_id))
         if "scenario_graphs_by_scenario" in ctx:
             graphs_map = ctx["scenario_graphs_by_scenario"]
             if graphs_map is not None:
                 return graphs_map.get(str(scenario_id))
 
-        cache = getattr(self, "_scenario_graph_cache", None)
-        if cache is None:
-            cache = {}
-            self._scenario_graph_cache = cache
-        cache_key = getattr(obj, "pk", None)
-        if cache_key is None:
-            cache_key = id(obj)
-        if cache_key not in cache:
-            from simulate.models.scenario_graph import ScenarioGraph
-
-            cache[cache_key] = (
-                ScenarioGraph.objects.filter(scenario_id=scenario_id, is_active=True)
+        request = ctx.get("request")
+        request_workspace_id = getattr(getattr(request, "workspace", None), "pk", None)
+        if request is not None and request_workspace_id is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+            organization_id = getattr(organization, "pk", None)
+            workspace_id = request_workspace_id
+        else:
+            # No request workspace: the view authorized the run, whose own
+            # tenant then scopes the graph.
+            run_test = obj.test_execution.run_test
+            organization_id = run_test.organization_id
+            workspace_id = run_test.workspace_id
+        key = (organization_id, workspace_id, scenario_id)
+        cache = self.__dict__.setdefault("_owned_graph_cache", {})
+        if key not in cache:
+            cache[key] = (
+                owned_scenario_graphs(
+                    organization_id=organization_id, workspace_id=workspace_id
+                )
+                .filter(scenario_id=scenario_id, is_active=True)
                 .order_by("-created_at")
                 .first()
             )
-        return cache[cache_key]
+        return cache[key]
 
     def get_scenario_graph(self, obj):
         graph = self._get_active_scenario_graph(obj)
@@ -1822,7 +2010,7 @@ class OptimiserAnalysisRefreshResponseSerializer(serializers.Serializer):
     result = OptimiserAnalysisRefreshResultSerializer()
 
 
-class CallExecutionSerializer(serializers.ModelSerializer):
+class CallExecutionSerializer(_PublicCallDataSerializer):
     """Serializer for CallExecution model"""
 
     transcripts = serializers.SerializerMethodField()
@@ -1891,11 +2079,10 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        meta = data.get("call_metadata")
-        if isinstance(meta, dict) and "user_api_key" in meta:
-            data["call_metadata"] = {
-                k: v for k, v in meta.items() if k != "user_api_key"
-            }
+        if "call_metadata" in data:
+            # Where the end reason came from, and secrets, are not sent; every
+            # other key is sent as stored.
+            data["call_metadata"] = call_metadata_for_answer(data["call_metadata"])
         # Where the call's run is not known to keep recordings, its recording
         # fields read empty, its provider data and metadata hold no URL, and
         # its error-localizer tasks are served without their sources. Only
@@ -1941,7 +2128,8 @@ class CallExecutionSerializer(serializers.ModelSerializer):
         return SpeakerRoleResolver.align_transcript_rows(
             rows,
             provider=SpeakerRoleResolver.detect_provider(
-                getattr(obj, "provider_call_data", None)
+                getattr(obj, "provider_call_data", None),
+                call_metadata=call_metadata,
             ),
             is_outbound=SpeakerRoleResolver.detect_is_outbound(obj),
         )
@@ -2318,6 +2506,9 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    # Unrecovered issues Omega saw on goals the run's evals passed. Never counted
+    # as broken goals or one-offs; the eval still decides what broke.
+    eval_disagreements = DebugAnalysisWaySerializer(many=True)
     scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 

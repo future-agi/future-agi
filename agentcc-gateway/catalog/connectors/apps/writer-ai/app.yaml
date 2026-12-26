@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "writer-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Writer"
 description: "Enterprise Palmyra LLMs, managed Knowledge Graphs, and custom AI applications."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.writer.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.writer.com"

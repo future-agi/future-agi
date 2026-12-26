@@ -9,6 +9,10 @@ the test settings' locmem backend keeps what was sent.
 
 import pytest
 from django.core import mail
+from django.core.mail.backends.base import BaseEmailBackend
+from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
+from django.core.mail.backends.dummy import EmailBackend as DummyEmailBackend
+from django.core.mail.backends.filebased import EmailBackend as FilebasedEmailBackend
 from django.test import override_settings
 
 from tfc.utils.email import (
@@ -143,6 +147,62 @@ class TestLinks:
 
         assert f'href="http://localhost:3000{path}' in html
 
+    @pytest.mark.parametrize(
+        "extra, path, button",
+        [
+            ({}, "/dashboard/alerts", "Open monitor"),
+            (
+                {
+                    "alert_url": "http://localhost:3000/dashboard/simulate/environments/E1",
+                    "alert_button": "Open environment",
+                },
+                "/dashboard/simulate/environments/E1",
+                "Open environment",
+            ),
+        ],
+        ids=["monitor", "own-page"],
+    )
+    @override_settings(
+        **SELF_HOSTED,
+        DEFAULT_FROM_EMAIL="noreply@mg.example.com",
+        APP_BASE_URL="http://localhost:3000",
+    )
+    def test_alert_button_opens_the_page_the_alert_is_about(self, extra, path, button):
+        mail.outbox = []
+        email_helper(
+            "Subject",
+            "alert_user.html",
+            {"alert_name": "A", "alert_message": "M", "alert_type": "warning", **extra},
+            ["ada@example.com"],
+        )
+        (html, _mime) = mail.outbox[0].alternatives[0]
+
+        assert f'href="http://localhost:3000{path}"' in html
+        assert button in html
+        assert ("/dashboard/alerts" in html) == (not extra)
+        assert ("silence the alert" in html) == (not extra)
+
+
+class _CustomConsoleBackend(ConsoleEmailBackend):
+    pass
+
+
+class _CustomDummyBackend(DummyEmailBackend):
+    pass
+
+
+class _CustomFilebasedBackend(FilebasedEmailBackend):
+    pass
+
+
+class _CustomDeliveringBackend(BaseEmailBackend):
+    def send_messages(self, email_messages):
+        return len(list(email_messages))
+
+
+def _backend_path(cls):
+    return f"{cls.__module__}.{cls.__qualname__}"
+
 
 @pytest.mark.unit
 class TestEmailDeliveryConfigured:
@@ -151,10 +211,16 @@ class TestEmailDeliveryConfigured:
         [
             ("django.core.mail.backends.console.EmailBackend", False),
             ("django.core.mail.backends.dummy.EmailBackend", False),
+            ("django.core.mail.backends.filebased.EmailBackend", False),
+            (_backend_path(_CustomConsoleBackend), False),
+            (_backend_path(_CustomDummyBackend), False),
+            (_backend_path(_CustomFilebasedBackend), False),
+            ("nonexistent.custom.EmailBackend", False),
             ("", False),
             ("anymail.backends.mailgun.EmailBackend", True),
             ("django.core.mail.backends.smtp.EmailBackend", True),
             ("django.core.mail.backends.locmem.EmailBackend", True),
+            (_backend_path(_CustomDeliveringBackend), True),
         ],
     )
     def test_backend(self, backend, configured):

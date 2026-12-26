@@ -212,7 +212,7 @@ export default function UploadDropZone({
             <Stack direction="row" alignItems="center" spacing={1.25}>
               <Iconify
                 icon={uploadIconOf(folder)}
-                width={20}
+                width={18}
                 sx={{ color: "text.secondary" }}
               />
               <Box flex={1} minWidth={0}>
@@ -255,7 +255,7 @@ export default function UploadDropZone({
           <Stack direction="row" alignItems="center" spacing={1.5}>
             <Iconify
               icon="solar:upload-minimalistic-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>

@@ -5,7 +5,6 @@ import {
   Box,
   DialogContent,
   DialogTitle,
-  IconButton,
   InputAdornment,
   Link,
   Stack,
@@ -326,28 +325,13 @@ const ShortcutSheet = ({
         sx: { height: "min(720px, 80vh)" },
       }}
     >
-      <DialogTitle sx={{ pb: 0, pr: 1.5 }}>
-        <Stack direction="row" alignItems="center">
-          <Typography
-            typography="m3"
-            fontWeight="fontWeightSemiBold"
-            sx={{ flex: 1 }}
-          >
-            {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
-          </Typography>
-          <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="mdi:close" width={18} />
-          </IconButton>
-        </Stack>
-        <Tabs
-          value={tab}
-          onChange={(_, v) => setTab(v)}
-          sx={{ mt: 0.5 }}
-        >
+      <DialogTitle sx={{ pb: 0 }}>
+        <Typography typography="m3" fontWeight="fontWeightSemiBold">
+          {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
+        </Typography>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mt: 0.5 }}>
           <Tab value="shortcuts" label="Shortcuts" />
-          {glossaryShown ? (
-            <Tab value="glossary" label="Glossary" />
-          ) : null}
+          {glossaryShown ? <Tab value="glossary" label="Glossary" /> : null}
         </Tabs>
         <TextField
           autoFocus
@@ -367,7 +351,7 @@ const ShortcutSheet = ({
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="mdi:magnify" width={18} />
+                <Iconify icon="solar:magnifer-linear" width={16} />
               </InputAdornment>
             ),
           }}

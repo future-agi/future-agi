@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 const reviewEndpoint = (datasetId) =>
-  uncontractedApiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+  apiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
     dataset_id: datasetId,
   });
 

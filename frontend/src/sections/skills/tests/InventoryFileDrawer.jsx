@@ -4,6 +4,7 @@ import { readContextText } from 'src/api/skills/context-production';
 import { skillV11Result, useSkillV11Query } from 'src/api/skills/testing';
 import { readSkillFile } from 'src/api/skills';
 import { endpoints } from 'src/api/skills/endpoints';
+import { mapAssist } from 'src/api/skills/v11-mappers';
 import axios from 'src/utils/axios';
 import ContentSkeleton from 'src/components/content-skeleton';
 import ErrorState from 'src/components/error-state';
@@ -13,12 +14,37 @@ import IdentityChip from '../components/IdentityChip';
 import { verifyInventoryText } from './verifyInventoryText';
 import './testIcons';
 
-export default function InventoryFileDrawer({ subjectId, subjectKind, candidate, bundle, file, onClose }) {
-  const supported = Boolean(candidate && bundle.skillId && (candidate.version || candidate.draftRevision || candidate.draft_revision));
+// One file of one arm of an AI proposal check, read from the proposal record itself; undefined when
+// it can't be shown. The arm is chosen by the bundle's digest, never by the author's current draft,
+// and the caller still checks the text against the reviewed sha256.
+const proposalArmText = (proposal, proposalId, bundleDigest, path) => {
+  const { comparison } = proposal;
+  const readable = Boolean(bundleDigest && comparison) && proposal.id === proposalId && proposal.kind === 'revise' && proposal.status === 'completed' && proposal.payloadExpired === false;
+  if (!readable) return undefined;
+  const proposedText = proposal.proposal?.files?.find((item) => item.path === path)?.content;
+  if (bundleDigest === comparison.capabilities.afterDigest) return proposedText;
+  const baseArm = bundleDigest === comparison.capabilities.beforeDigest && bundleDigest === proposal.baseDigest;
+  if (!baseArm) return undefined;
+  // In the base arm a changed file's original text comes from the diff; an unchanged file's text is the proposed text.
+  const entry = comparison.diff.files.find((item) => item.path === path);
+  if (entry?.status === 'unchanged') return proposedText;
+  return entry?.fromSha256 ? entry.fromText : undefined;
+};
+
+export default function InventoryFileDrawer({ subjectId, subjectKind, proposalId, candidate, bundle, file, onClose }) {
+  // A proposal arm is read only from that proposal, and only as this skill's own snapshot.
+  const proposalArm = Boolean(proposalId) && subjectKind === 'skill' && subjectId === bundle.skillId && candidate?.digest === bundle.digest;
+  const supported = Boolean(candidate && bundle.skillId && (proposalId ? proposalArm : candidate.version || candidate.draftRevision || candidate.draft_revision));
   const query = useSkillV11Query({
-    parts: ['test-inventory-file', subjectKind, subjectId, candidate, bundle.digest, file.path, file.sha256],
+    parts: ['test-inventory-file', subjectKind, subjectId, candidate, bundle.digest, file.path, file.sha256, proposalId ?? null],
     enabled: Boolean(supported),
     load: async (config) => {
+      if (proposalArm) {
+        const proposal = mapAssist(skillV11Result(await axios.get(endpoints.assistProposal(subjectId, proposalId), config)));
+        const armText = proposalArmText(proposal, proposalId, bundle.digest, file.path);
+        if (typeof armText !== 'string') throw new Error('The complete file is unavailable.');
+        return verifyInventoryText(armText, file.sha256);
+      }
       const revision = candidate.draftRevision ?? candidate.draft_revision;
       let text;
       if (subjectKind === 'agent_context') {
@@ -46,4 +72,13 @@ export default function InventoryFileDrawer({ subjectId, subjectKind, candidate,
     </Stack>
   </Drawer>;
 }
-InventoryFileDrawer.propTypes = { subjectId: PropTypes.string, subjectKind: PropTypes.string, candidate: PropTypes.object, bundle: PropTypes.object.isRequired, file: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };
+InventoryFileDrawer.propTypes = {
+  subjectId: PropTypes.string,
+  subjectKind: PropTypes.string,
+  // Set when the inventory is an AI proposal check's: both of its arms are read from this proposal.
+  proposalId: PropTypes.string,
+  candidate: PropTypes.object,
+  bundle: PropTypes.object.isRequired,
+  file: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+};

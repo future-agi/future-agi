@@ -29,6 +29,7 @@ from ee.agenthub.insights import broker, evidence, evidence_store
 from ee.agenthub.insights.evidence import EvidenceUnavailable, verify_snapshot
 from ee.agenthub.insights.tests.test_evidence import (
     ORG,
+    OTHER_ORG,
     PNG,
     PROJECT,
     FakeClickHouse,
@@ -543,7 +544,7 @@ class TestSnapshotCache:
         assert built.media_sources["m1"] == ["data_uri", None, "image/png"]
         assert PNG not in stored_text(unit_path("17"))
         with pytest.raises(broker.BrokerError) as refused:
-            broker.media(built, "m1", project_id=PROJECT)
+            broker.media(built, "m1", project_id=PROJECT, organization_id=ORG)
         assert (refused.value.status, refused.value.code) == (413, "oversize")
 
     def test_missing_and_unreadable_units_are_typed(self, world, monkeypatch):
@@ -688,7 +689,9 @@ class TestMedia:
         entry = entry or media_entry()
         source = source or data_uri(content)
         snapshot = cached({"s1": {"input": "x"}}, [entry], {entry["alias"]: source})
-        return broker.media(snapshot, entry["alias"], project_id=PROJECT)
+        return broker.media(
+            snapshot, entry["alias"], project_id=PROJECT, organization_id=ORG
+        )
 
     def test_an_image_is_downscaled_and_its_metadata_dropped(self):
         exif = Image.Exif()
@@ -771,7 +774,7 @@ class TestMedia:
 
         snapshot = cached({"s1": {"input": "x"}})
         with pytest.raises(broker.BrokerError) as refused:
-            broker.media(snapshot, "m7", project_id=PROJECT)
+            broker.media(snapshot, "m7", project_id=PROJECT, organization_id=ORG)
         assert refused.value.code == "unknown_media"
 
     def test_an_image_is_scaled_then_turned_upright(self):
@@ -820,11 +823,14 @@ class TestMedia:
 
         monkeypatch.setattr(evidence, "_default_own_storage_reader", reader)
         bucket = f"https://{UPLOAD_BUCKET_NAME}.s3.amazonaws.com"
-        item = self.view(source=["own_storage", f"{bucket}/tempcust/a.png", None])
-        assert item.mime == "image/png" and len(read) == 1
+        own: str = f"{bucket}/tempcust/{ORG}/a.png"
+        item = self.view(source=["own_storage", own, None])
+        assert item.mime == "image/png" and read == [own]
         for key in (
             "knowledge-base/kb-1/a.png",
             f"call-recordings/{uuid.uuid4()}/vapi/call-1/a.png",
+            f"tempcust/{OTHER_ORG}/a.png",
+            "tempcust/a.png",
         ):
             with pytest.raises(broker.BrokerError) as refused:
                 self.view(source=["own_storage", f"{bucket}/{key}", None])

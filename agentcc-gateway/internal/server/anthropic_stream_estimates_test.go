@@ -65,7 +65,7 @@ func TestAnthropicStreamEstimatesPreserveReportedDimensions(t *testing.T) {
 			if !ok {
 				t.Fatal("translator missing")
 			}
-			events, errs := tr.StreamEventsFromCanonical(context.Background(), translated)
+			events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, translated)
 			found := false
 			for frame := range events {
 				if !strings.HasPrefix(string(frame), "event: message_delta\n") {

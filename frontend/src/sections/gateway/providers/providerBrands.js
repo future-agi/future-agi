@@ -226,11 +226,18 @@ export const OFFICIAL_16_PROVIDERS = [
     id: "anthropic",
     name: "Anthropic",
     shortName: "Anthropic",
-    authModes: ["api_key"],
-    authBadge: "API Key",
+    authModes: ["oauth2", "api_key"],
+    oauthProvider: "anthropic-oauth",
+    oauthCta: "Continue with Anthropic OAuth",
+    cliCommand: "claude setup-token",
+    authBadge: "OAuth · API Key",
     placeholder: "sk-ant-...",
     defaultBase: "https://api.anthropic.com/v1",
-    models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+    models: [
+      "claude-opus-4-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-20250514",
+    ],
   },
   {
     id: "openai",
@@ -239,7 +246,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "openai-codex",
     oauthCta: "Sign in with OpenAI Codex",
-    cliCommand: "omega login codex",
     authBadge: "OAuth · API Key",
     placeholder: "sk-proj-...",
     defaultBase: "https://api.openai.com/v1",
@@ -260,11 +266,15 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "google-oauth",
     oauthCta: "Sign in with Google",
-    cliCommand: "omega login google --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "AIza...",
     defaultBase: "https://generativelanguage.googleapis.com/v1beta",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-pro"],
+    models: [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-3-pro",
+      "gemini-4-pro",
+    ],
   },
   {
     id: "github-models",
@@ -273,7 +283,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "github-models",
     oauthCta: "Sign in with GitHub",
-    cliCommand: "omega login github --gateway <url>",
     authBadge: "OAuth · PAT",
     placeholder: "ghp_... or github_pat_...",
     defaultBase: "https://models.inference.ai.azure.com",
@@ -286,7 +295,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "xai-oauth",
     oauthCta: "Continue with xAI OAuth",
-    cliCommand: "omega login xai --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "xai-...",
     defaultBase: "https://api.x.ai/v1",
@@ -299,7 +307,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "kimi-oauth",
     oauthCta: "Continue with Kimi OAuth",
-    cliCommand: "omega login kimi --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "sk-...",
     defaultBase: "https://api.moonshot.ai/v1",
@@ -312,7 +319,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "devin-oauth",
     oauthCta: "Continue with Devin OAuth",
-    cliCommand: "omega login devin --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "apk_user_...",
     defaultBase: "https://api.devin.ai/v1",
@@ -325,7 +331,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "meta-oauth",
     oauthCta: "Continue with Meta OAuth",
-    cliCommand: "omega login meta --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "LLM|...",
     defaultBase: "https://api.llama.com/v1",
@@ -401,7 +406,10 @@ export const OFFICIAL_16_PROVIDERS = [
     authBadge: "API Key · IAM",
     placeholder: "Bedrock bearer / IAM key",
     defaultBase: "https://bedrock-runtime.us-east-1.amazonaws.com",
-    models: ["anthropic.claude-sonnet-4-5-20250929-v1:0", "meta.llama4-maverick-17b-instruct-v1:0"],
+    models: [
+      "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "meta.llama4-maverick-17b-instruct-v1:0",
+    ],
   },
   {
     id: "custom",
@@ -418,6 +426,21 @@ export const OFFICIAL_16_PROVIDERS = [
 
 export const OAUTH_SUBSCRIPTION_PROVIDERS = [
   {
+    id: "anthropic",
+    name: "Claude (Pro / Max)",
+    shortName: "Claude",
+    subtitle: "Claude Opus & Sonnet subscriptions",
+    tier: "featured",
+    oauthProvider: "anthropic-oauth",
+    oauthCta: "Sign in with Claude",
+    continueLabel: "Continue to Claude Sign-In ↗",
+    models: [
+      "claude-opus-4-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-20250514",
+    ],
+  },
+  {
     id: "openai",
     name: "OpenAI Codex (ChatGPT Plus / Pro)",
     shortName: "OpenAI Codex",
@@ -427,7 +450,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "openai-codex",
     oauthCta: "Sign in with OpenAI Codex",
     continueLabel: "Sign in with OpenAI Codex ↗",
-    cliCommand: "omega login codex",
     models: [
       "gpt-5.4",
       "gpt-5.3-codex",
@@ -447,7 +469,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "google-oauth",
     oauthCta: "Sign in with Google",
     continueLabel: "Continue to Google Sign-In ↗",
-    cliCommand: "omega login google",
     models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
   },
   {
@@ -459,7 +480,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "github-models",
     oauthCta: "Sign in with GitHub",
     continueLabel: "Continue to GitHub Sign-In ↗",
-    cliCommand: "omega login github",
     models: ["openai/gpt-5", "openai/gpt-4.1", "meta/llama-4-maverick"],
   },
   {
@@ -471,8 +491,18 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "openrouter-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to OpenRouter Sign-In ↗",
-    cliCommand: "omega login openrouter",
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
+  },
+  {
+    id: "xai",
+    name: "xAI Grok",
+    shortName: "xAI Grok",
+    subtitle: "xAI / SuperGrok OAuth subscription",
+    tier: "more",
+    oauthProvider: "xai-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to xAI Sign-In ↗",
+    models: ["grok-4.7", "grok-4.6", "grok-4.5"],
   },
   {
     id: "kimi",
@@ -483,7 +513,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "kimi-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Kimi Sign-In ↗",
-    cliCommand: "omega login kimi",
     models: ["kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"],
   },
   {
@@ -495,7 +524,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "qwen-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Qwen Sign-In ↗",
-    cliCommand: "omega login qwen",
     models: ["qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"],
   },
   {
@@ -507,7 +535,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "devin-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Devin Sign-In ↗",
-    cliCommand: "omega login devin",
     models: ["devin-2.0", "cognition-code-1"],
   },
   {
@@ -519,7 +546,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "meta-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Meta Sign-In ↗",
-    cliCommand: "omega login meta",
     models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
   },
   {
@@ -531,7 +557,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "azure-entra",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Azure Entra ID Sign-In ↗",
-    cliCommand: "omega login azure",
     models: ["gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"],
   },
   {
@@ -543,7 +568,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "custom-oidc",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Custom OIDC Sign-In ↗",
-    cliCommand: "omega login custom",
     models: ["custom/default"],
   },
 ];
@@ -624,4 +648,58 @@ export function providerBrandAccent(brand, modeOrTheme = "light") {
     fallback = fallback?.[part];
   }
   return typeof fallback === "string" ? fallback : undefined;
+}
+
+// Omega OSS 1.0 CLI `omega login` supported vendors and flags
+// (omega packages/cli/src/auth-command.ts + connect/vendor-metadata.ts).
+// No `omega login` command prints a subscription token for the account pool:
+// `omega login claude` stores an Anthropic Console API key, and
+// `omega login claude-code` uses the local Claude Code sign-in without
+// printing a token. So OAUTH_SUBSCRIPTION_PROVIDERS omit `cliCommand`, and the
+// "Connect via Terminal / CLI" section stays hidden until a real handoff ships.
+export const OMEGA_CLI_SUPPORTED_VENDORS = Object.freeze([
+  "openai",
+  "codex",
+  "anthropic",
+  "claude",
+  "google",
+  "xai",
+  "moonshot",
+  "kimi",
+]);
+
+export const OMEGA_CLI_SUPPORTED_LOGIN_FLAGS = Object.freeze([
+  "--key",
+  "--api-key",
+  "--reuse",
+  "--oauth",
+  "--yes",
+  "--pair",
+  "--help",
+]);
+
+// Vendor CLI commands that print a subscription OAuth token to paste into the
+// pool dialog. Matched exactly (no extra arguments or flags).
+export const VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS = Object.freeze([
+  "claude setup-token",
+]);
+
+export function isSupportedOmegaCliLoginCommand(command) {
+  if (typeof command !== "string") return false;
+  const parts = command.trim().split(/\s+/);
+  if (VENDOR_CLI_SUBSCRIPTION_TOKEN_COMMANDS.includes(parts.join(" "))) {
+    return true;
+  }
+  if (parts.length < 3 || parts[0] !== "omega" || parts[1] !== "login") {
+    return false;
+  }
+  const vendor = parts[2];
+  if (!OMEGA_CLI_SUPPORTED_VENDORS.includes(vendor)) return false;
+  for (const token of parts.slice(3)) {
+    if (token.startsWith("-")) {
+      const flag = token.split("=")[0];
+      if (!OMEGA_CLI_SUPPORTED_LOGIN_FLAGS.includes(flag)) return false;
+    }
+  }
+  return true;
 }

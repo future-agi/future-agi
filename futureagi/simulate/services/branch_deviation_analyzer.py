@@ -10,6 +10,10 @@ from django.conf import settings
 from django.utils import timezone
 
 from agentic_eval.core.utils.json_utils import strip_code_fence
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 from tfc.ee_stub import _ee_stub
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -22,6 +26,7 @@ except ImportError:
 from simulate.models import ChatMessageModel
 from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.test_execution import CallExecution, CallTranscript
+from simulate.utils.owned_relations import workspace_admits
 
 logger = structlog.get_logger(__name__)
 
@@ -130,13 +135,22 @@ class BranchDeviationAnalyzer:
         if not usage_check.allowed:
             raise UsageLimitExceeded(usage_check)
 
-    def _llm_total_cost(self) -> float:
+    def _llm_cost(self) -> dict[str, Any]:
         llm = getattr(self._sda, "llm", None) if self._sda is not None else None
         cost = getattr(llm, "cost", None)
-        if not isinstance(cost, dict):
-            return 0.0
+        return cost if isinstance(cost, dict) else {}
+
+    def _llm_total_cost(self, *, log_source: str | None = None) -> float:
+        """The model's running total cost, 0 when it has none.
+
+        The amount that is billed passes ``log_source`` so an unknown price is
+        logged by the billing helper; the earlier reading is only a baseline.
+        """
+        cost = self._llm_cost()
         try:
-            return float(cost.get("total_cost", 0) or 0)
+            if log_source is None:
+                return float(cost.get("total_cost", 0) or 0)
+            return float(known_total_cost(cost, source=log_source))
         except (TypeError, ValueError):
             return 0.0
 
@@ -145,6 +159,8 @@ class BranchDeviationAnalyzer:
         org_id: str | None,
         call_execution: CallExecution,
         cost_before: float,
+        *,
+        input_fingerprint: str | None = None,
     ) -> None:
         if not org_id:
             return
@@ -163,17 +179,37 @@ class BranchDeviationAnalyzer:
                 return {}
 
         try:
-            actual_cost = max(0.0, self._llm_total_cost() - cost_before)
+            actual_cost = max(
+                0.0,
+                self._llm_total_cost(log_source="simulate_branch_analysis")
+                - cost_before,
+            )
+            cost_flag = (
+                {"pricing_source": "unknown"}
+                if cost_is_unknown(self._llm_cost())
+                else {}
+            )
             credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+            call_id = str(getattr(call_execution, "id", "") or "")
+            event_id_kwargs: dict[str, Any] = {}
+            if call_id and input_fingerprint:
+                event_id_kwargs["event_id"] = str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"simulate:branch_analysis:{call_id}:{input_fingerprint}",
+                    )
+                )
             emit(
                 UsageEvent(
+                    **event_id_kwargs,
                     org_id=org_id,
                     event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                     amount=credits,
                     properties={
                         "source": "simulate_branch_analysis",
-                        "source_id": str(getattr(call_execution, "id", "")),
+                        "source_id": call_id,
                         "raw_cost_usd": str(actual_cost),
+                        **cost_flag,
                         **llm_usage_properties(self._sda),
                     },
                 )
@@ -322,9 +358,26 @@ class BranchDeviationAnalyzer:
                 f"Looking for scenario graph for scenario: {call_execution.scenario.id}"
             )
 
+            # The run must own the scenario; a missing workspace on either side
+            # stands for the organization's default one.
+            scenario = call_execution.scenario
+            run_test = call_execution.test_execution.run_test
+            if (
+                run_test.organization_id != scenario.organization_id
+                or not workspace_admits(
+                    run_test.workspace_id,
+                    scenario.workspace_id,
+                    organization_id=scenario.organization_id,
+                    cache={},
+                )
+            ):
+                return None
+
             # Find scenario graph for this scenario
             scenario_graph = ScenarioGraph.objects.filter(
-                scenario=call_execution.scenario, is_active=True
+                scenario=scenario,
+                organization_id=scenario.organization_id,
+                is_active=True,
             ).first()
 
             if scenario_graph:
@@ -865,7 +918,7 @@ class BranchDeviationAnalyzer:
                         ChatMessageModel.RoleChoices.USER,
                     ],
                     deleted=False,
-                ).order_by("created_at")
+                ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
                 logger.info(
                     f"Found {messages.count()} messages for call execution {call_execution.id}"
@@ -978,7 +1031,15 @@ class BranchDeviationAnalyzer:
             response = llm._get_completion_content(
                 messages=[{"role": "user", "content": prompt}]
             )
-            self._record_ai_credit_usage(org_id, call_execution, cost_before)
+            input_fingerprint = self.compute_input_fingerprint(
+                scenario_graph, transcripts
+            )
+            self._record_ai_credit_usage(
+                org_id,
+                call_execution,
+                cost_before,
+                input_fingerprint=input_fingerprint,
+            )
 
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)

@@ -51,4 +51,22 @@ describe("DatasetLoader synthetic generation failure state", () => {
     expect(err).toHaveTextContent(/configure to re-generate/i);
     expect(err).not.toHaveTextContent(/\brto\b/i);
   });
+
+  it("wraps long unbroken failure messages inside the container", () => {
+    const longToken = "x".repeat(120);
+    render(
+      <DatasetLoader
+        isSyntheticDataset
+        status="failed-to-generate-synthetic"
+        errorMessage={longToken}
+        onAction={vi.fn()}
+        gridApiRef={{ current: null }}
+        updateProcessingSyntheticData={vi.fn()}
+      />,
+    );
+
+    const err = screen.getByTestId("synthetic-generation-error");
+    expect(err).toHaveTextContent(longToken);
+    expect(getComputedStyle(err).overflowWrap).toBe("anywhere");
+  });
 });

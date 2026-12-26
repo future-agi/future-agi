@@ -33,6 +33,11 @@ const READERS = {
   agentStep: (log) => (present(log.agent_step) ? log.agent_step : null),
 };
 
+// A request that named its agent before the log kept it (agent_recorded
+// false) says so: a dash would read as a request that sent none.
+const AGENT_COLUMNS = new Set(["agentId", "agentStep", "agentRunId"]);
+export const NOT_RECORDED = "Not recorded";
+
 function runName(run, runId) {
   return [run?.name, run?.label]
     .map((name) => (typeof name === "string" ? name.trim() : ""))
@@ -47,6 +52,13 @@ export const GatewayValue = React.memo(function GatewayValue({
   runMetadataById,
   observedRunMetadata,
 }) {
+  if (AGENT_COLUMNS.has(column) && log.agent_recorded === false) {
+    return (
+      <Typography variant="body2" color="text.secondary" noWrap>
+        {NOT_RECORDED}
+      </Typography>
+    );
+  }
   if (column === "agentRunId") {
     if (!present(log.agent_run_id)) {
       return <Typography variant="body2">{EMPTY}</Typography>;
@@ -78,7 +90,7 @@ export const GatewayValue = React.memo(function GatewayValue({
             noWrap
             sx={{
               fontFamily: "inherit",
-              ...(name && time && { lineHeight: "14px" }),
+              ...(name && time && { lineHeight: "13px" }),
               "&:focus-visible": {
                 outline: (theme) => `2px solid ${theme.palette.border.focus}`,
                 outlineOffset: 2,

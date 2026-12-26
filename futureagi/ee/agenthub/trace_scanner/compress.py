@@ -695,6 +695,24 @@ SCANNER_TRUNCATION_MARK = "⟨trace truncated by the scanner"
 # well inside the model's context.
 FIELD_RUNAWAY_BUDGET = 2_000_000
 
+# Known provider placeholder strings emitted when raw audio/payload recording is
+# disabled. Treated as absent content so the scanner judge never mistakes them
+# for actual user requests or agent responses.
+_PROVIDER_SENTINELS = frozenset({"rawrecordinguploaddisabled"})
+
+
+def is_provider_sentinel(value) -> bool:
+    """True when ``value`` is solely a known provider recording-disabled sentinel."""
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not s:
+        return False
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        s = s[1:-1].strip()
+    return s.lower() in _PROVIDER_SENTINELS
+
+
 _ENVELOPE_HINTS = ("choices", "candidates", "generations", "usage", "object", "created")
 
 
@@ -783,6 +801,8 @@ def unwrap_output(raw):
     Anthropic (content[].text). Returns the raw string unchanged when it is
     already plain text or an unrecognised shape — never worse than the input.
     """
+    if is_provider_sentinel(raw):
+        return ""
     d = _v3_loads(raw)
     if d is None:
         return raw or ""
@@ -886,8 +906,18 @@ def build_trace_payload(trace_data, prefilter_result, retry_ids=()):
         a = span.get("span_attributes") or {}
         sid = span.get("span_id")
         is_flagged = sid in flagged
-        inp = _v3_plain(a.get("input.value", ""), FIELD_RUNAWAY_BUDGET)
-        out = _v3_plain(a.get("output.value", ""), FIELD_RUNAWAY_BUDGET)
+        raw_inp = a.get("input.value", "")
+        raw_out = a.get("output.value", "")
+        inp = (
+            ""
+            if is_provider_sentinel(raw_inp)
+            else _v3_plain(raw_inp, FIELD_RUNAWAY_BUDGET)
+        )
+        out = (
+            ""
+            if is_provider_sentinel(raw_out)
+            else _v3_plain(raw_out, FIELD_RUNAWAY_BUDGET)
+        )
         # A span with no content, no status and no flag adds nothing the flow
         # outline doesn't already carry.
         if not (

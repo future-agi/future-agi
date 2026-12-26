@@ -23,10 +23,12 @@ import requests
 from django.conf import settings
 from django.db import close_old_connections, connection, transaction
 
+from accounts.middleware.refresh_cookie import TOKEN_TRANSPORT_HEADER
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
+from saml2_auth.oauth_state import TOKEN_TRANSPORT_CODE
 from saml2_auth.tests.saml_fixtures import signed_response
 
 pytestmark = [
@@ -34,6 +36,9 @@ pytestmark = [
     pytest.mark.integration,
     pytest.mark.multiworker,
 ]
+
+# What the current sign-in page sends when it starts a sign-in.
+CODE_PAGE_HEADERS = {TOKEN_TRANSPORT_HEADER: TOKEN_TRANSPORT_CODE}
 
 
 @dataclass(frozen=True)
@@ -78,7 +83,10 @@ def _post_to_other_worker(
 
     session = requests.Session()
     initiated = session.get(
-        f"{urls[0]}/saml2_auth/idp-login/", params={"email": email}, timeout=15
+        f"{urls[0]}/saml2_auth/idp-login/",
+        params={"email": email},
+        headers=CODE_PAGE_HEADERS,
+        timeout=15,
     )
     assert initiated.status_code == 200, initiated.text
     relay_key, request_id = _request_id(initiated.json()["result"]["url"])
@@ -203,7 +211,8 @@ def test_attempt_store_shared_across_workers(saml_tenants, idp_a, idp_keypairs):
     response = _complete(urls[0], attempt)
 
     assert response.status_code == 302
-    assert "sso_token=" in response.headers["Location"]
+    assert "sso_code=" in response.headers["Location"]
+    assert "sso_token=" not in response.headers["Location"]
     assert SamlLoginAttempt.objects.get(relay_key=attempt.relay_key).state == "consumed"
     assert (
         AuthToken.no_workspace_objects.filter(
@@ -221,6 +230,7 @@ def test_concurrent_duplicate_post_single_issuance(saml_tenants, idp_a, idp_keyp
     initiated = session.get(
         f"{urls[0]}/saml2_auth/idp-login/",
         params={"email": saml_tenants.a2.email},
+        headers=CODE_PAGE_HEADERS,
         timeout=15,
     )
     relay_key, request_id = _request_id(initiated.json()["result"]["url"])
@@ -265,7 +275,12 @@ def test_concurrent_duplicate_post_single_issuance(saml_tenants, idp_a, idp_keyp
         )
 
     assert (
-        sum("sso_token=" in item.headers.get("Location", "") for item in outcomes) == 1
+        sum(
+            "sso_code=" in item.headers.get("Location", "")
+            and "sso_token=" not in item.headers.get("Location", "")
+            for item in outcomes
+        )
+        == 1
     )
     attempt = SamlLoginAttempt.objects.get(relay_key=relay_key)
     assert attempt.state == "consumed"
@@ -339,9 +354,21 @@ def test_tx_b_interleavings_leave_no_usable_credential(
 
     assert len(complete_result) == 1
     token_response = complete_result[0]
-    token = parse_qs(urlparse(token_response.headers["Location"]).query).get(
-        "sso_token", [None]
-    )[0]
+    parsed_redirect = urlparse(token_response.headers["Location"])
+    assert "sso_code" not in parse_qs(parsed_redirect.query)
+    redirect_query = parse_qs(parsed_redirect.fragment)
+    assert "sso_token" not in redirect_query
+    code = redirect_query.get("sso_code", [None])[0]
+    token = None
+    if code:
+        redeem_response = attempt.session.post(
+            f"{urls[0]}/accounts/handoff/redeem/",
+            json={"code": code, "kind": "saml"},
+            headers={"Origin": urls[0]},
+            timeout=15,
+        )
+        assert redeem_response.status_code == 200, redeem_response.text
+        token = redeem_response.json()["access"]
     if token:
         checked = requests.get(
             f"{urls[1]}/accounts/user-info/",

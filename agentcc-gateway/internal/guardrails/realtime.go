@@ -160,9 +160,9 @@ type realtimeKeyCheck struct {
 // realtimeDigest identifies what a realtime session on keyID binds from in
 // cfg: every org check entry (enabled ones are bound in both directions, and
 // every entry, disabled ones included, is also an override of the static
-// rule of that name, see OrgConfig.GuardrailPolicy), the blocking checks of
-// the key's Enforce policies (the only key-policy checks a session binds),
-// and, if either exists, the org settings binding reads (fail_open,
+// rule of that name, see OrgConfig.GuardrailPolicy), the blocking and
+// redacting checks of the key's Enforce policies (the only key-policy checks
+// a session binds), and, if either exists, the org settings binding reads (fail_open,
 // timeout_ms). Other keys' policies, Monitor policies, non-blocking
 // key-policy checks and the rest of the config are left out, so changing
 // them does not end the session. Key-policy checks are included whatever
@@ -193,7 +193,10 @@ func realtimeDigest(cfg *tenant.OrgConfig, keyID string, unbuilt []string) [32]b
 			}
 			for _, name := range sortedCheckNames(pol.Checks) {
 				check := pol.Checks[name]
-				if check == nil || !check.Enabled || parseAction(check.Action) != ActionBlock {
+				if check == nil || !check.Enabled {
+					continue
+				}
+				if action := parseAction(check.Action); action != ActionBlock && action != ActionRedact {
 					continue
 				}
 				view.KeyChecks = append(view.KeyChecks, realtimeKeyCheck{Policy: pol.ID, Name: name, Check: check})
@@ -319,6 +322,9 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 		case policy.RequestPolicyStrict:
 			rule.action, rule.threshold = ActionBlock, 0
 		}
+		if stage == StagePre {
+			rule.action = realtimeAction(rule.action, rule.guardrail)
+		}
 		rule.mode = "sync"
 		bound.rules[stage] = append(bound.rules[stage], rule)
 	}
@@ -377,7 +383,8 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 				if org.Guardrails.FailOpen != nil {
 					orgFailOpen = *org.Guardrails.FailOpen
 				}
-				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && (action != ActionBlock || orgFailOpen) {
+				redacts := action == ActionRedact && takesRedact(g)
+				if _, unbuilt := g.(unbuiltOrgCheck); unbuilt && !redacts && (action != ActionBlock || orgFailOpen) {
 					// A check whose first build failed: as on chat, the org's
 					// fail_open admits it and a non-blocking check only logs, so
 					// it is not bound. A blocking one is bound and refused
@@ -407,9 +414,19 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readableArgs .
 	return bound, nil
 }
 
-// bindRealtimeKeyPolicies adds the blocking checks of the key's Enforce
-// policies that apply to the session's key, after the org checks, in the
-// order chat runs them.
+// realtimeAction is what a check of a realtime session does when it
+// triggers. The session forwards the client's frames as they came, so a text
+// the action redact would rewrite is refused.
+func realtimeAction(action Action, g Guardrail) Action {
+	if action == ActionRedact && takesRedact(g) {
+		return ActionBlock
+	}
+	return action
+}
+
+// bindRealtimeKeyPolicies adds the checks of the key's Enforce policies
+// that block (realtimeAction) and apply to the session's key, after the org
+// checks, in the order chat runs them.
 func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *models.RequestContext, readable RealtimeText, snap *orgSnapshot) *models.APIError {
 	if p.tenantStore == nil {
 		return nil
@@ -433,10 +450,13 @@ func (p *GuardrailPlugin) bindRealtimeKeyPolicies(bound *RealtimePolicy, rc *mod
 				continue
 			}
 			action := parseAction(check.Action)
-			if action != ActionBlock {
+			if action != ActionBlock && action != ActionRedact {
 				continue
 			}
 			g := p.getKeyPolicyGuardrail(orgID, name, keyPolicyCacheKey(name, pol.ID, check), check)
+			if action = realtimeAction(action, g); action != ActionBlock {
+				continue
+			}
 			if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
 				return realtimeUnsupported("configured guardrail implementation or stage is unavailable")
 			}

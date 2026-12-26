@@ -146,6 +146,49 @@ def test_a_scenario_sits_under_every_sub_goal_it_carries():
     assert totals == {"Ungrouped": 1, "books": 2, "greets": 2}
 
 
+def test_a_scenario_sits_under_every_named_suite_it_is_in():
+    from simulate.services.harness_scenarios import group_counts, grouped
+
+    rows = grouped(
+        [
+            {
+                "name": "a",
+                "number": 1,
+                "named_suites": [{"name": "Smoke"}, {"name": "Gate"}],
+            },
+            # Suite names are unique only with case counted.
+            {"name": "b", "number": 2, "named_suites": [{"name": "smoke"}]},
+            {"name": "c", "number": 3, "named_suites": []},
+            {"name": "e", "number": 4, "named_suites": [{"name": "Smoke"}]},
+        ],
+        "suite",
+    )
+    keys = _Rows(["a", "b", "c", "d", "e"])
+    keys.values_list = lambda *paths, flat=False: keys._rows
+
+    assert [(row["group"], row["name"]) for row in rows] == [
+        ("Gate", "a"),
+        ("Smoke", "a"),
+        ("Smoke", "e"),
+        ("smoke", "b"),
+        ("Ungrouped", "c"),
+    ]
+    # Totals count the whole filtered suite, the scenario off this page ("d") included.
+    sections = group_counts(
+        rows,
+        keys,
+        "suite",
+        suites={
+            "a": ["Smoke", "Gate"],
+            "b": ["smoke"],
+            "d": ["Smoke"],
+            "e": ["Smoke"],
+        },
+    )
+    totals = {one["name"]: one["total"] for one in sections}
+    assert totals == {"Gate": 1, "Smoke": 3, "smoke": 1, "Ungrouped": 1}
+
+
 def test_a_sub_goal_reads_as_words():
     labels = level_labels_for(
         [{"sub_goals": ["exact_opening_greeting"]}],

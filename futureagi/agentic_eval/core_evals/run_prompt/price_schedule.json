@@ -1,0 +1,203 @@
+{
+  "_about": "Dated per-token prices, by model id. The row in force at an instant is the last whose 'from' (UTC) is not after it. Copies: fi-collector/pkg/pricing/ and futureagi/agentic_eval/core_evals/run_prompt/ must stay byte-identical (tests check). Flex, priority and per-query prices are not scheduled: nothing bills them.",
+  "models": {
+    "gemini/gemini-3.6-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "vertex_ai/gemini-3.6-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "gemini-3.6-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "gemini/gemini-3.7-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "vertex_ai/gemini-3.7-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "gemini-3.7-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "gemini/gemini-3.8-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "vertex_ai/gemini-3.8-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ],
+    "gemini-3.8-flash": [
+      {
+        "from": "2026-01-01T00:00:00Z",
+        "input_cost_per_token": 7.5e-07,
+        "output_cost_per_token": 3.75e-06,
+        "cache_read_input_token_cost": 7.5e-08,
+        "output_cost_per_reasoning_token": 3.75e-06,
+        "input_cost_per_token_batches": 3.75e-07,
+        "output_cost_per_token_batches": 1.875e-06,
+        "cache_read_input_token_cost_batches": 3.75e-08
+      },
+      {
+        "from": "2027-01-01T00:00:00Z",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
+        "cache_read_input_token_cost": 1.5e-07,
+        "output_cost_per_reasoning_token": 7.5e-06,
+        "input_cost_per_token_batches": 7.5e-07,
+        "output_cost_per_token_batches": 3.75e-06,
+        "cache_read_input_token_cost_batches": 7.5e-08
+      }
+    ]
+  }
+}

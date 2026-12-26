@@ -11,13 +11,18 @@ vi.mock("src/utils/axios", () => ({
   endpoints: {
     develop: {
       eval: {
+        listEvalTemplates: "/evals/list/",
         listEvalTemplateCharts: "/evals/list-charts/",
       },
     },
   },
 }));
 
-import { useEvalsListCharts } from "../useEvalsList";
+import {
+  postEvalsList,
+  useEvalsList,
+  useEvalsListCharts,
+} from "../useEvalsList";
 
 function createQueryWrapper() {
   const queryClient = new QueryClient({
@@ -39,6 +44,65 @@ const chart = {
     run_count: 7,
   },
 };
+
+describe("the evals list against a v1.68.0 server", () => {
+  beforeEach(() => mocks.post.mockReset());
+  // utils/axios rejects with the response body and its status.
+  const refused = { statusCode: 400, message: '"dag" is not a valid choice.' };
+  const rows = { data: { result: { items: [{ id: "eval-1" }], total: 1 } } };
+
+  it("asks again for the types that server knows when it refuses 'dag'", async () => {
+    mocks.post.mockRejectedValueOnce(refused).mockResolvedValueOnce(rows);
+    const { result } = renderHook(
+      () =>
+        useEvalsList({
+          search: "tone",
+          filters: { output_type: ["pass_fail"], eval_type_not: ["dag"] },
+        }),
+      { wrapper: createQueryWrapper() },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.items).toEqual([{ id: "eval-1" }]);
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    // Never without a type: v1.68.0 also refuses a page that holds a tree.
+    expect(mocks.post).toHaveBeenLastCalledWith("/evals/list/", {
+      page: 0,
+      page_size: 25,
+      search: "tone",
+      owner_filter: "all",
+      filters: {
+        output_type: ["pass_fail"],
+        eval_type: ["llm", "code", "agent"],
+      },
+      sort_by: "updated_at",
+      sort_order: "desc",
+    });
+  });
+
+  it("keeps the type the user picked", async () => {
+    mocks.post.mockRejectedValueOnce(refused).mockResolvedValueOnce(rows);
+    await postEvalsList({
+      filters: { eval_type: ["code", "remote"], eval_type_not: ["dag"] },
+    });
+    expect(mocks.post).toHaveBeenLastCalledWith("/evals/list/", {
+      filters: { eval_type: ["code"] },
+    });
+  });
+
+  it.each([
+    ["another failure", { statusCode: 500 }, { eval_type_not: ["dag"] }],
+    ["a list that leaves no trees out", refused, null],
+    [
+      "a type that server does not know",
+      refused,
+      { eval_type: ["remote"], eval_type_not: ["dag"] },
+    ],
+  ])("does not ask again after %s", async (_, error, filters) => {
+    mocks.post.mockRejectedValueOnce(error);
+    await expect(postEvalsList({ filters })).rejects.toBe(error);
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("useEvalsListCharts bounded-read contract", () => {
   beforeEach(() => vi.clearAllMocks());

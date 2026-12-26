@@ -1778,6 +1778,7 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
         environment_release=env_rel,
         suite_release=suite_rel,
         roster={"t1": "test"},
+        test_tasks=lambda: ["t1"],
         release_record={
             "environment": {"name": "e", "digest": "d1"},
             "suite": {"name": "s", "digest": "s1"},
@@ -2276,3 +2277,91 @@ def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypat
         "failed": 1,
         "ungraded": 1,
     }
+
+
+def test_blind_evaluation_session_never_stores_or_relays_weighted_reward(
+    trainer, lock, provider, checkpoint, kicked
+):
+    """U69: open_session_for(test_evaluation=..., weighted_reward=...) keeps '' and create_body omits it."""
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-u69"}))
+    playable = rl_sessions.Playable.of(lock)
+    session = rl_sessions.open_session_for(
+        playable,
+        organization=evaluation.organization,
+        api_key=None,
+        test_evaluation=evaluation,
+        weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
+    )
+    assert session.weighted_reward == ""
+    assert "weighted_reward" not in rl_sessions.create_body(
+        session, {"task_spec": "t1"}
+    )
+    # Even if forced on the model row, create_body still refuses for test_evaluation sessions.
+    session.weighted_reward = rl_sessions.WEIGHTED_REWARD_V1
+    assert "weighted_reward" not in rl_sessions.create_body(
+        session, {"task_spec": "t1"}
+    )
+
+
+def test_policy_only_blind_eval_trial_never_relays_or_stores_weighted_reward(
+    trainer, lock, provider, checkpoint, kicked, monkeypatch
+):
+    """Real policy_only trial through rl_test_trials never relays or stores weighted_reward."""
+    orig_handle = FakeSandbox.handle
+
+    def handle_with_weighted_block(self, method, url, headers, body):
+        response = orig_handle(self, method, url, headers, body)
+        if b"futureagi_grading" in (response.content or b""):
+            text = response.content.decode("utf-8")
+            marker = "data: "
+            idx = text.rfind(marker)
+            payload = json.loads(text[idx + len(marker) :].splitlines()[0])
+            payload["output"]["metadata"]["futureagi_grading"]["weighted_reward"] = {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": 0.5,
+                "reason": "partial",
+            }
+            new_body = (
+                text[: idx + len(marker)] + json.dumps(payload) + "\n\n"
+            ).encode("utf-8")
+            return _Response(
+                response.status_code,
+                new_body,
+                response.headers.get("Content-Type", "text/event-stream"),
+            )
+        return response
+
+    monkeypatch.setattr(FakeSandbox, "handle", handle_with_weighted_block)
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-b3"}))
+    trial = _claim(evaluation)[0]
+    rl_test_trials.play_trial(str(trial.id), trial.claimed_at)
+    trial.refresh_from_db()
+    assert provider.server is not None
+    assert "weighted_reward" not in provider.server.created
+    assert trial.session is not None
+    assert trial.session.weighted_reward == ""
+    assert "weighted_reward" not in (trial.session.grading or {})
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["simulate.services.rl_runs", "simulate.services.rl_evaluations"],
+)
+def test_rl_services_import_cleanly_in_fresh_subprocesses(module_name):
+    """Importing rl_runs or rl_evaluations first in a fresh process must not hit circular imports."""
+    import os
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"import django; django.setup(); import {module_name}",
+        ],
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

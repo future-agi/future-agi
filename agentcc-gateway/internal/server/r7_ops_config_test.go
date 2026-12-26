@@ -186,6 +186,7 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		c.MCP.Enabled = true
 		c.MCP.VirtualServersEnabled = true
 		c.MCP.CatalogEnabled = true
+		c.MCP.UpstreamOAuthEnabled = true
 		c.MCP.ManagedServers = map[string]config.ManagedMCPServerConfig{
 			"search": {URL: "https://search.example.com/mcp"},
 		}
@@ -197,6 +198,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 		Enabled               *bool `json:"enabled"`
 		VirtualServersEnabled *bool `json:"virtual_servers_enabled"`
 		CatalogEnabled        *bool `json:"catalog_enabled"`
+		UpstreamOAuthEnabled  *bool `json:"upstream_oauth_enabled"`
+		ClientOAuthEnabled    *bool `json:"client_oauth_enabled"`
+		K2AppsEnabled         *bool `json:"k2_apps_enabled"`
 		ManagedServersCount   *int  `json:"managed_servers_count"`
 	}
 	if err := json.Unmarshal(out["mcp"], &mcpBlock); err != nil {
@@ -205,6 +209,9 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 	if mcpBlock.Enabled == nil || !*mcpBlock.Enabled ||
 		mcpBlock.VirtualServersEnabled == nil || !*mcpBlock.VirtualServersEnabled ||
 		mcpBlock.CatalogEnabled == nil || !*mcpBlock.CatalogEnabled ||
+		mcpBlock.UpstreamOAuthEnabled == nil || !*mcpBlock.UpstreamOAuthEnabled ||
+		mcpBlock.ClientOAuthEnabled == nil || *mcpBlock.ClientOAuthEnabled ||
+		mcpBlock.K2AppsEnabled == nil || *mcpBlock.K2AppsEnabled ||
 		mcpBlock.ManagedServersCount == nil || *mcpBlock.ManagedServersCount != 1 {
 		t.Fatalf("unexpected mcp block: %s", out["mcp"])
 	}
@@ -220,5 +227,34 @@ func TestOME1444_ConfigEndpointReportsEffectiveMCPAndTools(t *testing.T) {
 	}
 	if strings.Contains(raw, "https://search.example.com/mcp") {
 		t.Fatalf("GET /-/config must not leak managed server URLs: %s", raw)
+	}
+}
+
+func TestConfigEndpointReportsDeploymentProfileAndTriggersWithoutSecrets(t *testing.T) {
+	srv := r7ConfigServer(t, func(c *config.Config) {
+		c.Admin.TriggerAdminTokenSHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		c.Server.ConnectorTriggerPublicURL = "https://triggers.example.com"
+	})
+	out, raw := r7GetConfig(t, srv)
+
+	var profile string
+	if err := json.Unmarshal(out["deployment_profile"], &profile); err != nil {
+		t.Fatalf("deployment_profile %s: %v", out["deployment_profile"], err)
+	}
+	if profile != "self-hosted" {
+		t.Fatalf("deployment_profile = %q, want %q", profile, "self-hosted")
+	}
+
+	var triggersBlock struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(out["triggers"], &triggersBlock); err != nil {
+		t.Fatalf("triggers block %s: %v", out["triggers"], err)
+	}
+	if triggersBlock.Enabled == nil || !*triggersBlock.Enabled {
+		t.Fatalf("unexpected triggers block: %s", out["triggers"])
+	}
+	if strings.Contains(raw, "triggers.example.com") || strings.Contains(raw, "0123456789abcdef") {
+		t.Fatalf("GET /-/config leaked trigger config details: %s", raw)
 	}
 }

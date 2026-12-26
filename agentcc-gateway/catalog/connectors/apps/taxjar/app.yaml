@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "taxjar"
-version: "1.0.0"
+version: "1.0.1"
 name: "TaxJar"
 description: "Automated US and global sales tax calculation, nexus tracking, and AutoFile return remittance."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.taxjar.com/api/reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.taxjar.com/api/reference/"

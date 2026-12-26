@@ -6,6 +6,7 @@ from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.develop_annotations import Annotations
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -92,10 +93,23 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         if not request:
             return
 
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
+        project_field = cast(serializers.PrimaryKeyRelatedField, self.fields["project"])
+        annotations_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
         )
-        if not organization:
+        if hasattr(request, "organization"):
+            organization = request.organization
+        else:
+            user = getattr(request, "user", None)
+            if user is not None and getattr(user, "is_authenticated", False):
+                from accounts.utils import get_user_organization
+
+                organization = get_user_organization(user)
+            else:
+                organization = None
+        if not organization or withholds_workspace_rows(request):
+            project_field.queryset = Project.objects.none()
+            annotations_field.queryset = Annotations.objects.none()
             return
 
         project_scope = Q(organization=organization)
@@ -113,14 +127,9 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
                 project_scope &= Q(workspace=workspace)
 
         project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
+        project_field.queryset = project_manager.filter(project_scope, deleted=False)
         # A run may only point at an annotation of the request organization and
         # workspace; annotations use the same field names as projects.
-        annotations_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
-        )
         annotations_field.queryset = Annotations.no_workspace_objects.filter(
             project_scope
         )

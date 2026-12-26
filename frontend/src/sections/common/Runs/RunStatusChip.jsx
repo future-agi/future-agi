@@ -16,6 +16,10 @@ import { getRunStatus, etaText, runProgressOf } from "./runStatus";
 import { canResumeRun, stoppedAtCostCap } from "./runResume";
 import { waitingPhraseOf } from "./runLedger";
 import { fmtTimeRelative } from "src/sections/common/format/fmt";
+import {
+  evalFailuresTip,
+  missingScoresOf,
+} from "src/sections/experiment-detail/results/evalFailureShare";
 
 // CR#35: an ETA only once there is enough to estimate from. Exported for
 // the leaderboard's stacked status cell (same rule, same words).
@@ -91,7 +95,7 @@ StatusChip.propTypes = {
   label: PropTypes.string,
 };
 
-const statusTooltip = (run, info, prog) => {
+const statusTooltip = (run, info, prog, missing) => {
   const lines = [];
   const head = [run?.label, info.label].filter(Boolean).join(" · ");
   if (head) lines.push(head);
@@ -129,6 +133,7 @@ const statusTooltip = (run, info, prog) => {
     );
   if (run?.first_error && (prog.errors > 0 || info.key === "Failed"))
     lines.push(`First error: ${run.first_error}`);
+  if (missing.count) lines.push(evalFailuresTip(missing));
   return lines.length ? (
     <Stack spacing={0.25}>
       {lines.map((l) => (
@@ -157,7 +162,7 @@ const ActionButton = ({ title, icon, onClick, disabled, color }) => (
           color: color ?? "text.secondary",
         }}
       >
-        <Iconify icon={icon} width={14} />
+        <Iconify icon={icon} width={13} />
       </IconButton>
     </span>
   </CustomTooltip>
@@ -194,7 +199,8 @@ const RunStatusChip = ({
 }) => {
   const info = getRunStatus(run);
   const prog = runProgressOf(run);
-  const tooltip = statusTooltip(run, info, prog);
+  const missing = missingScoresOf([run]);
+  const tooltip = statusTooltip(run, info, prog, missing);
   const showBar =
     showProgress &&
     prog.total > 0 &&
@@ -235,14 +241,17 @@ const RunStatusChip = ({
           {/* the capability contract: the chip's colour and word are the run's real
               outcome (info.key), never the raw `Completed` stamp. */}
           <StatusChip
-            status={info.key}
+            // Never green while scores are missing.
+            status={missing.count ? "PartialCompleted" : info.key}
             compact={compact}
             label={
               info.waiting
                 ? `W${waitingPhraseOf(run).slice(1)}`
                 : info.key === "Cancelled" && stoppedAtCostCap(run)
                   ? "Stopped at cost cap"
-                  : undefined
+                  : info.known
+                    ? info.label
+                    : undefined
             }
           />
         </Box>

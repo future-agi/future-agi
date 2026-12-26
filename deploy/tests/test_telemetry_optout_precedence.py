@@ -13,6 +13,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class TelemetryOptOutPrecedenceTests(unittest.TestCase):
     def _run_install_no_telemetry(
         self, extra_env: dict[str, str]
@@ -94,7 +99,7 @@ class TelemetryOptOutPrecedenceTests(unittest.TestCase):
         ):
             with self.subTest(case=label):
                 proc = subprocess.run(
-                    [helm, "template", "rel", str(chart), *extra_args],
+                    [helm, "template", "rel", str(chart), *RENDER_ONLY_PEPPER, *extra_args],
                     capture_output=True,
                     text=True,
                     check=True,

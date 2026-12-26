@@ -301,7 +301,7 @@ export function OpsCard({
     <AnalysisCard
       id="metric-ops"
       ariaLabel="Latency and price"
-      icon={bare ? undefined : "mdi:timer-outline"}
+      icon={bare ? undefined : "solar:stopwatch-linear"}
       title={bare ? undefined : "Latency and price"}
       sx={bare ? { pt: 1.5 } : undefined}
     >
@@ -436,7 +436,7 @@ export function AgentCard({
   return (
     <AnalysisCard
       id="metric-agent"
-      icon={bare ? undefined : "mdi:robot-outline"}
+      icon={bare ? undefined : "solar:bot-linear"}
       title={bare ? undefined : "Agent"}
       sx={bare ? { pt: 1.5 } : undefined}
     >
@@ -542,7 +542,7 @@ export function AgentCard({
         <TableBody>
           {tools.map((name) => (
             <TableRow key={name}>
-              <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>
+              <TableCell sx={{ fontFamily: "monospace", fontSize: 11 }}>
                 {name}
               </TableCell>
               {agents.map((a) => {

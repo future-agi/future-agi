@@ -14,8 +14,13 @@ from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.span_reader import (
     _DATA_KEYS,
+    BoundedSpanList,
     CHSpanReader,
     _row_to_chspan,
+)
+from tracer.utils.eval import (
+    SESSION_CONTEXT_IO_READ_MAX_CHARS,
+    SESSION_CONTEXT_SPAN_READ_CAP,
 )
 
 pytestmark = pytest.mark.unit
@@ -104,7 +109,12 @@ def preview(monkeypatch):
         "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
         resolve,
     )
-    project_filter = Mock(return_value=SimpleNamespace(exists=lambda: True))
+    project_filter = Mock(
+        return_value=SimpleNamespace(
+            exists=lambda: True,
+            values_list=lambda *_args, **_kwargs: [PROJECT_ID],
+        )
+    )
     monkeypatch.setattr(Project.objects, "filter", project_filter)
     trace_filter = Mock(return_value=_TraceQuery())
     monkeypatch.setattr(Trace.objects, "filter", trace_filter)
@@ -112,7 +122,9 @@ def preview(monkeypatch):
     reader.__enter__.return_value = reader
     reader._resolve_session_ids_to_canonical.return_value = {SESSION_ID: CANONICAL_ID}
     reader.session_trace_ids.return_value = [TRACE_ID]
-    reader.list_by_session.return_value = []
+    # Test Evaluation reads the session capped (the context digest is on by
+    # default there); see build_session_context.
+    reader.list_by_session_bounded.return_value = BoundedSpanList(spans=[], total=0)
     get_reader = Mock(return_value=reader)
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", get_reader)
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
@@ -131,6 +143,9 @@ def preview(monkeypatch):
         }
     )
     monkeypatch.setattr(playground, "run_eval_func", run_eval)
+    monkeypatch.setattr(
+        playground, "session_context_for_run", lambda context, _org: context
+    )
 
     def post(*, authenticated=True, **overrides):
         payload = {
@@ -148,7 +163,7 @@ def preview(monkeypatch):
         force_authenticate(
             request,
             user=(
-                SimpleNamespace(is_authenticated=True)
+                SimpleNamespace(is_authenticated=True, pk="user-1")
                 if authenticated
                 else AnonymousUser()
             ),
@@ -232,7 +247,9 @@ def test_preview_dispatches_coverage_aware_session_context(
     for span in spans:
         if span.attrs_string.get("fi.cost.kind") == "unknown":
             assert span.cost is None
-    preview.reader.list_by_session.return_value = spans
+    preview.reader.list_by_session_bounded.return_value = BoundedSpanList(
+        spans=spans, total=len(spans)
+    )
 
     response = preview.post()
 
@@ -273,22 +290,48 @@ def test_preview_dispatches_coverage_aware_session_context(
     if unknown:
         assert "NOT a complete total" in context["cost_note"][:60]
         assert "Unknown price is not free" in context["cost_note"]
-    preview.resolve.assert_called_once_with([UUID(SESSION_ID)])
-    preview.project_filter.assert_called_once_with(
-        id=PROJECT_ID, organization=preview.org
+    preview.resolve.assert_called_once_with(
+        [UUID(SESSION_ID)], project_ids=[PROJECT_ID]
     )
+    preview.project_filter.assert_called_once_with(organization=preview.org)
     preview.reader._resolve_session_ids_to_canonical.assert_called_once_with(
         [SESSION_ID]
     )
     preview.reader.session_trace_ids.assert_called_once_with(PROJECT_ID, CANONICAL_ID)
-    preview.reader.list_by_session.assert_called_once_with(
-        CANONICAL_ID, project_id=PROJECT_ID
+    preview.reader.list_by_session_bounded.assert_called_once_with(
+        CANONICAL_ID,
+        limit=SESSION_CONTEXT_SPAN_READ_CAP,
+        io_max_chars=SESSION_CONTEXT_IO_READ_MAX_CHARS,
+        project_id=PROJECT_ID,
     )
+    preview.reader.list_by_session.assert_not_called()
     preview.trace_filter.assert_called_once_with(
         project_id=PROJECT_ID,
         id__in=[TRACE_ID],
         deleted=False,
     )
+
+
+def test_preview_without_the_digest_still_caps_the_session_read(preview, settings):
+    """AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND off: no ``span_io``, but the
+    session read stays capped."""
+    settings.AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = False
+    preview.reader.list_by_session_bounded.return_value = BoundedSpanList(
+        spans=[_span()], total=1
+    )
+
+    assert preview.post().status_code == 200
+
+    context = preview.run_eval.call_args.kwargs["session_context"]
+    assert context["total_spans"] == 1
+    assert "span_io" not in context
+    preview.reader.list_by_session_bounded.assert_called_once_with(
+        CANONICAL_ID,
+        limit=SESSION_CONTEXT_SPAN_READ_CAP,
+        io_max_chars=SESSION_CONTEXT_IO_READ_MAX_CHARS,
+        project_id=PROJECT_ID,
+    )
+    preview.reader.list_by_session.assert_not_called()
 
 
 def test_preview_preserves_session_metadata_fallbacks(preview):
@@ -317,7 +360,7 @@ def test_preview_never_reads_session_usage_without_verified_project(
     if unavailable == "missing":
         preview.resolve.return_value = {}
     elif unavailable == "foreign-project":
-        preview.project_filter.return_value.exists = lambda: False
+        preview.fields["project_id"] = str(uuid4())
     else:
         preview.project_filter.side_effect = RuntimeError("project lookup unavailable")
     assert preview.post().status_code == 200
@@ -327,7 +370,7 @@ def test_preview_never_reads_session_usage_without_verified_project(
 
 
 @pytest.mark.parametrize(
-    "method", ["_resolve_session_ids_to_canonical", "list_by_session"]
+    "method", ["_resolve_session_ids_to_canonical", "list_by_session_bounded"]
 )
 def test_preview_does_not_publish_zero_context_on_read_failure(preview, method):
     getattr(preview.reader, method).side_effect = RuntimeError("telemetry unavailable")

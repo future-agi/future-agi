@@ -33,8 +33,12 @@ def _budget_key_entries(budgets: Any) -> dict[str, Any]:
 
 def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     """Map each identifier in ``budgets.keys`` / ``budgets.key_limits`` to the
-    matching organization gateway API key (by id, gateway_key_id, name, or
-    key_prefix).
+    matching organization gateway API key by ``gateway_key_id`` or ``name``.
+
+    These are the only key identities the gateway budget plugin can match: the
+    auth plugin sets ``auth_key_id`` (the gateway key id) and ``auth_key_name``
+    and nothing else. A Django key UUID or a key prefix would save as matched
+    but never be enforced, so neither counts as a match.
     """
     entries = _budget_key_entries(budgets)
     if not entries:
@@ -43,10 +47,8 @@ def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     by_token: dict[str, AgentccAPIKey] = {}
     for key in keys:
         for candidate in (
-            str(key.id),
             (key.gateway_key_id or "").strip(),
             (key.name or "").strip(),
-            (key.key_prefix or "").strip(),
         ):
             if candidate and candidate not in by_token:
                 by_token[candidate] = key
@@ -72,10 +74,21 @@ def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     return result
 
 
-def budget_keys_validation_error(org, budgets: Any) -> str | None:
-    """Return an error string if ``budgets.keys`` references unknown gateway keys."""
+def budget_keys_validation_error(
+    org, budgets: Any, *, stored_budgets: Any = None
+) -> str | None:
+    """Return an error string if ``budgets.keys`` references unknown gateway keys.
+
+    An identifier already in ``stored_budgets`` is not refused: one saved earlier
+    (by key id or prefix, or for a key since deleted) must not block other saves.
+    """
     matches = match_budget_keys(org, budgets)
-    unmatched = [ident for ident, info in matches.items() if not info["matched"]]
+    stored = _budget_key_entries(stored_budgets)
+    unmatched = [
+        ident
+        for ident, info in matches.items()
+        if not info["matched"] and ident not in stored
+    ]
     if not unmatched:
         return None
     joined = ", ".join(sorted(unmatched))

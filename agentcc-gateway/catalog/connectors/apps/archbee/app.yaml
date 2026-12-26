@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "archbee"
-version: "1.0.0"
+version: "1.0.1"
 name: "Archbee"
 description: "Product and developer documentation workspace with versioned spaces and OpenAPI."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.archbee.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.archbee.com"

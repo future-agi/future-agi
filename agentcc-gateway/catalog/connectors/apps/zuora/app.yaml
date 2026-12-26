@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zuora"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zuora"
 description: "Enterprise subscription management and monetization suite for complex B2B pricing and billing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.zuora.com/v1-api-reference/introduction/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.zuora.com/v1-api-reference/introduction/"

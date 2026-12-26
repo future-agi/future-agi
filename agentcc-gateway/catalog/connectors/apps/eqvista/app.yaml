@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "eqvista"
-version: "1.0.0"
+version: "1.0.1"
 name: "Eqvista Equity"
 description: "Equity management platform for cap tables, electronic share certificates, and 409A valuations."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://eqvista.com/help-center/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://eqvista.com/help-center/"

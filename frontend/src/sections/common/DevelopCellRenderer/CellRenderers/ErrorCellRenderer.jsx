@@ -1,5 +1,15 @@
 /* eslint-disable react/prop-types */
-import React from "react";
+import React, { createContext, useContext } from "react";
+import * as ReactQuery from "@tanstack/react-query";
+
+const FALLBACK_QUERY_CLIENT_CONTEXT = createContext(null);
+const getQueryClientContext = () => {
+  try {
+    return ReactQuery.QueryClientContext ?? FALLBACK_QUERY_CLIENT_CONTEXT;
+  } catch {
+    return FALLBACK_QUERY_CLIENT_CONTEXT;
+  }
+};
 import PropTypes from "prop-types";
 import { Box, Button, IconButton, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -10,10 +20,18 @@ import { ShowComponent } from "src/components/show";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useNavigate } from "react-router-dom";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { EXECUTE_CODE_COLUMN_OFFERED } from "src/sections/develop-detail/AddColumn/common";
+import { codeCellReason } from "src/sections/develop-detail/AddColumn/ExecuteCode/codeCellReason";
+import {
+  OPEN_SETTINGS_LABEL,
+  SELF_HOST_USAGE_LIMIT_MESSAGE,
+} from "src/constants/usageCopy";
 
 // Error codes emitted by backend's usage pre-check (see CheckResult.error_code).
 const USAGE_LIMIT_CTA = {
   FREE_TIER_LIMIT: "Upgrade for more usage",
+  DEVELOPER_CREDITS_EXHAUSTED: "Upgrade for more usage",
   RATE_LIMITED: "Upgrade to raise rate limit",
   ENTITLEMENT_LIMIT: "Upgrade to increase limits",
   ENTITLEMENT_DENIED: "Upgrade plan to unlock",
@@ -39,21 +57,53 @@ const parseValueInfos = (raw) => {
   return raw;
 };
 
-const ErrorCellRenderer = ({
+const DeploymentAwareErrorCell = ({
   valueReason,
   formattedValueReason,
   props,
   onRerun,
 }) => {
+  const { isCloud } = useDeploymentMode();
+  return (
+    <ErrorCellRendererBody
+      valueReason={valueReason}
+      formattedValueReason={formattedValueReason}
+      props={props}
+      onRerun={onRerun}
+      isCloud={isCloud}
+    />
+  );
+};
+
+const ErrorCellRenderer = (cellProps) => {
+  const hasQueryClient = Boolean(useContext(getQueryClientContext()));
+  return hasQueryClient ? (
+    <DeploymentAwareErrorCell {...cellProps} />
+  ) : (
+    <ErrorCellRendererBody {...cellProps} isCloud />
+  );
+};
+
+const ErrorCellRendererBody = ({
+  valueReason,
+  formattedValueReason,
+  props,
+  onRerun,
+  isCloud,
+}) => {
   const navigate = useNavigate();
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
+  // Experiment grid columns carry the raw column_config (origin_type) and its
+  // rows the rows-API row_id; the camelCase keys are the dataset grid's,
+  // which keeps its app fields under colDef.context.
+  const col = props?.colDef?.context?.col ?? props?.colDef?.col;
   const showRerun = ["experiment", "evaluation"].includes(
-    props?.colDef?.col?.originType,
+    col?.originType ?? col?.origin_type,
   );
 
-  const columnId = props?.colDef?.col?.id;
+  const columnId = col?.id;
 
-  const rowId = props?.data?.rowId;
+  const rowId = props?.data?.row_id ?? props?.data?.rowId;
 
   const cellData = props?.data?.[props?.column?.colId];
   const valueInfos = parseValueInfos(
@@ -62,15 +112,20 @@ const ErrorCellRenderer = ({
   const errorCode = valueInfos?.error_code;
   const isUsageLimit = USAGE_LIMIT_ERROR_CODES.has(errorCode);
   const upgradeCta = valueInfos?.upgrade_cta || valueInfos?.upgradeCta;
-  const ctaText =
-    USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage";
+  const ctaText = isCloud
+    ? USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage"
+    : SELF_HOST_USAGE_LIMIT_MESSAGE;
   const limitMessage =
     valueInfos?.reason ||
     (typeof cellData?.value === "string" ? cellData.value : "Limit reached");
 
   const handleUpgrade = (e) => {
     e.stopPropagation();
-    navigate(paths.dashboard.settings.pricing);
+    navigate(
+      isCloud
+        ? paths.dashboard.settings.pricing
+        : paths.dashboard.settings.root,
+    );
   };
 
   if (isUsageLimit) {
@@ -97,7 +152,7 @@ const ErrorCellRenderer = ({
         >
           <Iconify
             icon="solar:lock-linear"
-            width={16}
+            width={14}
             sx={{ flexShrink: 0, color: "text.primary" }}
           />
           <Typography typography="s2">{ctaText}</Typography>
@@ -116,8 +171,48 @@ const ErrorCellRenderer = ({
               },
             }}
           >
-            Upgrade
+            {isCloud ? "Upgrade" : OPEN_SETTINGS_LABEL}
           </Button>
+        </Box>
+      </CustomTooltip>
+    );
+  }
+
+  const codeReason =
+    EXECUTE_CODE_COLUMN_OFFERED &&
+    (col?.originType ?? col?.origin_type) === "python_code"
+      ? codeCellReason(cellData)
+      : "";
+
+  if (codeReason) {
+    return (
+      <CustomTooltip
+        show={true}
+        title={codeReason}
+        enterDelay={500}
+        arrow
+        type="black"
+        size="small"
+        slotProps={tooltipSlotProp}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            height: "100%",
+            width: "100%",
+            px: 1,
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            typography="s1"
+            color="error.main"
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
+            {codeReason}
+          </Typography>
         </Box>
       </CustomTooltip>
     );
@@ -257,7 +352,7 @@ const ErrorCellRenderer = ({
   );
 };
 
-ErrorCellRenderer.propTypes = {
+DeploymentAwareErrorCell.propTypes = ErrorCellRenderer.propTypes = {
   valueReason: PropTypes.any,
   formattedValueReason: PropTypes.func.isRequired,
   props: PropTypes.object,

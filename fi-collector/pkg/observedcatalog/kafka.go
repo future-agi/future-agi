@@ -27,15 +27,23 @@ type Sink interface {
 }
 
 // KafkaConfig describes the topic and group. Retention is the topic's
-// retention.ms as a duration, used only to express consumer lag as a share of
-// retention; zero means unknown.
+// retention.ms as a duration and RetentionBytes is retention.bytes, used only
+// to express consumer lag as a share of retention; zero means unknown.
+const (
+	OffsetResetEarliest = "earliest"
+	OffsetResetLatest   = "latest"
+	OffsetResetNone     = "none"
+)
+
 type KafkaConfig struct {
-	Brokers   []string
-	Topic     string
-	Group     string
-	ClientID  string
-	Timeout   time.Duration
-	Retention time.Duration
+	Brokers           []string
+	Topic             string
+	Group             string
+	ClientID          string
+	Timeout           time.Duration
+	Retention         time.Duration
+	RetentionBytes    int64
+	OffsetResetPolicy string `yaml:"offset_reset_policy"`
 }
 
 func (c KafkaConfig) normalized() (KafkaConfig, error) {
@@ -65,8 +73,17 @@ func (c KafkaConfig) normalized() (KafkaConfig, error) {
 	if len(c.ClientID) > 255 || strings.TrimSpace(c.ClientID) != c.ClientID {
 		return c, errors.New("observedcatalog: invalid Kafka client ID")
 	}
-	if c.Retention < 0 {
+	if c.Retention < 0 || c.RetentionBytes < 0 {
 		return c, errors.New("observedcatalog: invalid Kafka retention")
+	}
+	c.OffsetResetPolicy = strings.ToLower(strings.TrimSpace(c.OffsetResetPolicy))
+	if c.OffsetResetPolicy == "" {
+		c.OffsetResetPolicy = OffsetResetEarliest
+	}
+	switch c.OffsetResetPolicy {
+	case OffsetResetEarliest, OffsetResetLatest, OffsetResetNone:
+	default:
+		return KafkaConfig{}, fmt.Errorf("observedcatalog: invalid offset_reset_policy %q: must be one of earliest, latest, none", c.OffsetResetPolicy)
 	}
 	return c, nil
 }
@@ -167,14 +184,16 @@ type Consumer struct {
 }
 
 // partitionLag is the reporting state of one partition: the high watermark of
-// the latest poll, the next offset confirmed by a commit, and the timestamp
-// of the last confirmed record.
+// the latest poll, the next offset confirmed by a commit, the timestamp of the
+// last confirmed record, and cumulative confirmed record counts and bytes.
 type partitionLag struct {
-	highWatermark int64
-	committed     int64
-	committedAt   time.Time
-	hasHighWater  bool
-	hasCommit     bool
+	highWatermark    int64
+	committed        int64
+	committedAt      time.Time
+	committedRecords uint64
+	committedBytes   uint64
+	hasHighWater     bool
+	hasCommit        bool
 }
 
 // defaultLagInterval is the least spacing between consumer lag lines.
@@ -230,7 +249,7 @@ func newRecordSource(cfg KafkaConfig, onJoined func()) (RecordSource, error) {
 	// Writes in a poll share a 60-second deadline. The final commit has its
 	// own 30-second budget, leaving headroom for the rebalance.
 	// Assignment callbacks also run for an empty assignment.
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(consumeResetOffset(cfg.OffsetResetPolicy)), kgo.WithLogger(kgoWarnLogger{}), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
 		kgo.OnPartitionsAssigned(func(context.Context, *kgo.Client, map[string][]int32) { onJoined() }))
 	if err != nil {
 		return nil, err
@@ -322,11 +341,12 @@ func (c *Consumer) processWithin(ctx, pollCtx context.Context) (err error) {
 }
 
 type consumerBatch struct {
-	rows    Batch
-	bytes   int
-	offsets map[int32]kgo.EpochOffset
-	counts  map[int32]uint64
-	stamps  map[int32]time.Time
+	rows           Batch
+	bytes          int
+	offsets        map[int32]kgo.EpochOffset
+	counts         map[int32]uint64
+	partitionBytes map[int32]uint64
+	stamps         map[int32]time.Time
 }
 
 // noteHighWatermarks records each healthy partition's high watermark from a
@@ -346,9 +366,10 @@ func (c *Consumer) noteHighWatermarks(fetches kgo.Fetches) {
 	})
 }
 
-// noteCommit records a confirmed commit: the next offset of the partition and
-// the timestamp of the last record it covers.
-func (c *Consumer) noteCommit(partition int32, next int64, last time.Time) {
+// noteCommit records a confirmed commit: the next offset of the partition, the
+// timestamp of the last record it covers, and the committed record count and
+// payload byte total for mean record-size estimation.
+func (c *Consumer) noteCommit(partition int32, next int64, last time.Time, records, bytes uint64) {
 	if !c.lagReporting {
 		return
 	}
@@ -356,6 +377,8 @@ func (c *Consumer) noteCommit(partition int32, next int64, last time.Time) {
 	defer c.lagMu.Unlock()
 	state := c.lagState(partition)
 	state.committed, state.committedAt, state.hasCommit = next, last, true
+	state.committedRecords += records
+	state.committedBytes += bytes
 }
 
 // notePoll records that a poll returned, with or without records.
@@ -393,7 +416,7 @@ func (c *Consumer) lagState(partition int32) *partitionLag {
 // offset; its age is the time since the last committed record's timestamp,
 // and zero when the partition is caught up or the record has no timestamp.
 // It requires lagMu.
-func (c *Consumer) lagSummary(now time.Time) (partitions int, maxRecords int64, maxSeconds float64) {
+func (c *Consumer) lagSummary(now time.Time) (partitions int, maxRecords int64, maxSeconds float64, maxBytesEst float64) {
 	for _, state := range c.lag {
 		if !state.hasCommit || !state.hasHighWater {
 			continue
@@ -404,8 +427,12 @@ func (c *Consumer) lagSummary(now time.Time) (partitions int, maxRecords int64, 
 		if records > 0 && !state.committedAt.IsZero() {
 			maxSeconds = max(maxSeconds, now.Sub(state.committedAt).Seconds())
 		}
+		if records > 0 && state.committedRecords > 0 {
+			meanBytes := float64(state.committedBytes) / float64(state.committedRecords)
+			maxBytesEst = max(maxBytesEst, float64(records)*meanBytes)
+		}
 	}
-	return partitions, maxRecords, maxSeconds
+	return partitions, maxRecords, maxSeconds, maxBytesEst
 }
 
 // reportLag emits one lag line, at most once per lagInterval across the poll
@@ -422,11 +449,16 @@ func (c *Consumer) reportLag(ctx context.Context) {
 		return
 	}
 	c.lastLagLine = now
-	partitions, maxRecords, maxSeconds := c.lagSummary(now)
+	partitions, maxRecords, maxSeconds, maxBytesEst := c.lagSummary(now)
 	retention := c.cfg.Retention.Seconds()
 	ratio := 0.0
 	if retention > 0 {
 		ratio = maxSeconds / retention
+	}
+	retentionBytes := c.cfg.RetentionBytes
+	bytesRatio := 0.0
+	if retentionBytes > 0 {
+		bytesRatio = maxBytesEst / float64(retentionBytes)
 	}
 	sincePoll := 0.0
 	if !c.lastPoll.IsZero() {
@@ -436,6 +468,8 @@ func (c *Consumer) reportLag(ctx context.Context) {
 		slog.String("topic", c.cfg.Topic), slog.Int("partitions", partitions),
 		slog.Int64("max_lag_records", maxRecords), slog.Float64("max_lag_seconds", maxSeconds),
 		slog.Float64("retention_seconds", retention), slog.Float64("lag_retention_ratio", ratio),
+		slog.Float64("max_lag_bytes_est", maxBytesEst),
+		slog.Int64("retention_bytes", retentionBytes), slog.Float64("lag_retention_bytes_ratio", bytesRatio),
 		slog.Float64("seconds_since_last_poll", sincePoll))
 }
 
@@ -497,10 +531,11 @@ func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch
 		if batch == nil || batch.bytes+len(record.Value) > MaxRecordBytes ||
 			len(batch.rows.Keys)+len(batch.rows.Values)+len(rows.Keys)+len(rows.Values) > MaxRecordRows {
 			batches = append(batches, consumerBatch{
-				rows:    rows,
-				offsets: make(map[int32]kgo.EpochOffset),
-				counts:  make(map[int32]uint64),
-				stamps:  make(map[int32]time.Time),
+				rows:           rows,
+				offsets:        make(map[int32]kgo.EpochOffset),
+				counts:         make(map[int32]uint64),
+				partitionBytes: make(map[int32]uint64),
+				stamps:         make(map[int32]time.Time),
 			})
 			batch = &batches[len(batches)-1]
 		} else {
@@ -509,6 +544,7 @@ func decodeConsumerBatches(topic string, records []*kgo.Record) ([]consumerBatch
 		}
 		batch.bytes += len(record.Value)
 		batch.counts[record.Partition]++
+		batch.partitionBytes[record.Partition] += uint64(len(record.Value))
 		if next := record.Offset + 1; next > batch.offsets[record.Partition].Offset {
 			batch.offsets[record.Partition] = kgo.EpochOffset{Epoch: record.LeaderEpoch, Offset: next}
 			batch.stamps[record.Partition] = record.Timestamp
@@ -565,7 +601,13 @@ func (c *Consumer) commitBatch(ctx context.Context, batch consumerBatch) error {
 			c.committedOffsets = make(map[int32]int64)
 		}
 		c.committedOffsets[partition] = offset.Offset
-		c.noteCommit(partition, offset.Offset, batch.stamps[partition])
+		c.noteCommit(
+			partition,
+			offset.Offset,
+			batch.stamps[partition],
+			batch.counts[partition],
+			batch.partitionBytes[partition],
+		)
 		c.processedRecords += batch.counts[partition]
 	}
 	if failure != nil {
@@ -673,5 +715,31 @@ func (c *Consumer) Run(ctx context.Context) error {
 func (c *Consumer) Close() {
 	if c != nil && c.source != nil {
 		c.source.CloseAllowingRebalance()
+	}
+}
+
+func consumeResetOffset(policy string) kgo.Offset {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case OffsetResetLatest:
+		return kgo.NewOffset().AtEnd()
+	case OffsetResetNone:
+		return kgo.NoResetOffset()
+	default:
+		return kgo.NewOffset().AtStart()
+	}
+}
+
+type kgoWarnLogger struct{}
+
+func (kgoWarnLogger) Level() kgo.LogLevel {
+	return kgo.LogLevelWarn
+}
+
+func (kgoWarnLogger) Log(level kgo.LogLevel, msg string, keyvals ...any) {
+	switch level {
+	case kgo.LogLevelError:
+		slog.Default().Error("observedcatalog kafka: "+msg, keyvals...)
+	case kgo.LogLevelWarn:
+		slog.Default().Warn("observedcatalog kafka: "+msg, keyvals...)
 	}
 }

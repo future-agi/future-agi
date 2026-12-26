@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oh-dear"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oh Dear"
 description: "Monitor sites with Oh Dear uptime checks, cron checks, broken link crawls, and status pages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://ohdear.app/docs/integrations/the-oh-dear-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://ohdear.app/docs/integrations/the-oh-dear-api"

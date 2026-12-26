@@ -29,7 +29,6 @@ async def _accept_inner(scope, receive, send):
         "/ws/falcon-ai/",
         "/ws/prompt-stream/",
         "/ws/simulation-updates/",
-        "/ws/graphs/",
     ],
 )
 def test_query_token_is_refused_with_4003_and_logs_path_only(path):

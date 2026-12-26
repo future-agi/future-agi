@@ -25,6 +25,20 @@ describe("normalizeGateway", () => {
     expect(normalized.base_url).toBe("http://localhost:8080/v1");
   });
 
+  it("reads whether this release runs console test requests, unknown when not sent", () => {
+    expect(
+      normalizeGateway({ id: "default", delegated_playground_available: false })
+        .delegatedPlaygroundAvailable,
+    ).toBe(false);
+    expect(
+      normalizeGateway({ id: "default", delegated_playground_available: true })
+        .delegatedPlaygroundAvailable,
+    ).toBe(true);
+    expect(
+      normalizeGateway({ id: "default" }).delegatedPlaygroundAvailable,
+    ).toBeUndefined();
+  });
+
   it("preserves existing camelCase values when both shapes are present", () => {
     const normalized = normalizeGateway({
       baseUrl: "https://ui.example/v1",

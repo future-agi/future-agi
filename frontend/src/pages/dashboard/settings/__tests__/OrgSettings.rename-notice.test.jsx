@@ -218,6 +218,29 @@ describe("Org Settings rename confirmation", () => {
     await reloadedPage();
     expect(shownMessages()).toEqual([]);
   });
+
+  it("shows the reason from an answer as the API client passes it on", async () => {
+    // The body, flat, plus statusCode: there is no `response` to read.
+    h.patch.mockRejectedValue({
+      status: false,
+      result: "Only owners and admins can update organization settings.",
+      code: "permission_denied",
+      statusCode: 403,
+    });
+    showOrgSettings();
+    fireEvent.click(screen.getByLabelText(EDIT_CONTROL));
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Refused" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    await waitFor(() =>
+      expect(shownMessages()).toEqual([
+        "Only owners and admins can update organization settings.",
+      ]),
+    );
+  });
 });
 
 describe("Org Settings wording", () => {

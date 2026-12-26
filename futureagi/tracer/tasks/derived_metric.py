@@ -29,7 +29,9 @@ def compute_derived_metric(run_id: str) -> None:
 @temporal_activity(
     name="tracer.dispatch_derived_metrics",
     queue="tasks_s",
-    time_limit=50,
+    # The tick runs for DISPATCH_TICK_SECONDS and a last round may enqueue with
+    # a 10 s dispatch timeout each; keep real room after it.
+    time_limit=90,
     max_retries=0,
 )
 def dispatch_derived_metrics() -> int:

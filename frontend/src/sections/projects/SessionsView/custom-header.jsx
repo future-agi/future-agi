@@ -22,7 +22,8 @@ const CustomHeader = (props) => {
   const renderIcon = () => {
     if (
       props?.group ||
-      props?.column?.colDef?.col?.groupBy === "Evaluation Metrics"
+      (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)
+        ?.groupBy === "Evaluation Metrics"
     ) {
       return (
         <Box
@@ -77,8 +78,8 @@ const CustomHeader = (props) => {
         >
           <Iconify
             icon="solar:clock-circle-linear"
-            width="16px"
-            height="16px"
+            width="14px"
+            height="14px"
             color="text.secondary"
           />
         </Box>
@@ -108,7 +109,7 @@ const CustomHeader = (props) => {
           <SvgColor
             // @ts-ignore
             src={`/assets/icons/components/ic_cost.svg`}
-            sx={{ width: 16, height: 16 }}
+            sx={{ width: 14, height: 14 }}
           />
         </Box>
       );
@@ -134,8 +135,8 @@ const CustomHeader = (props) => {
         <SvgColor
           src="/assets/icons/ic_col_header.svg"
           sx={{
-            height: 20,
-            width: 20,
+            height: 18,
+            width: 18,
           }}
         />
       </Box>
@@ -192,8 +193,12 @@ const CustomHeader = (props) => {
         {sortable && (
           <Iconify
             className="sort-hint"
-            icon={sort === "asc" ? "mdi:arrow-up" : "mdi:arrow-down"}
-            width={14}
+            icon={
+              sort === "asc"
+                ? "solar:arrow-up-linear"
+                : "solar:arrow-down-linear"
+            }
+            width={13}
             sx={{
               color: sort ? "primary.main" : "text.disabled",
               opacity: sort ? 1 : 0,

@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Stack, Typography } from "@mui/material";
@@ -97,7 +99,10 @@ export function waitingTitle(pending) {
  * [Compare to baseline]` (S2: runs, baseline, cand). Dismissible.
  */
 function ResultsLandedBanner({ run, datasetId, onDismiss }) {
-  const { data: first } = useRunAnalysis(datasetId, { runIds: [run.run_id] });
+  const { data: first } = useRunAnalysis(datasetId, {
+    runIds: [run.run_id],
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.analysis),
+  });
   const baseId =
     first?.dataset_baseline?.run_id ??
     first?.dataset_baseline?.baseline_run_id ??
@@ -106,7 +111,9 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
   const { data: vs } = useRunAnalysis(datasetId, {
     runIds: pair ? [baseId, run.run_id] : [],
     baselineId: pair ? baseId : undefined,
-    enabled: Boolean(pair),
+    enabled:
+      Boolean(pair) &&
+      isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.analysis),
   });
   // Tasks that got worse (the Matrix rule, R3 P5), from the same analysis.
   const worse =
@@ -139,7 +146,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <Iconify
           icon="solar:check-circle-linear"
-          width={18}
+          width={16}
           sx={{ color: "success.main" }}
         />
         <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -172,7 +179,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
             aria-label="Dismiss"
             sx={{ minWidth: 28, px: 0.5, color: "text.secondary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={16} />
+            <Iconify icon="solar:close-circle-linear" width={14} />
           </Button>
         </CustomTooltip>
       </Stack>
@@ -219,9 +226,13 @@ export default function ExternalRunWaitingBanner({ experimentId, runs = [] }) {
   const datasetId = detail?.dataset_id ?? detail?.dataset?.id ?? null;
   const waitingKey = waiting.map((r) => r.run_id).join(",");
   // IT-R1 G1 P4: each waiting run's own command needs its config (R1).
-  const { data: configs } = useRunConfigs(datasetId, {
-    enabled: Boolean(datasetId && waiting.length),
-  });
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const { data: configs } = useRunConfigs(
+    runCatalogOffered ? datasetId : null,
+    {
+      enabled: Boolean(runCatalogOffered && datasetId && waiting.length),
+    },
+  );
   const configOf = (id) =>
     (configs?.results ?? []).find((r) => (r.run_id ?? r.id) === id)?.config ??
     null;
@@ -282,7 +293,7 @@ export default function ExternalRunWaitingBanner({ experimentId, runs = [] }) {
       })}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="solar:programming-linear" width={18} sx={{ color: "info.main" }} />
+        <Iconify icon="solar:programming-linear" width={16} sx={{ color: "info.main" }} />
         <Typography
           typography="s1"
           fontWeight="fontWeightMedium"

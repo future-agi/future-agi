@@ -89,7 +89,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     ],
     backendChecks: [
       'the gateway answers all three completions with HTTP 200, a request id and the requested model',
-      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with no cost_source, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
+      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with cost_source org_custom, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
       'the request-logs list and detail endpoints return the same three request IDs, costs and cost sources as the stored rows',
       'the table shows Unpriced with the explanatory tooltip only for the unpriced row, $0.00 for the free row and the formatted API cost for gpt-4o-mini',
       'each request drawer shows the same Cost as its table row',
@@ -178,7 +178,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
         }]));
       }, { ...LOG_VISIBLE, message: 'stored request logs' }).toEqual({
         [requestIds[unpricedModel]]: { status: 200, cost: 0, source: 'unpriced' },
-        [requestIds[freeModel]]: { status: 200, cost: 0, source: null },
+        [requestIds[freeModel]]: { status: 200, cost: 0, source: 'org_custom' },
         [requestIds[PRICED_MODEL]]: { status: 200, cost: 'positive', source: 'catalogue' },
       });
     });
@@ -202,7 +202,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(Number(apiRows[unpricedModel].cost)).toBe(0);
       expect(apiRows[unpricedModel].metadata?.cost_source).toBe('unpriced');
       expect(Number(apiRows[freeModel].cost)).toBe(0);
-      expect(apiRows[freeModel].metadata?.cost_source).toBeUndefined();
+      expect(apiRows[freeModel].metadata?.cost_source).toBe('org_custom');
       expect(Number(apiRows[PRICED_MODEL].cost)).toBeGreaterThan(0);
     });
     // The list API's own value for the priced row, the same value the table and drawer receive.
@@ -228,10 +228,10 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(costCellText(pricedCost())).not.toBe('$0.00');
       await expect(costCell(unpricedModel)).toHaveText(EMPTY_COST);
       await expect(costCell(unpricedModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
-      // Zero-rate org custom pricing leaves cost_source null (finalize.go:222-227);
-      // logCost.js renders that as EMPTY_COST titled NO_CHARGE ("No charge computed"), not NO_PRICE.
-      await expect(costCell(freeModel)).toHaveText(EMPTY_COST);
-      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(1);
+      // Zero-rate org custom pricing is stored with cost_source org_custom (plugins/cost/finalize.go);
+      // logCost.js reads a zero cost with a cost source as a computed charge: $0.00, not NO_CHARGE or NO_PRICE.
+      await expect(costCell(freeModel)).toHaveText('$0.00');
+      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(0);
       await expect(costCell(freeModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(0);
       await expect(costCell(PRICED_MODEL)).toHaveText(costCellText(pricedCost()));
       await expect(page.locator('.ag-center-cols-container [col-id="builtin:cost"]').locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
@@ -270,8 +270,8 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     await test.step('backend check 5: drawer Cost for the free request', async () => {
       await openDrawer(freeModel);
       const cost = drawerCost(page);
-      await expect(cost).toContainText(EMPTY_COST);
-      await expect(cost.getByText(NO_CHARGE, { exact: true })).toBeVisible();
+      await expect(cost).toHaveText('Cost$0.00');
+      await expect(cost.getByText(NO_CHARGE, { exact: true })).toHaveCount(0);
       await expect(cost.getByText(NO_PRICE, { exact: true })).toHaveCount(0);
       await closeDrawer();
     }, { timeout: UI_READY });

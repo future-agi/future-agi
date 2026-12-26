@@ -95,3 +95,45 @@ class TestWebAuthnOriginResolution:
                 "https://proxy.acme.io",
             ]
             assert mock_create.called
+
+    @override_settings(
+        WEBAUTHN_RP_ID="localhost",
+        WEBAUTHN_ORIGIN="http://localhost:3000",
+        WEBAUTHN_ALLOWED_ORIGINS=["http://localhost:3000"],
+    )
+    def test_origin_mismatch_view_returns_configured_url_guidance(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from accounts.views.webauthn_views import PasskeyRegisterVerifyView
+
+        user = type("UserStub", (), {"id": "user-1", "is_authenticated": True})()
+        rf = APIRequestFactory()
+        req = rf.post(
+            "/accounts/passkeys/register/verify/",
+            {"credential": {"id": "c1"}, "name": "Laptop"},
+            format="json",
+        )
+        force_authenticate(req, user=user)
+        with (
+            patch.object(PasskeyRegisterVerifyView, "permission_classes", []),
+            patch(
+                "accounts.views.webauthn_views.cache.get",
+                return_value=b"challenge",
+            ),
+            patch(
+                "accounts.views.webauthn_views.cache.delete",
+                return_value=True,
+            ),
+            patch(
+                "accounts.views.webauthn_views.verify_registration",
+                side_effect=ValueError(
+                    "Unexpected clientDataJSON origin: http://localhost:3080"
+                ),
+            ),
+        ):
+            resp = PasskeyRegisterVerifyView.as_view()(req)
+        assert resp.status_code == 400
+        body = str(resp.data.get("result", ""))
+        assert "http://localhost:3000" in body
+        assert "FRONTEND_URL" in body
+        assert "WEBAUTHN_ALLOWED_ORIGINS" in body

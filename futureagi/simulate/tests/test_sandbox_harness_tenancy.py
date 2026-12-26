@@ -142,7 +142,13 @@ def test_creating_a_job_records_its_organization_and_workspace(user, workspace):
     client = APIClient()
     client.force_authenticate(user=user)
 
-    with patch(f"{CLIENT}.submit", return_value=_server_job("job-new")):
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="a" * 40,
+        ),
+        patch(f"{CLIENT}.submit", return_value=_server_job("job-new")),
+    ):
         response = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
         )

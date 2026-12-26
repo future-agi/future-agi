@@ -41,6 +41,7 @@ import { paths } from "src/routes/paths";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
 import ConfirmDialog from "../components/ConfirmDialog";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import SegmentedFilter from "../components/SegmentedFilter";
 import { GatewayFilterBar, GatewayPageFrame } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
@@ -637,6 +638,10 @@ const RequestExplorerSection = () => {
     timeWindow == null &&
     Boolean(listFilters.startedAfter || listFilters.startedBefore);
   const chips = useMemo(() => appliedFilterChips(listFilters), [listFilters]);
+  // A start another filter needs (useFilters withRequiredStart), not one the
+  // user chose: its chip says so by having nothing to remove.
+  const requiredStart =
+    Boolean(listFilters.startedAfter) && !searchParams.get("started_after");
 
   const page = parseInt(listFilters.page, 10) || 1;
   const newestFirst = !listFilters.sort || listFilters.sort === "-started_at";
@@ -821,7 +826,11 @@ const RequestExplorerSection = () => {
             </IconButton>
           </Tooltip>
 
-          <Button onClick={copyView} sx={phone ? { minHeight: 44 } : undefined}>
+          <Button
+            variant="outlined"
+            onClick={copyView}
+            sx={phone ? { minHeight: 44 } : undefined}
+          >
             Copy view link
           </Button>
 
@@ -829,6 +838,11 @@ const RequestExplorerSection = () => {
         </>
       }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       {phone && (
         <Typography
           role="status"
@@ -1004,12 +1018,17 @@ const RequestExplorerSection = () => {
                 size="small"
                 variant="outlined"
                 label={chip.label}
-                onDelete={() =>
-                  setFilters({
-                    ...listFilters,
-                    [chip.key]: undefined,
-                    page: undefined,
-                  })
+                onDelete={
+                  requiredStart && chip.key === "startedAfter"
+                    ? undefined
+                    : () =>
+                        setFilters({
+                          ...listFilters,
+                          [chip.key]: undefined,
+                          // Not left behind when the filter it is for goes.
+                          ...(requiredStart && { startedAfter: undefined }),
+                          page: undefined,
+                        })
                 }
                 deleteIcon={
                   <Box

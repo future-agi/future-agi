@@ -13,6 +13,7 @@ build* methods with minimal valid input.
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -140,6 +141,133 @@ def test_trace_list_v2_count_no_legacy():
     _assert_no_legacy(sql, "TraceList.build_count_query")
 
 
+COUNT_START = datetime(2026, 11, 1, 10, 37)
+COUNT_END = datetime(2026, 11, 2, 9, 12)
+
+
+def _created(op, *bounds):
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": op,
+            "filter_value": [bound.isoformat() for bound in bounds],
+        },
+    }
+
+
+def _windowed_count(*filters, **options):
+    builder = TraceListQueryBuilderV2(
+        project_id=PROJECT_ID,
+        filters=[_created("between", COUNT_START, COUNT_END), *filters],
+    )
+    return builder.build_count_query(**options)
+
+
+def test_trace_list_v2_quick_count_reads_the_part_hours_from_root_spans():
+    sql, params = _windowed_count()
+    _assert_no_legacy(sql, "TraceList.build_count_query")
+    # Whole hours from the rollup, the hours the window starts and ends in
+    # from the root spans inside it.
+    assert "FROM trace_count_rollup" in sql and "FROM spans" in sql
+    assert "toIntervalSecond(3599)" in sql and "INTERVAL 1 HOUR" not in sql
+    assert params["project_id"] == PROJECT_ID
+    assert (params["start_date"], params["end_date"]) == (COUNT_START, COUNT_END)
+
+
+def test_trace_list_v2_exact_count_never_reads_the_rollup():
+    sql, params = _windowed_count(exact=True)
+    assert "trace_count_rollup" not in sql
+    assert "uniqExact(trace_id)" in sql and "is_deleted = 0" in sql
+    assert (params["start_date"], params["end_date"]) == (COUNT_START, COUNT_END)
+
+
+def _statements(builder_class, **options):
+    """A builder's count and id statements for one window."""
+    made = []
+    for name in ("build_count_query", "build_id_query"):
+        builder = builder_class(
+            project_id=PROJECT_ID,
+            filters=[_created("between", COUNT_START, COUNT_END)],
+        )
+        builder.build()
+        made.append(getattr(builder, name)(**options))
+    return made
+
+
+@pytest.mark.parametrize(
+    "builder_class", [TraceListQueryBuilderV2, SpanListQueryBuilderV2]
+)
+def test_lists_look_for_deleted_spans_only_when_asked(builder_class):
+    for sql, _ in _statements(builder_class):
+        assert "is_deleted = 1" not in sql and "argMax" not in sql
+    # Asking for nothing is the statement as it was.
+    assert _statements(builder_class) == _statements(
+        builder_class, exclude_deleted=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("builder_class", "roots"),
+    [(TraceListQueryBuilderV2, True), (SpanListQueryBuilderV2, False)],
+)
+def test_count_and_ids_leave_out_unmerged_deletions_the_same_way(builder_class, roots):
+    predicates = []
+    for sql, params in _statements(builder_class, exclude_deleted=True):
+        _assert_no_legacy(sql, f"{builder_class.__name__} exclude_deleted")
+        assert "trace_count_rollup" not in sql and "FINAL" not in sql
+        assert (params["start_date"], params["end_date"]) == (COUNT_START, COUNT_END)
+        # The scan, the emptiness test, and the two lookups by key.
+        assert sql.count("is_deleted = 0") == 1
+        assert sql.count("is_deleted = 1") == 3
+        start = sql.index("AND (\n              (SELECT count()")
+        end = sql.index("HAVING argMax(is_deleted, _version) = 0", start)
+        predicates.append(sql[start:end])
+    count, ids = predicates
+    assert count == ids
+    # With no tombstone in the window the test is a constant.
+    assert "(SELECT count() FROM (SELECT 1 FROM spans" in count
+    assert "LIMIT 1)) = 0" in count
+    # Every version of a span shares its hour, so each lookup reaches past
+    # the window by one.
+    assert count.count("%(start_date)s - INTERVAL 1 HOUR") == 4
+    assert count.count("%(end_date)s + INTERVAL 1 HOUR") == 4
+    # Versions are compared by the whole sort key.
+    key = "project_id, observation_type, toStartOfHour(start_time), trace_id, id"
+    assert f"GROUP BY {key}, service_name" in count
+    # The trace scan names only columns of proj_root_spans; the span scan keeps
+    # the newest version, so a span sent again counts once.
+    assert ("parent_span_id = ''" in count) is roots
+    assert (f"OR ({key}, start_time) IN (" in count) is roots
+    assert (f"OR ({key}, service_name, _version) IN (" in count) is not roots
+
+
+@pytest.mark.parametrize(
+    "builder_class", [TraceListQueryBuilderV2, SpanListQueryBuilderV2]
+)
+def test_the_deleted_span_lookup_reads_every_project_of_a_set(builder_class):
+    projects = [PROJECT_ID, "22222222-2222-2222-2222-222222222222"]
+    for name in ("build_count_query", "build_id_query"):
+        builder = builder_class(
+            project_ids=projects,
+            filters=[_created("between", COUNT_START, COUNT_END)],
+        )
+        builder.build()
+        sql, params = getattr(builder, name)(exclude_deleted=True)
+        # The scan, the three tombstone lookups and the version read.
+        assert sql.count("project_id IN %(project_ids)s") == 5
+        assert "%(project_id)s" not in sql
+        assert params["project_ids"] == tuple(projects)
+
+
+def test_trace_list_v2_count_applies_a_date_exclusion():
+    hole = (COUNT_START + timedelta(hours=3), COUNT_START + timedelta(hours=5))
+    sql, params = _windowed_count(_created("not_between", *hole))
+    assert "trace_count_rollup" not in sql
+    assert "trace_count_time_exclusion_0_start" in params
+    assert "%(trace_count_time_exclusion_0_end)s" in sql
+
+
 def test_trace_list_v2_content_no_legacy():
     builder = _trace_list_builder()
     sql, _ = builder.build_content_query(
@@ -219,6 +347,11 @@ def test_voice_call_list_v2_count_no_legacy():
 
 
 def test_voice_call_list_v2_content_no_legacy():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
     root_identity = (
         PROJECT_ID,
         "trace-1",
@@ -229,9 +362,11 @@ def test_voice_call_list_v2_content_no_legacy():
         1_785_369_600_000_000,
         2,
     )
-    sql, params = _voice_call_builder().build_content_query(
-        span_ids=["sp1"], root_identities=[root_identity]
-    )
+    # The dev statement, built with no read-state probe (no database here).
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        sql, params = _voice_call_builder().build_content_query(
+            span_ids=["sp1"], root_identities=[root_identity]
+        )
     assert "FROM spans" in sql
     assert params["content_root_identities"] == (root_identity,)
     _assert_no_legacy(sql, "VoiceCallList.build_content_query")

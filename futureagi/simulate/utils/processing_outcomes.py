@@ -1,13 +1,64 @@
 from __future__ import annotations
 
-from typing import Optional
+import re
+from collections.abc import Mapping
+from typing import Any
+
+SILENT_AGENT_SKIP_REASON = "The agent never answered."
+CONCURRENCY_LIMIT_REASON = (
+    "Call did not connect: provider concurrency limit reached. "
+    "Reduce concurrent calls or increase the provider concurrency limit and rerun."
+)
+
+CONCURRENCY_LIMIT_REGEX_PATTERN = (
+    r"over[-_\s]?concurrency|"
+    r"concurrency[-_\s]?limit|"
+    r"concurrent[-_\s]?(?:call|session|request)s?[-_\s]?limit|"
+    r"too\s+many\s+concurrent|"
+    r"max(?:imum)?\s+concurren(?:t|cy)|"
+    r"rate\s+limit\s+exceeded"
+)
+
+_CONCURRENCY_LIMIT_RE = re.compile(CONCURRENCY_LIMIT_REGEX_PATTERN, re.IGNORECASE)
+
+
+def is_concurrency_limit_failure(*values: str | None) -> bool:
+    """Return True when any call error or ended_reason indicates a concurrency limit failure."""
+    return any(
+        isinstance(value, str)
+        and bool(value.strip())
+        and _CONCURRENCY_LIMIT_RE.search(value) is not None
+        for value in values
+    )
+
+
+# Dedicated key for withheld harness verdicts; platform eval jobs overwrite
+# ``processing_skip_reason`` but never this key.
+HARNESS_VERDICT_WITHHELD_KEY = "harness_verdict_withheld"
+
+
+def is_silent_agent_skip(call_metadata: Any) -> bool:
+    """Whether the call was withheld because the agent never answered it."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get("processing_skipped") is True
+        and call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+    )
+
+
+def is_harness_verdict_withheld(call_metadata: Any) -> bool:
+    """Whether the harness verdict of this call is withheld, whatever the receipt sealed."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+    )
 
 
 def set_processing_skip_metadata(
-    call_metadata: Optional[dict],
+    call_metadata: dict | None,
     *,
     skipped: bool,
-    reason: Optional[str] = None,
+    reason: str | None = None,
 ) -> dict:
     """Return call_metadata updated with general processing skip state."""
     metadata = dict(call_metadata or {})
@@ -19,7 +70,7 @@ def set_processing_skip_metadata(
 def build_skipped_eval_output_payload(
     *,
     eval_name: str,
-    reason: Optional[str],
+    reason: str | None,
 ) -> dict:
     """Build a standardized skipped eval output payload for UI rendering."""
     return {
@@ -59,7 +110,16 @@ def build_missing_input_eval_output_payload(
     return payload
 
 
-def record_missing_eval_input(call_execution, eval_config, error) -> dict | None:
+def record_missing_eval_input(
+    call_execution,
+    eval_config,
+    error,
+    *,
+    expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event=None,
+    owner_lost=None,
+) -> dict | None:
     """Store an eval refused for an empty input on the call, and return what was stored.
 
     The eval itself is fine, so its config's status is left as it is. The row
@@ -70,15 +130,26 @@ def record_missing_eval_input(call_execution, eval_config, error) -> dict | None
     """
     from simulate.services.scoring_status import locked_store_eval_row
     from simulate.utils.eval_summary import derive_kpi_output_type
+    from simulate.utils.template_rows import detached_columns_reason
 
+    fields = getattr(error, "fields", ())
+    detached = detached_columns_reason(call_execution, eval_config, fields)
     payload = build_missing_input_eval_output_payload(
         eval_name=eval_config.name,
-        reason=str(error),
-        fields=getattr(error, "fields", ()),
+        reason=f"{error} {detached}" if detached else str(error),
+        fields=fields,
         output_type=derive_kpi_output_type(eval_config.eval_template),
     )
     key = str(eval_config.id)
-    if not locked_store_eval_row(call_execution, key, payload):
+    if not locked_store_eval_row(
+        call_execution,
+        key,
+        payload,
+        expected_reset=expected_reset,
+        child_rerun_id=child_rerun_id,
+        cancel_event=cancel_event,
+        owner_lost=owner_lost,
+    ):
         return None
     stored: dict = call_execution.eval_outputs[key]
     return stored

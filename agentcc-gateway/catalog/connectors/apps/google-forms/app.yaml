@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-forms"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Forms"
 description: "Create Google Forms, inspect questions, update items, and read submitted responses via the."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://developers.google.com/forms/api/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.google.com/forms/api/reference/rest"

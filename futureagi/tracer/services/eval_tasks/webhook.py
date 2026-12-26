@@ -1,13 +1,34 @@
-"""Best-effort notifications for completed continuous span/trace evaluations."""
+"""Best-effort notifications for completed span/trace evaluations of a task."""
 
 import logging
 import math
+import time
+from uuid import uuid4
 
+from django.utils.crypto import salted_hmac
+
+from model_hub.services.skills_hub.events.signing import (
+    SECRET_PREFIX,
+    signature_headers,
+)
 from tfc.utils.webhook_delivery import post_webhook
-from tracer.models.eval_task import RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalTargetType
+from tracer.services.eval_tasks.gates import result_value
 
 logger = logging.getLogger(__name__)
+
+DELIVERY_HEADER = "X-FutureAGI-Delivery"
+_SECRET_SALT = "tracer.eval_task.result_webhook"
+
+
+def signing_secret(task):
+    """The key a receiver checks this task's deliveries with.
+
+    Derived from the installation's key and the task, so nothing is stored and
+    two tasks never share one.
+    """
+    digest = salted_hmac(_SECRET_SALT, str(task.id), algorithm="sha256").hexdigest()
+    return f"{SECRET_PREFIX}{digest}"
 
 
 def _numeric(value):
@@ -41,14 +62,14 @@ def notify_eval_task_result(task, entry, config):
     """Send at most twice; notification failures never change an eval verdict.
 
     Delivery is best effort (not an outbox). A timeout may have reached the
-    recipient, so receivers must tolerate a duplicate on the single retry.
-    The shared transport pins public DNS destinations and refuses redirects.
+    recipient, so receivers must tolerate a duplicate on the single retry; both
+    attempts carry the same delivery ID. The shared transport pins public DNS
+    destinations and refuses redirects.
     """
     try:
         condition = task.webhook_condition
         if (
             not task.webhook_url
-            or task.run_type != RunType.CONTINUOUS
             or not isinstance(condition, dict)
             or str(condition.get("eval_config_id")) != str(config.id)
             or entry.target_type not in (EvalTargetType.SPAN, EvalTargetType.TRACE)
@@ -56,19 +77,7 @@ def notify_eval_task_result(task, entry, config):
             or entry.error
         ):
             return
-        # The evaluator dual-writes choice envelopes into output_str and the
-        # selected labels into output_str_list. Prefer those typed values over
-        # the serialized envelope, just as the app's choice-result readers do.
-        value = next(
-            (
-                value
-                for value in (entry.output_bool, entry.output_float)
-                if value is not None
-            ),
-            entry.output_str_list or entry.output_str,
-        )
-        if isinstance(value, list) and len(value) == 1:
-            value = value[0]
+        value = result_value(entry)
         if not _matches(condition, value):
             return
         payload = {
@@ -88,13 +97,24 @@ def notify_eval_task_result(task, entry, config):
             "explanation": entry.eval_explanation,
             "created_at": entry.created_at.isoformat(),
         }
+        secret = signing_secret(task)
+        # One ID a result, the same on the retry. Not the entry's: a rerun
+        # evaluates the same entry again, and a receiver that drops the IDs it
+        # knows would lose the new result.
+        delivery_id = str(uuid4())
         for attempt in range(2):
             try:
                 post_webhook(
                     task.webhook_url,
                     json=payload,
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        DELIVERY_HEADER: delivery_id,
+                    },
                     timeout=10,
+                    signer=lambda body: signature_headers(
+                        secret, str(int(time.time())), body
+                    ),
                 )
                 return
             except Exception:

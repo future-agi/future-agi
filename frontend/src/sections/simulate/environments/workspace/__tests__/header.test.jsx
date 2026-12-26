@@ -8,6 +8,7 @@ import WorkspaceHeader from "../WorkspaceHeader";
 import LivePill from "../LivePill";
 import EnvVersionPin from "../EnvVersionPin";
 import VersionBar from "../VersionBar";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 // The versions query is stubbed: each test sets the response it wants here,
 // or "loading" / "error" / "disabled" for those states. "disabled" is the
@@ -80,6 +81,10 @@ vi.mock("src/api/simulate-environments/versions", async () => {
     }),
   };
 });
+
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: undefined }),
+}));
 
 const ENV = {
   id: "env-1",
@@ -172,7 +177,11 @@ describe("LivePill", () => {
     [{ buildStatus: "building", status: "expired" }, "Expired"],
     [{ buildStatus: "building", status: "needs_changes" }, "Can't approve"],
     [
-      { buildStatus: "building", status: "cancelled", statusLabel: "Cancelled" },
+      {
+        buildStatus: "building",
+        status: "cancelled",
+        statusLabel: "Cancelled",
+      },
       "Cancelled",
     ],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
@@ -266,6 +275,23 @@ describe("EnvVersionPin", () => {
     ).toBeInTheDocument();
   });
 
+  it("explains the draft row and opens the review from it", async () => {
+    const user = userEvent.setup();
+    const onReview = vi.fn();
+    versionsResponse.current = {
+      ...VERSIONS,
+      environment: [
+        ...VERSIONS.environment,
+        item({ id: "e3", label: null, status: "draft" }),
+      ],
+    };
+    render(<EnvVersionPin env={VERSIONED_ENV} onReview={onReview} />);
+    await user.click(screen.getByRole("button", { name: /env v2/ }));
+    expect(screen.getByText(WORKSPACE_COPY.pin.draftNote)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
   it("opens from the keyboard and returns focus to the pin on close", async () => {
     const user = userEvent.setup();
     versionsResponse.current = VERSIONS;
@@ -325,7 +351,7 @@ describe("EnvVersionPin", () => {
   };
   const confirmButton = () =>
     screen.getByRole("button", {
-      name: /^(Roll back to env v1|Rolling back…)$/,
+      name: /^(Roll back|Rolling back…)$/,
     });
 
   it("checks against the default shown when the roll back was opened", async () => {
@@ -735,6 +761,19 @@ describe("WorkspaceHeader", () => {
     expect(screen.queryByRole("button", { name: "Run simulation" })).toBeNull();
     // The Repeats button's accessible name is its tooltip, so match its text.
     expect(screen.queryByText(/^Repeats:/)).toBeNull();
+  });
+
+  it("shows RL training behind the RL gate, yielding to the selection bar", () => {
+    const rlButton = () =>
+      screen.queryByRole("button", { name: "RL training" });
+    const { rerender } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(rlButton()).toBeNull();
+    rerender(withRouter(<WorkspaceHeader {...baseProps} rlTraining />));
+    expect(rlButton()).toBeInTheDocument();
+    rerender(
+      withRouter(<WorkspaceHeader {...baseProps} rlTraining selectionActive />),
+    );
+    expect(rlButton()).toBeNull();
   });
 
   it("disables Run simulation with a reason tooltip when the env cannot run", async () => {

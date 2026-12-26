@@ -1,0 +1,63 @@
+import { useQuery } from "@tanstack/react-query";
+import axios, { endpoints } from "src/utils/axios";
+import { rlTrainingKeys } from "./keys";
+import { lockRefFromApi } from "./trainingRuns";
+
+const wayFromApi = (way = {}) => ({
+  supported: Boolean(way.supported),
+  reasonCode: way.reason_code ?? null,
+  reason: way.reason ?? null,
+});
+
+// support/ (rl_ui.support). The outside agent's unserved list is known only after a
+// first training sandbox; until then unservedKnown is false.
+export const supportFromApi = (data = {}) => {
+  const unserved = data.outside_agent?.unserved_scenarios ?? {};
+  return {
+    outsideAgent: wayFromApi(data.outside_agent),
+    hostedAgent: wayFromApi(data.hosted_agent),
+    // Off sends the reason the guide's held-out step shows; absent is unknown, not on.
+    heldOut: {
+      available: data.held_out?.available ?? null,
+      reasonCode: data.held_out?.reason_code ?? null,
+      reason: data.held_out?.reason ?? null,
+    },
+    unservedKnown: Boolean(unserved.known),
+    unservedScenarios: (unserved.items ?? []).map((item) => ({
+      scenario: item.scenario,
+      reason: item.reason ?? null,
+    })),
+  };
+};
+
+const useEnvRead = (queryKey, path, select, envId, enabled) =>
+  useQuery({
+    queryKey,
+    queryFn: async () => (await axios.get(path)).data,
+    select,
+    enabled: Boolean(envId) && enabled,
+    meta: { errorHandled: true },
+  });
+
+export const useRlSupport = (envId, { enabled = true } = {}) =>
+  useEnvRead(
+    rlTrainingKeys.support(envId),
+    envId && endpoints.rlTraining.support(envId),
+    supportFromApi,
+    envId,
+    enabled,
+  );
+
+// locks/ (rl_ui_runs.list_locks): every lock the environment has had, newest first. Only
+// the unlocked ones are earlier locks; each one's runs are runs/?lock=<id>.
+export const useEarlierLocks = (envId, { enabled = true } = {}) =>
+  useEnvRead(
+    rlTrainingKeys.locks(envId),
+    envId && endpoints.rlTraining.locks(envId),
+    (data) =>
+      (data?.results ?? [])
+        .map(lockRefFromApi)
+        .filter((lock) => lock.unlockedAt),
+    envId,
+    enabled,
+  );

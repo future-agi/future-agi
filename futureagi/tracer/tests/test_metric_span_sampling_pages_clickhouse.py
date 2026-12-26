@@ -506,6 +506,96 @@ def test_unweighted_population_cannot_block_weighted_definition(
     assert sum(r[1:] == ("ok", "", 0.5) for r in actual) == 1
 
 
+def _frozen_field_sizes(writer, head):
+    sql, params = committed_rows_select(
+        FIELD_VALUES, head, org_id=writer.org_id, project_id=writer.lease.project_id
+    )
+    columns = ", ".join(FIELD_VALUES.columns)
+    return [
+        size
+        for (size,) in writer.store.execute(
+            f"SELECT length(formatRow('RowBinary', {columns})) "
+            f"FROM ({sql}) WHERE is_deleted = 0",
+            params,
+        )
+    ]
+
+
+def _transport_cap_in_span_pages(writer, monkeypatch, cap):
+    """Shrink the frozen-page transport cap for span freezes only.
+
+    Scaled down: a capture inside its 64 MiB budget but above the 16 MiB cap.
+    """
+    from unittest.mock import patch
+
+    from tracer.services.derived_metrics import publication
+
+    original = span_evidence._freeze_span_page
+    freeze_select = writer.store.freeze_select
+    pages = []
+
+    def record(table, *args, **kwargs):
+        payload = freeze_select(table, *args, **kwargs)
+        if table.name == FIELD_VALUES.name and payload.rows:
+            pages.append(len(payload.rows))
+        return payload
+
+    def page(*args, **kwargs):
+        with (
+            patch.object(publication, "MAX_BATCH_BYTES", cap),
+            patch.object(writer.store, "freeze_select", record),
+        ):
+            return original(*args, **kwargs)
+
+    monkeypatch.setattr(span_evidence, "_freeze_span_page", page)
+    return pages
+
+
+def test_capture_above_transport_cap_freezes_in_byte_pages(
+    live_writer, workspace, observe_project, monkeypatch
+):
+    writer = live_writer
+    definition, config, scope = fixture(
+        writer, workspace, observe_project, weighting="none"
+    )
+    sources = [seed(writer, scope, config, UUID(int=i)) for i in (1, 2)]
+    head = refresh(writer, definition, scope, sources)
+    before = rows(writer, head)
+    sizes = _frozen_field_sizes(writer, head)
+    # Either real frozen row fits one transport page, never both together.
+    cap = max(sizes) * 5 // 4
+    assert len(sizes) == 2 and max(sizes) < cap < sum(sizes)
+    pages = _transport_cap_in_span_pages(writer, monkeypatch, cap)
+    next_head = refresh(writer, definition, scope, sources, watermark=2)
+    assert pages == [1, 1]
+    assert next_head.id != head.id
+    assert rows(writer, next_head) == before
+
+
+def test_row_above_transport_cap_still_fails_closed(
+    live_writer, workspace, observe_project, monkeypatch
+):
+    from tracer.models.derived_metric import MetricProjectRefresh
+
+    writer = live_writer
+    definition, config, scope = fixture(
+        writer, workspace, observe_project, weighting="none"
+    )
+    sources = [seed(writer, scope, config, UUID(int=i)) for i in (1, 2)]
+    head = refresh(writer, definition, scope, sources)
+    before = rows(writer, head)
+    cap = min(_frozen_field_sizes(writer, head)) // 2
+    _transport_cap_in_span_pages(writer, monkeypatch, cap)
+    # Byte paging never skips or splits an indivisible oversized row.
+    with pytest.raises(ValueError, match="byte cap exceeded"):
+        refresh(writer, definition, scope, sources, watermark=2)
+    assert (
+        MetricProjectRefresh.objects.get(project=observe_project).head_manifest_id
+        == head.id
+    )
+    assert rows(writer, head) == before
+
+
 def test_single_identity_byte_overflow_preserves_published_head(
     live_writer, workspace, observe_project, monkeypatch
 ):

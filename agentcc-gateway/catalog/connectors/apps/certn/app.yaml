@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "certn"
-version: "1.0.0"
+version: "1.0.1"
 name: "Certn"
 description: "Run instant global criminal record checks, Softcheck credit, and digital references via Certn."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.certn.co/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.certn.co/"

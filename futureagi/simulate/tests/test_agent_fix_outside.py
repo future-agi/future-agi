@@ -48,7 +48,10 @@ from simulate.models import (
     CodeArchive,
     EvidenceImport,
     EvidenceImportCase,
+    HarnessSuiteMember,
     HostedHarnessJob,
+    HostedHarnessScenario,
+    HostedHarnessStageOutput,
 )
 from simulate.models.harness_versioning import (
     HarnessLockedVersion,
@@ -56,6 +59,8 @@ from simulate.models.harness_versioning import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     EngineReport,
+    EvalGrading,
+    EvalReview,
     FixRequest,
     LaunchDefaults,
     LaunchEnvironment,
@@ -98,6 +103,7 @@ from simulate.selectors.held_back import (
 )
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
+from simulate.services import agent_fix_github
 from simulate.services.agent_fix_engine import archive_files, store_outside_trees
 from simulate.services.agent_fix_outside import submit_outside_attempt
 from simulate.services.agent_fix_runs import close_fix_run, refuse_outside_the_epoch
@@ -303,7 +309,9 @@ def _grade(fix_run, winner_id, *, evals=("relevance",), queued=1, lands=True):
     configs = _Configs(SimpleNamespace(id=name) for name in evals)
     sent = []
 
-    def queue(execution, chosen, *, keep_replaced, bill_to=None):
+    def queue(
+        execution, chosen, *, keep_replaced, bill_to=None, expected_revisions=None
+    ):
         # A fix's own check is a machine regrade: it never keeps a replaced answer.
         assert keep_replaced is False
         sent.append(execution.id)
@@ -437,12 +445,12 @@ class TestSubmit:
         # more than its estimate holds what it costs: a quarter more is room for that.
         assert hold == Decimal("1.00")
         assert response.json()["request"]["budget_credits"] == math.ceil(
-            hold * Decimal("1.25") * 100
+            hold * Decimal("1.25")
         )
         # The submit route's docs state the same default.
         budget = AgentFixCodingAgentAttemptSerializer().fields["budget_credits"]
         assert (
-            "Left out, the attempt's hold × 1.25, capped at 50,000 credits."
+            "Left out, the attempt's hold × 1.25, capped at 500 credits."
             in budget.help_text
         )
 
@@ -464,7 +472,7 @@ class TestSubmit:
             422,
             "fix_attempt_too_large",
         )
-        assert "50,100 credits" in response.json()["message"]
+        assert "501 credits" in response.json()["message"]
         assert brief["blocked"]["code"] == "fix_attempt_too_large"
         assert not AgentFixRun.no_workspace_objects.exists()
 
@@ -485,7 +493,7 @@ class TestSubmit:
 
         assert brief["blocked"] is None
         assert response.status_code == 201, response.content
-        assert response.json()["request"]["budget_credits"] == 50_000
+        assert response.json()["request"]["budget_credits"] == 500
 
     def test_a_summary_may_be_left_out(self, auth_client, source_run):
         response = auth_client.post(
@@ -649,17 +657,17 @@ class TestSubmit:
         assert read["counted"] is None
 
     def test_a_given_budget_is_kept(self, auth_client, source_run):
-        response = _submit(auth_client, source_run, budget_credits=900)
+        response = _submit(auth_client, source_run, budget_credits=9)
 
-        assert response.json()["request"]["budget_credits"] == 900
+        assert response.json()["request"]["budget_credits"] == 9
 
     @pytest.mark.parametrize(
         ("hold", "given", "code"),
         [
             # The fixture's $1.00 hold is 100 credits: 99 would refuse its own runs.
-            (None, 99, "fix_budget_below_hold"),
+            (Decimal("5"), 4, "fix_budget_below_hold"),
             # $501 of holds is past the 50,000 credits an Epoch may use, whatever is given.
-            (Decimal("501"), 50_000, "fix_attempt_too_large"),
+            (Decimal("501"), 500, "fix_attempt_too_large"),
         ],
         ids=["below-the-hold", "past-the-limit"],
     )
@@ -2103,6 +2111,38 @@ class TestBrief:
         ):
             assert line in instructions
 
+    def test_never_names_a_case_held_back_by_another_epoch_on_the_run(
+        self, coding_client, auth_client, both_failing
+    ):
+        other_epoch = _fix_run(both_failing, state=State.NO_IMPROVEMENT)
+        AgentFixRun.no_workspace_objects.filter(id=other_epoch.id).update(
+            request={
+                **other_epoch.request,
+                "target_scenario_keys": KEYS,
+                "held_back_scenario_keys": [SEEN],
+            }
+        )
+
+        coding_resp = coding_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert coding_resp.status_code == 200, coding_resp.content
+        coding_body = coding_resp.json()
+        coding_text = json.dumps(coding_body)
+        assert HELD not in coding_text
+        assert SEEN not in coding_text
+        assert coding_body["targets"] == []
+        assert coding_body["failures"] == []
+
+        full_resp = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert full_resp.status_code == 200, full_resp.content
+        full_body = full_resp.json()
+        assert {one["key"] for one in full_body["targets"]} == set(KEYS)
+
     def test_a_run_with_no_case_held_back_promises_no_unseen_check(
         self, auth_client, both_failing
     ):
@@ -3053,6 +3093,286 @@ class TestHeldBackOnlyInASession:
             body["candidates"][0]["override"]["regressions"]
             == verdict["must_pass_regressions"]
         )
+
+    @staticmethod
+    def _name_scenarios_and_checks(fix_run, held_name, seen_name, held_what, seen_what):
+        suite_version_id = (
+            fix_run.suite_version_id or fix_run.source_run.suite_version_id
+        )
+        for key, label in ((HELD, held_name), (SEEN, seen_name)):
+            member = HarnessSuiteMember.no_workspace_objects.get(
+                suite_version_id=suite_version_id,
+                scenario_key=key,
+            )
+            HarnessSuiteMember.no_workspace_objects.filter(id=member.id).update(
+                content={**(member.content or {}), "name": label}
+            )
+            HostedHarnessScenario.no_workspace_objects.filter(
+                id=member.scenario_id
+            ).update(name=label)
+        HostedHarnessStageOutput.no_workspace_objects.filter(
+            job=fix_run.environment, kind="sub_goals"
+        ).delete()
+        HostedHarnessStageOutput.no_workspace_objects.create(
+            job=fix_run.environment,
+            title="Sub-goals",
+            kind="sub_goals",
+            data={
+                "sub_goals": [
+                    {"name": "refunded", "what": held_what},
+                    {"name": "greeted", "what": seen_what},
+                ]
+            },
+        )
+        names = FixNames(fix_run)
+        assert names.scenarios[HELD] == held_name
+        assert names.scenarios[SEEN] == seen_name
+        assert names.checks["refunded"] == held_what
+        assert names.checks["greeted"] == seen_what
+
+    @staticmethod
+    def _describe_and_commit_message(candidate):
+        patch_bytes = (
+            b"diff --git a/agent.py b/agent.py\n"
+            b"--- a/agent.py\n+++ a/agent.py\n"
+            b"@@ -1 +1 @@\n-x\n+y\n"
+        )
+        done = EvalReview(grading=EvalGrading.DONE, compared=1)
+        tree_sha = "a" * 40
+        commit_sha = "b" * 40
+        created = []
+
+        def fake_create(repository, kind, token, **payload):
+            created.append((kind, payload))
+            if kind == "trees":
+                return {"sha": tree_sha}
+            return {"sha": commit_sha, "verification": {"verified": True}}
+
+        with (
+            patch.object(agent_fix_github, "eval_review", return_value=done),
+            patch.object(agent_fix_github, "github_checkout", return_value={}),
+            patch.object(
+                agent_fix_github.subprocess,
+                "run",
+                return_value=SimpleNamespace(
+                    returncode=0, stdout=f"{tree_sha}\n".encode(), stderr=b""
+                ),
+            ),
+            patch.object(agent_fix_github, "_branch_holds", return_value=False),
+            patch.object(agent_fix_github, "_tree_entries", return_value=[]),
+            patch.object(agent_fix_github, "_create", side_effect=fake_create),
+            patch.object(
+                agent_fix_github,
+                "_api",
+                return_value=SimpleNamespace(status_code=201),
+            ),
+        ):
+            title, body = agent_fix_github._description(candidate, patch_bytes)
+            agent_fix_github._push(
+                "org/repo",
+                "c" * 40,
+                "epoch/fix-1",
+                patch_bytes,
+                candidate,
+                title,
+                body,
+                "tok",
+            )
+        [commit_payload] = [payload for kind, payload in created if kind == "commits"]
+        return title, body, commit_payload["message"]
+
+    @pytest.mark.parametrize("mode", ["winner", "overridden"])
+    def test_pull_request_and_commit_name_no_held_back_case(self, planted, mode):
+        held_name = "Secret billing escalation scenario"
+        seen_name = "Visible greeting check scenario"
+        held_what = "Issues the secret refund token"
+        seen_what = "Greets the caller by name"
+        self._name_scenarios_and_checks(
+            planted, held_name, seen_name, held_what, seen_what
+        )
+        candidate = planted.candidates.get()
+        verdict = _verdict(HELD)
+        if mode == "winner":
+            tiers = [
+                {**tier, "status": "passed"} if tier["name"] == "must-pass" else tier
+                for tier in verdict["tiers"]
+            ]
+            AgentFixRun.no_workspace_objects.filter(id=planted.id).update(
+                state=State.READY,
+                report={
+                    **(planted.report or {}),
+                    "flaky_protected": [
+                        {
+                            "key": HELD,
+                            "name": held_name,
+                            "sub_goal": "refunded",
+                            "passed": 1,
+                            "runs": 3,
+                        },
+                        {
+                            "key": SEEN,
+                            "name": seen_name,
+                            "sub_goal": "greeted",
+                            "passed": 2,
+                            "runs": 3,
+                        },
+                    ],
+                },
+            )
+            AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+                outcome=AgentFixCandidate.Outcome.WINNER,
+                override_reason="",
+                verdict={
+                    **verdict,
+                    "accepted": True,
+                    "must_pass_regressions": [],
+                    "must_pass_within_noise": [
+                        f"{HELD}: refunded",
+                        f"{SEEN}: greeted",
+                    ],
+                    "tiers": tiers,
+                },
+            )
+        else:
+            AgentFixRun.no_workspace_objects.filter(id=planted.id).update(
+                report={
+                    **(planted.report or {}),
+                    "flaky_protected": [
+                        {
+                            "key": HELD,
+                            "name": held_name,
+                            "sub_goal": "refunded",
+                            "passed": 1,
+                            "runs": 3,
+                        },
+                        {
+                            "key": SEEN,
+                            "name": seen_name,
+                            "sub_goal": "greeted",
+                            "passed": 2,
+                            "runs": 3,
+                        },
+                    ],
+                },
+            )
+            AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+                outcome=AgentFixCandidate.Outcome.REJECTED,
+                override_reason="Shipping despite known check",
+                verdict={
+                    **verdict,
+                    "must_pass_within_noise": [f"{HELD}: refunded"],
+                },
+            )
+        candidate = AgentFixCandidate.no_workspace_objects.select_related(
+            "fix_run__environment", "fix_run__source_run"
+        ).get(id=candidate.id)
+
+        title, body, commit_message = self._describe_and_commit_message(candidate)
+
+        for secret in (
+            HELD,
+            held_name,
+            held_what,
+            "20%",
+            "40%",
+            f"on {HELD}",
+            "Held-back pass rate",
+        ):
+            assert secret not in title
+            assert secret not in body
+            assert secret not in commit_message
+        assert "Target pass rate 10% → 90%." in body
+        assert "static: 3 of 4" in body
+        assert "target: 3 of 4" in body
+        assert seen_name in body
+        assert seen_what in body
+        if mode == "overridden":
+            assert "**Known regression.**" in body
+            assert "- 1 other must-pass scenario" in body
+            assert "> Shipping despite known check" in body
+
+    def test_pull_request_hides_environment_held_back_cases_on_outside_attempt(
+        self, both_failing
+    ):
+        held_name = "Vault holdout scenario"
+        seen_name = "Public greeting scenario"
+        held_what = "Confirms vault refund receipt"
+        seen_what = "Opens with a warm welcome"
+        _key_holds_back(both_failing.environment, [HELD])
+        both_failing.environment.refresh_from_db()
+        attempt = _attempt(both_failing, 1, state=State.RUNNING, held=())
+        self._name_scenarios_and_checks(
+            attempt, held_name, seen_name, held_what, seen_what
+        )
+        submitted_tree = _tree(FIXED)
+        with patch.object(engine, "submitted_archive", return_value=submitted_tree):
+            candidate = _candidate(attempt, tree=submitted_tree)
+        AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+            state=State.NO_IMPROVEMENT,
+            request={
+                **attempt.request,
+                "variation_parents": {f"{HELD}-v1": HELD},
+            },
+            plan={
+                "target": 1,
+                "held_back": 1,
+                "must_pass": 1,
+                "max_candidates": 1,
+                "repeats": 3,
+                "baseline_spread_pts": 0,
+            },
+            report={
+                "ending": "no_improvement",
+                "summary": f"no_improvement: {HELD} regressed",
+                "flaky_protected": [
+                    {
+                        "key": f"{HELD}-v1",
+                        "name": held_name,
+                        "sub_goal": "refunded",
+                        "passed": 1,
+                        "runs": 3,
+                    },
+                    {
+                        "key": SEEN,
+                        "name": seen_name,
+                        "sub_goal": "greeted",
+                        "passed": 2,
+                        "runs": 3,
+                    },
+                ],
+            },
+        )
+        AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+            outcome=AgentFixCandidate.Outcome.REJECTED,
+            override_reason="Checked offline by reviewer",
+            verdict={
+                **_verdict(HELD),
+                "must_pass_regressions": [f"{HELD}: refunded"],
+                "must_pass_within_noise": [f"{HELD}: refunded", f"{SEEN}: greeted"],
+            },
+        )
+        candidate = AgentFixCandidate.no_workspace_objects.select_related(
+            "fix_run__environment", "fix_run__source_run"
+        ).get(id=candidate.id)
+
+        title, body, commit_message = self._describe_and_commit_message(candidate)
+
+        for secret in (
+            HELD,
+            held_name,
+            held_what,
+            "20%",
+            "40%",
+            f"on {HELD}",
+            "Held-back pass rate",
+        ):
+            assert secret not in title
+            assert secret not in body
+            assert secret not in commit_message
+        assert "Target pass rate 10% → 90%. A must-pass scenario broke." in body
+        assert "- A must-pass scenario\n" in body
+        assert seen_name in body
+        assert seen_what in body
 
 
 def _source_route(client, route, test_execution_id):
@@ -6296,6 +6616,8 @@ class TestARefusedCandidateShipsOnlyInItsEpoch:
     def test_uploading_its_tree_as_the_default_is_refused(
         self, request, planted, refused_by, user, workspace, storage, client
     ):
+        """Reusing the exact refused archive ID is refused org-wide across environments,
+        whereas a fresh re-zip of the same tree is scoped to the refusing agent/env."""
         uploaded = _uploaded_environment(user, workspace, storage)
 
         response = request.getfixturevalue(client).post(
@@ -6492,3 +6814,98 @@ class TestARefusedCandidateShipsOnlyInItsEpoch:
 def _uploaded_environment(user, workspace, storage):
     """An environment whose agent is an uploaded folder, so an upload can replace it."""
     return _environment(user, workspace, "uploaded-env", storage, edit=_archive)
+
+
+class TestAttemptQueryBounds:
+    """The verdict poll and attempt counter stay bounded in query count and work."""
+
+    def test_used_attempts_and_count_use_single_exists_query(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.selectors.agent_fix_outside import (
+            used_attempts,
+            used_attempts_count,
+        )
+
+        # Two unchecked failed retries (should not count and should not be loaded).
+        for _ in range(2):
+            failed = _submit(auth_client, source_run)
+            assert failed.status_code == 201, failed.content
+            close_fix_run(
+                failed.json()["id"],
+                State.FAILED,
+                failure={"code": "fix_engine_failed", "message": "x"},
+            )
+
+        # One stopped attempt that already got a candidate verdict (counts).
+        verdicted_resp = _submit(auth_client, source_run)
+        assert verdicted_resp.status_code == 201, verdicted_resp.content
+        verdicted = AgentFixRun.no_workspace_objects.get(id=verdicted_resp.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=verdicted,
+            attempt=1,
+            agent_version_id=verdicted.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(verdicted.id, State.STOPPED)
+
+        # One still-active attempt (counts).
+        active_resp = _submit(
+            auth_client,
+            source_run,
+            files={**FIXED, "agent.py": b"PROMPT = 'second-attempt'\n"},
+        )
+        assert active_resp.status_code == 201, active_resp.content
+        active_id = active_resp.json()["id"]
+
+        with CaptureQueriesContext(connection) as list_ctx:
+            counted = used_attempts(source_run)
+
+        assert [str(item.id) for item in counted] == [str(verdicted.id), active_id]
+        assert len(list_ctx) == 1
+        assert "EXISTS" in list_ctx[0]["sql"].upper()
+
+        with CaptureQueriesContext(connection) as count_ctx:
+            capped = used_attempts_count(source_run, limit=1)
+
+        assert capped == 1
+        assert len(count_ctx) == 1
+        sql_upper = count_ctx[0]["sql"].upper()
+        assert "EXISTS" in sql_upper
+        assert "LIMIT 1" in sql_upper
+
+    def test_verdict_poll_uses_slim_queryset_without_full_epoch_read(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        submitted = _submit(auth_client, source_run)
+        assert submitted.status_code == 201, submitted.content
+        attempt = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(attempt.id, State.STOPPED)
+
+        with CaptureQueriesContext(connection) as verdict_ctx:
+            verdict_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        with CaptureQueriesContext(connection) as detail_ctx:
+            detail_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/")
+
+        assert verdict_resp.status_code == 200, verdict_resp.content
+        assert detail_resp.status_code == 200, detail_resp.content
+        assert verdict_resp.json()["counted"] is True
+        assert len(verdict_ctx) < len(detail_ctx)
+        verdict_sql = "\n".join(q["sql"] for q in verdict_ctx)
+        assert '"simulate_hosted_harness_job"."fix_run_id" IN' not in verdict_sql
+        assert "SUM(" not in verdict_sql.upper()

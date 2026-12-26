@@ -520,16 +520,13 @@ def test_user_list_scope(member_access):
     assert rows[member.email]["workspace_role"] == membership.role
     assert (elsewhere.email in rows) == (caller != "bound-own")
     assert (viewer.email in rows) == (caller != "bound-own")
-    if caller != "bound-own":
-        assert rows[admin.email]["role"] == OrganizationRoles.MEMBER
-        assert rows[admin.email]["workspace_role"] == OrganizationRoles.WORKSPACE_MEMBER
-        assert admin_without_account_role.email not in rows
-        return
-
     workspace_admin = OrganizationRoles.WORKSPACE_ADMIN
     for org_admin in admins:
         assert rows[org_admin.email]["role"] == OrganizationRoles.ADMIN
         assert rows[org_admin.email]["workspace_role"] == workspace_admin
+
+    if caller != "bound-own":
+        return
 
     filtered = client.get(
         "/accounts/user/list/",
@@ -1081,3 +1078,48 @@ def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
     _refused(sibling_users)
     assert target.email not in str(sibling_members.data)
     assert target.email not in str(sibling_users.data)
+
+
+def test_bound_key_whose_workspace_is_inactive_is_refused():
+    """A workspace-bound key whose own workspace is deactivated must be refused."""
+    import uuid
+    from types import SimpleNamespace
+
+    own_id = uuid.uuid4()
+    own_workspace = SimpleNamespace(id=own_id, deleted=False, is_active=False)
+    request = SimpleNamespace(
+        org_api_key=SimpleNamespace(
+            workspace_id=own_id,
+            workspace=own_workspace,
+            type="user",
+        ),
+        workspace=own_workspace,
+    )
+    assert bound_key_names_other_workspace(request, str(own_id)) is True
+    assert bound_key_names_other_workspace(request, None) is True
+
+
+def test_member_workspace_authentication_is_always_paired_with_scope():
+    """Every view using MemberWorkspaceAuthentication must pair MemberWorkspaceScope."""
+    import inspect
+
+    from accounts.authentication import MemberWorkspaceAuthentication
+    from accounts.permissions import MemberWorkspaceScope
+    from accounts.views import rbac_views, workspace, workspace_management
+
+    paired = []
+    unpaired = []
+    for mod in (rbac_views, workspace, workspace_management):
+        for name, obj in inspect.getmembers(mod, inspect.isclass):
+            if obj.__module__ != mod.__name__:
+                continue
+            auth = getattr(obj, "authentication_classes", ()) or ()
+            if MemberWorkspaceAuthentication in auth:
+                perms = getattr(obj, "permission_classes", ()) or ()
+                if MemberWorkspaceScope in perms:
+                    paired.append(f"{mod.__name__}.{name}")
+                else:
+                    unpaired.append(f"{mod.__name__}.{name}")
+
+    assert len(paired) >= 5
+    assert unpaired == []

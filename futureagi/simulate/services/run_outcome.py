@@ -22,6 +22,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     SKIPPED_HARNESS_STATUSES,
 )
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 _TERMINAL = frozenset(
     {
@@ -154,12 +155,12 @@ def call_outcome_counts(
 
 
 def receipt_counts(tally: ReceiptTally) -> OutcomeCounts:
-    """The counts a hosted run is judged by: each receipt by its status, except that a passed receipt whose call has
-    no score is counted as no score rather than passed."""
+    """The counts a hosted run is judged by: each receipt by its graded outcome (`receipt_outcome_expressions`
+    already counts a passed or failed receipt whose call has no score as no score)."""
     by_status = tally["by_status"]
     no_score = tally["no_score_by_status"]
     return {
-        "passed": by_status.get("passed", 0) - no_score.get("passed", 0),
+        "passed": by_status.get("passed", 0),
         "failed": by_status.get("failed", 0),
         "errored": by_status.get("errored", 0),
         "skipped": by_status.get("skipped", 0),
@@ -184,12 +185,8 @@ def outcome_fields(
         counts = None
     by_status = receipts["by_status"] if receipts is not None else None
     return {
-        # A passed receipt whose call has no score is not a pass, as `receipt_counts` reads it.
         "outcome_passed": (
-            receipts["by_status"].get("passed", 0)
-            - receipts["no_score_by_status"].get("passed", 0)
-            if receipts is not None
-            else None
+            by_status.get("passed", 0) if by_status is not None else None
         ),
         "outcome_failed": (
             by_status.get("failed", 0) if by_status is not None else None
@@ -219,6 +216,16 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
     the type checker see the annotated fields.
     """
+    withheld_q = Q(
+        **{
+            f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        }
+    ) | Q(
+        execution__isnull=True,
+        **{
+            f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        },
+    )
     return (
         # A receipt with no execution (a registration's own call) reads its
         # registration's call.
@@ -264,28 +271,20 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
                 ),
                 then=Value("errored"),
             ),
-            # A failed receipt its call has no score for (only checks its proof
-            # never verified failed) is not the agent's failure: counted with the
-            # no-score calls, outside the pass rate.
+            # A passed or failed receipt whose call has no score is not a scored
+            # verdict: counted with the no-score calls, outside the pass rate.
             When(
-                Q(status="failed") & Q(call_outcome=NO_SCORE),
+                Q(status__in=("passed", "failed")) & Q(call_outcome=NO_SCORE),
                 then=Value(NO_SCORE),
+            ),
+            When(
+                Q(status="passed") & withheld_q,
+                then=Value("skipped"),
             ),
             default=F("status"),
             output_field=CharField(),
         ),
     )
-
-
-def graded_receipt_outcome(outcome: str, call_outcome: str) -> str:
-    """One receipt's outcome as ``receipt_counts`` counts it.
-
-    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_expressions``. A
-    passed receipt whose call has no score is counted as no score, not passed.
-    """
-    if outcome == "passed" and call_outcome == NO_SCORE:
-        return NO_SCORE
-    return outcome
 
 
 def receipt_outcome_counts(

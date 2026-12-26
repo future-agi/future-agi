@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runDocker } from './docker-command';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
 import { E2E } from './env';
 
 /**
@@ -125,7 +126,7 @@ type DockerRow = [name: string, ports: string, project: string, service: string]
 const CONTAINER_FORMAT = '{{.Names}}\t{{.Ports}}\t{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}';
 
 function runningContainers(): string {
-  return execFileSync('docker', ['ps', '--format', CONTAINER_FORMAT], { encoding: 'utf-8' });
+  return runDocker('Find running seed containers', ['ps', '--format', CONTAINER_FORMAT], { timeout: 30_000 });
 }
 
 /**
@@ -172,18 +173,47 @@ export function resolveBackendContainer(
 
 /** Copies a seed script into the backend container, runs it there with `env`, and
  *  parses the JSON line it prints last. */
-export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>): unknown {
-  execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/${name}`]);
-  const stdout = execFileSync('docker', ['exec',
+export function runSeedScript(container: string, scriptPath: string, name: string, env: Record<string, string>, timeout?: number): unknown {
+  runDocker(`Copy ${name} to ${container}`, ['cp', scriptPath, `${container}:/tmp/${name}`], { timeout: 30_000 });
+  const operation = env.SEED_OPERATION ? `${name} (${env.SEED_OPERATION})` : name;
+  const stdout = runDocker(`Run ${operation} in ${container}`, ['exec',
     ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]),
     container, 'sh', '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python /tmp/${name}`,
-  ], { encoding: 'utf-8' });
+  ], { timeout });
   return JSON.parse(stdout.trim().split('\n').pop() ?? '');
+}
+
+/** Ship the entry point and its source fixture together as one executable Python zip. */
+export function runEnvironmentScript(container: string, main: string, name: string, env: Record<string, string>): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-environment-'));
+  try {
+    const path = join(dir, name);
+    writeFileSync(path, zipSync({
+      '__main__.py': Buffer.from(main),
+      'fixture_github_source.py': readFileSync(new URL('./fixture_github_source.py', import.meta.url)),
+    }, { level: 0 }));
+    return runSeedScript(container, path, name, env);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function seedSuffix(): string {
   return `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+}
+
+/** A failed historical task with no entries in the caller's empty Observe project. */
+export function seedFailedEvalTask(opts: {
+  projectId: string; organizationId: string; workspaceId: string; taskName: string;
+}): { taskId: string } {
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./harness_eval_task_seed.py', import.meta.url)),
+    `eval-task-seed-${seedSuffix()}.py`,
+    { SEED_PROJECT_ID: opts.projectId, SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId, SEED_TASK_NAME: opts.taskName },
+  ) as { taskId: string };
 }
 
 export function seedCallExecutions(opts: {
@@ -220,7 +250,12 @@ export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: 
     fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
     `agent-type-list-${suffix}.py`,
     { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
-  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  ) as {
+    scenario: AgentTypeRows;
+    run: AgentTypeRows;
+    executions: { belowMinimum: string; atMinimum: string; analysed: string };
+    analysis: { summary: string; heading: string; recommendation: string };
+  };
   return { ...rows, search };
 }
 
@@ -242,6 +277,8 @@ export interface HarnessEnvironmentSeed {
   callIds?: Record<string, string>;
   /** With `chatEval`: the run's live eval config. */
   evalConfigId?: string;
+  /** With `harnessManagedEval`: the harness-managed result column bound via `_get_or_create_harness_eval_config`. */
+  harnessManagedEvalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -298,6 +335,8 @@ export interface HarnessEnvironmentSeedOptions {
   refunds?: number;
   lookups?: number;
   certified?: boolean;
+  /** Refuse source acquisition before a sandbox can settle a validation. */
+  refuseSourceAtLaunch?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
   pendingCheck?: boolean;
@@ -339,6 +378,8 @@ export interface HarnessEnvironmentSeedOptions {
   useCases?: Record<string, string>;
   /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
   suggestedEvals?: string[];
+  /** Opt-in: bind one harness-managed result column through `_get_or_create_harness_eval_config`. */
+  harnessManagedEval?: { name: string };
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -348,6 +389,7 @@ export function buildHarnessEnvironmentSeedOptions(
     refunds: opts.refunds ?? 1,
     lookups: opts.lookups ?? 1,
     certified: opts.certified ?? true,
+    refuse_source_at_launch: opts.refuseSourceAtLaunch ?? false,
     production_only: opts.productionOnly ?? null,
     failed_check: opts.failedCheck ?? null,
     pending_check: opts.pendingCheck ?? false,
@@ -378,15 +420,16 @@ export function buildHarnessEnvironmentSeedOptions(
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
     suggested_evals: opts.suggestedEvals ?? null,
+    harness_managed_eval: opts.harnessManagedEval ?? null,
   };
 }
 
 export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
-  return runSeedScript(
+  return runEnvironmentScript(
     resolveBackendContainer(),
-    fileURLToPath(new URL('./harness_environment_seed.py', import.meta.url)),
-    `harness-seed-${suffix}.py`,
+    readFileSync(new URL('./harness_environment_seed.py', import.meta.url), 'utf8'),
+    `harness-seed-${suffix}.pyz`,
     {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
@@ -459,6 +502,7 @@ function runEpochSeed<T>(operation: string, importId: string): T {
     fileURLToPath(new URL('./evidence_epoch_seed.py', import.meta.url)),
     `epoch-seed-${suffix}.py`,
     { SEED_OPERATION: operation, SEED_IMPORT_ID: importId },
+    240_000, // Landing the drafting batch alone can take 150 seconds.
   ) as T;
 }
 
@@ -1033,6 +1077,87 @@ export function seedConnectedAgentValues(opts: { organizationId: string; workspa
   return runInlineSeed<AgentValuesSeed>('e2e-agent-values-', AGENT_VALUES_SEED_SCRIPT, opts);
 }
 
+export interface AgentListSeed {
+  /** Created first, so it is the older of the two by `created_at`. */
+  olderId: string;
+  olderName: string;
+  olderVersionId: string;
+  newerId: string;
+  newerName: string;
+  newerVersionId: string;
+  /** The per-seed token both names end in; it narrows the Connected agents list to these two rows. */
+  token: string;
+}
+
+// Two plain text agents (no provider, no runtime row, not owned by an environment, so the version route accepts
+// them) with one active version each. Both rows are then dated apart by a queryset update, the older first on
+// `created_at` and on `updated_at`, so the order before the flow's own new version is the creation order and does not
+// depend on how close together the two inserts landed. Built through the ORM for the reason `seedCallExecutions`
+// gives: no hosted-agent infra runs in this harness.
+const AGENT_LIST_SEED_SCRIPT = `
+import json
+import os
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition, AgentVersion
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+
+    def make(label, age):
+        agent = AgentDefinition.objects.create(
+            agent_name=f"e2e-agent-order-{label}-{suffix}",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description=f"e2e agent list order seed {label}",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            description=f"e2e seed version {label}",
+            commit_message="e2e seed",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            created_at=now - age, updated_at=now - age
+        )
+        return agent, version
+
+    older, older_version = make("older", timedelta(hours=2))
+    newer, newer_version = make("newer", timedelta(hours=1))
+    print(json.dumps({
+        "olderId": str(older.id),
+        "olderName": older.agent_name,
+        "olderVersionId": str(older_version.id),
+        "newerId": str(newer.id),
+        "newerName": newer.agent_name,
+        "newerVersionId": str(newer_version.id),
+        "token": suffix,
+    }))
+
+
+main()
+`;
+
+export function seedAgentListOrder(opts: { organizationId: string; workspaceId: string }): AgentListSeed {
+  return runInlineSeed<AgentListSeed>('e2e-agent-order-', AGENT_LIST_SEED_SCRIPT, opts);
+}
+
 /** Runs one seed script in the backend container for the caller's org and workspace; returns its last JSON line. */
 function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId: string; workspaceId: string }): T {
   const container = resolveBackendContainer();
@@ -1041,16 +1166,11 @@ function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId
   const scriptPath = join(dir, `seed-${suffix}.py`);
   writeFileSync(scriptPath, script);
   try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as T;
+    return runSeedScript(container, scriptPath, `${prefix}${suffix}.py`, {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+    }) as T;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1579,7 +1699,7 @@ def main():
             name=scenarios[kind].name,
         )
 
-    # Older run: COMPLETED job with one passed call and one lost result (platform_error, resumable=False).
+    # Older run: COMPLETED job with one passed call and one lost result (platform_error, resumable=True: its uncharged call can be resumed).
     completed_exec, completed_job = seed_run(
         organization=organization,
         workspace=workspace,

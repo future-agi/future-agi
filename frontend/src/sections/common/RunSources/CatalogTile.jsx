@@ -116,7 +116,7 @@ export default function CatalogTile({
           minHeight: 72,
           boxSizing: "border-box",
           border: "1px solid",
-          borderColor: first && !disabled ? "purple.500" : "border.light",
+          borderColor: first && !disabled ? "primary.main" : "border.light",
           borderRadius: 0.75,
           px: 1,
           py: 0.75,
@@ -129,8 +129,8 @@ export default function CatalogTile({
           minWidth: 0,
           ...(!disabled && {
             "&:hover, &:focus-visible": {
-              borderColor: "purple.500",
-              bgcolor: "purple.o5",
+              borderColor: "primary.main",
+              bgcolor: "action.hover",
             },
           }),
           "&:focus-visible": {

@@ -241,6 +241,7 @@ def test_passkey_register_and_delete_emit_audit_logs():
     with (
         patch.object(PasskeyRegisterVerifyView, "permission_classes", []),
         patch("accounts.views.webauthn_views.cache.get", return_value="Y2hhbGxlbmdl"),
+        patch("accounts.views.webauthn_views.cache.delete", return_value=True),
         patch("accounts.views.webauthn_views.verify_registration", return_value=cred),
         patch("accounts.services.recovery_service.get_remaining_count", return_value=5),
         patch("tfc.utils.audit.log_audit") as mock_reg_log,
@@ -497,9 +498,11 @@ def test_two_factor_views_emit_audit_logs():
 def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     """Gateway API key create, update, and revoke emit AuditLog entries without raw secret values."""
     from agentcc.views.api_key import AgentccAPIKeyViewSet
+    from tfc.constants.levels import Level
 
     factory = APIRequestFactory()
     owner = _fake_user()
+    owner.get_membership_level = MagicMock(return_value=Level.OWNER)
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,
@@ -702,10 +705,14 @@ def test_organization_audit_log_reader_enforces_admin_and_returns_new_actions():
     req_ok = factory.get("/accounts/organization/audit-logs/?limit=20")
     force_authenticate(req_ok, user=admin)
     req_ok.organization = admin.organization
-    with patch(
-        "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",
-        return_value=mock_qs,
-    ) as mock_filter:
+    with (
+        patch("accounts.views.audit_log_views.check_ee_feature"),
+        patch("accounts.views.audit_log_views._target_emails", return_value={}),
+        patch(
+            "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",
+            return_value=mock_qs,
+        ) as mock_filter,
+    ):
         resp_ok = OrganizationAuditLogListAPIView.as_view()(req_ok)
 
     assert resp_ok.status_code == 200

@@ -21,6 +21,21 @@ vi.mock("notistack", () => ({
 import RenderMeta from "../RenderMeta";
 import OutputMeta from "src/sections/workbench/createPrompt/Playground/OutputSection/OutputMeta";
 
+// A click on .render-meta-copy does not open the row (DevelopDataV2).
+it("marks only the copy icon of the time, tokens and cost strip", () => {
+  const { container } = render(
+    <RenderMeta
+      originType="evaluation"
+      meta={{ response_time_ms: 131, token_count: 14 }}
+    />,
+  );
+  const copy = container.querySelector(".render-meta .render-meta-copy");
+  expect(copy).not.toBeNull();
+  expect(copy.querySelectorAll('[data-testid="icon"]')).toHaveLength(1);
+  expect(copy.textContent).toBe("");
+  expect(container.textContent).toContain("131 ms");
+});
+
 describe("Unknown model pricing renders 'Price unknown' instead of $0 / <0.1 / null", () => {
   it("RenderMeta displays 'Price unknown' for text and run_prompt cells with null total_cost or unknown pricing_source", () => {
     const { rerender } = render(

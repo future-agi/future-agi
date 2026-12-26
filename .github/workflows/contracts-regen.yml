@@ -120,7 +120,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:15
+        image: mirror.gcr.io/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -133,7 +133,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 16379:6379
         options: >-
@@ -214,7 +214,7 @@ jobs:
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
             -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
-            clickhouse/clickhouse-server:25.3-alpine
+            mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
 
           for _ in {1..60}; do
             if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then

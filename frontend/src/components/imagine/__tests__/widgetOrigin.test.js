@@ -162,16 +162,20 @@ describe("stripTraceContent", () => {
     expect(saved).not.toHaveProperty("_source");
   });
 
-  it("keeps a metric's own subtitle when its binding fills only the value", () => {
+  it("drops a bound metric's unbound subtitle and keeps only allowlisted display keys", () => {
     const [saved] = stripTraceContent([
       {
         ...metric({ valuePath: "summary.totalSpans" }),
-        config: { value: "12", subtitle: "Spans in this trace" },
+        config: {
+          value: "12",
+          subtitle: "Spans in this trace",
+          icon: "solar:chart-linear",
+        },
         _source: A1,
       },
     ]);
 
-    expect(saved.config).toEqual({ subtitle: "Spans in this trace" });
+    expect(saved.config).toEqual({ icon: "solar:chart-linear" });
   });
 
   it("keeps a summary's prompt and drops what it said about the trace", () => {

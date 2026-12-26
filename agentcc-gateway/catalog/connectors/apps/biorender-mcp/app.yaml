@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "biorender-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "BioRender MCP"
 description: "Search peer-reviewed scientific icons and pathway figure templates via BioRender MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.biorender.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.biorender.com/"

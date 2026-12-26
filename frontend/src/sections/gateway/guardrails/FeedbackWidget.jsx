@@ -97,7 +97,7 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
   if (saved.isError) {
     return (
       <Alert severity="warning" action={
-        <Button color="inherit" disabled={saved.isFetching} onClick={() => saved.refetch()}>
+        <Button variant="outlined" color="inherit" disabled={saved.isFetching} onClick={() => saved.refetch()}>
           Try again
         </Button>
       }>
@@ -146,7 +146,7 @@ const FeedbackWidget = ({ requestLogId, checkName }) => {
             label={option?.label || existing.feedback}
             showIcon={false}
           />
-          <Button onClick={() => setEditing(true)}>
+          <Button variant="outlined" onClick={() => setEditing(true)}>
             Edit
           </Button>
         </Box>

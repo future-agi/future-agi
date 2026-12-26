@@ -69,7 +69,8 @@ describe("ChangePasswordSection", () => {
       expect(mocks.post).toHaveBeenCalledWith("/accounts/change-password/", {
         current_password: "OldPass!123",
         new_password: "NewPass!4567",
-        confirm_password: "NewPass!4567",
+        // The server knows this name only and refuses any other field.
+        repeat_password: "NewPass!4567",
       });
     });
 

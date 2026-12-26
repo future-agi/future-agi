@@ -51,6 +51,7 @@ from agent_playground.services.engine.output_sink import (
     clear_sinks,
     register_sink,
 )
+from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 # =============================================================================
 # Mock Node Runners
@@ -181,16 +182,23 @@ def register_mock_sinks():
 
 
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
+def cleanup_db_connections(django_db_blocker):
     """Close stale DB connections after each test.
 
     Temporal activities run in threads that open their own DB connections.
     After the workflow completes, those connections may still be held open,
     which prevents Django's test DB flush from succeeding. Closing old
     connections here ensures clean state between tests.
+
+    Tests without database access run here too (the replay and launch-once
+    tests). When an earlier database test in the same worker left this
+    thread's connection open, the close checks its autocommit, which
+    pytest-django blocks, and the test errors at teardown. Allow access for
+    the close only: it drops a stale connection and never opens one.
     """
     yield
-    close_old_connections()
+    with django_db_blocker.unblock():
+        close_old_connections()
 
 
 # =============================================================================
@@ -437,6 +445,7 @@ class GraphBuilder:
         port_map: dict[tuple[int, str], Port] = {}
 
         for idx, node_spec in enumerate(self._nodes):
+            template = None
             if node_spec.node_type == NodeType.SUBGRAPH:
                 node = Node.no_workspace_objects.create(
                     graph_version=version,
@@ -503,11 +512,17 @@ class GraphBuilder:
                 port_map[(idx, key)] = port
 
             # Create output ports
+            # A STRICT-mode output (the seeded llm_prompt template has one,
+            # "response") only allows the keys its template defines, so the
+            # port key is the logical name there; DYNAMIC outputs use "custom".
+            strict_outputs = (
+                template is not None and template.output_mode == PortMode.STRICT
+            )
             for key in node_spec.output_keys:
                 ref_port = child_boundary_ports.get((key, "output"))
                 port = Port(
                     node=node,
-                    key="custom",
+                    key=key if strict_outputs else "custom",
                     display_name=key,
                     direction=PortDirection.OUTPUT,
                     data_schema={},

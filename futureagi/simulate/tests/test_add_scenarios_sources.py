@@ -700,14 +700,20 @@ class TestErrorFeedFailingCasesAndReproduce:
         assert "refund issued immediately" in row["failure_context"]["quote"].lower()
 
         # Create failing-case import with 200-char scenario key (>64 char old source_id limit).
-        imp, _ev = create_failing_case_import(
-            environment=env,
-            run=execution,
-            scenario_keys=[long_key],
-            user=user,
-            variations_per_case=3,
-            reproduce=True,
-        )
+        # The import guard re-reads the run's reliability rows; serve the same
+        # failed row the enrichment above used so the long key counts as failing.
+        with patch(
+            "simulate.selectors.failing_case_evidence.build_run_reliability",
+            return_value=reliability,
+        ):
+            imp, _ev = create_failing_case_import(
+                environment=env,
+                run=execution,
+                scenario_keys=[long_key],
+                user=user,
+                variations_per_case=3,
+                reproduce=True,
+            )
         assert imp.source_kind == EvidenceImport.SourceKind.FAILING_CASE
         assert imp.reproduce_trials == 1
         assert is_production(imp) is False

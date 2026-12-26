@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "intelex-ehs"
-version: "1.0.0"
+version: "1.0.1"
 name: "Intelex EHS"
 description: "Manage enterprise EHSQ safety incidents, ISO 45001 audits, permits, and ESG metrics in Intelex."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.intelex.com/platform"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.intelex.com/platform"

@@ -17,9 +17,15 @@ export function checkTooltip(c) {
  * A task's checks as small monospace chips (`order_found`), the check's name
  * and description on hover. One line by default: chips that don't fit drop
  * whole onto a clipped second line, never cut mid-name. Used by the side by
- * side Expected strip and the results grid's Expected column.
+ * side Expected strip and the results grid's Expected column. `byName`: the
+ * chip reads the check's name (side by side: the key is an evaluator id).
  */
-export default function CheckChips({ checks, wrap = false, sx }) {
+export default function CheckChips({
+  checks,
+  wrap = false,
+  byName = false,
+  sx,
+}) {
   const list = (checks ?? []).filter((c) => c && (c.key || c.name));
   if (!list.length) return null;
   return (
@@ -52,7 +58,7 @@ export default function CheckChips({ checks, wrap = false, sx }) {
             sx={{
               px: 0.75,
               height: 20,
-              lineHeight: "20px",
+              lineHeight: "18px",
               borderRadius: "10px",
               border: "1px solid",
               borderColor: "divider",
@@ -64,7 +70,7 @@ export default function CheckChips({ checks, wrap = false, sx }) {
               color: "text.secondary",
             }}
           >
-            {c.key ?? c.name}
+            {byName ? c.name ?? c.key : c.key ?? c.name}
           </Box>
         </CustomTooltip>
       ))}
@@ -75,5 +81,6 @@ export default function CheckChips({ checks, wrap = false, sx }) {
 CheckChips.propTypes = {
   checks: PropTypes.array,
   wrap: PropTypes.bool,
+  byName: PropTypes.bool,
   sx: PropTypes.object,
 };

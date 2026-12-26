@@ -117,7 +117,7 @@ function CheckAvatar({ entry, size = 34 }) {
         width: size,
         height: size,
         flexShrink: 0,
-        borderRadius: size >= 36 ? 1.5 : 1,
+        borderRadius: 1,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -166,7 +166,7 @@ function StagePill({ entry }) {
         px: 0.9,
         py: 0.2,
         borderRadius: 99,
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: 600,
         lineHeight: 1.4,
         letterSpacing: "0.01em",
@@ -208,25 +208,16 @@ function CheckCatalogCard({ entry, onSelect }) {
         justifyContent: "space-between",
         gap: 1.25,
         p: 1.75,
-        borderRadius: 1.5,
+        borderRadius: 1,
         border: "1px solid",
-        borderColor: isFirstParty
-          ? alpha(theme.palette.primary.main, isDark ? 0.45 : 0.32)
-          : "divider",
-        bgcolor: isFirstParty
-          ? alpha(theme.palette.primary.main, isDark ? 0.08 : 0.03)
-          : "background.paper",
-        transition:
-          "border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        transition: "border-color 150ms ease, background-color 150ms ease",
         "&:hover": {
-          borderColor: "primary.main",
-          bgcolor: alpha(theme.palette.primary.main, isDark ? 0.1 : 0.035),
-          boxShadow: isDark
-            ? `0 0 0 1px ${alpha(theme.palette.primary.main, 0.35)}`
-            : `0 4px 14px ${alpha(theme.palette.primary.main, 0.1)}`,
+          borderColor: "text.secondary",
+          bgcolor: "action.hover",
           "& .check-card-arrow": {
             opacity: 1,
-            transform: "translateX(2px)",
           },
         },
         "&:focus-visible": {
@@ -235,7 +226,9 @@ function CheckCatalogCard({ entry, onSelect }) {
         },
       }}
     >
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}>
+      <Box
+        sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%" }}
+      >
         <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.25 }}>
           <CheckAvatar entry={entry} size={34} />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -252,7 +245,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.primary"
                 sx={{
                   fontWeight: 600,
-                  fontSize: 13.5,
+                  fontSize: 12,
                   lineHeight: 1.3,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -268,7 +261,7 @@ function CheckCatalogCard({ entry, onSelect }) {
                 color="text.secondary"
                 sx={{
                   display: "block",
-                  fontSize: 11.5,
+                  fontSize: 11,
                   lineHeight: 1.3,
                   mt: 0.15,
                   overflow: "hidden",
@@ -298,7 +291,7 @@ function CheckCatalogCard({ entry, onSelect }) {
           variant="body2"
           color="text.secondary"
           sx={{
-            fontSize: 12.5,
+            fontSize: 11,
             lineHeight: 1.45,
             display: "-webkit-box",
             WebkitLineClamp: 2,
@@ -331,17 +324,15 @@ function CheckCatalogCard({ entry, onSelect }) {
               px: 0.9,
               py: 0.2,
               borderRadius: 99,
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 600,
               lineHeight: 1.4,
               color:
                 theme.palette.status?.discovery?.fg ||
                 (isDark ? "text.primary" : "primary.dark"),
               border: "1px solid",
-              borderColor:
-                theme.palette.status?.discovery?.border || "divider",
-              bgcolor:
-                theme.palette.status?.discovery?.bg || "action.selected",
+              borderColor: theme.palette.status?.discovery?.border || "divider",
+              bgcolor: theme.palette.status?.discovery?.bg || "action.selected",
             }}
           >
             First-party
@@ -356,7 +347,7 @@ function CheckCatalogCard({ entry, onSelect }) {
               px: 0.85,
               py: 0.2,
               borderRadius: 99,
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 500,
               lineHeight: 1.4,
               color: "text.secondary",
@@ -373,7 +364,7 @@ function CheckCatalogCard({ entry, onSelect }) {
             component="span"
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: 11, ml: "auto" }}
+            sx={{ fontSize: 10, ml: "auto" }}
           >
             {stage.note}
           </Typography>
@@ -391,6 +382,13 @@ CheckCatalogCard.propTypes = {
 function RailItem({ active, icon, label, count, highlight = false, onClick }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
+  const activeAccent =
+    theme.palette.status?.discovery?.fg ||
+    (isDark ? "text.primary" : "primary.dark");
+  const activeCountBg = isDark
+    ? theme.palette.status?.discovery?.bg ||
+      alpha(theme.palette.primary.main, 0.22)
+    : alpha(theme.palette.primary.main, 0.14);
 
   return (
     <ButtonBase
@@ -409,7 +407,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
         bgcolor: active
           ? alpha(theme.palette.primary.main, isDark ? 0.18 : 0.1)
           : "transparent",
-        color: active ? "primary.main" : "text.primary",
+        color: active ? activeAccent : "text.primary",
         "&:hover": {
           bgcolor: active
             ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.13)
@@ -425,11 +423,7 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
-          color: active
-            ? "primary.main"
-            : highlight
-              ? "primary.main"
-              : "text.secondary",
+          color: active || highlight ? activeAccent : "text.secondary",
         }}
       >
         {icon}
@@ -439,9 +433,9 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
         sx={{
           flex: 1,
           minWidth: 0,
-          fontSize: 12.5,
+          fontSize: 11,
           fontWeight: active ? 600 : highlight ? 600 : 500,
-          color: active ? "primary.main" : "text.primary",
+          color: active ? activeAccent : "text.primary",
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",
@@ -451,18 +445,19 @@ function RailItem({ active, icon, label, count, highlight = false, onClick }) {
       </Typography>
       <Box
         component="span"
+        data-testid={active ? "rail-count-active" : "rail-count"}
         sx={{
           px: 0.75,
           py: 0.1,
           minWidth: 22,
           textAlign: "center",
           borderRadius: 99,
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 600,
           lineHeight: 1.45,
-          color: active ? "primary.main" : "text.secondary",
+          color: active ? activeAccent : "text.secondary",
           bgcolor: active
-            ? alpha(theme.palette.primary.main, isDark ? 0.22 : 0.14)
+            ? activeCountBg
             : isDark
               ? alpha(theme.palette.common.white, 0.07)
               : alpha(theme.palette.grey[500], 0.12),
@@ -501,7 +496,7 @@ function ActionSelectorCards({
         id="add-check-action-label"
         variant="subtitle2"
         color="text.primary"
-        sx={{ fontWeight: 600, fontSize: 13 }}
+        sx={{ fontWeight: 600, fontSize: 12 }}
       >
         Action on match
       </Typography>
@@ -512,32 +507,43 @@ function ActionSelectorCards({
           display: "grid",
           gridTemplateColumns: {
             xs: "1fr",
-            sm: choices.length === 3 ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))",
+            sm:
+              choices.length === 3
+                ? "repeat(3, minmax(0, 1fr))"
+                : "repeat(2, minmax(0, 1fr))",
           },
           gap: 1.25,
         }}
       >
-        {choices.map((choice, index) => {
+        {choices.map((choice) => {
           const selected = value === choice.value;
           const toneKey = ACTION_TONE[choice.value] || "primary";
           const accent =
             theme.palette[toneKey]?.main || theme.palette.primary.main;
-          const enabledChoices = choices.filter((c) => !disabled && !c.disabled);
+          const enabledChoices = choices.filter(
+            (c) => !disabled && !c.disabled,
+          );
           const firstEnabledValue = enabledChoices[0]?.value;
           const tabIndex =
-            selected || (!choices.some((c) => c.value === value) && choice.value === firstEnabledValue)
+            selected ||
+            (!choices.some((c) => c.value === value) &&
+              choice.value === firstEnabledValue)
               ? 0
               : -1;
 
           const handleRadioKeyDown = (event) => {
             if (disabled || enabledChoices.length === 0) return;
-            const currentPos = enabledChoices.findIndex((c) => c.value === choice.value);
+            const currentPos = enabledChoices.findIndex(
+              (c) => c.value === choice.value,
+            );
             if (currentPos < 0) return;
             let nextPos = null;
             if (event.key === "ArrowRight" || event.key === "ArrowDown") {
               nextPos = (currentPos + 1) % enabledChoices.length;
             } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-              nextPos = (currentPos - 1 + enabledChoices.length) % enabledChoices.length;
+              nextPos =
+                (currentPos - 1 + enabledChoices.length) %
+                enabledChoices.length;
             } else if (event.key === "Home") {
               nextPos = 0;
             } else if (event.key === "End") {
@@ -567,15 +573,12 @@ function ActionSelectorCards({
               onKeyDown={handleRadioKeyDown}
               sx={{
                 p: 1.5,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: selected ? accent : "divider",
                 bgcolor: selected
                   ? alpha(accent, isDark ? 0.15 : 0.06)
                   : "background.paper",
-                boxShadow: selected
-                  ? `0 0 0 1px ${alpha(accent, isDark ? 0.45 : 0.3)}`
-                  : "none",
                 textAlign: "left",
                 display: "flex",
                 flexDirection: "column",
@@ -584,7 +587,7 @@ function ActionSelectorCards({
                 gap: 0.5,
                 opacity: disabled || choice.disabled ? 0.55 : 1,
                 transition:
-                  "border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease",
+                  "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": {
                   borderColor: selected ? accent : theme.palette.text.secondary,
                 },
@@ -626,7 +629,7 @@ function ActionSelectorCards({
                 <Typography
                   variant="subtitle2"
                   color="text.primary"
-                  sx={{ fontWeight: 600, fontSize: 13 }}
+                  sx={{ fontWeight: 600, fontSize: 12 }}
                 >
                   {choice.label}
                 </Typography>
@@ -635,7 +638,7 @@ function ActionSelectorCards({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 11.5, lineHeight: 1.4, pl: 2.75 }}
+                  sx={{ fontSize: 11, lineHeight: 1.4, pl: 2.75 }}
                 >
                   {actionHelp(choice.value, { enforced })}
                 </Typography>
@@ -854,17 +857,14 @@ export default function AddCheckDialog({
     !scoresOneOnMatch(selectedEntry.name, null);
   const selectedFields = selectedEntry?.fields || [];
 
-  const updateValues = (patch) =>
-    setValues((prev) => ({ ...prev, ...patch }));
+  const updateValues = (patch) => setValues((prev) => ({ ...prev, ...patch }));
   const updateField = (key, val) =>
     setValues((prev) => ({
       ...prev,
       fields: { ...prev.fields, [key]: val },
     }));
 
-  const railBg = isDark
-    ? alpha(theme.palette.common.white, 0.02)
-    : alpha(theme.palette.grey[500], 0.035);
+  const railBg = "background.neutral";
 
   return (
     <ClosableDialog
@@ -910,14 +910,11 @@ export default function AddCheckDialog({
               sx={{
                 width: 34,
                 height: 34,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                bgcolor: alpha(
-                  theme.palette.primary.main,
-                  isDark ? 0.2 : 0.1,
-                ),
+                bgcolor: alpha(theme.palette.primary.main, isDark ? 0.2 : 0.1),
                 color: "primary.main",
                 flexShrink: 0,
                 mt: 0.15,
@@ -930,7 +927,7 @@ export default function AddCheckDialog({
                 id="guardrail-add-check-title"
                 sx={{
                   p: 0,
-                  fontSize: 16,
+                  fontSize: 14,
                   fontWeight: 600,
                   lineHeight: 1.3,
                   color: "text.primary",
@@ -941,7 +938,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.secondary"
-                sx={{ fontSize: 12.5, mt: 0.25 }}
+                sx={{ fontSize: 11, mt: 0.25 }}
               >
                 Choose from Future AGI Protect, built-in gateway checks, agent
                 security, or 15 third-party guardrail providers.
@@ -973,8 +970,8 @@ export default function AddCheckDialog({
                 <InputAdornment position="end">
                   <Typography
                     variant="caption"
-                    color="text.disabled"
-                    sx={{ fontSize: 11.5, fontWeight: 500 }}
+                    color="text.secondary"
+                    sx={{ fontSize: 11, fontWeight: 500 }}
                   >
                     {unconfigured.length} available
                   </Typography>
@@ -1089,7 +1086,7 @@ export default function AddCheckDialog({
                 id="guardrail-add-check-title"
                 sx={{
                   p: 0,
-                  fontSize: 16,
+                  fontSize: 14,
                   fontWeight: 600,
                   lineHeight: 1.3,
                   color: "text.primary",
@@ -1109,7 +1106,7 @@ export default function AddCheckDialog({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 12, fontWeight: 500 }}
+                  sx={{ fontSize: 11, fontWeight: 500 }}
                 >
                   {brandForEntry(selectedEntry)?.partnerName ||
                     selectedCategory?.label}
@@ -1125,7 +1122,7 @@ export default function AddCheckDialog({
                       px: 0.85,
                       py: 0.15,
                       borderRadius: 99,
-                      fontSize: 11,
+                      fontSize: 10,
                       fontWeight: 500,
                       color: "text.secondary",
                       bgcolor: isDark
@@ -1172,12 +1169,12 @@ export default function AddCheckDialog({
             >
               <Typography
                 variant="overline"
-                color="text.disabled"
+                color="text.secondary"
                 sx={{
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 10.5,
+                  fontSize: 10,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1221,12 +1218,12 @@ export default function AddCheckDialog({
 
               <Typography
                 variant="overline"
-                color="text.disabled"
+                color="text.secondary"
                 sx={{
                   px: 1,
                   pt: 0.25,
                   pb: 0.5,
-                  fontSize: 10.5,
+                  fontSize: 10,
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   lineHeight: 1.2,
@@ -1350,7 +1347,7 @@ export default function AddCheckDialog({
                       variant="subtitle2"
                       color="text.secondary"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         letterSpacing: "0.02em",
                       }}
@@ -1359,11 +1356,12 @@ export default function AddCheckDialog({
                     </Typography>
                     <Box
                       component="span"
+                      data-testid={`group-count-${group.id}`}
                       sx={{
                         px: 0.75,
                         py: 0.1,
                         borderRadius: 99,
-                        fontSize: 11,
+                        fontSize: 10,
                         fontWeight: 600,
                         color: "text.secondary",
                         bgcolor: isDark
@@ -1381,7 +1379,7 @@ export default function AddCheckDialog({
                           px: 0.9,
                           py: 0.15,
                           borderRadius: 99,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 600,
                           color:
                             theme.palette.status?.discovery?.fg ||
@@ -1447,7 +1445,7 @@ export default function AddCheckDialog({
             <Box
               sx={{
                 p: 1.75,
-                borderRadius: 1.5,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: railBg,
@@ -1459,14 +1457,14 @@ export default function AddCheckDialog({
               <Typography
                 variant="body2"
                 color="text.primary"
-                sx={{ fontWeight: 500, fontSize: 13.5 }}
+                sx={{ fontWeight: 500, fontSize: 12 }}
               >
                 {selectedEntry.description}
               </Typography>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {
                   (enforced ? STAGE_EXPLANATION : STAGE_EXPLANATION_OFF)[
@@ -1490,7 +1488,7 @@ export default function AddCheckDialog({
                 gap: 1.5,
                 px: 1.75,
                 py: 1.25,
-                borderRadius: 1.25,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
               }}
@@ -1512,7 +1510,7 @@ export default function AddCheckDialog({
                     <Typography
                       variant="body2"
                       color="text.primary"
-                      sx={{ fontWeight: 600, fontSize: 13 }}
+                      sx={{ fontWeight: 600, fontSize: 12 }}
                     >
                       {enforced
                         ? values.enabled
@@ -1537,7 +1535,7 @@ export default function AddCheckDialog({
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12, fontWeight: 500 }}
+                sx={{ fontSize: 11, fontWeight: 500 }}
               >
                 Stage: {selectedStageMeta?.longLabel}
               </Typography>
@@ -1557,7 +1555,7 @@ export default function AddCheckDialog({
               <Box
                 sx={{
                   p: 1.75,
-                  borderRadius: 1.25,
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   display: "flex",
@@ -1576,7 +1574,7 @@ export default function AddCheckDialog({
                     id="guardrail-threshold-label"
                     variant="subtitle2"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
+                    sx={{ fontWeight: 600, fontSize: 12 }}
                   >
                     Match threshold
                   </Typography>
@@ -1586,9 +1584,11 @@ export default function AddCheckDialog({
                       px: 1,
                       py: 0.2,
                       borderRadius: 99,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
-                      color: "primary.main",
+                      color:
+                        theme.palette.status?.discovery?.fg ||
+                        (isDark ? "text.primary" : "primary.dark"),
                       bgcolor: alpha(
                         theme.palette.primary.main,
                         isDark ? 0.18 : 0.1,
@@ -1612,7 +1612,7 @@ export default function AddCheckDialog({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: 11.5 }}
+                  sx={{ fontSize: 11 }}
                 >
                   A match scoring at or below this threshold is ignored.
                 </Typography>
@@ -1624,7 +1624,7 @@ export default function AddCheckDialog({
               <Box
                 sx={{
                   p: 2,
-                  borderRadius: 1.5,
+                  borderRadius: 1,
                   border: "1px solid",
                   borderColor: "divider",
                   display: "flex",
@@ -1643,7 +1643,7 @@ export default function AddCheckDialog({
                   <Typography
                     variant="subtitle2"
                     color="text.primary"
-                    sx={{ fontWeight: 600, fontSize: 13 }}
+                    sx={{ fontWeight: 600, fontSize: 12 }}
                   >
                     {selectedByok
                       ? "Provider credentials & settings"
@@ -1653,7 +1653,7 @@ export default function AddCheckDialog({
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: 11.5 }}
+                      sx={{ fontSize: 11 }}
                     >
                       Encrypted at rest (BYOK)
                     </Typography>
@@ -1662,6 +1662,7 @@ export default function AddCheckDialog({
                 {selectedFields.map((field) => (
                   <CheckField
                     key={field.key}
+                    checkName={selectedEntry?.name}
                     field={field}
                     value={values.fields?.[field.key]}
                     stored={Boolean(values.storedSecrets?.[field.key])}
@@ -1697,7 +1698,7 @@ export default function AddCheckDialog({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ flex: 1, minWidth: 160, fontSize: 12 }}
+              sx={{ flex: 1, minWidth: 160, fontSize: 11 }}
             >
               {unconfigured.length > 0
                 ? `${unconfigured.length} check${unconfigured.length === 1 ? "" : "s"} ready to add · ${configured.size} configured`
@@ -1715,7 +1716,7 @@ export default function AddCheckDialog({
                   variant="caption"
                   color="text.secondary"
                   role="status"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   {missingReason}
                 </Typography>

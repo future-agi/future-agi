@@ -14,8 +14,10 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from django.conf import settings
@@ -29,9 +31,11 @@ from django.core.exceptions import (
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from minio.error import MinioException
 from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
+from urllib3.exceptions import HTTPError as StorageTransportError
 
 from simulate.credential_validation import (
     filter_user_environment_names,
@@ -54,13 +58,21 @@ from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.harness_job import source_entry
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     configured_runtime,
+    is_http_url,
 )
 from simulate.services.hosted_harness_conversation import serialize_conversation
+from simulate.services.prebuild_gate import (
+    PREBUILD_MAX_BYTES,
+    PREBUILD_MAX_FILES,
+    PREBUILD_SKIP_DIRS,
+)
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -73,6 +85,7 @@ if TYPE_CHECKING:
     )
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_credential_probes import ProbeResult
+    from simulate.services.harness_sandbox import HarnessSandboxClient
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -121,9 +134,13 @@ _SOURCE_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".rar", ".7z")
 _SOURCE_ARCHIVE_DETAIL = (
     "upload the expanded project folder; archives are not supported"
 )
-_SOURCE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024
+_MIB = 1024 * 1024
+_SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
+_SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
-_SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
+_SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
+# An uploaded folder can keep its own source under these names, so they are stored.
+_UPLOAD_SKIP_DIRS = PREBUILD_SKIP_DIRS - {"build", "dist", "target", "site-packages"}
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -138,11 +155,15 @@ def _receive_source_zip(request, store) -> Response:
             ),
             status=400,
         )
+    max_files = max(
+        int(getattr(settings, "DATA_UPLOAD_MAX_NUMBER_FILES", 0) or 0),
+        _SOURCE_UPLOAD_MAX_FILES,
+    )
     try:
         with unpack_source_zip(
             archives[0],
             _SOURCE_UPLOAD_MAX_BYTES,
-            settings.DATA_UPLOAD_MAX_NUMBER_FILES or 1000,
+            max_files,
         ) as source:
             return Response(store(*source), status=status.HTTP_201_CREATED)
     except HostedHarnessError as exc:
@@ -172,13 +193,19 @@ def declared_length_over(request, max_bytes: int) -> bool:
     return declared > max_bytes
 
 
+def _format_upload_limit(max_bytes: int) -> str:
+    if max_bytes % _MIB == 0:
+        return f"{max_bytes // _MIB} MiB"
+    return f"{max_bytes:,} bytes"
+
+
 def _oversized_upload(request) -> Response | None:
     """Refuse on the declared length, before Django reads the body."""
-    if declared_length_over(
-        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
-    ):
+    max_bytes = _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    if declared_length_over(request, max_bytes):
+        limit = _format_upload_limit(max_bytes)
         return Response(
-            {"detail": "source may not exceed 200 MiB"},
+            {"detail": f"source upload request may not exceed {limit}"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -204,9 +231,10 @@ def _unparsable_upload(request) -> Response | None:
             status=status.HTTP_400_BAD_REQUEST,
         )
     except RequestDataTooBig:
+        limit = _format_upload_limit(settings.DATA_UPLOAD_MAX_MEMORY_SIZE)
         return Response(
             build_error_envelope(
-                "source may not exceed 200 MiB",
+                f"source upload fields may not exceed {limit}",
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -525,6 +553,66 @@ def _unstored_version_refusal(
     return _named_version_unbuildable(version, VERSION_UNCHECKED)
 
 
+def _unowned_named_version_refusal(
+    organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
+) -> Any:
+    """The refusal of a build naming a version of an agent that was never connected
+    on the Agents page and not made by environments: the bind never builds one, so
+    the creation refuses it before it is held, and the preflight reports it. A
+    version that can't be read as one of that agent's is refused as unreadable."""
+    from simulate.models import AgentVersion
+    from simulate.services.harness_agent_versions import (
+        VERSION_UNOWNED,
+        connected_agent,
+        environment_owned,
+    )
+    from simulate.services.harness_versioning.versions import versioning_enabled
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.voice_binding import workspace_scope_q
+
+    metadata = payload.get("metadata") or {}
+    if (
+        not versioning_enabled()
+        or not metadata.get("agent_version_id")
+        or metadata.get("adaptation")
+    ):
+        return None
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+    except ValueError:
+        return None
+    if (
+        not AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization_id),
+            id=definition_id,
+            organization_id=organization_id,
+            deleted=False,
+        ).exists()
+        or connected_agent(definition_id)
+        or environment_owned(definition_id)
+    ):
+        return None
+    try:
+        version_id = uuid.UUID(str(metadata.get("agent_version_id")))
+    except ValueError:
+        return _named_version_unreadable(metadata)
+    if not AgentVersion.no_workspace_objects.filter(
+        id=version_id, agent_definition_id=definition_id, deleted=False
+    ).exists():
+        return _named_version_unreadable(metadata)
+    return HostedHarnessError(
+        "version_not_buildable",
+        "This agent version can't be built from here: its agent is not"
+        " connected on the Agents page. Connect the agent to make a version"
+        " that can be built",
+        status_code=409,
+        details={
+            "reason": VERSION_UNOWNED,
+            "agent_version_id": str(metadata.get("agent_version_id")),
+        },
+    )
+
+
 def _unstored_agent_refusal(
     organization_id: Any, workspace: Workspace | None, payload: dict[str, Any]
 ) -> Any:
@@ -536,6 +624,7 @@ def _unstored_agent_refusal(
     from simulate.services.harness_agent_versions import (
         VERSION_UNCHECKED,
         _connector_agent_type,
+        _production_version,
         environment_owned,
     )
     from simulate.services.harness_versioning.versions import versioning_enabled
@@ -574,7 +663,7 @@ def _unstored_agent_refusal(
         or environment_owned(definition.id)
     ):
         return None
-    version = definition.active_version or definition.latest_version
+    version = _production_version(definition.id)
     if (
         version is None
         or HarnessAgentVersionRuntime._base_manager.filter(
@@ -648,6 +737,18 @@ def _unchecked_version_refusal(
             "agent_version_id": str(metadata.get("agent_version_id") or ""),
         },
     )
+
+
+def _unbuilt_version_fix(refusal: Any) -> str:
+    """What the preflight tells the person to do about a version the creation
+    refuses."""
+    from simulate.services.harness_agent_versions import VERSION_UNOWNED
+
+    if refusal.code == "version_not_readable":
+        return "Pick the version again, or another version, then build again"
+    if (refusal.details or {}).get("reason") == VERSION_UNOWNED:
+        return "Connect the agent on the Agents page, then build a version of it"
+    return "Pick a version that has stored settings, then build again"
 
 
 def _named_version_unreadable(metadata: dict[str, Any]) -> Any:
@@ -817,6 +918,7 @@ def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
             "customization_still_stopping",
             "This copy is still stopping. Try again in a moment.",
             status_code=409,
+            retryable=True,
         )
 
 
@@ -830,7 +932,40 @@ def _usage_limit_response(exc: Exception) -> Response | None:
         return None
     from tfc.utils.general_methods import GeneralMethods
 
-    return GeneralMethods().usage_limit_response(exc.check_result)
+    response: Response = GeneralMethods().usage_limit_response(exc.check_result)
+    return response
+
+
+def call_usage_response(
+    run_test: RunTest | None = None,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    job_id: Any = None,
+    action: str | None = None,
+) -> Response | None:
+    """The standard 402 when the org's call allowance is used up for a native run
+    (``run_test``) or a harness job (``job``), else None. A ``job_id`` resolves
+    within the run's organization."""
+    from simulate.services import harness_usage
+
+    if job is None and job_id and run_test is not None:
+        job = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization_id=run_test.organization_id
+        ).first()
+    try:
+        if run_test is not None:
+            harness_usage.require_native_call_usage(
+                run_test, test_execution, job=job, action=action
+            )
+        elif job is not None:
+            harness_usage.require_harness_call_usage(job)
+    except Exception as exc:
+        response = _usage_limit_response(exc)
+        if response is None:
+            raise
+        return response
+    return None
 
 
 def request_organization(request):
@@ -1019,7 +1154,10 @@ _DESIGN_REVIEW_READ_KEYS = ("status", "created_at", "approved_at")
 def _public_metadata(value):
     if isinstance(value, dict):
         public = {
-            key: _public_metadata(item)
+            # An HTTP chat agent's target is its endpoint URL, shown as its agent page does.
+            key: mask_websocket_url(item)
+            if key == "provider_target_id" and is_http_url(item)
+            else _public_metadata(item)
             for key, item in value.items()
             if key
             not in {
@@ -1038,10 +1176,9 @@ def _public_metadata(value):
             and not key.endswith("_object_key")
         }
         basis = value.get("source_review_basis")
-        if value.get("design_source_selection") and isinstance(
-            public.get("design"), dict
-        ):
-            public["design"].pop("documents", None)
+        design = public.get("design")
+        if value.get("design_source_selection") and isinstance(design, dict):
+            design.pop("documents", None)
         if isinstance(basis, dict) and isinstance(basis.get("revision"), int):
             public["source_review_basis"] = {
                 "revision": basis["revision"],
@@ -1185,10 +1322,15 @@ def _source_reviews_for_jobs(
 
 
 def _source_for_read(source: Any) -> Any:
-    """Return a job source payload with inline environment values omitted."""
+    """Return a job source payload with inline environment values omitted and a remote
+    agent's address shown as an agent page shows one."""
     if not isinstance(source, dict):
         return source
-    return {key: value for key, value in source.items() if key != "environment_values"}
+    return {
+        key: mask_websocket_url(value) if key == "endpoint" else value
+        for key, value in source.items()
+        if key != "environment_values"
+    }
 
 
 def _metadata_for_read(
@@ -1409,24 +1551,82 @@ _SAFE_RECEIPT_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 def _sanitize_customer_receipt(body: Any) -> Any:
     from simulate.services.harness_failure_attribution import (
         public_sentence_for_receipt_failure,
+        sanitize_payload_strings,
+        sanitize_public_text,
     )
 
     if not isinstance(body, dict):
         return body
-    failure = body.get("failure")
-    if not isinstance(failure, dict):
-        return body
-    # Strict allowlist on both keys and value shapes so neither newly added internal
-    # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
-    clean_failure: dict[str, Any] = {}
-    for k in ("domain", "stage", "code"):
-        v = failure.get(k)
-        if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
-            clean_failure[k] = v
-    if isinstance(failure.get("retryable"), bool):
-        clean_failure["retryable"] = failure["retryable"]
-    clean_failure["message"] = public_sentence_for_receipt_failure(failure)
-    return {**body, "failure": clean_failure}
+
+    cleaned: dict[str, Any] = dict(body)
+    if "failure" in cleaned and cleaned["failure"] is not None:
+        failure = cleaned["failure"]
+        if isinstance(failure, dict):
+            clean_failure: dict[str, Any] = {}
+            for k in ("domain", "stage", "code"):
+                v = failure.get(k)
+                if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
+                    clean_failure[k] = v
+            if isinstance(failure.get("retryable"), bool):
+                clean_failure["retryable"] = failure["retryable"]
+            clean_failure["message"] = public_sentence_for_receipt_failure(failure)
+            cleaned["failure"] = clean_failure
+        else:
+            cleaned["failure"] = {
+                "message": public_sentence_for_receipt_failure(None),
+            }
+
+    def _scrub_receipt_text(value: Any) -> Any:
+        if isinstance(value, str):
+            if not _SAFE_RECEIPT_TOKEN_RE.match(value):
+                return sanitize_public_text(value)
+            return value
+        return sanitize_payload_strings(value)
+
+    for top_field in ("stop_reason", "reason"):
+        if cleaned.get(top_field) is not None:
+            cleaned[top_field] = _scrub_receipt_text(cleaned[top_field])
+
+    benchmark_verdict = cleaned.get("benchmark_verdict")
+    if (
+        isinstance(benchmark_verdict, dict)
+        and benchmark_verdict.get("reason") is not None
+    ):
+        cleaned["benchmark_verdict"] = {
+            **benchmark_verdict,
+            "reason": _scrub_receipt_text(benchmark_verdict["reason"]),
+        }
+
+    call = cleaned.get("call")
+    if isinstance(call, dict):
+        next_call: dict[str, Any] | None = None
+        if call.get("stop_reason") is not None:
+            next_call = {
+                **call,
+                "stop_reason": _scrub_receipt_text(call["stop_reason"]),
+            }
+        target_metrics = call.get("target_metrics")
+        if (
+            isinstance(target_metrics, dict)
+            and target_metrics.get("provider_end_reason") is not None
+        ):
+            base_call = next_call if next_call is not None else dict(call)
+            base_call["target_metrics"] = {
+                **target_metrics,
+                "provider_end_reason": _scrub_receipt_text(
+                    target_metrics["provider_end_reason"]
+                ),
+            }
+            next_call = base_call
+        if next_call is not None:
+            cleaned["call"] = next_call
+
+    for field in ("evaluations", "sub_goals"):
+        value = cleaned.get(field)
+        if value is not None:
+            cleaned[field] = sanitize_payload_strings(value)
+
+    return cleaned
 
 
 def _scenario_doc_is_registered(
@@ -1616,9 +1816,9 @@ def serialize_job(
     stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
-            "created_at"
-        )[: job.scenario_count]
+        HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .select_related("call_execution")
+        .order_by("created_at")[: job.scenario_count]
     )
     scenarios = [_scenario_row(reg) for reg in scenario_regs]
     # Receipts — bounded.
@@ -1626,9 +1826,10 @@ def serialize_job(
         "created_at"
     )[: job.scenario_count]
     receipt_rows = list(receipt_qs)
+    sanitize_receipts = audience != "staff"
     receipts = (
         [_sanitize_customer_receipt(r.body) for r in receipt_rows]
-        if customer_view
+        if sanitize_receipts
         else [r.body for r in receipt_rows]
     )
     # A receipt and a started event name a trial by its execution key where the job runs executions.
@@ -1746,9 +1947,9 @@ def serialize_job(
     )
     public_metadata = _metadata_for_read(job, source_review=resolved_review)
     if public_metadata.get("customization"):
-        from simulate.services.harness_releases import recoverable_customization
+        from simulate.services.harness_releases import continuable_customization
 
-        public_metadata["customization_can_continue"] = recoverable_customization(
+        public_metadata["customization_can_continue"] = continuable_customization(
             job, conversation
         )
     from simulate.services.sandbox_admission import get_capacity_queue_summary
@@ -1868,6 +2069,9 @@ def serialize_job(
 
 def _scenario_status(reg: HostedHarnessScenario) -> str | None:
     """Derive a human-readable status for a scenario registration."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
     receipt = (
@@ -1877,6 +2081,13 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
         .values_list("status", flat=True)
         .first()
     )
+    if (
+        receipt
+        and str(receipt).strip().lower() in HARNESS_PASSED
+        and reg.call_execution is not None
+        and is_harness_verdict_withheld(reg.call_execution.call_metadata)
+    ):
+        return "inconclusive"
     return receipt or "running"
 
 
@@ -1912,6 +2123,126 @@ def _key_requirement(name, *, required, status):
     }
 
 
+def _attach_requirement_source_files(
+    requirements: list[dict[str, Any]],
+    env_reads: Mapping[str, Sequence[tuple[str, int]]] | None,
+) -> None:
+    """Attach deduplicated relative source file paths (never values) to matching requirements."""
+    if not env_reads:
+        return
+    for item in requirements:
+        name = item.get("environment_name")
+        if not isinstance(name, str) or not name:
+            continue
+        locs = env_reads.get(name)
+        if not locs:
+            continue
+        files = list(dict.fromkeys(path for path, _line in locs if path))
+        if files:
+            item["source_files"] = files
+
+
+class _SourceAnalysis(tuple):
+    prebuild_gate: dict[str, Any] | None
+    gate_required_envs: list[str]
+    gate_optional_envs: list[str]
+    gate_either_or_groups: list[list[str]]
+
+    def __new__(
+        cls,
+        parts: tuple[list[str], list[str], int, list[str], list[str], list[str]],
+        *,
+        prebuild_gate: dict[str, Any] | None = None,
+        gate_required_envs: Iterable[str] = (),
+        gate_optional_envs: Iterable[str] = (),
+        gate_either_or_groups: Iterable[Iterable[str]] = (),
+    ):
+        obj = super().__new__(cls, parts)
+        obj.prebuild_gate = prebuild_gate
+        obj.gate_required_envs = list(gate_required_envs)
+        obj.gate_optional_envs = list(gate_optional_envs)
+        obj.gate_either_or_groups = [list(grp) for grp in gate_either_or_groups]
+        return obj
+
+
+def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(gate, Mapping):
+        return None
+    return {
+        "verdict": str(gate.get("verdict") or "warn"),
+        "should_start_sandbox": bool(gate.get("should_start_sandbox", True)),
+        "agent_found": bool(gate.get("agent_found")),
+        "entrypoints": list(gate.get("entrypoints") or []),
+        "framework": str(gate.get("framework") or "none"),
+        "framework_version": gate.get("framework_version"),
+        "secondary_frameworks": list(gate.get("secondary_frameworks") or []),
+        "tools": list(gate.get("tools") or []),
+        "tool_names": list(gate.get("tool_names") or []),
+        "prompt": dict(gate.get("prompt") or {}),
+        "env_vars": dict(gate.get("env_vars") or {}),
+        "run_mode": str(gate.get("run_mode") or ""),
+        "install_command": str(gate.get("install_command") or ""),
+        "install_family": str(gate.get("install_family") or "none"),
+        "start_command": str(gate.get("start_command") or ""),
+        "confidence": dict(gate.get("confidence") or {}),
+        "evidence": gate.get("evidence") or [],
+        "suggested_subfolders": list(gate.get("suggested_subfolders") or []),
+        "source_stats": dict(gate.get("source_stats") or {}),
+        "estimated_compute_saved": dict(gate.get("estimated_compute_saved") or {}),
+        "elapsed_ms": float(gate.get("elapsed_ms") or 0.0),
+    }
+
+
+# Model keys v1.68.0 did not know: it only warned when an agent's code read one.
+_MODEL_KEYS_NEW_SINCE_1_68 = frozenset(
+    {
+        "CEREBRAS_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "FIREWORKS_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENROUTER_API_KEY",
+        "PERPLEXITY_API_KEY",
+        "TOGETHER_API_KEY",
+        "XAI_API_KEY",
+    }
+)
+
+
+def _merge_required_env_detectors(
+    *,
+    source_required: AbstractSet[str],
+    source_optional: AbstractSet[str],
+    source_nullable: AbstractSet[str],
+    scan_required: AbstractSet[str],
+    gate_required: AbstractSet[str],
+    gate_optional: AbstractSet[str],
+    verifiable: AbstractSet[str],
+    model_provider_keys: AbstractSet[str],
+    family_aliases: AbstractSet[str],
+) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
+    hard_source = source_required - source_nullable
+    conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
+    effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
+    merged_required = (source_required & verifiable) | (
+        effective_scan_required - family_aliases
+    )
+    strict_model_keys = (
+        (hard_source & verifiable)
+        | ((effective_scan_required - family_aliases) - conditional_keys)
+    ) & model_provider_keys
+    merged_optional = (
+        (gate_required | gate_optional) - family_aliases
+    ) - merged_required
+    return (
+        set(merged_required),
+        set(merged_optional),
+        set(conditional_keys),
+        set(strict_model_keys),
+        set(effective_scan_required),
+    )
+
+
 def _connector_credential_readiness(
     payload,
     detected_connectors=(),
@@ -1925,6 +2256,9 @@ def _connector_credential_readiness(
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs=(),
     scan_required_choices=(),
+    gate_required_envs=(),
+    gate_optional_envs=(),
+    gate_either_or_groups=(),
 ):
     """Readiness report the create form renders: which target aliases are still missing.
 
@@ -1959,20 +2293,42 @@ def _connector_credential_readiness(
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
     # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`, except a model key the scan requires;
-    # other scan names are always required.
+    # required, over `scan_required_envs`, except a model key the scan requires (unless
+    # another model key is already strictly required and the scan listed multiple
+    # nullable selector alternatives); other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
-    hard_keys = safe_source_keys - safe_nullable_keys
-    conditional_keys = (
-        (safe_optional_keys | safe_nullable_keys) - hard_keys
-    ) & verifiable
-    safe_scan_required = set(filter_user_environment_names(scan_required_envs)) - (
-        conditional_keys - MODEL_PROVIDER_API_KEYS
+    safe_scan_raw = set(filter_user_environment_names(scan_required_envs))
+    safe_gate_required = set(filter_user_environment_names(gate_required_envs))
+    safe_gate_optional = set(filter_user_environment_names(gate_optional_envs))
+    (
+        merged_required,
+        merged_gate_optional,
+        conditional_keys,
+        strict_model_keys,
+        safe_scan_required,
+    ) = _merge_required_env_detectors(
+        source_required=safe_source_keys,
+        source_optional=safe_optional_keys,
+        source_nullable=safe_nullable_keys,
+        scan_required=safe_scan_raw,
+        gate_required=safe_gate_required,
+        gate_optional=safe_gate_optional,
+        verifiable=verifiable,
+        model_provider_keys=MODEL_PROVIDER_API_KEYS,
+        family_aliases=family_aliases,
     )
-    safe_scan_choices = user_env_choices(scan_required_choices, safe_scan_required)
+    safe_gate_choice_names = {
+        name
+        for grp in gate_either_or_groups
+        for name in filter_user_environment_names(grp)
+    } - family_aliases
+    safe_scan_choices = user_env_choices(
+        scan_required_choices,
+        merged_required - conditional_keys,
+    )
     file_aliases = (
         set()
         if remote
@@ -1992,22 +2348,35 @@ def _connector_credential_readiness(
             *safe_optional_keys,
             *nullable_source_api_keys,
             *safe_scan_required,
+            *safe_gate_required,
+            *safe_gate_optional,
+            *safe_gate_choice_names,
             *(name for choice in safe_scan_choices for name in choice),
         ],
         provided,
     )
     missing.extend(sorted(required_files - present))
-    required_api_keys = (
-        set()
-        if remote
-        else ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
-        - required_files
-    )
-    strict_model_keys = (
-        ((hard_keys & verifiable) | (safe_scan_required - family_aliases))
-        - conditional_keys
-    ) & MODEL_PROVIDER_API_KEYS
+    required_api_keys = set() if remote else (merged_required - required_files)
     llm_options: list[str] = []
+    other_choice_groups: list[list[str]] = []
+    if not remote:
+        for choice in safe_scan_choices:
+            is_pure_model_choice = all(
+                name in MODEL_PROVIDER_API_KEYS for name in choice
+            )
+            has_model_key = any(name in MODEL_PROVIDER_API_KEYS for name in choice)
+            if is_pure_model_choice or (has_model_key and not strict_model_keys):
+                continue
+            filtered_choice = sorted(
+                name
+                for name in choice
+                if name not in required_files
+                and name not in file_aliases
+                and name not in family_aliases
+            )
+            if len(filtered_choice) >= 2:
+                other_choice_groups.append(filtered_choice)
+                required_api_keys -= set(filtered_choice)
     if not remote and not strict_model_keys:
         scan_choice_names = {
             name
@@ -2021,14 +2390,57 @@ def _connector_credential_readiness(
             - file_aliases
             - family_aliases
         )
+        if provided & MODEL_PROVIDER_API_KEYS and not provided.intersection(candidates):
+            # Beside a given model key, newer ones only the code reads form no choice.
+            candidates = [
+                name
+                for name in candidates
+                if name not in _MODEL_KEYS_NEW_SINCE_1_68
+                or name in scan_choice_names
+                or name in safe_scan_required
+            ]
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
+    elif not remote:
+        # A model key the code requires unconditionally (e.g. OPENAI_API_KEY in
+        # voice/embedding helpers) already covers the agent's LLM. Keep a single
+        # scan-named nullable model key required (e.g. a JS/TS plain process.env read
+        # for a second required LLM), while treating multiple scan-listed nullable
+        # alternatives as a multi-provider selector rather than simultaneous requirements.
+        nullable_model = safe_nullable_keys & MODEL_PROVIDER_API_KEYS
+        scan_named = nullable_model & safe_scan_required
+        required_api_keys -= nullable_model - (
+            scan_named if len(scan_named) == 1 else set()
+        )
+    if not remote and provided & MODEL_PROVIDER_API_KEYS:
+        # With a model key given, one of these that only the code reads stays optional.
+        newer_model_keys = (
+            (required_api_keys & _MODEL_KEYS_NEW_SINCE_1_68)
+            - provided
+            - safe_scan_required
+        )
+        required_api_keys -= newer_model_keys
+        merged_gate_optional |= newer_model_keys
+    other_choice_names = {name for grp in other_choice_groups for name in grp}
+    optional_extra = (
+        set()
+        if remote
+        else (
+            (merged_gate_optional | safe_gate_choice_names)
+            - required_files
+            - required_api_keys
+        )
+    )
     api_keys = (
         []
         if remote
         else sorted(
-            required_api_keys | (conditional_keys - required_files) | set(llm_options)
+            required_api_keys
+            | (conditional_keys - required_files)
+            | set(llm_options)
+            | other_choice_names
+            | optional_extra
         )
     )
     unverifiable_api_keys = (
@@ -2044,13 +2456,24 @@ def _connector_credential_readiness(
     )
     llm_met = any(name in provided for name in llm_options)
     llm_alternatives = {name for name in llm_options if name not in provided}
+    unsatisfied_other_groups = [
+        grp for grp in other_choice_groups if not any(name in provided for name in grp)
+    ]
+    other_choice_alternatives = {
+        name for grp in other_choice_groups for name in grp if name not in provided
+    }
     api_missing = [
         name
         for name in api_keys
         if name not in provided
         and (
             (not llm_met and name in llm_options)
-            or (name in required_api_keys and name not in llm_options)
+            or any(name in grp for grp in unsatisfied_other_groups)
+            or (
+                name in required_api_keys
+                and name not in llm_options
+                and name not in other_choice_names
+            )
         )
     ]
     if connector == "auto":
@@ -2095,11 +2518,15 @@ def _connector_credential_readiness(
         _key_requirement(
             name,
             required=(
-                name in provided if name in llm_options else name in required_api_keys
+                name in provided
+                if (name in llm_options or name in other_choice_names)
+                else name in required_api_keys
             ),
             status=(
                 "missing"
-                if name in api_missing and name not in llm_alternatives
+                if name in api_missing
+                and name not in llm_alternatives
+                and name not in other_choice_alternatives
                 else ("configured" if name in provided else "optional")
             ),
         )
@@ -2138,9 +2565,60 @@ def _connector_credential_readiness(
                 "options": [[name] for name in llm_options],
             }
         )
+    for idx, grp in enumerate(other_choice_groups, start=1):
+        choices.append(
+            {
+                "id": f"env_choice_{idx}",
+                "purpose": "Required environment choice",
+                "satisfied": any(name in provided for name in grp),
+                "options": [[name] for name in grp],
+            }
+        )
+    multi_auto_connectors = connector == "auto" and len(required) > 1
+    strict_connector_aliases = (
+        set()
+        if multi_auto_connectors
+        else {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+    )
+    auto_connector_aliases = (
+        {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+        if multi_auto_connectors
+        else set()
+    )
+    choice_member_set = set(llm_options) | other_choice_names | auto_connector_aliases
+    all_required_prompt = sorted(
+        (required_api_keys - choice_member_set)
+        | required_files
+        | strict_connector_aliases
+    )
+    missing_required_prompt = sorted(
+        name for name in all_required_prompt if name not in provided
+    )
+    either_or_prompt: list[list[str]] = []
+    if llm_options:
+        either_or_prompt.append(list(llm_options))
+    either_or_prompt.extend(other_choice_groups)
+    unsatisfied_prompt_groups = [
+        grp for grp in either_or_prompt if not any(name in provided for name in grp)
+    ]
+    if multi_auto_connectors and auto_connector_aliases:
+        unsatisfied_prompt_groups.append(sorted(auto_connector_aliases))
+    all_optional_prompt = sorted(
+        ((conditional_keys - required_files) | optional_extra | safe_optional_keys)
+        - set(all_required_prompt)
+        - choice_member_set
+    )
+    missing_env_prompt = {
+        "required": missing_required_prompt,
+        "either_or_groups": unsatisfied_prompt_groups,
+        "optional": [name for name in all_optional_prompt if name not in provided],
+        "all_required": all_required_prompt,
+        "all_optional": all_optional_prompt,
+    }
     result = {
         "missing": [*missing, *api_missing],
         "required_files": sorted(required_files),
+        "missing_env_prompt": missing_env_prompt,
         "report": {
             "scanned_files": scanned_files,
             "detected_connectors": detected if connector == "auto" else [connector],
@@ -2167,40 +2645,87 @@ def _acquire_preflight_source_archive(
 
 def _analyze_source_archive(
     archive: bytes, payload: Mapping[str, Any]
-) -> tuple[list[str], list[str], int, list[str], list[str], list[str]]:
+) -> _SourceAnalysis:
     from simulate.services.hosted_harness_gateway import (
         detect_source_api_key_reads,
         detect_source_credentials,
+        detect_source_prebuild_gate,
     )
 
-    subfolder = payload["source"].get("subfolder")
+    metadata = payload.get("metadata") or {}
+    subfolder = payload["source"].get("subfolder") or metadata.get("agent_subfolder")
+    overrides = {
+        key: value
+        for key, value in (
+            ("entrypoint", metadata.get("agent_entry")),
+            ("framework", metadata.get("agent_framework")),
+            ("install_command", metadata.get("install_command")),
+            ("start_command", metadata.get("start_command")),
+        )
+        if value
+    }
+    gate = detect_source_prebuild_gate(
+        archive,
+        subfolder=subfolder,
+        entry=_picked_entry_text(payload) or None,
+        overrides=overrides or None,
+    )
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
         archive, subfolder=subfolder, entry=_picked_entry_text(payload)
     )
+    gate_stats = gate.get("source_stats") or {}
+    scanned = max(scanned, int(gate_stats.get("total_files") or 0))
+    gate_env = gate.get("env_vars") or {}
+    gate_req = list(gate_env.get("required") or [])
+    gate_opt = list(gate_env.get("optional") or [])
+    gate_groups = [
+        list(grp) for grp in (gate_env.get("either_or_groups") or []) if len(grp) >= 2
+    ]
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return (
-        detected,
-        required_files,
-        scanned,
-        api_keys,
-        optional_api_keys,
-        nullable_api_keys,
+    return _SourceAnalysis(
+        (
+            detected,
+            required_files,
+            scanned,
+            api_keys,
+            optional_api_keys,
+            nullable_api_keys,
+        ),
+        prebuild_gate=gate,
+        gate_required_envs=gate_req,
+        gate_optional_envs=gate_opt,
+        gate_either_or_groups=gate_groups,
     )
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
+def _preflight_source_connectors(
+    organization, payload, workspace_id=None, *, refuse_blocked: bool = False
+):
     """Scan the submitted source the same way authoring will, so preflight asks for the
     credential family the agent actually uses instead of every family."""
     # Remote/provider/website targets have no source tree to acquire. Provider metadata
     # is checked through its authenticated target lookup below, not by invoking
     # the repository source scanner with a synthetic source.
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
-        return [], [], 0, [], [], []
+        return _SourceAnalysis(([], [], 0, [], [], []))
     archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    if refuse_blocked and _source_inspection_enabled():
+        from simulate.services.harness_source_inspection import (
+            blocker_error,
+            inspect_source,
+        )
+
+        blocker = inspect_source(
+            archive,
+            subfolder=payload["source"].get("subfolder"),
+            entry=_picked_entry_text(payload),
+        ).first_blocker
+        if blocker is not None:
+            raise blocker_error(blocker)
     return _analyze_source_archive(archive, payload)
 
 
@@ -2303,12 +2828,15 @@ def _validate_required_credential_files(
     *,
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    refuse_blocked: bool = False,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
-    analysis = _preflight_source_connectors(organization, payload, workspace_id)
+    analysis = _preflight_source_connectors(
+        organization, payload, workspace_id, refuse_blocked=refuse_blocked
+    )
     (
         _,
         file_aliases,
@@ -2493,7 +3021,7 @@ def credential_probe_results(
             if target_kind == "provider_target":
                 target = probe_provider_target(
                     connector,
-                    config.get(target_field),
+                    str(config.get(target_field) or ""),
                     normalized_secrets,
                 )
             else:
@@ -2535,6 +3063,13 @@ _SOURCE_FIX_HINTS = {
     ),
 }
 
+_GITHUB_SOURCE_FIX_HINTS = {
+    "source_archive_too_large": (
+        "Upload only the agent's folder as an archive instead of connecting"
+        " the full repository"
+    ),
+}
+
 
 def _check(
     check_id,
@@ -2565,7 +3100,15 @@ def _check(
     return item
 
 
-def _probe_check(check_id, label, results, skipped_detail, fix_template):
+def _probe_check(
+    check_id,
+    label,
+    results,
+    skipped_detail,
+    fix_template,
+    *,
+    allow_transient_warn: bool = False,
+):
     if not results:
         return _check(check_id, label, "skipped", skipped_detail)
     failed = [item for item in results if not item.get("ok")]
@@ -2594,10 +3137,14 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
     )
     if not reason_code and not non_retryable:
         reason_code = "unreachable"
+    transient_only = allow_transient_warn and all(
+        (item.get("retryable") or item.get("unverified")) and not item.get("rejected")
+        for item in failed
+    )
     return _check(
         check_id,
         label,
-        "failed",
+        "warn" if transient_only else "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
@@ -2642,6 +3189,45 @@ def _dialer_check(connector):
     )
 
 
+def _is_low_confidence_gate(gate: Mapping[str, Any]) -> bool:
+    agent_conf = str(gate.get("agent_confidence") or "").strip().lower()
+    if agent_conf == "low":
+        return True
+    conf = gate.get("confidence")
+    if isinstance(conf, Mapping):
+        return str(conf.get("overall") or "").strip().lower() == "low"
+    if isinstance(conf, str):
+        return conf.strip().lower() == "low"
+    return False
+
+
+def _partition_prebuild_gate_blocks(
+    prebuild_gate: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not isinstance(prebuild_gate, Mapping) or not prebuild_gate.get(
+        "archive_inspected"
+    ):
+        return [], []
+    bypass_no_agent = (
+        bool(picked_entry)
+        or bool(prebuild_gate.get("picked_entry_exists"))
+        or _is_low_confidence_gate(prebuild_gate)
+    )
+    effective: list[dict[str, Any]] = []
+    bypassed: list[dict[str, Any]] = []
+    for item in prebuild_gate.get("blocks") or ():
+        if not isinstance(item, Mapping):
+            continue
+        entry_dict = dict(item)
+        if bypass_no_agent and str(entry_dict.get("code") or "") == "no_agent":
+            bypassed.append(entry_dict)
+            continue
+        effective.append(entry_dict)
+    return effective, bypassed
+
+
 def _preflight_checks(
     source_kind,
     source_error,
@@ -2652,6 +3238,10 @@ def _preflight_checks(
     connector="",
     credential_choices=(),
     unverifiable_keys=(),
+    prebuild_gate: Mapping[str, Any] | None = None,
+    *,
+    block_missing_credentials: bool = False,
+    picked_entry: str = "",
 ):
     from simulate.services.agent_version_steps import format_missing_credentials
 
@@ -2666,13 +3256,18 @@ def _preflight_checks(
             )
         )
     elif source_error is not None:
+        fix = (
+            _GITHUB_SOURCE_FIX_HINTS.get(source_error.code)
+            if source_kind == "github"
+            else None
+        ) or _SOURCE_FIX_HINTS.get(source_error.code, source_error.message)
         checks.append(
             _check(
                 "source",
                 "Source reachable",
                 "failed",
                 source_error.message,
-                fix=_SOURCE_FIX_HINTS.get(source_error.code, source_error.message),
+                fix=fix,
             )
         )
     else:
@@ -2709,10 +3304,11 @@ def _preflight_checks(
             _check(
                 "credentials_present",
                 "Target credentials",
-                "failed",
+                "failed" if block_missing_credentials else "warn",
                 detail,
                 missing=creds_missing,
                 fix="Add " + ", ".join(formatted) + " under target credentials",
+                reason_code="missing_env_values",
             )
         )
     else:
@@ -2742,6 +3338,7 @@ def _preflight_checks(
                 "the source requires a credential file that has not been uploaded",
                 missing=files_missing,
                 fix="Upload the JSON credential file for " + ", ".join(files_missing),
+                reason_code="missing_credential_files",
             )
         )
     else:
@@ -2771,6 +3368,7 @@ def _preflight_checks(
             key_probes,
             "no credential values were submitted to verify",
             "Replace {aliases} with a value the provider accepts",
+            allow_transient_warn=not block_missing_credentials,
         )
     )
     checks.append(
@@ -2805,7 +3403,264 @@ def _preflight_checks(
             )
         )
     checks.append(_dialer_check(connector))
+    if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
+        effective_blocks, bypassed_blocks = _partition_prebuild_gate_blocks(
+            prebuild_gate, picked_entry=picked_entry
+        )
+        gate_verdict = str(prebuild_gate.get("verdict") or "warn")
+        if effective_blocks:
+            first = effective_blocks[0]
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "failed",
+                    str(first.get("message") or "Source cannot be built as an agent"),
+                    fix=str(
+                        first.get("fix_suggestion") or "Select a valid agent source."
+                    ),
+                    reason_code=str(first.get("code") or "prebuild_blocked"),
+                )
+            )
+        elif gate_verdict == "warn" or bypassed_blocks:
+            first = ((prebuild_gate.get("warnings") or []) or bypassed_blocks or [{}])[
+                0
+            ]
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "warn",
+                    str(
+                        first.get("message")
+                        or "Review detected configuration before building"
+                    ),
+                    fix=str(
+                        first.get("fix_suggestion")
+                        or "Review detected configuration before building."
+                    ),
+                    reason_code=str(first.get("code") or "prebuild_warning"),
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "passed",
+                    "Source passed pre-build static checks",
+                )
+            )
     return checks
+
+
+def _resolve_preflight_verdict(
+    checks: Sequence[Mapping[str, Any]],
+    probe: Sequence[Mapping[str, Any]],
+    source_error: Any,
+    prebuild_gate: Mapping[str, Any] | None,
+    rejected: Sequence[str],
+    missing_env_prompt: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    blocks: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    info_notes: list[dict[str, Any]] = []
+    seen_blocks: set[str] = set()
+    seen_warnings: set[str] = set()
+    seen_info: set[str] = set()
+
+    def add_issue(target, seen, code, message, fix_suggestion, evidence=()):
+        key = str(code or message)
+        if key in seen:
+            return
+        seen.add(key)
+        target.append(
+            {
+                "code": str(code or "issue"),
+                "message": str(message or ""),
+                "fix_suggestion": str(
+                    fix_suggestion or "Review detected configuration before building."
+                ),
+                "evidence": list(evidence)
+                if isinstance(evidence, (list, tuple))
+                else ([evidence] if evidence else []),
+            }
+        )
+
+    if source_error is not None:
+        add_issue(
+            blocks,
+            seen_blocks,
+            getattr(source_error, "code", "source_error"),
+            getattr(source_error, "message", "Source could not be accessed."),
+            _SOURCE_FIX_HINTS.get(
+                getattr(source_error, "code", ""),
+                getattr(source_error, "message", "Verify the source and retry."),
+            ),
+        )
+
+    effective_gate_blocks, bypassed_gate_blocks = _partition_prebuild_gate_blocks(
+        prebuild_gate, picked_entry=picked_entry
+    )
+    if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
+        for item in effective_gate_blocks:
+            add_issue(
+                blocks,
+                seen_blocks,
+                item.get("code") or "prebuild_blocked",
+                item.get("message") or "Source cannot be built as an agent.",
+                item.get("fix_suggestion")
+                or "Select a valid agent repository or subfolder.",
+                item.get("evidence") or [],
+            )
+        for item in bypassed_gate_blocks:
+            add_issue(
+                warnings,
+                seen_warnings,
+                item.get("code") or "prebuild_warning",
+                item.get("message") or "Review detected configuration before building.",
+                item.get("fix_suggestion")
+                or "Review detected configuration before building.",
+                item.get("evidence") or [],
+            )
+        for item in prebuild_gate.get("warnings") or []:
+            if isinstance(item, Mapping):
+                add_issue(
+                    warnings,
+                    seen_warnings,
+                    item.get("code") or "prebuild_warning",
+                    item.get("message")
+                    or "Review detected configuration before building.",
+                    item.get("fix_suggestion")
+                    or "Review detected configuration before building.",
+                    item.get("evidence") or [],
+                )
+        for item in prebuild_gate.get("info_notes") or []:
+            if isinstance(item, Mapping):
+                if item.get("code") == "missing_env_values":
+                    continue
+                add_issue(
+                    info_notes,
+                    seen_info,
+                    item.get("code") or "info",
+                    item.get("message") or "",
+                    item.get("fix_suggestion") or "",
+                    item.get("evidence") or [],
+                )
+
+    rejected_list = sorted({str(name) for name in (rejected or []) if str(name)})
+    rejected_set = set(rejected_list)
+    if rejected_list:
+        add_issue(
+            blocks,
+            seen_blocks,
+            "credentials_rejected",
+            f"Provider rejected credentials: {', '.join(rejected_list)}.",
+            "Replace the rejected API key(s) with valid values and run preflight again.",
+            rejected_list,
+        )
+
+    failed_key_probes = [
+        item
+        for item in (probe or ())
+        if isinstance(item, Mapping) and is_key_probe(item) and not item.get("ok")
+    ]
+    all_failed_key_probes_rejected = (
+        bool(rejected_list)
+        and bool(failed_key_probes)
+        and all(
+            bool(item.get("rejected"))
+            and bool(item.get("aliases"))
+            and all(str(alias) in rejected_set for alias in (item.get("aliases") or ()))
+            for item in failed_key_probes
+        )
+    )
+
+    for probe_item in probe or ():
+        if (
+            isinstance(probe_item, Mapping)
+            and is_key_probe(probe_item)
+            and not probe_item.get("ok")
+            and not probe_item.get("rejected")
+            and (probe_item.get("retryable") or probe_item.get("unverified"))
+        ):
+            aliases = [str(a) for a in (probe_item.get("aliases") or []) if str(a)]
+            add_issue(
+                warnings,
+                seen_warnings,
+                "credentials_unverified",
+                str(
+                    probe_item.get("message")
+                    or f"Could not verify {', '.join(aliases)} with the provider."
+                ),
+                "Retry verification or proceed if you have confirmed the key is valid.",
+                aliases,
+            )
+
+    creds_check_blocking = any(
+        str(check.get("id") or "") == "credentials_present"
+        and check.get("status") in ("failed", "block")
+        for check in (checks or ())
+    )
+    prompt_data = missing_env_prompt if isinstance(missing_env_prompt, Mapping) else {}
+    missing_req = list(prompt_data.get("required") or [])
+    unsat_groups = list(prompt_data.get("either_or_groups") or [])
+    if not creds_check_blocking and (missing_req or unsat_groups):
+        parts = list(missing_req[:4])
+        for grp in unsat_groups[:2]:
+            parts.append(" or ".join(str(k) for k in grp))
+        add_issue(
+            warnings,
+            seen_warnings,
+            "missing_env_values",
+            f"Provide environment variable values before starting a build: {', '.join(parts)} (non-blocking at preflight).",
+            "Add the missing environment values (or paste a .env block) below before building.",
+            parts,
+        )
+
+    for check in checks or ():
+        cid = str(check.get("id") or "")
+        check_status = check.get("status")
+        if check_status in ("warn", "warning"):
+            add_issue(
+                warnings,
+                seen_warnings,
+                check.get("reason_code") or cid or "preflight_warning",
+                check.get("detail") or check.get("label") or "Preflight check warning.",
+                check.get("fix") or "Review detected configuration before building.",
+                check.get("missing") or [],
+            )
+            continue
+        if check_status not in ("failed", "block"):
+            continue
+        if cid == "source" and source_error is not None:
+            continue
+        if cid == "prebuild_gate" and effective_gate_blocks:
+            continue
+        if cid == "credentials_valid" and all_failed_key_probes_rejected:
+            continue
+        if cid == "connected_agent_keys" and rejected_list:
+            check_missing = [str(m) for m in (check.get("missing") or ()) if str(m)]
+            if not check_missing or all(m in rejected_set for m in check_missing):
+                continue
+        add_issue(
+            blocks,
+            seen_blocks,
+            check.get("reason_code") or cid or "preflight_failed",
+            check.get("detail") or check.get("label") or "Preflight check failed.",
+            check.get("fix") or "Resolve the blocking check before building.",
+            check.get("missing") or [],
+        )
+
+    if blocks:
+        verdict = "block"
+    elif warnings:
+        verdict = "warn"
+    else:
+        verdict = "pass"
+    return verdict, warnings, blocks, info_notes
 
 
 def is_key_probe(item: Mapping[str, Any]) -> bool:
@@ -2842,7 +3697,9 @@ def _check_connected_agent_keys(
     return rejected
 
 
-def _rejected_names(probe: list[Mapping[str, Any]], *more: Iterable[str]) -> list[str]:
+def _rejected_names(
+    probe: Sequence[Mapping[str, Any]], *more: Iterable[str]
+) -> list[str]:
     return sorted(
         {
             str(alias)
@@ -3040,6 +3897,7 @@ def run_preflight_checks(
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs: list[str] | None = None,
     scan_required_choices: list[list[str]] | None = None,
+    block_missing_credentials: bool = False,
 ):
     """The build preflight's checks of a payload; ``analysis`` (detected connectors,
     required files, scanned files) stands for scanning its source again, and
@@ -3127,7 +3985,7 @@ def run_preflight_checks(
             )
         except HostedHarnessError as exc:
             source_error = exc
-            analysis = ([], [], 0, [], [], [])
+            analysis = _SourceAnalysis(([], [], 0, [], [], []))
     (
         detected,
         required_files,
@@ -3136,6 +3994,10 @@ def run_preflight_checks(
         optional_api_keys,
         nullable_api_keys,
     ) = scan_parts(analysis)
+    prebuild_gate = getattr(analysis, "prebuild_gate", None)
+    gate_required_envs = getattr(analysis, "gate_required_envs", ())
+    gate_optional_envs = getattr(analysis, "gate_optional_envs", ())
+    gate_either_or_groups = getattr(analysis, "gate_either_or_groups", ())
     if scan_required_envs is None or scan_required_choices is None:
         found_envs, found_choices = _scan_required_env_spec(
             organization, secret_payload, workspace_id=workspace_id
@@ -3155,11 +4017,19 @@ def run_preflight_checks(
         stored_secrets=stored_secrets,
         scan_required_envs=scan_required_envs,
         scan_required_choices=scan_required_choices,
+        gate_required_envs=gate_required_envs,
+        gate_optional_envs=gate_optional_envs,
+        gate_either_or_groups=gate_either_or_groups,
     )
     if source_inspection is not None:
         secret_readiness["source_inspection"] = source_inspection
+        _attach_requirement_source_files(
+            secret_readiness["report"]["requirements"],
+            source_inspection.env_reads,
+        )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
+    picked_entry = _picked_entry_text(secret_payload)
     secret_checks = _preflight_checks(
         secret_payload["source"]["kind"],
         source_error,
@@ -3170,8 +4040,10 @@ def run_preflight_checks(
         str(secret_payload["agent"].get("connector") or ""),
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
         unverifiable_keys=secret_readiness.get("unverifiable") or (),
+        prebuild_gate=prebuild_gate,
+        block_missing_credentials=block_missing_credentials,
+        picked_entry=picked_entry,
     )
-    picked_entry = _picked_entry_text(secret_payload)
     if (
         picked_entry
         and source_inspection is None
@@ -3185,6 +4057,22 @@ def run_preflight_checks(
             source_checks.append(entry_check)
     if source_checks:
         secret_checks = [*source_checks, *secret_checks]
+    rejected = _rejected_names(secret_probe)
+    verdict, warnings, blocks, info_notes = _resolve_preflight_verdict(
+        secret_checks,
+        secret_probe,
+        source_error,
+        prebuild_gate,
+        rejected,
+        secret_readiness.get("missing_env_prompt"),
+        picked_entry=picked_entry,
+    )
+    secret_readiness["verdict"] = verdict
+    secret_readiness["warnings"] = warnings
+    secret_readiness["blocks"] = blocks
+    secret_readiness["info_notes"] = info_notes
+    secret_readiness["prebuild_gate"] = prebuild_gate
+    secret_readiness["report"]["verdict"] = verdict
     return (
         secret_checks,
         secret_readiness,
@@ -3482,6 +4370,7 @@ def _rerun_credentials_agent(
         changed_set_runnable,
         own_credential_set,
         preflight_agent_version,
+        preflight_failure_attribution,
         public_preflight_report,
     )
     from simulate.services.harness_versioning.versions import pins_runs
@@ -3508,6 +4397,8 @@ def _rerun_credentials_agent(
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id
+    if parent_id is None:
+        return None
     parent = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
         .filter(
@@ -3536,6 +4427,7 @@ def _rerun_credentials_agent(
             "The changed credentials didn't pass their check, so nothing was rerun",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(version.id),
                 "preflight_report": public_preflight_report(result.report),
             },
@@ -3838,12 +4730,14 @@ def _rerun_keys(
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.run_reliability_v3 import (
         run_ended,
-        scenario_outcomes,
         scenario_result,
+        scenario_rollup_outcomes,
     )
 
     execution = run.test_execution
-    by_scenario = scenario_outcomes([execution])[execution.id] if execution else {}
+    by_scenario = (
+        scenario_rollup_outcomes([execution])[execution.id] if execution else {}
+    )
     ended = run_ended(execution)
     keys = sorted(
         key
@@ -3857,6 +4751,41 @@ def _rerun_keys(
             status_code=400,
         )
     return keys
+
+
+def _should_dispatch_run_replay(
+    created: bool,
+    requeued: Any,
+    child: Any,
+    *,
+    is_workflow_running: Callable[[str], bool] | None = None,
+) -> bool:
+    """Return True when a run POST should start or join the gateway workflow.
+
+    A same-key replay of a ``QUEUED`` run re-dispatches only when Temporal
+    confirms the workflow is not running (e.g. a web worker exited after
+    committing the row and before starting Temporal). If the workflow is still
+    alive or Temporal cannot be queried, return False so we never blindly
+    re-dispatch an active run.
+    """
+    if created or requeued is not None:
+        return True
+    if getattr(child, "state", None) != HostedHarnessJob.State.QUEUED:
+        return False
+    check_running = is_workflow_running
+    if check_running is None:
+        from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+        check_running = hosted_harness_gateway_workflow_running
+    try:
+        return not bool(check_running(str(child.id)))
+    except Exception:  # noqa: BLE001 - fail safe: avoid blind re-dispatch when Temporal is unreachable
+        logger.warning(
+            "hosted harness replay workflow liveness check failed job=%s",
+            getattr(child, "id", None),
+            exc_info=True,
+        )
+        return False
 
 
 class HostedHarnessProvider:
@@ -3894,7 +4823,10 @@ class HostedHarnessProvider:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
         from simulate.services.harness_agent_versions import _require_ready
-        from simulate.services.harness_fit import resolved_pairing
+        from simulate.services.harness_fit import (
+            is_chat_endpoint_agent,
+            resolved_pairing,
+        )
         from simulate.services.harness_releases import (
             _run_measurable,
             adaptation_payload,
@@ -3963,7 +4895,7 @@ class HostedHarnessProvider:
                 suite = connect_target(target, data.get("suite_id"))
                 refuse_pending_connect(target)
             else:
-                suite = visible_suite(organization, data["suite_id"])
+                suite = visible_suite(organization, data["suite_id"], workspace)
             if is_public_benchmark_suite(suite):
                 composition = create_public_benchmark_adaptation(
                     organization,
@@ -3992,6 +4924,9 @@ class HostedHarnessProvider:
                 agent_version,
                 agent=agent,
                 credential_values=data.get("credential_values"),
+                # A self-hosted chat endpoint has no tools of its own; the world's
+                # tools stay unpaired and it is reached through its URL.
+                allow_empty_tools=is_chat_endpoint_agent(agent_version),
             )
             secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
@@ -4087,7 +5022,7 @@ class HostedHarnessProvider:
                 require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(organization, data["suite_id"], workspace),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
@@ -4163,9 +5098,9 @@ class HostedHarnessProvider:
         """Start a parked copy again from its stored workspace; one already continuing is
         answered as it is."""
         from simulate.services.harness_releases import (
+            continuable_customization,
             continue_customization,
             customization_of,
-            recoverable_customization,
             resuming_customization,
         )
         from simulate.services.harness_usage import require_harness_authoring
@@ -4185,9 +5120,7 @@ class HostedHarnessProvider:
             _public_base_url(request)
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
-        resumable = (
-            job.state == HostedHarnessJob.State.PARKED or recoverable_customization(job)
-        )
+        resumable = continuable_customization(job)
         if resumable:
             try:
                 require_harness_authoring(str(job.organization_id))
@@ -4260,7 +5193,11 @@ class HostedHarnessProvider:
                 personal_data_mode=data.get("personal_data_mode"),
                 modality=data.get("modality"),
                 template_suite=(
-                    visible_suite(organization, data["template_suite_id"])
+                    visible_suite(
+                        organization,
+                        data["template_suite_id"],
+                        request_workspace(request),
+                    )
                     if data.get("template_suite_id")
                     else None
                 ),
@@ -4849,10 +5786,16 @@ class HostedHarnessProvider:
                     organization.id, workspace, payload.get("metadata") or {}
                 )
             return Response(refusal.as_dict(), status=refusal.status_code)
+        # As the build preflight refuses it: a version, or an agent named with no
+        # version, that has nothing stored to build from.
         unstored = (
             None
             if connected_build or replay is not None
-            else _unstored_version_refusal(organization.id, workspace, payload)
+            else (
+                _unstored_version_refusal(organization.id, workspace, payload)
+                or _unowned_named_version_refusal(organization.id, workspace, payload)
+                or _unstored_agent_refusal(organization.id, workspace, payload)
+            )
         )
         if unstored is not None:
             return Response(unstored.as_dict(), status=unstored.status_code)
@@ -4868,6 +5811,9 @@ class HostedHarnessProvider:
             ]
         try:
             from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.hosted_harness_ingress import (
+                refuse_callbacks_without_ingress,
+            )
             from simulate.services.phone_telephony import (
                 refuse_while_platform_telephony_paused,
             )
@@ -4883,6 +5829,7 @@ class HostedHarnessProvider:
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             _refuse_unpaired_browser_build(connected_runtime, payload)
             # A replay answers with its job, whatever GitHub says now.
             replayed = find_replayed_job(
@@ -4996,6 +5943,7 @@ class HostedHarnessProvider:
                 stored_secrets=_stored_secrets_for(
                     connected_runtime if connected_build else None
                 ),
+                refuse_blocked=replayed is None,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -5331,7 +6279,10 @@ class HostedHarnessProvider:
             HOSTED_ENGINE_CATALOG,
             HOSTED_RUNTIME_CATALOG,
         )
-        from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.hosted_harness_ingress import (
+            _public_base_url,
+            refuse_callbacks_without_ingress,
+        )
         from simulate.services.hosted_sandbox import sandbox_runtime_reference
 
         payload = request.validated_data
@@ -5345,6 +6296,7 @@ class HostedHarnessProvider:
                 payload,
             )
             _validate_known_hosted_egress(payload, base_url)
+            refuse_callbacks_without_ingress(payload)
             organization = request_organization(request)
             if organization is not None:
                 _refuse_unpaired_browser_build(
@@ -5386,6 +6338,7 @@ class HostedHarnessProvider:
         unstored = (
             (
                 _unstored_version_refusal(org_id, workspace, payload)
+                or _unowned_named_version_refusal(org_id, workspace, payload)
                 or _unstored_agent_refusal(org_id, workspace, payload)
             )
             if connected_runtime is None and named is None
@@ -5481,7 +6434,7 @@ class HostedHarnessProvider:
                     "Agent version is checked",
                     "failed",
                     unstored.message,
-                    fix="Pick a version that has stored settings, then build again",
+                    fix=_unbuilt_version_fix(unstored),
                     reason_code=unstored.code,
                 )
             )
@@ -5490,7 +6443,32 @@ class HostedHarnessProvider:
             if connected_runtime is not None
             else None
         )
-        failed = any(check["status"] in ("failed", "block") for check in checks)
+        prebuild_gate = credentials.get("prebuild_gate")
+        missing_env_prompt = credentials.get("missing_env_prompt") or {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "all_required": [],
+            "all_optional": [],
+        }
+        verdict, warnings, blocks, info_notes = _resolve_preflight_verdict(
+            checks,
+            probe,
+            source_error,
+            prebuild_gate,
+            rejected,
+            missing_env_prompt,
+            picked_entry=_picked_entry_text(payload),
+        )
+        blocked = verdict == "block"
+        failed = blocked or any(
+            check["status"] in ("failed", "block") for check in checks
+        )
+        missing_required_creds = any(
+            check["id"] == "credentials_present"
+            and check["status"] in ("warn", "failed", "block")
+            for check in checks
+        )
         runtime_name, runtime_digest = sandbox_runtime_reference()
         # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``
         # reflects the same flag-AND-digest state the register_attempt guard
@@ -5537,7 +6515,13 @@ class HostedHarnessProvider:
         parallel_digest = parallel_capacity.snapshot_digest or runtime_digest
         _, denied_at_2 = clamp_parallelism(2, parallel_digest)
         body = {
-            "ready_to_submit": not failed,
+            "ready_to_submit": not failed and not missing_required_creds,
+            "verdict": verdict,
+            "warnings": warnings,
+            "blocks": blocks,
+            "info_notes": info_notes,
+            "missing_env_prompt": missing_env_prompt,
+            "prebuild_gate": _public_prebuild_gate(prebuild_gate),
             **(
                 {"agent_definition_id": connected_agent_id}
                 if connected_agent_id
@@ -5719,6 +6703,7 @@ class HostedHarnessProvider:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         from simulate.services.harness_usage import require_harness_call_usage
+        from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 
         try:
             require_harness_call_usage(environment)
@@ -5730,6 +6715,9 @@ class HostedHarnessProvider:
         coder = coding_agent_key(request)
         split = request.validated_data.get("split")
         try:
+            refuse_limit_from_outdated_page(
+                request, request.validated_data.get("max_credits")
+            )
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
@@ -5749,8 +6737,6 @@ class HostedHarnessProvider:
                 ),
                 suite_version_id=request.validated_data.get("suite_version_id"),
             )
-            # Also before a Run exists, on the agent the picked versions run.
-            _refuse_paused_run(environment, picks=picks)
             rerun_of = None
             trials = request.validated_data["trials"]
             if (
@@ -5801,13 +6787,13 @@ class HostedHarnessProvider:
                 apply_policy=True,
                 persona_id=request.validated_data.get("persona_id"),
             )
-            retry_dispatch = False
+            requeued = None
             if not created:
                 requeued = requeue_unscheduled_run(child)
                 if requeued is not None:
-                    child, retry_dispatch = requeued, True
+                    child = requeued
 
-            if created or retry_dispatch:
+            if _should_dispatch_run_replay(created, requeued, child):
                 retry_cfg = child.payload["retry"]
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
@@ -5858,7 +6844,7 @@ class HostedHarnessProvider:
                 "test_execution_id": str(child.test_execution_id),
                 "scenario_count": len(selected),
                 "trials": int((child.payload.get("metadata") or {}).get("trials") or 1),
-                "total_calls": len(manifest),
+                "total_calls": len(manifest) or int(child.scenario_count or 0),
                 "state": child.state,
                 "stage": child.current_stage,
                 "max_credits": child.max_credits,
@@ -5870,7 +6856,7 @@ class HostedHarnessProvider:
                         "readiness_selection"
                     )
                 ),
-                **created_run(environment, child),
+                **created_run(environment, child, hidden=hidden),
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -5891,10 +6877,14 @@ class HostedHarnessProvider:
         audience = viewer_audience(request)
         was_waiting = job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
         canceled_job = request_cancellation(job, reason)
-        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+        if canceled_job.state in {
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+        }:
             # Parked copies and held builds end at once with no sandbox; waiting jobs
             # still need a best-effort workflow signal so their timer loop exits.
-            if (
+            if canceled_job.state == HostedHarnessJob.State.CANCELED and (
                 was_waiting
                 or canceled_job.cancel_confirmed_by
                 == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
@@ -6009,6 +6999,24 @@ class HostedHarnessProvider:
                     "This design stopped before it was finished; continue it to carry on."
                     if waiting
                     else "This design has finished; start a new design from it to change it.",
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="conversation_closed",
+                ),
+                status=status.HTTP_409_CONFLICT,
+            )
+        if (
+            job.state in terminal_states or job.state == HostedHarnessJob.State.PARKED
+        ) and ((job.payload or {}).get("metadata") or {}).get("customization"):
+            # Only the customization process answers its conversation, and it is paused
+            # (waiting on Continue) or has exited.
+            from simulate.services.harness_releases import continuable_customization
+
+            continuable = continuable_customization(job)
+            return Response(
+                build_error_envelope(
+                    "This customization stopped before it was finished; continue it to carry on."
+                    if continuable
+                    else "This customization has finished; start a new one to change it.",
                     status_code=status.HTTP_409_CONFLICT,
                     code="conversation_closed",
                 ),
@@ -6274,12 +7282,16 @@ class HostedHarnessProvider:
             if environment_values
             else None
         )
+        from simulate.services.credit_cap_migration import job_dollar_cap
         from simulate.services.harness_usage import is_cloud_billing_active
 
-        inherited_max_credits: int | None = (
-            job.max_credits
+        # The child run stores its cap in $1.00 credits, so a parent still holding
+        # $0.01 credits passes its cap on converted.
+        parent_cap = job_dollar_cap(job)
+        inherited_max_credits: Decimal | int | None = (
+            parent_cap
             if job.environment_id is not None
-            and job.max_credits is not None
+            and parent_cap is not None
             and is_cloud_billing_active()
             else None
         )
@@ -6298,6 +7310,9 @@ class HostedHarnessProvider:
             max_credits=inherited_max_credits,
             apply_policy=True,
             clamp_to_policy=True,
+            # The same seed draws the same personas and variations again. The
+            # environment's own seed is not a Run's: started from there, a new one is drawn.
+            seed=job.seed if job.environment_id is not None else None,
         )
 
         if environment_values and credentials_agent is None:
@@ -6342,13 +7357,14 @@ class HostedHarnessProvider:
                     "message": "Hosted rerun could not be scheduled",
                 },
             )
-            TestExecution.no_workspace_objects.filter(
-                id=child.test_execution_id
-            ).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason="Hosted rerun could not be scheduled",
-            )
+            if child.test_execution_id is not None:
+                TestExecution.no_workspace_objects.filter(
+                    id=child.test_execution_id
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    completed_at=timezone.now(),
+                    error_reason="Hosted rerun could not be scheduled",
+                )
             raise
         child.refresh_from_db()
         return serialize_job(child, audience="customer")
@@ -6746,6 +7762,11 @@ class HostedHarnessProvider:
                 if is_environment and group_by == "batch"
                 else None
             ),
+            suites=(
+                _suite_names_by_key(job, all_filtered_keys)
+                if is_environment and group_by == "suite"
+                else None
+            ),
         )
         if is_environment:
             if lifecycle is not None:
@@ -6996,7 +8017,7 @@ class HostedHarnessProvider:
             # Fields set earlier in this batch: an equal value repeats that edit.
             fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
-            spread = []
+            spread: list[dict[str, Any]] = []
             for change in changes:
                 said = change.get("scenarios") or change.get("scenario")
                 # Resolve numbers against stored numbering, not list position.
@@ -7119,10 +8140,10 @@ class HostedHarnessProvider:
                             source_problems,
                         )
 
-                        problems = source_problems(
-                            change.get("value"), require_one=True
-                        )
-                        if problems:
+                        sources = change.get("value")
+                        problems = source_problems(sources, require_one=True)
+                        # No problems means a non-empty list; the check narrows it.
+                        if problems or not isinstance(sources, list):
                             receipts.append(
                                 {
                                     "scenario": name,
@@ -7470,6 +8491,7 @@ class HostedHarnessProvider:
         unsaved changes."""
         from uuid import uuid4
 
+        from simulate.services.harness_environment import scenario_count
         from simulate.services.harness_versioning import drafts
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_conversation import (
@@ -7499,12 +8521,12 @@ class HostedHarnessProvider:
             )
         drafts.require_no_rebuild(job, piece="suite")
         suite_draft = drafts.fresh_draft(job, "suite")
-        held = (
-            suite_draft.scenario_count
-            if suite_draft is not None
-            else HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
-            or job.scenario_count
-        )
+        if suite_draft is not None:
+            held = suite_draft.scenario_count
+        else:
+            # A suite an edit has emptied holds none, whatever count it was built with.
+            live = HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
+            held = scenario_count(job, registered=live)
         # The builder's save has to hold them all, so a larger total would be refused later.
         if held + count > CHAT_CHECKPOINT_MAX_SCENARIOS:
             raise HostedHarnessError(
@@ -7561,10 +8583,28 @@ class HostedHarnessProvider:
             HostedHarnessJob.State.CANCELED,
         }
         try:
+            try:
+                job_id = uuid.UUID(str(pk))
+            except (TypeError, ValueError) as exc:
+                raise HostedHarnessError(
+                    "job_not_found",
+                    "saved hosted harness job was not found",
+                    status_code=404,
+                ) from exc
             with transaction.atomic():
+                from simulate.services.harness_usage import (
+                    admit_harness_call_run,
+                    lock_org_usage_admission,
+                    require_harness_authoring,
+                )
+
+                lock_org_usage_admission(str(organization.id))
                 job = (
-                    HostedHarnessJob.no_workspace_objects.select_for_update()
-                    .filter(id=str(pk), organization=organization, workspace=workspace)
+                    HostedHarnessJob.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
+                    .select_related("environment")
+                    .filter(id=job_id, organization=organization, workspace=workspace)
                     .first()
                 )
                 if job is None:
@@ -7588,7 +8628,7 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
-                from simulate.services.harness_usage import require_harness_authoring
+                from simulate.services.harness_environment import scenario_count
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -7597,6 +8637,12 @@ class HostedHarnessProvider:
                         request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
+                admit_harness_call_run(
+                    job.environment or job,
+                    as_harness_error=False,
+                    exclude_job_id=job.id,
+                    lock_already_held=True,
+                )
                 _refuse_paused_run(
                     job.environment or job,
                     rerun_of=job if job.environment_id is not None else None,
@@ -7604,11 +8650,12 @@ class HostedHarnessProvider:
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
-                # may still carry a target an earlier failed add never reached.
+                # may still carry a target an earlier failed add never reached, or the
+                # count of a suite an edit has since emptied: that suite holds none.
                 existing = HostedHarnessScenario.no_workspace_objects.filter(
                     job=job
                 ).count()
-                new_count = (existing or job.scenario_count) + count
+                new_count = scenario_count(job, registered=existing) + count
                 if new_count > 200:
                     raise HostedHarnessError(
                         "scenario_limit_exceeded",
@@ -7676,7 +8723,32 @@ class HostedHarnessProvider:
             )
 
         def store(files, paths, name):
-            stored = store_source_archive(organization, files, paths, name)
+            # Storage outages and misconfiguration answer 503 JSON, not Django's HTML 500.
+            # Log only type and S3 code: storage errors carry URLs and bucket names.
+            try:
+                stored = store_source_archive(organization, files, paths, name)
+            except PrivateStorageConfigurationError as exc:
+                logger.error(
+                    "source_upload_storage_misconfigured error_type=%s",
+                    type(exc).__name__,
+                )
+                raise HostedHarnessError(
+                    "storage_configuration_error",
+                    "File storage isn't configured correctly. Contact your administrator.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ) from exc
+            except (MinioException, StorageTransportError) as exc:
+                logger.error(
+                    "source_upload_storage_unavailable error_type=%s code=%s",
+                    type(exc).__name__,
+                    getattr(exc, "code", None),
+                )
+                raise HostedHarnessError(
+                    "storage_unavailable",
+                    "Couldn't save the uploaded source because file storage is unavailable. Try again.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                ) from exc
             # Not for the client.
             stored.pop("source_fingerprint")
             return stored
@@ -7694,10 +8766,42 @@ class HostedHarnessProvider:
         if rejected is not None:
             return rejected
         # _unparsable_upload refused more than DATA_UPLOAD_MAX_NUMBER_FILES files.
+        filtered_pairs = [
+            (uploaded, raw_path)
+            for uploaded, raw_path in zip(files, paths, strict=True)
+            if not _UPLOAD_SKIP_DIRS.intersection(
+                str(raw_path or "").replace("\\", "/").split("/")
+            )
+        ]
+        if not filtered_pairs:
+            return Response(
+                build_error_envelope(
+                    "no uploadable source files remained after skipping ignored directories",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="empty_source_upload",
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        max_multipart_files = int(
+            getattr(settings, "DATA_UPLOAD_MAX_NUMBER_FILES", 0) or 1000
+        )
+        if len(filtered_pairs) > max_multipart_files:
+            return Response(
+                build_error_envelope(
+                    f"uploads support at most {max_multipart_files} "
+                    "files; trim the folder to the agent's own source",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code=_SOURCE_FILE_LIMIT_CODE,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        files = [pair[0] for pair in filtered_pairs]
+        paths = [pair[1] for pair in filtered_pairs]
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
+            limit = _format_upload_limit(_SOURCE_UPLOAD_MAX_BYTES)
             return Response(
-                {"detail": "source may not exceed 200 MiB"},
+                {"detail": f"source may not exceed {limit}"},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
@@ -7712,6 +8816,7 @@ class HostedHarnessProvider:
         from simulate.services.hosted_sandbox import (
             sandbox_provider_name,
             sandbox_runtime_reference,
+            sandbox_supports_public_ingress,
         )
 
         provider = sandbox_provider_name()
@@ -7723,16 +8828,26 @@ class HostedHarnessProvider:
                 and runtime_build_id
                 and int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)) > 0
             )
+        elif provider == "boxd":
+            from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+            configured = configuration_problem() is None
         else:
             configured = bool(getattr(settings, "DAYTONA_API_KEY", "") and runtime_name)
-        return {
+        # Daytona and E2B expose callbacks through the platform relay; the provider-specific
+        # traffic credential never reaches the guest. boxd takes no callbacks.
+        public_ingress = sandbox_supports_public_ingress()
+        health = {
             "configured": configured,
             "provider": provider,
             "sandbox_provider": provider,
-            # Both managed providers now expose callbacks through the platform relay;
-            # the provider-specific traffic credential never reaches the guest.
-            "public_ingress": True,
+            "public_ingress": public_ingress,
         }
+        if not public_ingress:
+            health["public_ingress_detail"] = (
+                f"public callbacks are not supported on {provider} sandboxes"
+            )
+        return health
 
     def _job(self, request, pk):
         return _scoped_job(request, pk)
@@ -7747,7 +8862,7 @@ class SandboxHarnessProvider:
 
     name = "sandbox"
 
-    def _client(self):
+    def _client(self) -> HarnessSandboxClient:
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         return HarnessSandboxClient()
@@ -7882,18 +8997,40 @@ class SandboxHarnessProvider:
         )
 
     @staticmethod
-    def _flatten_source(data: dict[str, Any]) -> dict[str, Any]:
+    def _extract_environment_values(data: dict[str, Any]) -> dict[str, str]:
+        secret_values = data.pop("credential_values", None) or {}
+        return {
+            str(alias): str(secret_value)
+            for alias, secret_value in secret_values.items()
+            if secret_value
+        }
+
+    @staticmethod
+    def _flatten_source(
+        data: dict[str, Any],
+        *,
+        environment_values: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         source = data["source"]
         agent = data["agent"]
+        env_values = dict(environment_values or {})
+        raw_secret_refs = agent.get("secret_refs", {}) or {}
+        secret_refs = {
+            alias: ref
+            for alias, ref in raw_secret_refs.items()
+            if alias not in env_values
+        }
         flat: dict[str, Any] = {
             "scenario_count": data.get("scenario_count", 10),
             "seed": data.get("seed"),
             "connector": agent.get("connector", "auto"),
             "connector_config": agent.get("config", {}) or {},
-            "secret_refs": agent.get("secret_refs", {}) or {},
+            "secret_refs": secret_refs,
             "platform_run_id": data.get("platform_run_id"),
             "metadata": data.get("metadata", {}) or {},
         }
+        if env_values:
+            flat["environment_values"] = env_values
         kind = source["kind"]
         if kind == "github":
             flat["github_repository"] = source.get("repository")
@@ -7923,6 +9060,25 @@ class SandboxHarnessProvider:
             )
         return {key: value for key, value in flat.items() if value is not None}
 
+    @staticmethod
+    def _resolve_github_commit_sha(
+        data: dict[str, Any],
+        *,
+        organization_id: Any,
+        workspace_id: Any,
+    ) -> dict[str, Any]:
+        """Resolve a GitHub source's ref to a full commit SHA before forwarding to
+        the sandbox server, which requires ``github_commit_sha`` at intake."""
+        source = data.get("source")
+        if not isinstance(source, dict) or source.get("kind") != "github":
+            return data
+        if str(source.get("commit_sha") or "").strip():
+            return data
+        from simulate.services.agent_versions import branch_head_of
+
+        resolved_sha = branch_head_of(organization_id, workspace_id, source)
+        return {**data, "source": {**source, "commit_sha": resolved_sha}}
+
     def create(self, request) -> Response:
         from simulate.services.harness_credentials import (
             request_scope,
@@ -7932,6 +9088,7 @@ class SandboxHarnessProvider:
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         organization, workspace = request_scope(request)
         if organization is None:
@@ -7939,20 +9096,37 @@ class SandboxHarnessProvider:
                 build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        refused = _refuse_browser_on_sandbox(
-            request.validated_data
-        ) or _mint_sandbox_values(request)
+        refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
         try:
-            payload = self._flatten_source(request.validated_data)
+            payload_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=organization.id,
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        environment_values = self._extract_environment_values(payload_data)
+        if environment_values:
+            agent = payload_data.get("agent")
+            if isinstance(agent, dict) and agent.get("secret_refs"):
+                agent["secret_refs"] = {
+                    alias: ref
+                    for alias, ref in agent["secret_refs"].items()
+                    if alias not in environment_values
+                }
+        try:
+            payload = self._flatten_source(
+                payload_data, environment_values=environment_values
+            )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
                 try:
                     save_environment_credentials(
                         job_id,
-                        environment_values={},
+                        environment_values=environment_values,
                         secret_refs=payload.get("secret_refs") or {},
                         organization=organization,
                         workspace=workspace,
@@ -8004,25 +9178,42 @@ class SandboxHarnessProvider:
         return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
+        from simulate.services.harness_credentials import request_scope
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         # The check reads the submitted values through refs the sandbox server can
         # resolve; they are for this check only, so the rows go once it answers.
         minted: list = []
         refused = _refuse_browser_on_sandbox(request.validated_data)
-        if refused is None:
-            try:
-                refused = _mint_sandbox_values(request, minted)
-            except Exception:
-                _remove_minted_values(minted)
-                raise
         if refused is not None:
             return refused
+        organization, workspace = request_scope(request)
         try:
-            payload = self._flatten_source(request.validated_data)
+            resolved_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
+        if refused is not None:
+            return refused
+        payload_data = (
+            {**request.validated_data, "source": resolved_data["source"]}
+            if "source" in resolved_data
+            else request.validated_data
+        )
+        try:
+            payload = self._flatten_source(payload_data)
             report = self._client().preflight(payload)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -8034,7 +9225,7 @@ class SandboxHarnessProvider:
             )
         finally:
             _remove_minted_values(minted)
-        return Response(_sandbox_preflight_body(request.validated_data, report))
+        return Response(_sandbox_preflight_body(payload_data, report))
 
     def retrieve(self, request, pk) -> Response:
         if (getattr(request, "validated_query_data", None) or {}).get(
@@ -8333,6 +9524,18 @@ def _effective_draft_must_pass(
     return bool(getattr(row, "draft_must_pass", False))
 
 
+def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
+    """Named-suite names for each scenario key, for the suite grouping's totals."""
+    from simulate.selectors.harness_named_suites import page_named_suite_members
+
+    names: dict[str, list[str]] = {}
+    for member in page_named_suite_members(
+        environment=job, scenario_keys=scenario_keys
+    ):
+        names.setdefault(member.scenario_key, []).append(member.named_suite.name)
+    return names
+
+
 def _effective_lifecycle_views(
     lifecycle: ListLifecycle,
     drafted: Any,
@@ -8445,6 +9648,24 @@ def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
     return held == json.dumps(value, sort_keys=True, default=str)
 
 
+SCENARIO_MAX_TURNS_MIN = 2
+SCENARIO_MAX_TURNS_MAX = 20
+SCENARIO_BACKGROUND_NOISE_BEDS = frozenset(
+    {
+        "street",
+        "vehicle",
+        "transit",
+        "airport",
+        "retail",
+        "office",
+        "home",
+        "hospital",
+        "outdoors",
+        "crowd",
+    }
+)
+
+
 def _scenario_value_problem(field: str, value: Any) -> str | None:
     """Why a scenario field cannot take this value, or None when it can.
 
@@ -8452,16 +9673,26 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
     web backend, and a document the runner cannot load must not be saved.
     """
     if field == "max_turns":
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            return "max_turns must be a whole number of at least 1"
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not (SCENARIO_MAX_TURNS_MIN <= value <= SCENARIO_MAX_TURNS_MAX)
+        ):
+            return (
+                f"max_turns must be a whole number between "
+                f"{SCENARIO_MAX_TURNS_MIN} and {SCENARIO_MAX_TURNS_MAX}"
+            )
     elif field == "keywords":
         if not isinstance(value, list) or not all(
             isinstance(one, str) for one in value
         ):
             return "keywords must be a list of words"
     elif field == "background_noise":
-        if not isinstance(value, bool | str):
-            return "background_noise must be a sound bed name, or on or off"
+        if isinstance(value, bool):
+            return None
+        if not isinstance(value, str) or value not in SCENARIO_BACKGROUND_NOISE_BEDS:
+            beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
+            return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
         if not isinstance(value, str) or not value.strip():
             return "tests must say what the scenario checks"

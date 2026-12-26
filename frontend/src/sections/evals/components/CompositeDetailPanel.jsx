@@ -572,7 +572,7 @@ const CompositeDetailPanel = ({
                       onClick={() => handleRemoveChild(child.child_id, child)}
                       disabled={disabled}
                     >
-                      <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                      <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                     </IconButton>
                   )}
                 </Box>
@@ -637,7 +637,7 @@ const CompositeDetailPanel = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setPickerOpen(true)}
               disabled={disabled}
               sx={{
@@ -706,11 +706,11 @@ const CompositeDetailPanel = ({
         maxWidth={false}
         PaperProps={{ sx: { maxWidth: 560 } }}
       >
-        <DialogTitle sx={{ fontSize: "16px", fontWeight: 600 }}>
+        <DialogTitle sx={{ fontSize: "14px", fontWeight: 600 }}>
           Change child evaluation type?
         </DialogTitle>
         <DialogContent>
-          <DialogContentText sx={{ fontSize: "12px" }}>
+          <DialogContentText sx={{ fontSize: "11px" }}>
             Switching the child evaluation type will clear the current{" "}
             {childrenList.length} child
             {childrenList.length === 1 ? "" : "ren"} because they don&apos;t

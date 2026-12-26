@@ -80,6 +80,31 @@ describe("key reveal without own-provider models", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers the models of a provider the API returns without a pushed field", () => {
+    // Every field the providers API sends for one provider.
+    state.providers = [
+      {
+        id: "openai",
+        name: "openai",
+        status: "healthy",
+        healthy: true,
+        circuit_state: "n/a",
+        display_name: "OpenAI",
+        base_url: "https://api.openai.com",
+        api_format: "openai",
+        models: ["gpt-4o"],
+        request_count: 20,
+        avg_latency: 120,
+        error_rate: 0,
+      },
+    ];
+    const reveal = within(renderReveal());
+    expect(reveal.queryByText(/no own-provider models/)).toBeNull();
+    expect(
+      reveal.getByRole("combobox", { name: "Model for first request" }),
+    ).toHaveTextContent("gpt-4o (OpenAI)");
+  });
+
   it("still names the access lists when they exclude every configured route", () => {
     state.managedStatus = { data: CREDITS_READY };
     state.providers = [

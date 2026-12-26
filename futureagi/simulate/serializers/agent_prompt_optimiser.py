@@ -33,6 +33,35 @@ OPTIMISER_REQUIRED_CONFIG_KEYS = {
 }
 
 
+def _validate_optimiser_configuration(value, optimiser_type):
+    """Validate an optimiser configuration dict against the rules for ``optimiser_type``."""
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("This field must be a valid JSON object.")
+
+    required_keys = OPTIMISER_REQUIRED_CONFIG_KEYS.get(optimiser_type)
+    if required_keys:
+        required_keys_set = set(required_keys)
+        provided_keys_set = set(value.keys())
+
+        missing_keys = sorted(required_keys_set - provided_keys_set)
+        if missing_keys:
+            raise serializers.ValidationError(
+                f"Missing required keys for optimizer '{optimiser_type}': "
+                f"{', '.join(missing_keys)}"
+            )
+
+        extra_keys = sorted(
+            provided_keys_set - required_keys_set - COMMON_OPTIONAL_CONFIG_KEYS
+        )
+        if extra_keys:
+            raise serializers.ValidationError(
+                f"Unexpected keys provided for optimizer '{optimiser_type}': "
+                f"{', '.join(extra_keys)}"
+            )
+
+    return value
+
+
 class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
     test_execution_id = serializers.UUIDField(write_only=True, required=True)
     optimiser_type = serializers.ChoiceField(
@@ -88,35 +117,9 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_configuration(self, value):
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("This field must be a valid JSON object.")
-
-        optimiser_type = self.initial_data.get("optimiser_type")
-        required_keys = OPTIMISER_REQUIRED_CONFIG_KEYS.get(optimiser_type)
-
-        if required_keys:
-            required_keys_set = set(required_keys)
-            provided_keys_set = set(value.keys())
-
-            # Check for missing keys
-            missing_keys = required_keys_set - provided_keys_set
-            if missing_keys:
-                raise serializers.ValidationError(
-                    f"Missing required keys for optimizer '{optimiser_type}': "
-                    f"{', '.join(missing_keys)}"
-                )
-
-            # Check for extra keys
-            extra_keys = (
-                provided_keys_set - required_keys_set - COMMON_OPTIONAL_CONFIG_KEYS
-            )
-            if extra_keys:
-                raise serializers.ValidationError(
-                    f"Unexpected keys provided for optimizer '{optimiser_type}': "
-                    f"{', '.join(extra_keys)}"
-                )
-
-        return value
+        return _validate_optimiser_configuration(
+            value, self.initial_data.get("optimiser_type")
+        )
 
     def create(self, validated_data):
         test_execution = self._test_execution_queryset().get(
@@ -129,9 +132,13 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
                 "The provided TestExecution does not have an associated AgentOptimiser."
             )
 
+        from simulate.selectors.debug_failures import calls_replaced_since
+
         agent_optimiser_run = agent_optimiser.latest_run
 
-        if not agent_optimiser_run:
+        if not agent_optimiser_run or calls_replaced_since(
+            test_execution.pk, agent_optimiser_run.created_at
+        ):
             raise serializers.ValidationError(
                 "No AgentOptimiserRun found for the associated AgentOptimiser."
             )
@@ -178,6 +185,24 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "status",
             "result",
         )
+
+    def validate(self, attrs):
+        if "optimiser_type" in attrs or "configuration" in attrs:
+            existing_type = getattr(self.instance, "optimiser_type", None)
+            existing_config = getattr(self.instance, "configuration", None)
+            optimiser_type = attrs.get("optimiser_type", existing_type)
+            configuration = attrs.get("configuration", existing_config)
+            if self.instance is None or (optimiser_type, configuration) != (
+                existing_type,
+                existing_config,
+            ):
+                try:
+                    _validate_optimiser_configuration(configuration, optimiser_type)
+                except serializers.ValidationError as exc:
+                    raise serializers.ValidationError(
+                        {"configuration": exc.detail}
+                    ) from exc
+        return attrs
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):

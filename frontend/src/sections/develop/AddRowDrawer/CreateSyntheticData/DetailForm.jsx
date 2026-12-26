@@ -25,7 +25,7 @@ const DetailForm = ({
     isPending: isKnowledgeBaseListPending,
     isFetching: isKnowledgeBaseListFetching,
     refetch: refetchKnowledgeBaseList,
-  } = useKnowledgeBaseList("", null);
+  } = useKnowledgeBaseList("", null, { status: "indexed" });
 
   // Knowledge bases are created in another tab, so read the list again when
   // the user comes back to this tab and each time the picker gets focus. A

@@ -64,7 +64,7 @@ export default function FeatureUnavailable({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             sx={{ color: "text.secondary" }}

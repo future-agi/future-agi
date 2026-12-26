@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "leonardo-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Leonardo.Ai"
 description: "Create production game art, 3D textures, consistent characters, and Phoenix renders in Leonardo.Ai."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.leonardo.ai/reference/creategeneration"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.leonardo.ai/reference/creategeneration"

@@ -54,6 +54,8 @@ services:
       - .env
     environment:
       - SERVICE_TYPE=backend
+      - CODE_EXECUTOR_EGRESS_PORTS=${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      - CODE_EXECUTOR_INTERNAL_CIDRS=${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
       - ID_TOKEN_SECRET=${ID_TOKEN_SECRET:-}
       - FI_REQUIRE_ID_TOKEN_SECRET=${FI_REQUIRE_ID_TOKEN_SECRET:-false}
@@ -66,6 +68,9 @@ services:
       - AGENTCC_GATEWAY_INTERNAL_URL=http://agentcc-gateway:8080
       - AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-}
       - CH25_DATABASE=${CH25_DATABASE:-futureagi}
+      # fi-collector is the sole spans writer: drop the legacy CDC span chain
+      # at boot. Workers and peerdb-init must agree.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - CH25_EVAL_LOGGER_TABLE=${CH25_EVAL_LOGGER_TABLE:-tracer_eval_logger}
       # Read replica: uncomment to test read/write split locally (points to same DB).
       # Both PGBOUNCER_READ_HOST and READ_REPLICA_OPT_IN must be set for any
@@ -90,6 +95,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # OTLP ingest path (spans reach the product only through it).
+      fi-collector:
+        condition: service_started
 
   serving:
     platform: linux/amd64
@@ -162,14 +170,24 @@ services:
     networks: [executor]
     environment:
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      - CODE_EVAL_EXTRA_MODULES=${CODE_EVAL_EXTRA_MODULES:-}
     # On Docker Desktop and Colima these names resolve to the host. Pointing
     # them at the container only stops the names resolving to the host; it does
     # not block the host's address. See the Code Executor notes in .env.example.
     extra_hosts:
       - "host.docker.internal:127.0.0.1"
       - "gateway.docker.internal:127.0.0.1"
-    # Privileged needed for nsjail namespace creation
-    privileged: true
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-../deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
     restart: unless-stopped
     deploy:
       resources:
@@ -434,8 +452,8 @@ services:
       - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-user}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-password}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER is required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -498,7 +516,7 @@ services:
       start_period: 30s
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: temporal-admin-tools
     environment:
       - TEMPORAL_CLI_ADDRESS=temporal:7233
@@ -544,6 +562,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=default
@@ -577,6 +598,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_l
@@ -610,6 +634,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_xl
@@ -643,6 +670,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=tasks_s
@@ -676,6 +706,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=trace_ingestion
@@ -709,6 +742,9 @@ services:
     environment:
       - SERVICE_TYPE=temporal-worker
       - CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-local-dev-only-code-executor-token}
+      # Must match backend: a worker booting with the flag unset would
+      # re-create the legacy CDC span chain the backend just dropped.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - TEMPORAL_HOST=temporal:7233
       - TEMPORAL_NAMESPACE=${TEMPORAL_NAMESPACE:-default}
       - TEMPORAL_TASK_QUEUE=agent_compass
@@ -869,19 +905,24 @@ services:
       - peerdb-flow-api
 
   peerdb-temporal-init:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     container_name: peerdb-temporal-init
     restart: "no"
     depends_on:
       peerdb-temporal:
         condition: service_healthy
     environment:
-      - TEMPORAL_CLI_ADDRESS=peerdb-temporal:7233
+      - TEMPORAL_ADDRESS=peerdb-temporal:7233
+    # `tctl` is gone from current temporalio/admin-tools images, so the old
+    # entrypoint failed silently and every mirror then died with "no mapping
+    # defined for search attribute MirrorName". The trailing list|grep fails
+    # this container when registration did not take (peerdb-init gates on it).
     entrypoint: >
       /bin/sh -c "
-      echo 'Registering MirrorName search attribute...' &&
-      echo Y | tctl admin cluster add-search-attributes --name MirrorName --type Text 2>/dev/null;
-      echo 'Done (may already exist)'
+      echo 'Registering MirrorName search attribute...';
+      temporal operator search-attribute create --name MirrorName --type Text --namespace default ||
+      echo 'create failed (may already exist)';
+      temporal operator search-attribute list --namespace default | grep MirrorName
       "
 
   peerdb-init:
@@ -910,6 +951,9 @@ services:
       - DST_CH_USER=default
       - DST_CH_PASSWORD=
       - DST_CH_DB=${CH_DATABASE:-default}
+      # Skip the tracer_observation_span mirror: fi-collector owns spans
+      # ingest (see scripts/peerdb-setup-mirrors.sh). Must match backend.
+      - CH25_DROP_LEGACY_CDC_CHAIN=${CH25_DROP_LEGACY_CDC_CHAIN:-true}
       - PEERDB_HOST=peerdb-server
       - PEERDB_PORT=9900
     volumes:

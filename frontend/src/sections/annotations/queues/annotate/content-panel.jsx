@@ -17,6 +17,8 @@ import {
   IconButton,
   LinearProgress,
   Stack,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -45,6 +47,7 @@ import {
   useGetSavedViews,
   useDeleteSavedView,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import useImagineStore from "src/components/imagine/useImagineStore";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -52,6 +55,13 @@ import { AGENT_TYPES } from "src/sections/agents/constants";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
 import ChatDetailDrawerV2 from "src/components/ChatDetailDrawerV2";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
+import {
+  Answers,
+  Fields,
+  Section as ReviewSection,
+} from "src/sections/review-link/ReviewLinkItemCard";
 
 const CustomJsonViewer = lazy(
   () => import("src/components/custom-json-viewer/CustomJsonViewer"),
@@ -71,7 +81,7 @@ const ANNOTATION_WORKSPACE_HIDDEN_VOICE_ACTION_IDS = ["queue", "tags"];
 function neutralChipSx(theme, height = 22) {
   return {
     height,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: 600,
     borderColor: "divider",
     bgcolor: "background.neutral",
@@ -85,6 +95,13 @@ export default function ContentPanel({ item }) {
 
   const content = item.source_content;
   const sourceType = item.source_type;
+
+  if (sourceType === "pairwise") return <PairContent content={content} />;
+
+  // An item that reviews an experiment's answer keeps its own copy of it, so
+  // it shows even after its dataset row is deleted.
+  if (item.review_content)
+    return <ReviewContent review={item.review_content} source={content} />;
 
   if (content?.deleted) {
     return (
@@ -217,6 +234,8 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
     ];
     customViews.forEach((v) => {
       const type = v.tab_type || v.tabType;
+      // The trace drawer's display for everyone is a setting, not a tab.
+      if (type === TRACE_DRAWER_TAB_TYPE) return;
       const isImagine = type === "imagine";
       tabs.push({
         id: v.id,
@@ -390,7 +409,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
             size="small"
             variant="text"
             color="inherit"
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
             onClick={() => setShowSession(false)}
             sx={{
               minWidth: 0,
@@ -401,7 +420,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
           <Divider orientation="vertical" flexItem sx={{ my: 0.5 }} />
           <Typography
             variant="body2"
-            sx={{ fontSize: 12, color: "text.secondary", fontWeight: 500 }}
+            sx={{ fontSize: 11, color: "text.secondary", fontWeight: 500 }}
           >
             Session
           </Typography>
@@ -486,6 +505,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
             projectId={projectId}
             entityType="trace"
             traceData={{
+              trace: data?.trace,
               spans: rawSpans,
               summary: data?.summary,
               graph: data?.graph,
@@ -597,7 +617,7 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
                     mt: 8,
                   }}
                 >
-                  <Typography variant="body2" fontSize={12}>
+                  <Typography variant="body2" fontSize={11}>
                     Select a span to view details
                   </Typography>
                 </Box>
@@ -1010,7 +1030,7 @@ function DocumentValue({ value }) {
   // Other documents — download link
   return (
     <Stack direction="row" spacing={1} alignItems="center">
-      <Iconify icon="solar:document-text-linear" width={20} />
+      <Iconify icon="solar:document-text-linear" width={18} />
       <Typography
         component="a"
         href={src}
@@ -1134,7 +1154,7 @@ function ContentSection({ title, children, dataType, copyValue }) {
             >
               <Iconify
                 icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                width={14}
+                width={13}
                 sx={{ color: copied ? "success.main" : "text.disabled" }}
               />
             </IconButton>
@@ -1146,7 +1166,7 @@ function ContentSection({ title, children, dataType, copyValue }) {
           bgcolor: "background.neutral",
           borderRadius: "4px",
           p: 2,
-          fontSize: 12,
+          fontSize: 11,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 500,
@@ -1169,11 +1189,51 @@ ContentSection.propTypes = {
 // ---------------------------------------------------------------------------
 // Dataset Row Content
 // ---------------------------------------------------------------------------
+/**
+ * What an experiment review asks about: the row's input, the run's answer (or
+ * the two answers to compare) and the expected answer. The answers carry the
+ * letters of the preference label (A, Tie, B), in the order the server sent:
+ * the first is always A, whichever run it is of (blindSides.js).
+ */
+function ReviewContent({ review, source }) {
+  const pairwise = review.mode === "pairwise";
+  const candidates = (review.candidates ?? []).map((candidate, i) => ({
+    ...candidate,
+    side: "AB"[i],
+  }));
+  return (
+    <Stack spacing={2} sx={{ p: 3, overflow: "auto", height: "100%" }}>
+      {source?.dataset_name ? (
+        <Typography variant="body2" color="text.secondary">
+          {`Dataset: ${source.dataset_name} · Row #${source.row_order + 1}`}
+        </Typography>
+      ) : null}
+      <ReviewSection title="Input">
+        <Fields values={review.input} />
+      </ReviewSection>
+      <ReviewSection title={pairwise ? "Which answer is better?" : "Answer"}>
+        <Answers candidates={candidates} pairwise={pairwise} bySide />
+      </ReviewSection>
+      {review.expected == null ? null : (
+        <ReviewSection title="Expected">
+          <Fields values={review.expected} />
+        </ReviewSection>
+      )}
+    </Stack>
+  );
+}
+
+ReviewContent.propTypes = {
+  review: PropTypes.object.isRequired,
+  source: PropTypes.object,
+};
+
 function DatasetRowContent({ content }) {
   const fields = content?.fields || {};
   const fieldTypes = content?.field_types || {};
   const datasetName = content?.dataset_name;
-  const rowOrder = content?.row_order;
+  // `row_order` counts from 0, the dataset's table from 1.
+  const rowNumber = content?.row_order == null ? null : content.row_order + 1;
   // canonicalKeys strips legacy camelCase aliases
   // adds next to any user-authored snake_case column names so a column
   // like `user_email` doesn't render twice in the annotation panel.
@@ -1182,11 +1242,11 @@ function DatasetRowContent({ content }) {
 
   return (
     <Stack spacing={1}>
-      {(datasetName || rowOrder != null) && (
+      {(datasetName || rowNumber != null) && (
         <Typography variant="body2" color="text.secondary">
           {datasetName && `Dataset: ${datasetName}`}
-          {datasetName && rowOrder != null && " \u00b7 "}
-          {rowOrder != null && `Row #${rowOrder}`}
+          {datasetName && rowNumber != null && " \u00b7 "}
+          {rowNumber != null && `Row #${rowNumber}`}
         </Typography>
       )}
       {hasAnyData && <Divider />}
@@ -1216,10 +1276,20 @@ DatasetRowContent.propTypes = {
 // Trace Content
 // ---------------------------------------------------------------------------
 function TraceContent({ content }) {
+  const hasUnavailableSide =
+    knownUnavailableSides(content.content_unavailable).length > 0;
   return (
     <Stack spacing={1}>
       {content.name && (
         <Typography variant="subtitle2">{content.name}</Typography>
+      )}
+      {hasUnavailableSide && (
+        <Box>
+          <ContentUnavailableChip
+            sides={content.content_unavailable}
+            subject="trace"
+          />
+        </Box>
       )}
       <Divider />
       <ContentSection title="Input" copyValue={content.input}>
@@ -1262,6 +1332,7 @@ function SpanContent({ content }) {
             variant="outlined"
           />
         )}
+        <ContentUnavailableChip sides={content.content_unavailable} />
       </Stack>
       <Divider />
       <ContentSection title="Input" copyValue={content.input}>
@@ -1312,6 +1383,32 @@ PrototypeContent.propTypes = {
 // queue items stay aligned with the main voice drawer. Chat simulations keep
 // the chat detail layout below.
 // ---------------------------------------------------------------------------
+function CallContent({ content }) {
+  return (
+    <Stack spacing={1}>
+      <Stack direction="row" spacing={1}>
+        {content.simulation_call_type && (
+          <Chip label={content.simulation_call_type} size="small" />
+        )}
+        {content.status && (
+          <Chip label={content.status} size="small" variant="outlined" />
+        )}
+      </Stack>
+      <Divider />
+      <ContentSection title="Input">
+        <FieldValue value={content.input} />
+      </ContentSection>
+      <ContentSection title="Output">
+        <FieldValue value={content.output} />
+      </ContentSection>
+    </Stack>
+  );
+}
+
+CallContent.propTypes = {
+  content: PropTypes.object.isRequired,
+};
+
 function SimulationContent({ content, hideAnnotationTab = false }) {
   const callId = content?.call_id;
 
@@ -1333,23 +1430,9 @@ function SimulationContent({ content, hideAnnotationTab = false }) {
   // Fallback to minimal view if call data fetch fails
   if (!callData) {
     return (
-      <Stack spacing={1} sx={{ p: 3, overflow: "auto", height: "100%" }}>
-        <Stack direction="row" spacing={1}>
-          {content.simulation_call_type && (
-            <Chip label={content.simulation_call_type} size="small" />
-          )}
-          {content.status && (
-            <Chip label={content.status} size="small" variant="outlined" />
-          )}
-        </Stack>
-        <Divider />
-        <ContentSection title="Input">
-          <FieldValue value={content.input} />
-        </ContentSection>
-        <ContentSection title="Output">
-          <FieldValue value={content.output} />
-        </ContentSection>
-      </Stack>
+      <Box sx={{ p: 3, overflow: "auto", height: "100%" }}>
+        <CallContent content={content} />
+      </Box>
     );
   }
 
@@ -1533,7 +1616,7 @@ function SessionContent({ content }) {
           {sessionMetadata.duration != null && (
             <Chip
               size="small"
-              icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+              icon={<Iconify icon="solar:clock-circle-linear" width={13} />}
               label={`Duration: ${formatMs(sessionMetadata.duration * 1000)}`}
               variant="outlined"
             />
@@ -1574,5 +1657,138 @@ function SessionContent({ content }) {
 }
 
 SessionContent.propTypes = {
+  content: PropTypes.object,
+};
+
+// ---------------------------------------------------------------------------
+// Pair Content — the two sources of a pairwise item. Side by side shows what
+// each holds; A or B alone opens the source's own view, with every span, event
+// or recording. Those views take the whole panel, so only one is open at once.
+// ---------------------------------------------------------------------------
+const PAIR_SIDES = [
+  { letter: "A", key: "source_a" },
+  { letter: "B", key: "source_b" },
+];
+const PAIR_SIDE_CONTENT = {
+  dataset_row: DatasetRowContent,
+  trace: TraceContent,
+  observation_span: SpanContent,
+  prototype_run: PrototypeContent,
+  trace_session: SessionContent,
+  call_execution: CallContent,
+};
+
+function PairSide({ letter, source }) {
+  const sourceType = source?.source_type || source?.type;
+  const Content = PAIR_SIDE_CONTENT[sourceType];
+  const unreadable = source?.deleted
+    ? "Source item has been deleted."
+    : source?.error || (!Content && "This source cannot be shown.");
+  return (
+    <Box
+      component="section"
+      aria-label={`Source ${letter}`}
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        p: 2,
+        overflow: "auto",
+        "& + &": {
+          borderLeft: { xs: 0, md: "1px solid" },
+          borderTop: { xs: "1px solid", md: 0 },
+          borderColor: "divider",
+        },
+      }}
+    >
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+        <Typography variant="subtitle1">{letter}</Typography>
+        <Chip
+          label={SOURCE_LABELS[sourceType] || "Source"}
+          size="small"
+          variant="outlined"
+          sx={(theme) => neutralChipSx(theme)}
+        />
+      </Stack>
+      {unreadable ? (
+        <Typography color="text.secondary">{unreadable}</Typography>
+      ) : (
+        <Content content={source} />
+      )}
+    </Box>
+  );
+}
+
+PairSide.propTypes = {
+  letter: PropTypes.string.isRequired,
+  source: PropTypes.object,
+};
+
+function PairContent({ content }) {
+  const [view, setView] = useState("both");
+  const single = PAIR_SIDES.find(({ key }) => key === view);
+  const source = single && content?.[single.key];
+
+  return (
+    <Box
+      sx={{
+        height: "100%",
+        minHeight: 0,
+        minWidth: 0,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      <Box sx={{ px: 2, py: 1, flexShrink: 0 }}>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={view}
+          onChange={(_, next) => next && setView(next)}
+          aria-label="Compare sources"
+        >
+          <ToggleButton value="both">Side by side</ToggleButton>
+          {PAIR_SIDES.map(({ letter, key }) => (
+            <ToggleButton key={key} value={key}>
+              Only {letter}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      </Box>
+      <Divider />
+      {single ? (
+        <Box
+          component="section"
+          aria-label={`Source ${single.letter}`}
+          sx={{ flex: 1, minHeight: 0 }}
+        >
+          <ContentPanel
+            key={`${single.key}:${source?.source_id}`}
+            item={{ source_type: source?.source_type, source_content: source }}
+          />
+        </Box>
+      ) : (
+        <Box
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: { xs: "column", md: "row" },
+          }}
+        >
+          {PAIR_SIDES.map(({ letter, key }) => (
+            <PairSide
+              key={`${key}:${content?.[key]?.source_id}`}
+              letter={letter}
+              source={content?.[key]}
+            />
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+PairContent.propTypes = {
   content: PropTypes.object,
 };

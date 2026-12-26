@@ -8,6 +8,7 @@ defaults without a cached bundle runs as before.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 import structlog
@@ -20,12 +21,17 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.services.harness_scenario_lifecycle import (
-    RUNNABLE_STATES,
     lifecycle_counts,
+    runnable,
     scenario_lifecycle,
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
 from simulate.services.harness_versioning.locked_versions import select_split
+from simulate.services.harness_versioning.pair_exclusions import (
+    exclusion_warning,
+    pair_exclusions,
+    refuse_excluded_scenarios,
+)
 from simulate.services.harness_versioning.read import (
     _agent_label,
     _label,
@@ -114,7 +120,14 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
         if one["decision"] == "accepted" and one["graded"]
         for key in one["revalidate"]
     }
-    if not touched:
+    # The member keys a Save resolved while its suite was known: a key survives a later rename, a folder name does not.
+    stored = {
+        key
+        for one in reviewed
+        if one["decision"] == "accepted" and one["graded"]
+        for key in one.get("revalidate_keys", [])
+    }
+    if not touched and not stored:
         return []
     members = list(
         HarnessSuiteMember.no_workspace_objects.filter(
@@ -134,9 +147,13 @@ def _needs_revalidation(environment_version: Any, suite_version: Any) -> list[st
     # A change names a scenario by its folder, the suite by its key: a member is touched when its key, name or folder
     # is, so a renamed or suffixed-key scenario (`late-refund-2` in folder `late_refund`) is listed too.
     tokens = {scenario_token(key) for key in touched}
+    kept = {scenario_token(key) for key in stored}
+    reached = touched_members(tokens, members) | {
+        key for key, _ in members if scenario_token(key) in kept
+    }
     return sorted(
         key
-        for key in touched_members(tokens, members)
+        for key in reached
         if not any(
             _reached(proof) and scenario_token(name) == scenario_token(key)
             for name, proof in proofs.items()
@@ -158,8 +175,9 @@ def _not_measured_warnings(
     """The checks of the cases that run which the run will read Not measured: those their proof never verified, as the
     run's grading reads them (`never_verified`), with the tools the proof could only assume."""
     from simulate.services.hosted_harness_ingestion import (
+        calls_seen,
         case_proofs_for_versions,
-        never_verified,
+        unverified_pair,
     )
 
     entries = case_proofs_for_versions(
@@ -168,15 +186,18 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    affected: list[str] = []
+    by_readiness, by_captured = unverified_pair(
+        entries, calls_seen(suite_version.id, environment_version.id, entries)
+    )
+    affected = list(by_readiness)
     checks: set[str] = set()
+    # Read Not measured only on a call that captures no tool calls (the run's grading reads each call's own).
+    calls_only: set[str] = set()
     tools: set[str] = set()
-    for key, entry in entries.items():
-        unverified = never_verified(entry)
-        if unverified:
-            affected.append(key)
-            checks.update(unverified)
-            tools.update(str(one) for one in entry.get("assumed") or [])
+    for key, unverified in by_readiness.items():
+        checks.update(unverified)
+        calls_only.update(set(unverified) - set(by_captured.get(key) or ()))
+        tools.update(str(one) for one in entries[key].get("assumed") or [])
     if not affected:
         return []
     count = len(affected)
@@ -186,15 +207,20 @@ def _not_measured_warnings(
         if tools
         else "validation couldn't confirm them before the run"
     )
-    return [
-        _warning(
-            "checks_not_measured",
-            f"{_names(sorted(checks))} will read Not measured in {count}"
-            f" scenario{'s' if count != 1 else ''}: {why}",
-            "suite",
-            scenario_keys=affected,
+    # A check that reads the calls alone is scored on a call that captures some, so it is not promised unmeasured.
+    always = sorted(checks - calls_only)
+    message = (
+        f"{_names(always or sorted(calls_only))} {'will' if always else 'may'} read Not measured in {count}"
+        f" scenario{'s' if count != 1 else ''}: {why}."
+    )
+    if always and calls_only:
+        message += (
+            f" {_names(sorted(calls_only))} may read Not measured too, unless the call captures the agent's"
+            " tool calls."
         )
-    ]
+    elif calls_only:
+        message += " A call that captures the agent's tool calls scores them."
+    return [_warning("checks_not_measured", message, "suite", scenario_keys=affected)]
 
 
 def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:
@@ -278,10 +304,12 @@ def run_warnings(
     pins: ResolvedPins | None,
     *,
     failed_before: bool = False,
+    hidden: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """Each ``{code, message, piece}`` a run of ``pins`` should show before it starts.
 
     ``failed_before`` reads the cache row as failed: a created run reset it.
+    ``hidden`` scenarios are omitted from suite counts and revalidation warnings.
     """
     if pins is None:
         return []
@@ -289,34 +317,43 @@ def run_warnings(
     environment_label = _message_label(_label(environment_version.version_number))
     warnings = []
     suite_label = _message_label(_label(suite_version.version_number))
+    hidden_keys = frozenset(hidden)
     # As the scenario lifecycle reads the pair, so a legacy case kept as written counts as one.
-    views = scenario_lifecycle(
+    lifecycle = scenario_lifecycle(
         environment,
         suite_version=suite_version,
         environment_version=environment_version,
     )
-    counts = lifecycle_counts(views.values())
-    if not counts["proved"] and not counts["kept_as_written"]:
-        warnings.append(
-            _warning(
-                "suite_unproved",
-                f"Suite {suite_label} hasn't been proved"
-                f" against environment {environment_label}",
-                "suite",
+    if hidden_keys:
+        lifecycle = {
+            key: view for key, view in lifecycle.items() if key not in hidden_keys
+        }
+    if lifecycle or not hidden_keys:
+        counts = lifecycle_counts(lifecycle.values())
+        if not counts["proved"] and not counts["kept_as_written"]:
+            warnings.append(
+                _warning(
+                    "suite_unproved",
+                    f"Suite {suite_label} hasn't been proved"
+                    f" against environment {environment_label}",
+                    "suite",
+                )
             )
-        )
-    elif counts["kept_as_written"] or counts["not_proved"]:
-        # Validated, but not every case proved: say how the cases stand, not "not proved".
-        warnings.append(
-            _warning(
-                "suite_partly_proved",
-                f"Suite {suite_label} on environment {environment_label}:"
-                f" {counts['proved']} proved, {counts['kept_as_written']} kept as written,"
-                f" {counts['not_proved']} not proved",
-                "suite",
+        elif counts["kept_as_written"] or counts["not_proved"]:
+            # Validated, not every case proved: say how cases stand, not "not proved".
+            warnings.append(
+                _warning(
+                    "suite_partly_proved",
+                    f"Suite {suite_label} on environment {environment_label}:"
+                    f" {counts['proved']} proved,"
+                    f" {counts['kept_as_written']} kept as written,"
+                    f" {counts['not_proved']} not proved",
+                    "suite",
+                )
             )
-        )
     unproved = _needs_revalidation(environment_version, suite_version)
+    if hidden_keys:
+        unproved = [key for key in unproved if key not in hidden_keys]
     if unproved:
         shown = unproved[:5] + (
             [f"{len(unproved) - 5} more"] if len(unproved) > 5 else []
@@ -324,19 +361,27 @@ def run_warnings(
         warnings.append(
             _warning(
                 "scenarios_need_revalidation",
-                f"Saved changes to environment {environment_label} or its suite changed what"
-                f" {len(unproved)} scenario{'s' if len(unproved) != 1 else ''} are graded on;"
+                f"Saved changes to environment {environment_label} or its suite changed"
+                f" what {len(unproved)}"
+                f" scenario{'s' if len(unproved) != 1 else ''} are graded on;"
                 f" prove {_names(shown)} again",
                 "suite",
                 scenario_keys=unproved,
             )
         )
     agent_version = pins.agent_version
+    exclusions = pair_exclusions(environment, pins=pins)
+    if (excluded_warn := exclusion_warning(exclusions, hidden=hidden_keys)) is not None:
+        warnings.append(excluded_warn)
     warnings.extend(
         _not_measured_warnings(
             environment_version,
             suite_version,
-            [key for key, view in views.items() if view["state"] in RUNNABLE_STATES],
+            [
+                key
+                for key, view in lifecycle.items()
+                if runnable(view) and key not in exclusions
+            ],
             agent_version.id if agent_version is not None else None,
         )
     )
@@ -541,11 +586,14 @@ def preview_run(
     pins = resolve_run_pins(environment, picks=picks)
     # The run would be refused, so the preview is too.
     refuse_unpaired_pins(environment, pins)
+    exclusions = pair_exclusions(environment, pins=pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    elif scenario_keys is not None:
+        refuse_excluded_scenarios(scenario_keys, exclusions, ignore=hidden)
     composition_selection: dict[str, Any] | None = None
     if (composition := composition_of(environment)) is not None:
         # Ready releases don't use authored readiness. Their binding proof is the
@@ -593,7 +641,7 @@ def preview_run(
             verdict["runnable"] = False
             verdict["blocked_code"] = "all_cases_blocked"
             verdict["held_back"] = blocked_count
-    warnings = list(run_warnings(environment, pins))
+    warnings = list(run_warnings(environment, pins, hidden=hidden))
     from simulate.services.hosted_harness_ingress import (
         hosted_runner_preflight_blockers,
     )
@@ -614,6 +662,7 @@ def preview_run(
     if scenario_keys is not None:
         selected_count = len([key for key in scenario_keys if key not in hidden])
     else:
+        omitted = set(hidden) | set(exclusions)
         doc_scenarios = _version_scenarios(
             environment, _version_documents(environment, pins)
         )
@@ -622,12 +671,12 @@ def preview_run(
                 [
                     key
                     for one in doc_scenarios
-                    if (key := scenario_key(one)) and key not in hidden
+                    if (key := scenario_key(one)) and key not in omitted
                 ]
             )
         else:
             selected_count = environment.scenario_registrations.exclude(
-                scenario_key__in=hidden
+                scenario_key__in=omitted
             ).count()
     voice = _resolve_scenario_modality(environment, {}) == "voice"
     try:
@@ -660,7 +709,12 @@ def preview_run(
     }
 
 
-def created_run(environment: HostedHarnessJob, job: HostedHarnessJob) -> dict[str, Any]:
+def created_run(
+    environment: HostedHarnessJob,
+    job: HostedHarnessJob,
+    *,
+    hidden: Collection[str] = (),
+) -> dict[str, Any]:
     """The versions a created run is pinned to and its warnings, as its 202 shows them."""
     if not versioning_enabled():
         return {"versions": dict(_NO_VERSIONS), "warnings": []}
@@ -671,6 +725,9 @@ def created_run(environment: HostedHarnessJob, job: HostedHarnessJob) -> dict[st
             pins, job.split, job.locked_version, environment=environment, job=job
         ),
         "warnings": run_warnings(
-            environment, pins, failed_before=bool(assembly.get("failed_before"))
+            environment,
+            pins,
+            failed_before=bool(assembly.get("failed_before")),
+            hidden=hidden,
         ),
     }

@@ -24,10 +24,10 @@ release checks it on every architecture before it moves a tag.
 
 [[image]]
 name = "futureagi/standalone"
-runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, code-evals sandbox, UI, Redis and object storage under supervisord. Built on the `-slim` backend"
+runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, UI, Redis and object storage under supervisord (`code-executor` runs in its own container). Built on the `-slim` backend"
 setups = "Standalone"
 ports = "3000 UI, 8000 API, 4317/4318 OTLP, 8080 gateway, 9005 object storage"
-user = "root"
+user = "`futureagi` (10001). The image and the compose file start it as root (the compose file with a few capabilities) only to hand `/data` over, then every process runs as 10001 with none"
 health_check = "the five URLs of the compose `app` healthcheck"
 architectures = ["amd64", "arm64"]
 
@@ -36,7 +36,7 @@ name = "futureagi/future-agi"
 runs = "Backend, the default [variant](#backend-variants) (feature-complete): API (`SERVICE_TYPE=backend`), Temporal and Celery workers, bootstrap jobs. Base of the simulation runner and of the EE and cloud images"
 setups = "Distributed, Helm"
 ports = "80 HTTP, 50051 gRPC, 5555 Flower"
-user = "root (runs as `1000:1000` on request)"
+user = "`appuser` (1000); images built from it start their build as root"
 health_check = "`GET /health/` on :80 for the API; roles with no listener are healthy while they run"
 architectures = ["amd64", "arm64"]
 
@@ -54,9 +54,9 @@ architectures = ["amd64", "arm64"]
 name = "futureagi/frontend"
 runs = "The web UI: the React app served by nginx"
 setups = "Distributed, Helm (Standalone serves the same files from `futureagi/standalone`)"
-ports = "80 HTTP, 443 HTTPS (optional); Helm: 8080 HTTP, 8443 HTTPS container port, 443 HTTPS Service port"
-user = "root master, `nginx` (101) workers"
-health_check = "`GET /` on the enabled HTTP listener (:80 by default), otherwise the HTTPS listener (:443 by default); Helm probes :8080 or :8443"
+ports = "8080 HTTP, 8443 HTTPS (optional); Helm: 443 HTTPS Service port"
+user = "`nginx` (101)"
+health_check = "`GET /` on the enabled HTTP listener (:8080 by default), otherwise the HTTPS listener (:8443 by default)"
 architectures = ["amd64", "arm64"]
 
 [[image]]
@@ -99,9 +99,9 @@ architectures = ["amd64"]
 [[image]]
 name = "futureagi/code-executor"
 runs = "nsjail sandbox for untrusted Python and JavaScript code evals"
-setups = "Standalone (optional `COMPOSE_PROFILES=sandbox`; otherwise Standalone uses its built-in Python sandbox), Distributed, Helm; needs `privileged`"
+setups = "Standalone, Distributed, Helm; not privileged: needs `NET_ADMIN`, unprivileged user namespaces and the named `fa-code-executor` seccomp and AppArmor profiles (`deploy/seccomp`, `deploy/apparmor`; opt-outs: `CODE_EXECUTOR_SECCOMP_PROFILE=unconfined`, `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` or `unconfined`, Helm `codeExecutor.confinement=relaxed`)"
 ports = "8060"
-user = "root"
+user = "65534:65534"
 health_check = "`GET /health` on :8060"
 architectures = ["amd64", "arm64"]
 
@@ -110,7 +110,7 @@ name = "futureagi/future-agi-simulation-runner"
 runs = "Temporal worker for the `simulation_runner` queue: the default backend variant plus the Agent Learning Kit SDK"
 setups = "Distributed, Helm"
 ports = "none"
-user = "root (from the backend)"
+user = "root (the backend's ONBUILD)"
 health_check = "inherited from the backend: healthy while it runs"
 architectures = ["amd64"]
 

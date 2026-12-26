@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "netdocuments"
-version: "1.0.0"
+version: "1.0.1"
 name: "NetDocuments"
 description: "Cloud-native legal document management system with matter cabinets, versioning, and DLP governance."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://netdocuments.com/api-documentation/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://netdocuments.com/api-documentation/"

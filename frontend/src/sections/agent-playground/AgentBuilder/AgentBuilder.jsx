@@ -71,8 +71,16 @@ export default function AgentBuilder() {
   // Load version data from API on mount
   const graphId = agentId;
   const versionId = rawUrlversionId;
-  const { data: versionData, isLoading: isVersionLoading } =
-    useGetVersionDetail(graphId, versionId, { staleTime: Infinity });
+  const {
+    data: versionData,
+    isLoading: isVersionLoading,
+    isFetching: isVersionFetching,
+  } = useGetVersionDetail(graphId, versionId, {
+    staleTime: Infinity,
+    // Step edits do not update this cached version, so read it again when
+    // the user comes back to this tab.
+    refetchOnMount: "always",
+  });
 
   useEffect(() => {
     if (!versionData) return;
@@ -103,6 +111,15 @@ export default function AgentBuilder() {
       }
     }
   }, [versionData, loadVersion, updateVersion]);
+
+  // The answer of the read made on opening replaces every step, so no step can
+  // be opened or added before it. Later reads (a new draft, a save) and a
+  // failed one do not close the canvas again.
+  const [isOpened, setIsOpened] = useState(false);
+  useEffect(() => {
+    if (!isVersionFetching) setIsOpened(true);
+  }, [isVersionFetching]);
+  const isOpening = isVersionLoading || !isOpened;
 
   const {
     showOutput,
@@ -212,7 +229,7 @@ export default function AgentBuilder() {
   }, [setShowOutput]);
 
   const renderCanvasContent = () => {
-    if (isVersionLoading || !showGraph) {
+    if (isOpening || !showGraph) {
       return (
         <Box
           sx={{
@@ -263,9 +280,7 @@ export default function AgentBuilder() {
         >
           <NodeSelectionPanel
             width={SELECTION_PANEL_WIDTH}
-            disabled={
-              isLoadingTemplate || isRunning || isVersionLoading || isReadOnly
-            }
+            disabled={isLoadingTemplate || isRunning || isOpening || isReadOnly}
           />
           <Box
             sx={{

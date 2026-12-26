@@ -179,7 +179,13 @@ export function buildTimeline(log) {
       durationMs: null,
       tone: toneOfStatus(status),
     });
-  } else if (attempts.length === 0 && !confirmedNoAttempts) {
+  } else if (
+    // An answer with no attempts field at all does not carry them for any
+    // request, so there is nothing to report about this one.
+    Array.isArray(log.attempts) &&
+    attempts.length === 0 &&
+    !confirmedNoAttempts
+  ) {
     events.push({
       kind: "missing-attempts",
       label: "Attempt details not recorded",

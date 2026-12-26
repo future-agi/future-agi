@@ -126,6 +126,11 @@ test('cold benchmarks disable all external BuildKit imports, without changing th
   // The profiled ordinary suite shares the default frontend image and :frontend
   // cache, and enables the Insights hub at runtime via job env (as e2e-ci.yml does).
   assert.equal(job.env.VITE_INSIGHTS_HUB, 'on');
+  // The Topics tab and its explore views are passed the same way, and so is
+  // the change explainer page.
+  assert.equal(job.env.VITE_TOPICS_TAB, 'on');
+  assert.equal(job.env.VITE_TOPICS_EXPLORE, 'on');
+  assert.equal(job.env.VITE_WHY_EXPLAINER, 'on');
   const frontend = builds.find(step => step.id === 'build-frontend');
   assert.equal(frontend.with['build-args'], undefined);
   assert.match(frontend.with['cache-from'], /:frontend'/);

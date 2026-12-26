@@ -334,7 +334,7 @@ const ComparedRuns = ({
               color="inherit"
               disabled={pin.isPending}
               onClick={() => pin.mutate(baselineId)}
-              startIcon={<Iconify icon="mdi:pin-outline" width={14} />}
+              startIcon={<Iconify icon="solar:flag-linear" width={13} />}
               sx={{ minWidth: 0, typography: "s2" }}
             >
               {`Pin ${baselineLabel} as dataset baseline`}

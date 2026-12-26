@@ -44,7 +44,8 @@ var censusDirs = []string{".", "../routing", "../middleware", "../pipeline"}
 var cancelCensus = map[string]int{
 	// The request's own time limits. Each cancel runs when its handler
 	// returns, after the handler's records; the limit itself ends the context
-	// as DeadlineExceeded, which the record sites still count.
+	// as DeadlineExceeded, which the record sites count unless the client set
+	// that limit (models.EndedByCaller).
 	"middleware/timeout.go TimeoutSkipping time limit":                              1,
 	"server/handlers.go Handlers.ChatCompletion time limit":                         1,
 	"server/handlers_completion.go Handlers.TextCompletion time limit":              1,
@@ -63,13 +64,17 @@ var cancelCensus = map[string]int{
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_responses.go Handlers.CreateResponse time limit":               1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // vendor dial + session checks
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The Connected Account test run (POST /v1/account-pools/test): one time
 	// limit per run, cancelled when the handler returns. It calls the pooled
 	// account's adapter directly and records only account-pool quota, never
 	// recordProviderSignals, orgFailover.record or a breaker.
 	"server/routes_account_pools_testrun.go Server.handleAccountPoolTest time limit": 1,
+	// Account-pool startup rehydration and OAuth credential mirroring talk only to
+	// the Django control plane and never call provider record sites.
+	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
+	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
 	"server/handlers_assistants.go Handlers.CancelRun time limit":          1,
@@ -118,7 +123,7 @@ var cancelCensus = map[string]int{
 	"server/hook_idempotency.go Handlers.idempotencyBegin time limit":  1,
 	"server/hook_idempotency.go Handlers.idempotencyFinish time limit": 1,
 	// Off the request path: background work, admin checks and start-up.
-	"routing/mirror.go Mirror.ExecuteRuleAsync time limit":                     1,
+	"routing/mirror.go Mirror.ExecuteRuleAsyncWithSecrets time limit":          1,
 	"server/admin_rotation.go rotationHooks time limit":                        1,
 	"server/admin_rotation.go validateProviderKey time limit":                  1,
 	"server/hosted_readiness.go Server.hostedDependenciesReady time limit":     1,
@@ -127,12 +132,18 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+	// The readiness check's one read of the usage pauses: only /readyz runs
+	// it, and no request to a provider runs under it.
+	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,
 	// Video start-up: the kill switch and the Redis policy read, bounded once
 	// before the gateway serves; no request runs under it.
 	"server/video_setup.go Server.configureVideo time limit": 1,
+	// The signal that ends the voice sessions when the gateway stops: no
+	// provider call runs under it.
+	"server/server.go NewWithStartupContext cancel": 1,
 }
 
 var cancelCtors = map[string]string{

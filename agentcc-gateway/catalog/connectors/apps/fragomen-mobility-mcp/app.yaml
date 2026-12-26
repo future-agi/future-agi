@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fragomen-mobility-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fragomen Immigration MCP"
 description: "Track global corporate immigration filings, visa renewals, and compliance alerts via Fragomen MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.fragomen.com/technology"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.fragomen.com/technology"

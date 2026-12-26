@@ -2,6 +2,7 @@ from typing import Any, Optional
 
 import structlog
 from django.conf import settings
+from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 
 logger = structlog.get_logger(__name__)
@@ -128,6 +129,49 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         return False
 
 
+def eval_template_visible_to_context(
+    eval_template_id: str, context: ToolContext
+) -> bool:
+    """Return whether the caller's organization and workspace can use a template.
+
+    System templates (with no organization) are visible to every authenticated
+    organization; organization-owned templates follow the caller's workspace
+    scope. Malformed ids, deleted templates, and contexts without an
+    organization are treated as not visible.
+    """
+    from uuid import UUID
+
+    from django.db.models import Q
+
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
+    from tfc.utils.base_viewset import no_workspace_q
+
+    organization = context.organization
+    if organization is None:
+        return False
+
+    try:
+        template_uuid = UUID(str(eval_template_id))
+    except (TypeError, ValueError):
+        return False
+
+    ws_q = (
+        workspace_filter(context.workspace)
+        if context.workspace is not None
+        else no_workspace_q(context)
+    )
+    org_scope = Q(organization=organization) & ws_q
+    return bool(
+        EvalTemplate.no_workspace_objects.filter(
+            Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True) | org_scope,
+            id=template_uuid,
+            deleted=False,
+        ).exists()
+    )
+
+
 def _estimated_run_cost_usd() -> float:
     """Price a full-length run before the scout has chosen a strategy."""
     from agentic_eval.core.utils.model_config import ModelConfigs
@@ -163,6 +207,7 @@ def _usage_refusal(context: ToolContext) -> ToolResult | None:
         from ee.usage.services.budgets import with_pause_budgets
         from ee.usage.services.config import BillingConfig
         from ee.usage.services.metering import check_usage
+        from ee.usage.services.plan_credits import billed_credits
     except ImportError:
         logger.warning(
             "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"
@@ -170,7 +215,14 @@ def _usage_refusal(context: ToolContext) -> ToolResult | None:
         return None
 
     try:
-        amount = BillingConfig.get().calculate_ai_credits(_estimated_run_cost_usd())
+        cost_usd = _estimated_run_cost_usd()
+        # What the organization's plan is billed for that cost.
+        amount = billed_credits(
+            org_id,
+            BillingConfig.get().calculate_ai_credits(cost_usd),
+            BillingEventType.FALCON_AI_CHAT.value,
+            {"raw_cost_usd": cost_usd},
+        )
         check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT, amount=amount)
         check = with_pause_budgets(org_id, check, amount)
     except Exception:  # noqa: BLE001 - billing's Redis or config; fail closed
@@ -228,6 +280,10 @@ def _charge_ai_credits(
         return
 
     try:
+        # One read of the clock: the tokens are priced at the instant the
+        # event is dated with, so the two cannot fall either side of a price
+        # change.
+        charged_at = timezone.now()
         cost_usd = 0.0
         prompt_tokens = 0
         completion_tokens = 0
@@ -240,7 +296,7 @@ def _charge_ai_credits(
                 "prompt_tokens": int(entry.get("prompt_tokens") or 0),
                 "completion_tokens": int(entry.get("completion_tokens") or 0),
             }
-            cost = calculate_total_cost(model, tokens)
+            cost = calculate_total_cost(model, tokens, at=charged_at)
             cost_usd += float(cost.get("total_cost") or 0)
             prompt_tokens += tokens["prompt_tokens"]
             completion_tokens += tokens["completion_tokens"]
@@ -259,6 +315,7 @@ def _charge_ai_credits(
                 org_id=org_id,
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
+                timestamp=charged_at,
                 properties={
                     "source": "evaluate_with_agent",
                     "source_id": params.source_id,
@@ -345,6 +402,9 @@ class EvaluateWithAgentTool(BaseTool):
 
             if not kb_visible_to_context(params.kb_id, context):
                 return ToolResult.not_found("Knowledge base", params.kb_id)
+        if params.eval_template_id:
+            if not eval_template_visible_to_context(params.eval_template_id, context):
+                return ToolResult.not_found("Eval template", params.eval_template_id)
 
         # The scout and the orchestrator call managed models that the
         # organization pays for in AI credits: check before the first call.
@@ -356,14 +416,27 @@ class EvaluateWithAgentTool(BaseTool):
         # whether it finished or failed part way.
         usage: list[dict] = []
         try:
+            from tfc.middleware.workspace_context import restored_workspace_context
+
             # Gather external resources (KB, feedback examples, MCP tools)
-            available_resources = gather_available_resources(
-                organization_id=str(context.organization_id),
-                eval_template_id=params.eval_template_id,
-                kb_id=params.kb_id,
-                user=context.user,
+            workspace_id: str | None = None
+            if context.workspace is not None:
+                workspace_id = str(context.workspace.id)
+            with restored_workspace_context(
                 workspace=context.workspace,
-            )
+                organization=context.organization,
+            ):
+                available_resources = gather_available_resources(
+                    organization_id=str(context.organization_id),
+                    eval_template_id=params.eval_template_id,
+                    kb_id=params.kb_id,
+                    user=context.user,
+                    workspace=context.workspace,
+                    workspace_id=workspace_id,
+                    workspace_is_default=bool(
+                        context.workspace is not None and context.workspace.is_default
+                    ),
+                )
 
             # Build a lightweight input summary for the Scout pre-pass
             input_summary = build_input_summary(

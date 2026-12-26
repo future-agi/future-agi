@@ -15,6 +15,7 @@ import UnsetVariablesNote from "../../../components/UnsetVariablesNote";
 import { enqueueSnackbar } from "notistack";
 import { usePromptNodeForm } from "./usePromptNodeForm";
 import {
+  buildPatchPayload,
   extractVariablesFromContent,
   mapPatchResponseToStoreData,
 } from "./promptNodeFormUtils";
@@ -25,9 +26,13 @@ import {
 import usePartialNodeUpdate from "../../hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../../saveDraftContext";
 import useConnectedNodeVariables from "../../../hooks/useConnectedNodeVariables";
-import { useGetPromptVersionsInfinite } from "src/api/agent-playground/agent-playground";
+import {
+  useGetPromptVersionsInfinite,
+  useTestNode,
+} from "src/api/agent-playground/agent-playground";
 import NodeDrawerSkeleton from "../NodeDrawerSkeleton";
 import { PORT_DIRECTION } from "../../../utils/constants";
+import TestNodePanel from "./TestNodePanel";
 
 export default function PromptNodeForm({ nodeId }) {
   const queryClient = useQueryClient();
@@ -59,14 +64,20 @@ export default function PromptNodeForm({ nodeId }) {
     isLoadingQueries,
   } = usePromptNodeForm();
 
-  const { updateNodeData, clearSelectedNode, clearValidationErrorNode } =
-    useAgentPlaygroundStoreShallow((state) => ({
-      updateNodeData: state.updateNodeData,
-      clearSelectedNode: state.clearSelectedNode,
-      clearValidationErrorNode: state.clearValidationErrorNode,
-    }));
+  const {
+    updateNodeData,
+    clearSelectedNode,
+    clearValidationErrorNode,
+    currentAgent,
+  } = useAgentPlaygroundStoreShallow((state) => ({
+    updateNodeData: state.updateNodeData,
+    clearSelectedNode: state.clearSelectedNode,
+    clearValidationErrorNode: state.clearValidationErrorNode,
+    currentAgent: state.currentAgent,
+  }));
   const { partialUpdate, isPending } = usePartialNodeUpdate();
   const { ensureDraft } = useSaveDraftContext();
+  const { mutateAsync: testNode } = useTestNode();
 
   const {
     dropdownOptions,
@@ -88,13 +99,77 @@ export default function PromptNodeForm({ nodeId }) {
     );
   }, [messages, templateFormat, validateVariable]);
 
-  // Check if prompt versions are still loading (React Query deduplicates with PromptNameRow)
+  // Wait for the first answer about the prompt's versions only. The versions of
+  // a deleted prompt are refused, and PromptNameRow asks again when it mounts:
+  // waiting for that too would never let the form open.
   const promptTemplateId = useWatch({ name: "prompt_template_id" });
-  const { isLoading: isLoadingVersions } =
+  const { isLoading: isLoadingVersions, isFetched: isVersionsAnswered } =
     useGetPromptVersionsInfinite(promptTemplateId);
 
   const isFormLoading =
-    isLoadingQueries || isLoadingVariables || isLoadingVersions;
+    isLoadingQueries ||
+    isLoadingVariables ||
+    (isLoadingVersions && !isVersionsAnswered);
+
+  // Builds the API-shaped prompt_template payload from the current (possibly
+  // unsaved) form values, mirroring what the Save button would PATCH — but
+  // this is only ever sent to the test endpoint, never persisted.
+  const buildTestPromptTemplate = (data) => {
+    const payload = buildPayload(data);
+    const nodeUpdate = {
+      config: {
+        version: data.version,
+        prompt_version_id: data.prompt_version_id,
+        prompt_template_id: data.prompt_template_id,
+        templateFormat: data.templateFormat || "mustache",
+        modelConfig: data.modelConfig,
+        messages: data.messages,
+        payload,
+      },
+    };
+    const existingConfig = useAgentPlaygroundStore
+      .getState()
+      .nodes.find((n) => n.id === nodeId)?.data?.config;
+    return buildPatchPayload(nodeUpdate, existingConfig).prompt_template;
+  };
+
+  // Runs the node with its current form values + sample inputs. Never calls
+  // ensureDraft/partialUpdate, so it can't create a draft or mutate the
+  // saved node — a test run has zero effect on the workflow.
+  const handleRunTest = async (inputs) => {
+    let testResult = null;
+    await handleSubmit(
+      async (data) => {
+        try {
+          const promptTemplate = buildTestPromptTemplate(data);
+          testResult = await testNode({
+            graphId: currentAgent?.id,
+            versionId: currentAgent?.version_id,
+            nodeId,
+            promptTemplate,
+            inputs,
+          });
+        } catch (error) {
+          testResult = {
+            status: "FAILED",
+            outputs: {},
+            error:
+              error?.response?.data?.result ||
+              error?.message ||
+              "Test run failed",
+          };
+        }
+      },
+      () => {
+        testResult = {
+          status: "FAILED",
+          outputs: {},
+          error: "Fix the highlighted fields before testing.",
+        };
+      },
+    )();
+    return testResult;
+  };
 
   if (isFormLoading) return <NodeDrawerSkeleton />;
 
@@ -110,8 +185,8 @@ export default function PromptNodeForm({ nodeId }) {
       {/* Unsupported output format error */}
       {isUnsupportedOutputFormat && (
         <Alert severity="error" sx={{ mb: 1 }}>
-          This prompt uses an unsupported output format. Only text-based prompts
-          are supported in the agent builder.
+          This prompt uses an unsupported output format. Agent Builder supports
+          text prompts; use the response format for JSON output.
         </Alert>
       )}
 
@@ -176,6 +251,14 @@ export default function PromptNodeForm({ nodeId }) {
       </Box>
 
       <UnsetVariablesNote names={unsetVariables} />
+
+      {/* Test this node - run with current (possibly unsaved) values */}
+      <TestNodePanel
+        messages={messages}
+        templateFormat={templateFormat}
+        onRunTest={handleRunTest}
+        disabled={isUnsupportedOutputFormat}
+      />
 
       {/* Save Button - always at bottom */}
       <Box

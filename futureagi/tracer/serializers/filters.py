@@ -36,6 +36,10 @@ from tracer.utils.filter_operators import (
     split_comma_joined_uuid_members,
     validate_json_map_filter_value,
 )
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
@@ -708,6 +712,18 @@ class FilterItemField(serializers.JSONField):
             )
 
         filter_value = config.get("filter_value")
+        if (
+            value.get("column_id") == INPUT_OUTPUT_SEARCH_COLUMN
+            and normalize_col_type(config.get("col_type")) == "SYSTEM_METRIC"
+        ):
+            try:
+                validate_input_output_search(
+                    normalize_filter_type(config.get("filter_type")),
+                    config.get("filter_op"),
+                    filter_value,
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
         attribute_value_types = config.get("attribute_value_types")
         is_span_attribute = config.get("col_type") == "SPAN_ATTRIBUTE"
         filter_type = (

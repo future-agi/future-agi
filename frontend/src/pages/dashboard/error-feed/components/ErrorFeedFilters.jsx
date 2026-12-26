@@ -52,6 +52,7 @@ const TIME_RANGE_OPTIONS = [
   { value: "14", label: "Last 14 days" },
   { value: "30", label: "Last 30 days" },
   { value: "90", label: "Last 90 days" },
+  { value: "", label: "All time" },
 ];
 
 const FIX_LAYER_OPTIONS = [
@@ -177,7 +178,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           bgcolor:
             selectedValues.length > 0 ? "action.selected" : "background.paper",
           color: "text.primary",
-          fontSize: "13px",
+          fontSize: "12px",
           fontFamily: "inherit",
           cursor: "pointer",
           transition: "border-color 120ms, background-color 120ms",
@@ -191,7 +192,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
           component="span"
           noWrap
           sx={{
-            fontSize: "13px",
+            fontSize: "12px",
             fontWeight: selectedValues.length > 0 ? 500 : 400,
             color: "text.primary",
           }}
@@ -200,7 +201,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </Box>
@@ -236,7 +237,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
@@ -250,7 +251,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
                     onClick={() => setQuery("")}
                     edge="end"
                   >
-                    <Iconify icon="solar:close-linear" width={13} />
+                    <Iconify icon="solar:close-linear" width={12} />
                   </IconButton>
                 </InputAdornment>
               ) : null
@@ -384,15 +385,15 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       displayEmpty
       SelectDisplayProps={{
         style: {
-          fontSize: "13px",
-          lineHeight: "32px",
+          fontSize: "12px",
+          lineHeight: "29px",
           padding: "0 28px 0 10px",
           minHeight: "unset",
         },
       }}
       sx={{
         height: 32,
-        fontSize: "13px",
+        fontSize: "12px",
         minWidth,
         borderRadius: "6px",
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
@@ -406,7 +407,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
         "& .MuiSelect-select": {
           fontSize: "13px !important",
           padding: "0 28px 0 10px !important",
-          lineHeight: "32px",
+          lineHeight: "29px",
         },
         "& .MuiSelect-icon": { right: 6 },
       }}
@@ -419,7 +420,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
             borderColor: "divider",
             mt: 0.5,
             "& .MuiMenuItem-root": {
-              fontSize: "13px",
+              fontSize: "12px",
               minHeight: 32,
               py: 0.75,
             },
@@ -492,10 +493,10 @@ function BulkActionMenu({ count, selected, onClear }) {
             node: (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
                 }
                 onClick={(e) => setAnchorEl(e.currentTarget)}
                 sx={{
@@ -531,7 +532,7 @@ function BulkActionMenu({ count, selected, onClear }) {
           >
             <Iconify
               icon={a.icon}
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
             {a.label}
@@ -558,6 +559,7 @@ export default function ErrorFeedFilters({
   onClearSelection,
   projectOptions = DEFAULT_PROJECT_OPTIONS,
   stats = null,
+  canTriage = true,
 }) {
   const {
     searchQuery,
@@ -652,7 +654,7 @@ export default function ErrorFeedFilters({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
               </InputAdornment>
@@ -665,7 +667,7 @@ export default function ErrorFeedFilters({
                     onClick={() => setSearchQuery("")}
                     edge="end"
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </InputAdornment>
               ) : null
@@ -673,7 +675,7 @@ export default function ErrorFeedFilters({
             sx={{
               height: 32,
               width: 240,
-              fontSize: "13px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}
@@ -709,7 +711,7 @@ export default function ErrorFeedFilters({
 
         {/* Right: bulk actions when rows selected; otherwise native Future AGI SegmentedTabs queue switch */}
         <Stack direction="row" alignItems="center" gap={1}>
-          {selected.length > 0 ? (
+          {canTriage && selected.length > 0 ? (
             <BulkActionMenu
               count={selected.length}
               selected={selected}
@@ -766,4 +768,5 @@ ErrorFeedFilters.propTypes = {
     acknowledged: PropTypes.number,
     resolved: PropTypes.number,
   }),
+  canTriage: PropTypes.bool,
 };

@@ -1,4 +1,5 @@
-import { Alert, Box, Button, Drawer } from "@mui/material";
+import { Alert, Box, Button } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import ExperimentDetailDrawerContent from "./ExperimentDetailDrawerContent";
@@ -8,8 +9,6 @@ import { useParams } from "react-router";
 import { enqueueSnackbar } from "notistack";
 import { readLegacyExperimentRow } from "./legacy_experiment_row_read";
 import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 // const ExperimentDetailSection = ({ col, individualCols, row, columnConfigs, index, refreshGrid }) => {
 //   const evalsData = useMemo(() => {
 //     return columnConfigs.filter((i) => i.originType == "evaluation");
@@ -68,7 +67,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //           padding: 2,
 //           textAlign: "center",
 //           color: "text.primary",
-//           fontSize: 12,
+//           fontSize: 11,
 //           fontWeight:400
 //         }}
 //       >
@@ -150,7 +149,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //             display: "flex",
 //             alignItems: "center",
 //             justifyContent: "center",
-//             fontSize: 12,
+//             fontSize: 11,
 //             fontWeight: 600,
 //             color: text,
 //           }}
@@ -158,7 +157,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //           {String.fromCharCode(65 + index)}
 //           {/* E{index} */}
 //         </Box>
-//         <Typography fontWeight={600} fontSize={12} color="text.primary">
+//         <Typography fontWeight={600} fontSize={11} color="text.primary">
 //           {col?.group?.name}
 //         </Typography>
 //       </Box>
@@ -195,7 +194,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //                   width: "0px",
 //                 },
 //                 headerBackgroundColor: "background.paper",
-//                 fontSize:"12px"
+//                 fontSize:"11px"
 //               })}
 //               columnDefs={TabColumnDefs(setOpenDetailRow)}
 //               defaultColDef={defaultColDef}
@@ -230,7 +229,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //               component={"img"}
 //               src="/assets/icons/ic_dragger.svg"
 //             />
-//             {/* <Iconify icon="solar:grip-vertical-linear" width={16} sx={{ color: "text.disabled" }} /> */}
+//             {/* <Iconify icon="solar:grip-vertical-linear" width={14} sx={{ color: "text.disabled" }} /> */}
 //           </Box>
 //         </Box>
 //         <Box
@@ -364,7 +363,7 @@ import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 //         overflow: "auto",
 //       }}
 //     >
-//       <Typography fontWeight={500} fontSize={16} color="text.primary">
+//       <Typography fontWeight={500} fontSize={14} color="text.primary">
 //         Experiments
 //       </Typography>
 //         <Box
@@ -829,20 +828,18 @@ const ExperimentDetailDrawer = ({
   const nextRowId = row?.index >= totalCount - 1;
   const prevRowId = row?.index <= 0;
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           overflowX: "hidden",
         },
       }}
@@ -896,7 +893,7 @@ const ExperimentDetailDrawer = ({
         refreshGrid={refreshGrid}
         showDiffModeButton={showDiffModeButton}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

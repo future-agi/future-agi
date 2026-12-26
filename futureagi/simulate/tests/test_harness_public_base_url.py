@@ -20,6 +20,7 @@ OTHER_HOST = "other.example"
 UNUSABLE = [
     ("", "public_base_url_missing"),
     ("http://platform.example", "public_base_url_invalid"),
+    ("https:///no-host", "public_base_url_invalid"),
 ]
 
 
@@ -705,3 +706,43 @@ def test_hosted_runner_preflight_blockers_flags_missing_simulator_model(
     }
     assert "OPENAI_API_KEY" not in sim_warning["message"]
     assert "AGENTCC_" not in sim_warning["message"]
+
+
+@pytest.mark.parametrize(
+    ("key", "configured"),
+    [
+        ("AGENTCC_HARNESS_API_KEY", True),
+        # The API process may hold only this one; the worker holds the harness key.
+        ("AGENTCC_INTERNAL_API_KEY", True),
+        (None, False),
+    ],
+)
+def test_run_check_accepts_either_gateway_key(settings, monkeypatch, key, configured):
+    from simulate.services.hosted_harness_ingress import (
+        hosted_runner_preflight_blockers,
+    )
+
+    for name in (
+        "ALK_HOSTED_AGENTCC_BASE_URL",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_INTERNAL_API_KEY",
+        "SIMULATOR_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+        if hasattr(settings, name):
+            setattr(settings, name, "")
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+    if key:
+        monkeypatch.setenv(key, "gateway-key")
+
+    codes = {blocker["code"] for blocker in hosted_runner_preflight_blockers()}
+
+    assert ("simulator_model_not_configured" not in codes) is configured

@@ -1,0 +1,23 @@
+# Link check for README.md, CONTRIBUTING.md, CONTRIBUTION_POLICY.md and .github/**/*.md
+# (.github/workflows/docs-link-check.yml). Each exclusion says why.
+
+# Rate limiting is not a dead link.
+accept = ["200..=299", "429"]
+max_retries = 3
+timeout = 30
+
+exclude = [
+  # Local dev servers named in the setup steps; nothing listens on CI.
+  '^https?://localhost',
+  '^https?://127\.0\.0\.1',
+  # Cloud sign-up and sign-in pages need a browser session and redirect bots.
+  '^https://app\.futureagi\.com/auth/',
+  # These hosts answer automated requests with 403/999 even when the page exists.
+  '^https://(www\.)?linkedin\.com/',
+  '^https://(www\.)?x\.com/',
+  '^https://(www\.)?twitter\.com/',
+  '^https://(www\.)?npmjs\.com/',
+  # Badge and chart images are generated on request; a slow render is not a broken doc.
+  '^https://img\.shields\.io/',
+  '^https://api\.star-history\.com/',
+]

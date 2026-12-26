@@ -4,7 +4,24 @@ import { mcpEndpoint, SLUG_PATTERN } from "../virtual/virtualServers";
 // key value: clients resolve the environment placeholder on the user's device.
 // Public format references are links, not a claim of installed-client proof.
 const json = (value) => JSON.stringify(value, null, 2);
+export function isPlaceholderGatewayUrl(baseUrl) {
+  if (!baseUrl) return false;
+  try {
+    const parsed = new URL(String(baseUrl).trim());
+    return (
+      parsed.hostname.toLowerCase().replace(/\.$/, "") === "your_gateway_url"
+    );
+  } catch {
+    return /your_gateway_url/i.test(String(baseUrl));
+  }
+}
+
 export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
+  if (isPlaceholderGatewayUrl(baseUrl)) {
+    throw new Error(
+      "The gateway URL is not configured. Set a real gateway address before creating a client install.",
+    );
+  }
   const base = new URL(baseUrl);
   if (
     !["https:", "http:"].includes(base.protocol) ||
@@ -129,17 +146,11 @@ export function clientInstalls(baseUrl, slug, { clientOAuth = true } = {}) {
       id: "omega",
       name: "Omega CLI & SDK",
       endpoint,
-      format: "json",
-      snippet: json({
-        mcpServers: {
-          futureagi: {
-            transport: "http",
-            url: endpoint,
-            headers,
-          },
-        },
-      }),
-      note: `Add to omega.json or run \`omega mcp add futureagi --transport http ${endpoint} --auth-token-env FUTUREAGI_KEY && omega mcp test futureagi\` after exporting FUTUREAGI_KEY. Credentials stay sealed in the vault.`,
+      // Copy the command: Omega CLI does not read an omega.json mcpServers
+      // object, and `--url` alone registers an http server.
+      format: "shell",
+      snippet: `omega mcp add futureagi --url '${endpoint.replaceAll("'", "'\\''")}' --auth-token-env AGENTCC_API_KEY && omega mcp test futureagi`,
+      note: "Export AGENTCC_API_KEY in your shell first, then run the command. Omega CLI reads the key from the environment when it connects; the key is not stored in the server entry.",
       docs: null,
     },
     {

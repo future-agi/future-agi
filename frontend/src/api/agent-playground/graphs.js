@@ -15,6 +15,7 @@ export const mapGraphToAgent = (result) => ({
     : "",
   name: result?.name,
   description: result?.description,
+  max_concurrent_nodes: result?.max_concurrent_nodes ?? 10,
   created_at: result?.created_at,
   updated_at: result?.updated_at,
   is_draft: result?.active_version?.status === "draft",
@@ -117,11 +118,19 @@ export const useUpdateGraph = (options = {}) => {
  */
 export const useDeleteGraphs = (options = {}) =>
   useMutation({
-    mutationFn: ({ selectAll, ids, excludeIds }) =>
-      axios.post(endpoints.agentPlayground.deleteGraphs, {
+    mutationFn: ({ selectAll, ids, excludeIds, search }) => {
+      const body = {
         select_all: selectAll,
         ...(selectAll ? { exclude_ids: excludeIds } : { ids }),
-      }),
+      };
+      const trimmedSearch = typeof search === "string" ? search.trim() : "";
+      if (selectAll && trimmedSearch) {
+        return axios.post(endpoints.agentPlayground.deleteGraphs, body, {
+          params: { search: trimmedSearch },
+        });
+      }
+      return axios.post(endpoints.agentPlayground.deleteGraphs, body);
+    },
     onSuccess: (...args) => options.onSuccess?.(...args),
     ...options,
   });

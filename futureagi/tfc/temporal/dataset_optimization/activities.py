@@ -707,9 +707,10 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
     This adapts the dataset structure to the format expected by FixYourAgent.optimize_from_execution.
     """
     from model_hub.models.develop_dataset import Cell, Column, Row
+    from model_hub.services.dataset_row_state import shown_rows
 
-    # Get rows and cells for the dataset
-    rows = Row.objects.filter(dataset=dataset).order_by("order")
+    # Get rows and cells for the dataset, without the archived rows
+    rows = shown_rows(Row.objects.filter(dataset=dataset)).order_by("order")
 
     # Build a mapping of column UUID -> column name for converting mappings
     column_id_to_name = {

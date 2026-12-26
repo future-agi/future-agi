@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pusher"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pusher"
 description: "Hosted WebSocket Channels and Beams mobile push notification API for live app experiences."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"

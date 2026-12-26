@@ -28,10 +28,15 @@ import {
   useAddQueueItems,
 } from "src/api/annotation-queues/annotation-queues";
 import CreateQueueDrawer from "../create-queue-drawer";
-import { canViewerAddItemsToQueue } from "../constants";
+import { canViewerAddItemsToQueue, isPairwiseQueue } from "../constants";
 import { formatAddItemError } from "../items/add-items-results";
+import ConfirmPairDialog from "../items/confirm-pair-dialog";
+import { toPairSource } from "../items/pair-sources";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const PAGE_SIZE = 8;
+const PAIR_NEEDS_TWO = "Pairwise. Select exactly two to add a pair.";
 
 AddToQueueDialog.propTypes = {
   anchorEl: PropTypes.any,
@@ -60,6 +65,7 @@ AddToQueueDialog.propTypes = {
   removeSimulationCalls: PropTypes.bool,
   requireConfirmation: PropTypes.bool,
   maxItems: PropTypes.number,
+  itemMetadata: PropTypes.object,
 };
 
 export default function AddToQueueDialog({
@@ -76,13 +82,27 @@ export default function AddToQueueDialog({
   removeSimulationCalls = false,
   requireConfirmation = false,
   maxItems,
+  itemMetadata = null,
 }) {
   const open = Boolean(anchorEl);
+  // Both a new queue and new items need workspace write access, whatever the
+  // role in the queue.
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role])
+    : true;
   const [searchQuery, setSearchQuery] = useState("");
   const [focusIndex, setFocusIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [confirmation, setConfirmation] = useState(null);
+  const [pairQueue, setPairQueue] = useState(null);
+  // A pairwise queue takes the selection as one pair, so it must be two rows
+  // that were picked one by one.
+  const isPairSelection = selectionMode !== "filter" && sourceIds.length === 2;
+  // "Create new queue" takes the place of the list until this dialog closes.
+  const [isCreatePath, setIsCreatePath] = useState(false);
+  const hasCreatedRef = useRef(false);
   const searchRef = useRef(null);
   const titleId = `add-to-queue-title-${useId().replace(/:/g, "")}`;
 
@@ -112,6 +132,7 @@ export default function AddToQueueDialog({
       setSearchQuery("");
       setFocusIndex(0);
       setPage(0);
+      setIsCreatePath(false);
       setTimeout(() => searchRef.current?.focus(), 50);
     }
   }, [open]);
@@ -194,7 +215,12 @@ export default function AddToQueueDialog({
 
   const handleSelect = useCallback(
     (queue, confirmed = false) => {
-      if (isPending) return;
+      if (isPending || !canWrite) return;
+      if (isPairwiseQueue(queue)) {
+        // The pair dialog shows A and B, which also confirms the choice.
+        if (isPairSelection) setPairQueue(queue);
+        return;
+      }
       if (requireConfirmation && !confirmed) {
         setConfirmation(queue);
         return;
@@ -220,6 +246,7 @@ export default function AddToQueueDialog({
             items: sourceIds.map((id) => ({
               source_type: sourceType,
               source_id: id,
+              ...(itemMetadata ? { metadata: itemMetadata } : {}),
             })),
             ...(projectId ? { project_id: projectId } : {}),
           };
@@ -237,6 +264,8 @@ export default function AddToQueueDialog({
     },
     [
       isPending,
+      canWrite,
+      isPairSelection,
       requireConfirmation,
       maxItems,
       sourceIds,
@@ -246,6 +275,7 @@ export default function AddToQueueDialog({
       projectId,
       isVoiceCall,
       removeSimulationCalls,
+      itemMetadata,
       addItems,
       showAddResult,
       onSuccess,
@@ -294,7 +324,9 @@ export default function AddToQueueDialog({
         }
         closeDisabled={isPending}
         onClose={() => {
-          if (!isPending) setConfirmation(null);
+          if (isPending) return;
+          setConfirmation(null);
+          if (isCreatePath) onClose();
         }}
         action={
           <Button
@@ -306,8 +338,26 @@ export default function AddToQueueDialog({
           </Button>
         }
       />
+      {pairQueue && isPairSelection && (
+        <ConfirmPairDialog
+          queueId={pairQueue.id}
+          queueName={pairQueue.name}
+          sources={sourceIds.map((sourceId) =>
+            toPairSource({ sourceType, sourceId, projectId }),
+          )}
+          onAdded={() => {
+            setPairQueue(null);
+            onSuccess?.();
+            onClose();
+          }}
+          onClose={() => {
+            setPairQueue(null);
+            if (isCreatePath) onClose();
+          }}
+        />
+      )}
       <Popover
-        open={open && !confirmation}
+        open={open && !confirmation && !pairQueue && !isCreatePath}
         anchorEl={anchorEl}
         onClose={onClose}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
@@ -342,7 +392,7 @@ export default function AddToQueueDialog({
             id={titleId}
             component="h2"
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 600,
               color: "text.primary",
               textTransform: "none",
@@ -356,7 +406,7 @@ export default function AddToQueueDialog({
             aria-label="Close annotation queues"
             onClick={onClose}
           >
-            <Iconify icon="mingcute:close-line" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Box>
         <Box sx={{ p: 1, pt: 0 }} onKeyDown={handleKeyDown}>
@@ -374,12 +424,12 @@ export default function AddToQueueDialog({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 12, height: 32 },
+              sx: { fontSize: 11, height: 32 },
             }}
           />
 
@@ -392,7 +442,7 @@ export default function AddToQueueDialog({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ py: 2, textAlign: "center", fontSize: 12 }}
+              sx={{ py: 2, textAlign: "center", fontSize: 11 }}
             >
               {searchQuery ? "No queues match" : "No queues found"}
             </Typography>
@@ -402,7 +452,11 @@ export default function AddToQueueDialog({
                 <MenuItem
                   key={queue.id}
                   selected={idx === focusIndex}
-                  disabled={isPending}
+                  disabled={
+                    isPending ||
+                    !canWrite ||
+                    (isPairwiseQueue(queue) && !isPairSelection)
+                  }
                   onClick={() => handleSelect(queue)}
                   onMouseEnter={() => setFocusIndex(idx)}
                   sx={{
@@ -411,7 +465,22 @@ export default function AddToQueueDialog({
                     borderRadius: "4px",
                   }}
                 >
-                  {queue.name}
+                  {isPairwiseQueue(queue) ? (
+                    <Box sx={{ minWidth: 0 }}>
+                      {queue.name}
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", whiteSpace: "normal" }}
+                      >
+                        {isPairSelection
+                          ? "Pairwise. Adds the two as one pair."
+                          : PAIR_NEEDS_TWO}
+                      </Typography>
+                    </Box>
+                  ) : (
+                    queue.name
+                  )}
                 </MenuItem>
               ))}
             </MenuList>
@@ -436,12 +505,12 @@ export default function AddToQueueDialog({
                   setFocusIndex(0);
                 }}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
               </IconButton>
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: 12 }}
+                sx={{ fontSize: 11 }}
               >
                 {page + 1} / {totalPages}
               </Typography>
@@ -453,17 +522,31 @@ export default function AddToQueueDialog({
                   setFocusIndex(0);
                 }}
               >
-                <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={18} />
               </IconButton>
             </Box>
           )}
 
           {/* Footer actions */}
           <Divider sx={{ my: 0.5 }} />
+          {!canWrite && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: "block", px: 0.5, py: 0.5 }}
+            >
+              Viewers can&apos;t create queues or add items to them. Ask a
+              workspace admin for Member access.
+            </Typography>
+          )}
           <MenuItem
             dense
+            disabled={!canWrite}
             onClick={() => {
-              onClose();
+              // Not closed yet: some screens drop this dialog, and the drawer
+              // and the selection with it, as soon as it closes.
+              hasCreatedRef.current = false;
+              setIsCreatePath(true);
               setCreateDrawerOpen(true);
             }}
             sx={{
@@ -473,7 +556,7 @@ export default function AddToQueueDialog({
               borderRadius: "4px",
             }}
           >
-            <Iconify icon="solar:add-linear" width={20} />
+            <Iconify icon="solar:add-linear" width={18} />
             Create new queue
           </MenuItem>
           <Divider sx={{ my: 0.5 }} />
@@ -491,7 +574,7 @@ export default function AddToQueueDialog({
               borderRadius: "4px",
             }}
           >
-            <Iconify icon="solar:arrow-right-up-linear" width={20} />
+            <Iconify icon="solar:arrow-right-up-linear" width={18} />
             Manage queues
           </MenuItem>
         </Box>
@@ -500,16 +583,36 @@ export default function AddToQueueDialog({
       {/* Inline create queue drawer */}
       <CreateQueueDrawer
         open={createDrawerOpen}
-        onClose={() => setCreateDrawerOpen(false)}
+        onClose={() => {
+          setCreateDrawerOpen(false);
+          if (!hasCreatedRef.current) onClose();
+        }}
         onCreated={(queue) => {
           if (!queue?.id) return;
+          hasCreatedRef.current = true;
+          if (isPairwiseQueue(queue)) {
+            setCreateDrawerOpen(false);
+            if (isPairSelection) {
+              setPairQueue(queue);
+              return;
+            }
+            enqueueSnackbar(
+              `${queue.name} was created. It takes pairs: select exactly two to add one.`,
+              { variant: "info" },
+            );
+            onClose();
+            return;
+          }
           if (requireConfirmation) {
             setCreateDrawerOpen(false);
             setConfirmation(queue);
             return;
           }
           const isFilterMode = selectionMode === "filter";
-          if (!isFilterMode && sourceIds.length === 0) return;
+          if (!isFilterMode && sourceIds.length === 0) {
+            onClose();
+            return;
+          }
 
           const mutationArgs = isFilterMode
             ? {
@@ -529,6 +632,7 @@ export default function AddToQueueDialog({
                 items: sourceIds.map((id) => ({
                   source_type: sourceType,
                   source_id: id,
+                  ...(itemMetadata ? { metadata: itemMetadata } : {}),
                 })),
                 ...(projectId ? { project_id: projectId } : {}),
               };
@@ -538,7 +642,10 @@ export default function AddToQueueDialog({
               showAddResult(queue, data);
               setCreateDrawerOpen(false);
               onSuccess?.();
+              onClose();
             },
+            // The add reports its own error; the selection stays for a retry.
+            onError: () => onClose(),
           });
         }}
       />

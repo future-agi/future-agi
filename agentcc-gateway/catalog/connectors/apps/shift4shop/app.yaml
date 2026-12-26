@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shift4shop"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shift4Shop"
 description: "Turnkey ecommerce storefront API (formerly 3dcart) for catalogs, orders, promotions, and RMAs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apirest.3dcart.com/v2/getting-started/index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apirest.3dcart.com/v2/getting-started/index.html"

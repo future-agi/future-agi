@@ -70,4 +70,17 @@ describe("task mapping native-field contract", () => {
       }),
     ).toBe(false);
   });
+
+  it("allows nested paths under dotted span_attributes keys even when head matches a native field", () => {
+    const row = {
+      id: "span-1",
+      span_attributes: {
+        "id.custom": { l2: { l3: { l4: { l5: "leaf" } } } },
+      },
+    };
+    expect(
+      isUnsupportedTaskNativePath("id.custom.l2.l3.l4.l5", "spans", row),
+    ).toBe(false);
+    expect(isUnsupportedTaskNativePath("id.missing", "spans", row)).toBe(true);
+  });
 });

@@ -79,7 +79,7 @@ func TestCacheLogprobsUnrequestedRead(t *testing.T) {
 				if semantic {
 					fuzzy := cache.NewSemanticStore(0.8, 256, 10)
 					p.SetSemanticStoreFromConcrete(fuzzy)
-					fuzzy.Set(cache.NoOrgScope, key, cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), response, time.Minute)
+					fuzzy.SetWithText(cache.NoOrgScope, key, "hello", cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), response, time.Minute)
 				} else {
 					store.Set(key, response, time.Minute)
 				}
@@ -125,7 +125,7 @@ func TestCacheLogprobsSkipSemantic(t *testing.T) {
 			rc := logprobsRequest(t, native, &count)
 			// The answer sits in the partition this request looks up, so only
 			// the logprobs rule keeps the request from it.
-			fuzzy.Set(cache.NoOrgScope, "prior", cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), makeResp("wrong-shape"), time.Minute)
+			fuzzy.SetWithText(cache.NoOrgScope, "prior", "hello", cache.Vectorize("hello", 256), semanticPartition(cache.NoOrgScope, "default", rc.Request), makeResp("wrong-shape"), time.Minute)
 			result := p.ProcessRequest(context.Background(), rc)
 			if result.Action != pipeline.Continue || rc.Metadata["cache_status"] != "miss" {
 				t.Error("logprobs request consumed an unqualified semantic answer")

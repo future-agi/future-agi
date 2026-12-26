@@ -4,7 +4,9 @@
 // same default scope, and print its scopeText. Pure.
 import {
   compareRuns,
+  notRunBy,
   rowRangesText,
+  unscoredText,
 } from "src/sections/common/Runs/runNumbers";
 import { successVerdict } from "src/sections/common/Runs/oneVerdict";
 import {
@@ -227,6 +229,33 @@ export function scopedVerdict(v, { labelTime = false } = {}) {
       v.summary,
     );
   }
+  // No evaluation has a Pass/fail result of any row in both runs: nothing is
+  // compared, so neither a tie (`Too close to call`) nor `worse 0` is said.
+  if (
+    !v.summary &&
+    compare.rows?.length &&
+    compare.rows.every((r) => r.change === "not_run")
+  ) {
+    const parts = [
+      cand,
+      { t: "text", text: " and " },
+      base,
+      {
+        t: "text",
+        text: ` can't be compared: no ${v.input?.metrics?.success?.noun ?? "row"} has a Pass/fail result in both runs.`,
+      },
+    ];
+    return {
+      ...verdict,
+      tone: "tie",
+      verb: "none",
+      chips: [],
+      ...(Array.isArray(verdict.counts) ? { counts: [] } : {}),
+      parts,
+      sentence: parts.map((p) => p.text).join(""),
+      scopeText: compare.scopeText,
+    };
+  }
   const worse = compare.worse ?? 0;
   const levelButWorse =
     verdict.tone === "tie" &&
@@ -305,12 +334,6 @@ export function nextStepOf(items, { rowLabelOf, baseLabel, noun = "task" }) {
   return `No run is ahead of ${baseLabel} yet: try a fix on the failing ${noun}s.`;
 }
 
-/** Rows of a compare one side did not run, by row number. */
-const skippedBy = (compare, who) =>
-  (compare?.rows ?? [])
-    .filter((r) => r.missing === who || r.missing === "both")
-    .map((r) => r.n);
-
 /** `T25–T30`, or `6 tasks` when the rows do not fit three ranges. */
 function rangesOrCount(ns, { datasetKind, noun }) {
   const text = rowRangesText(ns, datasetKind);
@@ -320,7 +343,8 @@ function rangesOrCount(ns, { datasetKind, noun }) {
 /**
  * IT-R3 G6 P1 (rule 21): the coverage clause that leads a verdict when the
  * two runs did not run the same rows: `#1D ran 24 of 30 tasks (dataset v1);
- * T25–T30 unknown`. Null when both ran every row in scope.
+ * T25–T30 unknown`; rows that ran and wait for a score read `Not fully
+ * scored yet: 3 of 4 rows for #2`. Null when both have every row in scope.
  * @param {object} compare  runNumbers.compareRuns(...)
  * @param {{candidate?: string, baseline?: string, noun?: string,
  *   datasetKind?: string, candVersion?: number, baseVersion?: number}} o
@@ -333,8 +357,8 @@ export function coverageText(compare, o = {}) {
     `${label} ran ${total - ns.length} of ${fmtCount(total, noun)}${
       version ? ` (dataset v${version})` : ""
     }; ${rangesOrCount(ns, { datasetKind: o.datasetKind, noun })} unknown`;
-  const c = skippedBy(compare, "candidate");
-  const b = skippedBy(compare, "baseline");
+  const c = notRunBy(compare, "candidate");
+  const b = notRunBy(compare, "baseline");
   const parts = [];
   if (c.length)
     parts.push(
@@ -352,7 +376,37 @@ export function coverageText(compare, o = {}) {
         o.baseVersion,
       ),
     );
+  const waiting = unscoredText(compare, { ...o, noun });
+  if (waiting) parts.push(waiting);
   return parts.length ? parts.join(". ") : null;
+}
+
+/**
+ * The items for the ship line, with the page candidate among them when it is
+ * left out of the verdicts because none of its rows is fully scored yet: the
+ * line then says that. Unchanged when the candidate has an item, or when it
+ * has no row waiting for a score.
+ * @param {object[]} items  scopeVerdictInputs(...)
+ * @param {{matrix: object, baselineId: string, candId?: string|null,
+ *   noun?: string, ended?: boolean}} o  `ended` = the run has no try to play
+ */
+export function withUnscoredCandidate(
+  items,
+  { matrix, baselineId, candId, noun = "task", ended = false },
+) {
+  const list = items ?? [];
+  if (!matrix || !baselineId || !candId || list.some((v) => v.runId === candId))
+    return list;
+  const compare = compareRuns({
+    matrix,
+    baselineId,
+    candidateId: candId,
+    noun,
+    candidateEnded: ended,
+  });
+  return unscoredText(compare)
+    ? [...list, { runId: candId, label: compare.candidate.label, compare }]
+    : list;
 }
 
 /**
@@ -385,8 +439,10 @@ export function shipLineOf(
   } = {},
 ) {
   const list = (items ?? []).filter((v) => v.compare && !v.compare.partial);
+  // Another run's rows are never read out under the page candidate's name.
   const item =
-    list.find((v) => v.runId === candId) ?? (strictCandidate ? null : list[0]);
+    list.find((v) => v.runId === candId) ??
+    (strictCandidate || candId ? null : list[0]);
   if (!item) return null;
   const compare = item.compare;
   const idOfN = new Map((compare.rows ?? []).map((r) => [r.n, r.id]));

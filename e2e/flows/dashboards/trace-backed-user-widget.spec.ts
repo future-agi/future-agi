@@ -577,7 +577,7 @@ test('DASH-E2E-008: a saved User widget keeps project and identifier-type scope'
         ]);
         expect(named.status()).toBe(200); expect(scopeOf(named)).toEqual(expectedScope); expect(named.request().postDataJSON()).toMatchObject({ name: dashboardName });
         saves.push({ label: 'dashboard-create-rename', created: await created.json(), named: await named.json(), scope: scopeOf(named) });
-        await page.getByRole('button', { name: /^add widget$/i }).first().click();
+        await page.getByTestId('empty-dashboard-custom-chart-card').click();
         await page.getByText('Untitled widget', { exact: true }).click();
         await page.getByPlaceholder('Untitled widget').fill(widgetName); await page.getByPlaceholder('Untitled widget').press('Enter');
         const chart = page.getByRole('combobox').filter({ hasText: /^(Line|Table)$/ });

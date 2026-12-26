@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tesorio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tesorio"
 description: "Connected FinOps platform for AR collections automation, cash application, and forecasting."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.tesorio.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.tesorio.com/"

@@ -43,20 +43,37 @@ installed credential. New supplied values are saved with Compose-safe quoting
 (including dollar signs, quotes and trailing backslashes). Update
 missing entries explicitly with the existing values; do not regenerate the file.
 
+Run the production Compose commands below from the checkout with Python 3.
+The helper reads `--env-file` and gives the backend and gateway only its admin
+token entries through private, per-command env files. Use literal token values,
+not references to other variables; single quotes protect literal dollar signs.
+Fresh setup does not import the optional `AGENTCC_ADMIN_TOKEN_PREVIOUS`.
+To end an overlap, remove or empty that entry in the file and rerun the
+production `up` command for both services.
+If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
+repository-root `.env`, move it into `deploy/.env.production` before you
+upgrade: the helper's backend env file overrides the root `.env` and sets the
+previous token empty.
+The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
+only its owner can open (mode `600`, as setup writes it). It names the setting
+or the file and stops before Compose runs; the production overlay also stops
+`backend` and `agentcc-gateway` without the token. For a file other users can
+open, run `chmod 600 deploy/.env.production` as its owner.
+
 Manual flow (only after the same prerequisite; do not copy over an existing file):
 
 ```bash
-cp deploy/.env.production.example deploy/.env.production
+install -m 600 deploy/.env.production.example deploy/.env.production
 # fill in REQUIRED values; use the installed credentials for retained data
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml config --quiet
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml pull
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
-Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
+Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, the `config --quiet` command above names it and exits before any service starts.
 
 ## Prerequisites
 
@@ -95,7 +112,7 @@ depends on that is not running yet); it never brings up the application.
 
 ```bash
 cd <repo root>
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 # 1. PostgreSQL schema, system evals and personas, and Temporal schedules.
@@ -188,6 +205,82 @@ A retained legacy span mirror from an older `--distributed` install is inspected
 left untouched. Its source/destination identity, mapping and health must still
 pass validation; upgrading does not require deleting that mirror or its data.
 
+### Upgrading an existing install: the trajectory store columns
+
+This release adds the trajectory store schema to the native ClickHouse layout: a
+new, empty `trajectory_items` table and six pointer columns on `spans`. The store
+stays off: nothing writes to it, and readers stay off while
+`FI_TRAJECTORY_STORE_READ_ENABLED` is unset (leave it unset). A fresh install creates them in step
+2. A retained install gets them through one named upgrade,
+`native:040_trajectory_store`, which is the first native step that ALTERs an
+existing `spans` table.
+
+With an external ClickHouse, the user the job connects as needs the privileges
+listed under "Your own ClickHouse" in
+[Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
+
+The production overlay runs the native job inspect-only, so after pulling this
+release that job reports `"ready": false` with
+`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
+also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
+CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
+`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
+`"ready": false` with `"derived_upgrade_required": true` and exits 1 until
+they are applied. Both jobs block boot (the backend and
+`metrics-schema-bootstrap` wait for them) until you apply each one once: the
+native job first, then the CDC job (step 4 of the first-install steps). With
+`./bin/update --production`, run them as the release's initialization jobs,
+after step 1, between `apply --stage` and `apply` (see
+[Upgrading a production install](#upgrading-a-production-install)); the final
+`apply` then restarts onto the release:
+
+```bash
+# Stop the span writers first (recommended): the collector and the services
+# that ingest traces. $COMPOSE is defined in the first-install steps above.
+$COMPOSE stop fi-collector backend worker worker-trace-ingestion
+# Keep --no-deps here: without it Compose repeats the PostgreSQL schema job
+# before every command while the API is stopped. The databases and PeerDB must
+# still be running; if you stopped them as well, start them first.
+$COMPOSE run --rm --no-deps \
+  clickhouse-native-bootstrap --phase native --apply
+$COMPOSE run --rm --no-deps \
+  clickhouse-native-bootstrap --phase native   # expect "ready": true
+# The CDC upgrades: waits for the PeerDB mirrors, then applies them.
+$COMPOSE run --rm --no-deps \
+  clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
+$COMPOSE run --rm --no-deps \
+  clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
+# expect "ready": true from the last command
+# Then restart: ./bin/update --production apply, or, for a manual update
+# without bin/update, $COMPOSE up -d
+```
+
+The two CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
+`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table and
+`value_updated_at` to `model_hub_score`, each with `ADD COLUMN IF NOT EXISTS`.
+That is a metadata change: no part is rewritten and no data is backfilled. Each
+is recorded once applied, so running the same command again changes nothing.
+
+The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
+and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
+metadata change: existing parts are not rewritten and no mutation is queued, so
+it takes about a second at any table size. It has also been tested with a
+previous-release collector inserting throughout, so a writer you missed loses no
+data, but stopping writers keeps the window clean. If the job is interrupted,
+run the same `--apply` again until nothing is pending: it resumes from the
+columns already added. Do this before any downgrade, because the previous
+release refuses a partial set of the six columns.
+
+Downgrading to v1.60 or later stays supported after this upgrade: those
+releases accept `spans` with all six columns and ignore `trajectory_items`.
+Releases before v1.60 refuse the new columns, so going back to one of them needs
+the backup taken before this upgrade restored. Do not set
+`FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
+or `FI_BILL_DEDUPED_BYTES`: in this release the collector refuses to start when
+the mode is anything other than `off`, when a project is listed, or when either
+of the last two is a true value, and that refusal is what keeps the downgrade
+safe.
+
 ### Upgrading an existing install: backfill before you cut over
 
 **This release changes where custom-attribute suggestions come from, and the change
@@ -208,8 +301,14 @@ notice. This does not disable actual filtering over the source records.
 `query_complete: true` means the requested index page was read successfully, not
 that all retained history has been indexed. The API keeps `query_exact: false`;
 an empty page or exhausted cursor is not backfill-completion evidence. Pickers
-do not probe source spans, infer coverage from the oldest observation, or require
+read source spans only to decide whether an indexed value may be shown, so a value
+held by deleted spans alone is left out for text, numbers and models. They do not
+search spans for values, infer coverage from the oldest observation, or require
 an arrival-time index. Actual catalog read failures still return errors.
+
+Deleting a trace or span does not remove its values from the indexes, so they can
+still be suggested. A value that holds a URL is checked against the stored spans
+each time it is read, and is left out once the spans that hold it are deleted.
 
 Run the span backfill for each project over your retention window before you rely
 on the new pickers.
@@ -226,7 +325,7 @@ writable mount that survives `--rm`.
 # 65532): a root-owned directory is not writable from inside the container.
 sudo install -d -o 65532 -g 65532 -m 0750 /var/lib/futureagi/backfill
 
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   run --rm \
   -v /var/lib/futureagi/backfill:/backfill \
@@ -263,7 +362,51 @@ publication receipts deliberately report `consumer_visibility_verified: false`.
 Resuming with the same `--checkpoint` is safe; a checkpoint written by an older
 oldest-first build is rejected rather than resumed in the wrong direction.
 
-A fresh install needs none of this: there is no history to recover.
+A fresh install needs none of this for spans sent to the collector: there is no
+history to recover. Spans the backend stores itself, created through the REST span
+endpoints (one by one or in bulk) or sent to the Langfuse-compatible ingestion
+endpoint, do not pass through the collector, so the indexes never see them. They
+can be filtered as usual. To have their attributes suggested, run the same
+backfill for those projects, and run it again, with a new checkpoint file, for the
+time range of later spans.
+
+### Saved tags (041, off by default)
+
+Tag edits in Observe can be kept in their own ClickHouse table, `saved_tags`
+(`futureagi/tracer/services/clickhouse/v2/schema/041_saved_tags.sql`), so a span
+or trace that exists only in ClickHouse can be tagged too. The backend uses the
+table only while `FI_SAVED_TAGS_ENABLED=true` (set it on the backend and worker
+services alike). It is off by default, and while it
+is off no reader queries the table. A tag edit then goes to Postgres, and for a
+trace that exists only in ClickHouse to the trace's own row in `traces`: names
+only, and a later batch of the same trace resets them. A span that exists only in
+ClickHouse can't be tagged while the flag is off.
+
+Create the table before you turn the flag on:
+
+- **Standalone and Helm (OSS bootstrap):** the native bootstrap creates the empty
+  `saved_tags` table, also on an install that already holds spans.
+- **Any other ClickHouse (hosted, or a cluster you manage):** no migration creates
+  it. Apply 041 alone, on every replica the backend reads, as a one-off process
+  with `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+  in its environment (an ordinary backend process refuses the command):
+
+```bash
+# single node
+python manage.py ch25_apply_schema --files 041_saved_tags.sql
+# replicated cluster (ON CLUSTER)
+python manage.py ch25_apply_schema --files 041_saved_tags.sql \
+  --replicated --cluster <cluster> --zk-table-path-prefix <prefix>
+```
+
+Keep `--files`: a plain `ch25_apply_schema` also applies every other pending file,
+including 040's `ALTER TABLE spans` on a cluster that does not have it yet.
+
+With the flag on and the table missing, reads show the ingested tags (one
+warning is logged) and a tag edit is saved to Postgres, when the span or trace
+has a Postgres row, and then answers 500. Turning the flag off again hides the
+saved tags of spans and traces that exist only in ClickHouse; nothing is
+deleted.
 
 ## Claude Agent SDK authoring through hosted AgentCC
 
@@ -287,6 +430,70 @@ Verify the mapping with one
 short authoring run before moving full suites. The simulated caller's model is configured
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
+
+Each hosted sandbox launch first mints its own short-lived gateway key through
+`AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
+ends. The cap is `AGENTCC_SANDBOX_KEY_MAX_SPEND_USD` (1000 US dollars unless set); past it
+the gateway refuses the run's model calls.
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+minted. Unset or blank, it is `false` on a self-hosted install and `true` when
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region with per-run keys configured; an explicit
+value wins either way, so `false` turns it off on Cloud.
+
+- Off: the launch still starts. Normal builds, certify/prove validations and release runs
+  fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
+  per-run reading token instead.
+- On (`true`, `1`, `yes` or `on`): the launch is refused with HTTP `503`
+  (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or
+  `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
+  back to `AGENTCC_HARNESS_API_KEY`.
+
+A Future AGI Cloud region has per-run keys configured once `RL_METERING_PLATFORM_ORG_ID`,
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` or `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is set. With none
+of them set, no per-run key is minted there and builds, runs and chats use
+`AGENTCC_HARNESS_API_KEY`.
+
+Turn `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` on for multi-tenant self-hosted installs, where
+sandboxes run code you do not control and must never hold the long-lived platform key. Set it
+on the backend and on every worker that launches sandboxes (the simulation-runner worker).
+Before turning it on, or setting any of the three on Cloud, check that:
+
+- `AGENTCC_ADMIN_TOKEN` is set on those same services;
+- a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
+  gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
+- `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
+  minted, so calling launches are refused;
+- the platform organization has a gateway provider for every model a run calls;
+- the gateway runs one replica. The replica that mints a per-run key is the only one that
+  holds it, so with more than one a sandbox's calls can be answered `401`.
+
+## Email alerts need Temporal
+
+Two kinds of alert email are sent by a Temporal worker, not by the backend that
+receives the request:
+
+- **AI Gateway email alerts** (Gateway settings > General > Email alerts). An
+  event such as `error.occurred` queues the email on the `default` task queue.
+  Send test is sent directly by the backend, so it works without Temporal; a
+  passing test does not prove that events will be emailed.
+- **Observe monitor alerts.** The `check-alerts` schedule runs on `tasks_l` every
+  `FI_SCHEDULE_CHECK_ALERTS_SECONDS` (60 by default) and checks each monitor on
+  the same queue; the email is sent from there.
+
+So both need a reachable Temporal server (`TEMPORAL_HOST`, `TEMPORAL_NAMESPACE`)
+and a worker polling `default` and `tasks_l`. The Compose `worker` service polls
+every queue (`TEMPORAL_ALL_QUEUES=true`); with per-queue workers, run
+`worker-default` and `worker-tasks-l`. The standalone install runs the worker in
+the app container (`FI_EMBEDDED_TEMPORAL_WORKER=true`). Monitor checks also need
+the Temporal schedules registered, which `REGISTER_TEMPORAL_SCHEDULES` controls:
+the bootstrap run (step 1 above, `postgres-schema-bootstrap`) registers them when
+it is `true`, and the standalone app registers them unless it is `false`. A
+container with `NO_STARTUP_DB_MUTATIONS=true` never registers them.
+
+When the email for a gateway alert cannot be queued, or the provider refuses it,
+the alert shows **Last delivery failed** with the reason, and a failed queueing
+does not use up its cooldown. When no worker polls `default`, the Email alerts
+panel shows a warning.
 
 ## Jev evals, Instant eval and Insights
 
@@ -395,9 +602,13 @@ not be rebuilt. Keep these receipts for both fresh and retained-volume rehearsal
 
 From this release, upgrade the gateway first: `AGENTCC_GATEWAY_VERSION` must be
 at this release (or later) before `FUTURE_AGI_VERSION` is. The backend calls Jev
-evaluators through the gateway's `/v1/systemone`; an older gateway answers 404,
-which every Jev eval reports as a final `JEV_PROVIDER_ERROR`. A newer gateway
-with an older backend is fine.
+evaluators through the gateway's `/v1/systemone` (an older gateway answers 404,
+which every Jev eval reports as a final `JEV_PROVIDER_ERROR`) and sends
+`privacy.gateway_log_storage_mode` in org config pushes
+(`PUT /-/orgs/{org_id}/config`). An older gateway rejects that field with a 400
+under strict JSON decoding, so it refuses org config pushes from this backend
+until it is upgraded, and edge ZDR log storage enforcement needs the upgraded
+gateway. A newer gateway with an older backend is fine.
 
 The existing `FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN` (default 128) and
 `FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN` (default 256) apply equally to
@@ -408,10 +619,10 @@ for a repair run. These are extraction budgets, not tenant/activation settings.
 ## 3. Boot
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   pull
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   up -d --no-build --wait --wait-timeout 1200
 ```
@@ -419,7 +630,8 @@ docker compose --env-file deploy/.env.production \
 Verify:
 
 ```bash
-docker compose ps
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml ps
 curl -fsS http://localhost:3000/ > /dev/null && echo "frontend ok"
 curl -fsS http://localhost:8000/health/ > /dev/null && echo "backend ok"
 ```
@@ -436,7 +648,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. The API then accepts browsers from `https://app.example.com`. List a second UI address in `EXTRA_CSRF_ORIGINS`; if you set `CORS_ALLOWED_ORIGINS`, include `https://app.example.com`, because that list replaces the default.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -468,8 +680,8 @@ not update a single-file bind mount. Put a full chain in `tls.crt` and the
 matching key in `tls.key`; protect the private key, but keep it readable by
 the user each image reads it as: the gateway runs as uid and gid 65532
 (`chown 65532:65532 certs/gateway/tls.key; chmod 0400 certs/gateway/tls.key`),
-and the frontend's nginx master reads its key as root before it starts the
-workers. Both images expect a key readable by its owner and at most also by
+and the frontend's nginx runs as uid 101 (`nginx`), so its key must be
+readable by that uid (`chown 101:101 certs/dashboard/tls.key; chmod 0400 certs/dashboard/tls.key`). Both images expect a key readable by its owner and at most also by
 its group (`0400` or `0600`, or `0440` from a Kubernetes Secret mounted with
 an `fsGroup`); a key that its group can write or anyone else can read or write
 still loads, but the image logs a warning naming the file and its mode (never
@@ -505,14 +717,14 @@ services:
       AGENTCC_TLS_RELOAD_INTERVAL: 30s
   frontend:
     ports:
-      - "443:443"
+      - "443:8443"
     volumes:
       - ./certs/dashboard:/run/futureagi-tls:ro
     environment:
       FRONTEND_HTTP_ENABLED: "true"
-      FRONTEND_HTTP_PORT: "80"
+      FRONTEND_HTTP_PORT: "8080"
       FRONTEND_TLS_ENABLED: "true"
-      FRONTEND_TLS_PORT: "443"
+      FRONTEND_TLS_PORT: "8443"
       FRONTEND_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
       FRONTEND_TLS_KEY_FILE: /run/futureagi-tls/tls.key
       FRONTEND_TLS_RELOAD_INTERVAL: "30"
@@ -532,9 +744,16 @@ services:
   worker-simulation-runner: *gateway-urls
 ```
 
-Run `docker compose -f docker-compose.distributed.yml -f docker-compose.native-tls.yml up -d`
-from the repository root. The existing Compose ports still publish HTTP; to
-remove them later, use a dedicated override that replaces the `ports` list
+From the checkout root, add the TLS override after the production overlay:
+
+```bash
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  -f docker-compose.native-tls.yml up -d --no-build --wait --wait-timeout 1200
+```
+
+The existing Compose ports still publish HTTP; to remove them later, use a
+dedicated override that replaces the `ports` list
 (`!override` requires Docker Compose v2.24.4 or newer), set the two
 `*_HTTP_ENABLED` variables to `false`, and add `AGENTCC_INTERNAL_URL` and
 `AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
@@ -562,9 +781,8 @@ native HTTPS:
 
 | Path | Written by | Mount |
 |---|---|---|
-| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives | tmpfs |
+| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives; nginx: `nginx.pid` | tmpfs |
 | `/var/cache/nginx` | nginx temporary files | tmpfs |
-| `/run` | `nginx.pid` | tmpfs |
 | `/usr/share/nginx/html/config.js` | the entrypoint, on every start: the browser settings (`VITE_*`) | a writable bind mount of that one file; a mount over `/usr/share/nginx/html` would hide the app |
 
 ```yaml
@@ -575,14 +793,14 @@ services:
     tmpfs:
       - /tmp
       - /var/cache/nginx
-      - /run
     volumes:
       - ./frontend-runtime/config.js:/usr/share/nginx/html/config.js
 ```
 
-Create the file before the first start (`mkdir -p frontend-runtime && touch
-frontend-runtime/config.js`): for a missing source Docker creates a directory
-instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
+Create the file before the first start, writable by the image's user, uid 101
+(`mkdir -p frontend-runtime && touch frontend-runtime/config.js && sudo chown
+101:101 frontend-runtime/config.js`): for a missing source Docker creates a
+directory instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
 settings above. Without a writable `/tmp` the container exits with
 `[entrypoint] cannot write /tmp/futureagi-nginx/listen.conf`. Without a
 writable `config.js` it still starts, but logs `[entrypoint] warning: cannot
@@ -597,6 +815,14 @@ For the API to use forwarded client addresses, set `AUTH_TRUSTED_PROXY_CIDRS`
 when configuring the proxy: list the proxy's address as the API sees it and
 any earlier proxies that append to `X-Forwarded-For`. Without this setting,
 request logs and per-IP limits use the connection address instead.
+
+The same setting decides whether the API trusts `X-Forwarded-Proto`. Each proxy
+listed in `AUTH_TRUSTED_PROXY_CIDRS` must overwrite `X-Forwarded-Proto` with the
+scheme the browser used (not append to a value a client sent). On a connection
+from a listed proxy, the rightmost non-empty value `https` makes the API build
+`https://` absolute URLs, such as the OAuth callback address of an MCP
+connector. If the setting is empty, `X-Forwarded-Proto` is ignored and those
+URLs follow the scheme of the connection the API sees.
 
 ### Caddy
 
@@ -628,16 +854,24 @@ server {
 
 ### Postgres
 
-```bash
-# nightly cron
-0 2 * * * docker compose exec -T postgres \
-  pg_dump -U futureagi futureagi | gzip > /backups/pg-$(date +\%F).sql.gz
+For a nightly backup, replace `/opt/futureagi` with the absolute path to the
+production checkout and `/backups` with an existing directory writable by the
+backup user. Add this line to that user's crontab:
+
+```cron
+0 2 * * * cd /opt/futureagi && /bin/bash deploy/backup-postgres.sh /backups
 ```
 
-Restore:
+The script publishes `pg-YYYY-MM-DD.sql.gz` only after both `pg_dump` and
+`gzip` succeed.
+
+Restore from the checkout root:
 
 ```bash
-gunzip < pg-2026-05-07.sql.gz | docker compose exec -T postgres psql -U futureagi futureagi
+gunzip < /backups/pg-2026-05-07.sql.gz | \
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -T postgres psql -U futureagi futureagi
 ```
 
 ### ClickHouse
@@ -646,7 +880,9 @@ Holds traces, evals, analytics — also irreplaceable. Use `clickhouse-backup` (
 
 ```bash
 # Per-table dump (simple, blocks reads briefly)
-docker compose exec -T clickhouse clickhouse-client \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+  exec -T clickhouse clickhouse-client \
   --query "BACKUP DATABASE default TO File('/var/lib/clickhouse/backups/$(date +%F)')"
 ```
 
@@ -668,13 +904,83 @@ The overlay's bootstrap jobs only check the schema, so a release's
 initialization jobs have to run on the **new** images before those images
 start. The jobs take their images from the pins in `deploy/.env.production`,
 so the order is: check out the release, pin it, pull, initialize, start.
+Check out the target release's updater, Compose helper and production overlay
+together before initialization or apply; copying the overlay alone is not sufficient.
 
 If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 (`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
 refuses to start the production overlay without it.
 
+On a Linux host with AppArmor, `code-executor` now runs unprivileged under the
+`fa-code-executor` AppArmor profile, and Docker does not start it until the
+host has loaded that profile. Load it once from the checkout of the release,
+before you apply: `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (it
+leaves the running `code-executor` to the update). `./bin/update --production`
+and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
+`CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
+`unconfined` in `deploy/.env.production`.
+
+The API now accepts browsers only from `FRONTEND_URL`, `APP_URL`,
+`EXTRA_CSRF_ORIGINS` and its own address, or from exactly the origins in
+`CORS_ALLOWED_ORIGINS` when that is set; releases up to v1.68 accepted every
+web page. Write the full `https://` URL people open, and add any other address
+to `deploy/.env.production` before the `up` below. The overlay passes these
+settings to the backend from this release on.
+
+If you serve HTTPS from the UI image itself
+([Native HTTPS](#native-https-for-the-gateway-and-dashboard-compose)): it now
+runs as uid 101 and listens on 8080 and 8443, not as root on 80 and 443.
+Run `sudo chown 101:101 certs/dashboard/tls.key` first (releases up to v1.68
+read the key as root either way), and make your renewal job leave each new key
+readable by uid 101. Together with the `up` below, not earlier, set
+`FRONTEND_HTTP_PORT` to `"8080"` and `FRONTEND_TLS_PORT` to `"8443"` in your
+override, and publish `443:8443` instead of `443:443`. Otherwise the frontend
+does not start, or nothing answers on the published ports. A `config.js`
+mounted from the host must belong to uid 101 too, and an override or proxy
+container that uses port 80 of the `frontend` service must use 8080.
+
+`CODE_EXECUTOR_LOCAL_FALLBACK=true` in `deploy/.env.production` no longer has
+any effect: code evals, built-in ones such as Is JSON included, run only in
+`code-executor` and fail while it is not running.
+
+The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
+`8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
+`FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
+interface. `./bin/update --production apply --stage` keeps an install that
+listened on every interface as it was: it writes the variables with an empty
+value, which means every IPv4 and IPv6 interface (`0.0.0.0` or `::` when the
+port was published on IPv4 only or IPv6 only), and says so. This manual
+upgrade and `deploy/setup.sh` do not. The manual upgrade says nothing;
+`deploy/setup.sh`, on an existing file, prints a notice naming whichever of the
+two variables the file leaves unset, and writes neither (set it to `127.0.0.1`
+to keep the default and silence the notice).
+
+- **Not affected:** a TLS proxy on the same host that forwards to
+  `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
+  in "Reverse proxy + TLS" above.
+- **Affected:** a proxy or load balancer on another machine; a proxy in a
+  container that reaches the host's port through the Docker bridge or the
+  host's address; SDKs and other clients that call the gateway on `:8090` from
+  another machine. After the upgrade they get connection refused.
+
+To keep the old behaviour, add these lines to `deploy/.env.production` before
+the `up` below (or run `$COMPOSE up -d --no-build` again after adding them):
+
+```
+FI_UI_BIND=0.0.0.0
+FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
+```
+
+Both ports serve plain HTTP, and `0.0.0.0` or an empty value publishes them on
+every interface of the host. Docker's published ports bypass host firewalls
+such as `ufw`, so restrict them to the proxy's address with your cloud
+firewall, security group or the `DOCKER-USER` chain, and keep them off the
+internet (the pre-flight checklist below: the frontend is not exposed publicly
+on port 3000). Leave both unset (or `127.0.0.1`) when the proxy runs on the
+host.
+
 ```bash
-COMPOSE="docker compose --env-file deploy/.env.production \
+COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 git fetch --tags && git checkout vX.Y.Z
@@ -688,6 +994,47 @@ $COMPOSE pull
 # database migrations needs step 1, and step 6 is a no-op unless
 # METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
+# once every backend, worker and fi-collector (including any outside this
+# Compose project) runs the release: the post-rollout step
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+The overlay's `post-rollout-reconcile` job only reports the seal status of API
+key secrets. The post-rollout step above encrypts at rest the credentials
+earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
+and earlier releases cannot read the result. It prints one JSON summary and is
+idempotent, so running it again changes nothing. Before a later rollback, see
+[update/README.md](update/README.md#roll-back).
+
+The step also encrypts gateway webhook headers and signing secrets that earlier
+releases kept only in plaintext. v1.68.0 and earlier read and write only the
+plaintext columns: once this release has created a webhook or changed its
+headers or secret, an earlier release sends that webhook without them. After a
+rollback to such a release, enter the headers and secret of those webhooks
+again.
+
+The step also encrypts Model Hub provider and BYOK credentials that earlier
+releases stored in the reversible legacy encoding, and new and edited
+credentials are written encrypted by default. Both need a persistent, valid
+`INTEGRATION_ENCRYPTION_KEY`; without one, credentials keep the legacy
+encoding, the backend logs `model_hub_credential_fernet_default_unavailable`,
+and the step reports `skipped_no_encryption_key`. A credential the step cannot
+convert keeps its stored value and is counted in `failed_rows`. To keep the
+legacy encoding while pods of a release that cannot read `enc::` still run,
+pass `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` to the backend and to this
+step, and drop it once the rollout finishes. Before a later rollback to an
+earlier release, convert them back to the format earlier releases read:
+
+```bash
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
 ```
 
 Do not run `up` (or `deploy/setup.sh`) between the pin and the initialization:
@@ -717,6 +1064,10 @@ use the staged, verified images. `apply` then starts the stack with the same
 `--env-file`, compose files and `up -d --no-build --wait` as above, with the
 file authoritative over shell exports. Check out the release tag first:
 bin/update refuses to start new images with another release's compose files.
+The job commands it prints run through the helper, which takes only an env
+file at mode `600`. Set that mode before `apply --stage`: bin/update records
+the file's mode when it writes the pins, so leave it unchanged until `apply`
+has finished.
 
 ```bash
 git fetch --tags && git checkout vX.Y.Z
@@ -725,7 +1076,10 @@ git fetch --tags && git checkout vX.Y.Z
 # the release's initialization jobs, run with the Compose command apply --stage
 # prints (this install's env file and compose files), as above
 ./bin/update --production apply
+# then the post-rollout step of "Upgrading a production install" above
 ```
+
+After `apply`, run the post-rollout step above with the same Compose command.
 
 A plain `--production apply` with nothing staged is refused before the backup.
 `apply --stage` prints the Compose command to run the jobs with; use it rather
@@ -754,7 +1108,7 @@ data (a rollback to an older release does), their volumes, which nothing mounts 
 (the prefix is your Compose project name):
 
 ```bash
-docker compose --env-file deploy/.env.production \
+python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --remove-orphans
 docker volume rm futureagi_rabbitmq-data
 # Only on installs that ran v1.41.1 or earlier:
@@ -765,18 +1119,32 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 By default, neither `docker-compose.yml` nor `docker-compose.distributed.yml`
 starts an Omega gateway. With no upstream configured, nginx answers
-`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}` and `/omega/api/*`
-with HTTP 404 JSON.
+`GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}`, and both
+`/omega/api/*` and `/omega/console/*` with HTTP 404 JSON.
 
-> **Not usable end to end on this release yet.** This release ships the nginx
-> routes, the Compose overlays, the runtime `VITE_OMEGA_CONSOLE` /
-> `VITE_OMEGA_CONSOLE_URL` injection and the Omega pages (the **Agent
-> infrastructure** sidebar group that reads `VITE_OMEGA_CONSOLE`). It does not
-> ship the `/accounts/omega/session-exchange/` endpoint the gateway calls, a
-> published `omega-gateway` image, or Omega EE. Until those ship, the overlay
-> below only starts a gateway you built yourself. Without a gateway that
-> answers, the sidebar group stays hidden and the Omega pages say they aren't
-> turned on for this deployment.
+> **Opt-in Omega EE and Console bundle profiles (`--profile omega-ee`, `--profile omega-console-bundle`).**
+> This checkout ships the nginx routes, the Compose overlays (with a source build
+> for `omega-gateway` and opt-in `omega-ee` and `omega-console-bundle` profiles),
+> the gateway's Console listener, `/accounts/omega/session-exchange/`, runtime
+> `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection, and the Omega
+> pages (the **Agent infrastructure** sidebar group). No prebuilt `omega-ee` or
+> `omega-console-static` image is published yet: enable `--profile omega-ee`
+> (default image `futureagi/omega-ee:local`, override with `OMEGA_EE_IMAGE`) or
+> run `./bin/install --with-omega` to wire `omega`, `omega-console-bundle`, and
+> `omega-ee` together (writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787` in
+> `.env` when unset; the overlays themselves keep `OMEGA_REMOTE_BASE_URL` at
+> `http://host.docker.internal:8787` and fall back `OMEGA_EE_INTERNAL_URL` to
+> `${OMEGA_REMOTE_BASE_URL:-}` so BYO-EE `.env` files and non-`omega-ee` runs
+> keep their existing defaults). The installer makes neither image nor any key
+> file: put both images on this machine and set the three file settings
+> [below](#required-settings-env) first. When one is missing it names it and
+> stops before it writes these settings to `.env`.
+> See [Omega Console](#omega-console). In auto mode
+> (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
+> `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
+> without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar
+> group stays hidden and the Omega pages say they aren't turned on for this
+> deployment.
 
 To run an Omega gateway alongside a self-hosted install, layer the matching
 Compose overlay and enable the `omega` profile:
@@ -805,16 +1173,106 @@ Compose refuses to start the overlay until each of these is set:
 
 | Setting | What it is |
 | --- | --- |
-| `OMEGA_GATEWAY_IMAGE` | An `omega-gateway` image you built or can pull. None is published yet, so there is no default. |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file shared by `omega-gateway`, `omega-ee`, and Django (`app` in Standalone, staged to uid `10001` mode `0600` by `bin/start`, and `backend` in Distributed); `OMEGA_HOST_EVENTS_KEY_ID` / `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
-| `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
+| `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
+| `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
+| `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@app:6379/0` in the Standalone Omega overlay alongside `REDIS_BIND=0.0.0.0` and the staged `app` host-events keyring, and `redis://redis:6379/0` in the Distributed Omega overlay alongside the shared `backend` host-events keyring; set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable pooling explicitly or set `rediss://...` to override with TLS/external Redis). |
+| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
+
+`./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
+secrets file (`mode 0600`), and
+`services/omega-gateway/config/selfhost-route-policy.json` is a default route
+policy. Because `omega-gateway` runs as `node` (uid `1000`) and rejects broader
+file modes, ensure `OMEGA_HOST_EVENTS_SECRETS_FILE` is readable by uid `1000`
+with mode `0600` or `0400` (`chown 1000` if created by another host user).
 
 The gateway runs with a read-only root filesystem, so the four files are
 bind-mounted read-only into `/etc/omega-gateway/` and `/srv/omega-console`.
-Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
-`http://host.docker.internal:8787`).
+The service defines a Docker `healthcheck` against
+`http://127.0.0.1:8088/healthz`. Set `OMEGA_REMOTE_BASE_URL` to your Omega EE
+endpoint (default `http://host.docker.internal:8787`).
+
+No `omega-gateway` image is published yet. With `OMEGA_GATEWAY_IMAGE` unset,
+Compose builds the gateway from this checkout's `services/omega-gateway` and
+tags it `futureagi/omega-gateway:local` (add `--build` to `up` to rebuild after
+an update, and pass `--ignore-buildable` to the Compose `pull` command when the
+overlay is active so Compose does not try to pull the local tag). Set
+`OMEGA_GATEWAY_IMAGE` to run an image you can pull instead (if pulling that tag
+fails, standard Compose `image` + `build` behaviour builds from
+`services/omega-gateway` under that tag).
+
+### Omega Console
+
+The UI's Console page frames the Console at `/omega/console/?embed=1` on the
+UI's own origin unless `VITE_OMEGA_CONSOLE_URL` points elsewhere. With the
+overlay, the UI's nginx proxies `/omega/console/` to the gateway's Console
+listener (port 8089), which serves the Console build only under
+`/omega/console/`: nginx passes that prefix through unchanged, and leaves the
+UI's own `X-Frame-Options` and `frame-ancestors 'none'` off those responses,
+so the Console's own CSP decides who may frame it. Without
+`OMEGA_CONSOLE_UPSTREAM`, `/omega/console/` answers 404 JSON, which the Console
+page reports as "not configured".
+
+1. Provide the embedded Console bundle (base `/omega/console/`):
+   - **Local source build (available today):** in an Omega EE checkout, build
+     `apps/console` with `build:embed` (`OMEGA_CONSOLE_BASE=/omega/console/`,
+     output `apps/console/dist-embed`) and point `OMEGA_CONSOLE_STATIC_DIR` in
+     `.env` at that directory to bind-mount it directly:
+
+     ```bash
+     # In an Omega EE checkout (a pnpm workspace):
+     pnpm install --frozen-lockfile
+     NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
+     # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
+     ```
+   - **Opt-in bundle image (once published or locally built):** no
+     `omega-console-static` image is published in Artifact Registry yet. Once
+     published by Omega EE's `publish-ee-registry` workflow (or built locally
+     and tagged `futureagi/omega-console-static:local`), enable
+     `--profile omega-console-bundle` alongside `--profile omega` and set
+     `OMEGA_CONSOLE_STATIC_IMAGE` in `.env`. Canonical target coordinates once
+     published:
+
+     - **Registry:** `us-central1-docker.pkg.dev`
+     - **Repository:** `futureagiprimary/omega-ee/omega-console-static`
+     - **Canonical path:** `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` (pin by `@sha256:...` digest once published)
+     - **Staging / prerelease target:** `us-central1-docker.pkg.dev/fagi-omega-staging/omega-staging/omega-console-static:<version>`
+
+     Authenticate Docker to the private Artifact Registry first
+     (`gcloud auth configure-docker us-central1-docker.pkg.dev`). The
+     `omega-console-bundle` init container unpacks `/srv/omega-console` into the
+     shared `omega_console_static` volume before `omega-gateway` starts.
+
+2. Leave `OMEGA_CONSOLE_FRAME_ANCESTORS` unset to allow the UI origin in
+   `OMEGA_ALLOWED_ORIGINS` (default `http://localhost:${FRONTEND_PORT:-3000}`),
+   or set it in `.env` (the gateway reads `.env`) to the exact origin users
+   open Future AGI on. The Console's CSP `frame-ancestors` names only that
+   origin.
+3. Start the stack with the overlay and check the Console through the UI
+   (port `3000` by default):
+
+   ```bash
+   curl -sS -o /dev/null -w '%{http_code}\n' 'http://localhost:3000/omega/console/?embed=1'   # 200
+   curl -sSI 'http://localhost:3000/omega/console/?embed=1' | grep -i frame-ancestors     # your UI origin
+   ```
+
+   The UI's Console page loads this URL in its frame.
+
+This same-origin route is for local installs. In production run the Console on
+its own origin: on Helm, set `omega.gateway.console.enabled=true` and
+`omega.gateway.console.host`. `omega.gateway.console.bundleImage.repository` is
+empty (`""`) by default (opt-in) so installs serving the Console from a gateway
+image via `omega.gateway.console.staticDir` keep working without an
+initContainer or shadowing `emptyDir`. Once `omega-console-static` is published
+by Omega EE's `publish-ee-registry` workflow, opt in by setting
+`omega.gateway.console.bundleImage.repository=futureagiprimary/omega-ee/omega-console-static`
+(registry defaults to `us-central1-docker.pkg.dev`) and pinning
+`omega.gateway.console.bundleImage.digest` (`sha256:...`) or `tag`. The chart
+derives `VITE_OMEGA_CONSOLE=1` and
+`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` on the
+frontend automatically (outside Helm, set `VITE_OMEGA_CONSOLE_URL` directly).
 
 ### Runtime frontend toggle
 
@@ -822,8 +1280,14 @@ Set `OMEGA_REMOTE_BASE_URL` to your Omega EE endpoint (default
 `/config.js` at container start by `frontend/docker-entrypoint.sh`, so changing
 them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 `VITE_OMEGA_CONSOLE` empty to follow `GET /omega/api/healthz`, or set `1`/`true`
-(on) or `0`/`false` (off). They turn the Omega pages and the **Agent
-infrastructure** sidebar group on or off.
+(on) or `0`/`false` (off) to turn the Omega pages and the **Agent
+infrastructure** sidebar group on or off. `VITE_OMEGA_CONSOLE_URL` moves the
+Console frame off the default `/omega/console/?embed=1` (see
+[Omega Console](#omega-console)).
+
+## Omega product rollout admission
+
+Self-hosted installs that customize per-organization Omega product admission (`console`, `sandboxes`, `deployments`, `studio_tab`, `hub`) use the shell-free `omega_rollout` workflow (`grant-operator`, `resolve-org --email`, and `allow ... --cohort staff --reason`) documented in [`INSTALLATION.md`](../INSTALLATION.md#sandboxes-on-omega-ee-optional).
 
 ## Resource sizing
 
@@ -860,6 +1324,10 @@ infrastructure** sidebar group on or off.
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
 - [ ] Telemetry decided: off by default (`FUTURE_AGI_TELEMETRY_DISABLED=true`), or explicitly opt in with `FUTURE_AGI_ANALYTICS=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))
 
+### Passkeys / WebAuthn
+
+Passkey registration derives `WEBAUTHN_ORIGIN` from `WEBAUTHN_ORIGIN`, `FRONTEND_BASE_URL`, `FRONTEND_URL`, `APP_URL`, or defaults to `http://localhost:3000` (with RP ID derived from the hostname). If the UI is accessed through an additional reverse-proxy origin (such as `http://localhost:3080`), add it to `WEBAUTHN_ALLOWED_ORIGINS`.
+
 ### External object-storage bucket privacy
 
-When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, and `environment-contracts/`.
+When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, `compare/`, and `environment-contracts/`.

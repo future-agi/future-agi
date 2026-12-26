@@ -25,6 +25,7 @@ import {
   timeAgo,
 } from "../lib/format";
 import { agentHref, runHref, sandboxPath } from "../lib/links";
+import { sandboxLabels } from "../list/listView";
 import { timeLimits } from "../lib/runOptions";
 import useNow from "../lib/useNow";
 import AuthProxyPanel from "./AuthProxyPanel";
@@ -35,7 +36,7 @@ import LivePreviewPanel from "./LivePreviewPanel";
 import LiveResizePanel from "./LiveResizePanel";
 import PortsPanel from "./PortsPanel";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /** A template's display name from the caps (its id when the caps do not list it). */
 function templateName(caps, id) {
@@ -312,6 +313,38 @@ export default function OverviewTab({ sandbox, caps }) {
                       label: "Command time limit",
                       value: <CommandLimit caps={caps} fact />,
                       testId: "overview-command-limit",
+                    },
+                  ]
+                : []),
+              ...(sandboxLabels(sandbox).length > 0
+                ? [
+                    {
+                      label: "Labels",
+                      value: (
+                        <Box
+                          sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}
+                        >
+                          {sandboxLabels(sandbox).map((entry) => (
+                            <Box
+                              key={entry.tag}
+                              component="span"
+                              sx={{
+                                px: 0.75,
+                                py: 0.125,
+                                borderRadius: 0.75,
+                                border: "1px solid",
+                                borderColor: "divider",
+                                bgcolor: "background.neutral",
+                                fontFamily: "monospace",
+                                fontSize: 11,
+                              }}
+                            >
+                              {entry.tag}
+                            </Box>
+                          ))}
+                        </Box>
+                      ),
+                      testId: "overview-labels",
                     },
                   ]
                 : []),

@@ -229,6 +229,50 @@ class TestOldConfiguredAgentPromptEdit:
             "target_system_prompt": "Greet callers by name.",
         }
 
+    def test_an_old_livekit_agent_creates_a_runtime_version_without_editing_a_field(
+        self, organization, workspace
+    ):
+        definition = _old_livekit(organization, workspace, "livekit")
+        parent = definition.versions.get(version_number=1)
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        ).exists()
+
+        version = manual_version(definition, prompt=parent.description)
+
+        assert version.id != parent.id
+        runtime = _runtime_of(version)
+        assert runtime is not None
+        assert runtime.source_kind == SourceKind.LIVEKIT
+        assert runtime.agent_payload["connector"] == "livekit"
+        assert runtime.agent_payload["config"]["agent_name"] == "front-desk"
+
+    def test_an_old_phone_agent_creates_a_runtime_version_without_editing_a_field(
+        self, organization, workspace
+    ):
+        definition = _definition(
+            organization,
+            workspace,
+            provider="others",
+            contact_number="+14155550100",
+            inbound=False,
+        )
+        parent = definition.create_version(
+            description="Answer the clinic line.", commit_message="v1", status="active"
+        )
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        ).exists()
+
+        version = manual_version(definition, prompt=parent.description)
+
+        assert version.id != parent.id
+        runtime = _runtime_of(version)
+        assert runtime is not None
+        assert runtime.source_kind == SourceKind.PHONE
+        assert runtime.agent_payload["connector"] == "phone"
+        assert runtime.agent_payload["config"]["phone_number"] == "+14155550100"
+
 
 def _sources(client, **params):
     response = client.get(AGENTS, {"limit": 50, **params})

@@ -16,6 +16,7 @@ import {
   matrixHistoryRuns,
   useExperimentRunHistory,
 } from "./ExperimentRunHistory";
+import { RunCatalogContext, useRefusedRuns } from "./matrix/runCatalog";
 import { useRunConfigs } from "src/api/develop/r2";
 import { useCandidateRunId } from "src/api/develop/analysis";
 import ConfigDiffStrip from "src/sections/common/Runs/ConfigDiffStrip";
@@ -59,6 +60,7 @@ function useExperimentRuns() {
     denial: viewDenialOf(detail.error),
     missing: experimentMissing(detail, statusOfError),
     datasetId: experiment?.dataset_id,
+    runs,
     runIds,
     comparedRunIds,
     onMatrix,
@@ -74,6 +76,7 @@ const ExperimentWrapperView = () => {
   const {
     experimentId,
     datasetId,
+    runs,
     runIds,
     comparedRunIds,
     onMatrix,
@@ -88,14 +91,16 @@ const ExperimentWrapperView = () => {
   // no tabs asking for runs that do not exist).
   if (missing) return <ExperimentNotFound experimentId={experimentId} />;
   return (
-    <ExperimentWrapperBody
-      experimentId={experimentId}
-      datasetId={datasetId}
-      runIds={runIds}
-      comparedRunIds={comparedRunIds}
-      onMatrix={onMatrix}
-      baselineId={baselineId}
-    />
+    <RunCatalogContext.Provider value={runs}>
+      <ExperimentWrapperBody
+        experimentId={experimentId}
+        datasetId={datasetId}
+        runIds={runIds}
+        comparedRunIds={comparedRunIds}
+        onMatrix={onMatrix}
+        baselineId={baselineId}
+      />
+    </RunCatalogContext.Provider>
   );
 };
 
@@ -118,9 +123,11 @@ const ExperimentWrapperBody = ({
   // verdict). The Summary sends `baseline=` only when the URL has a valid
   // one, so this read shares its cache entry.
   const requested = searchParams.get("baseline");
+  const refused = useRefusedRuns(comparedRunIds);
   const pageCandidate = useCandidateRunId(datasetId, {
     runIds: comparedRunIds,
     baselineId,
+    enabled: !refused,
     analysisBaselineId: onMatrix
       ? baselineId ?? undefined
       : requested === "none" || runIds.includes(requested)

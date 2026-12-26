@@ -22,6 +22,13 @@ scan):
   own approval job judge a rollup; this never touches it, so it never
   withdraws the approver App's rollup approval.
 
+A release back-merge (see is_backmerge: authored by the release bot, from a
+chore/backmerge-main-v* branch of this repository, into dev) has no reviewer
+verdict. It is approved (low) when backmerge_problems() finds the head is dev
+merged with the release tag on main, taking main's changes whole and nothing
+else, and the scan is clean; any problem is needs-human, and tight mode makes
+it train.
+
 Every result but approve withdraws the approver's live approvals, except the
 admin rule's on a qualifying author's pull request (see withdrawable); wait and
 needs-human also remove devflow:train. Before each approval or label it adds,
@@ -71,7 +78,29 @@ TRUSTED_APPROVAL_BODY = (
     "The change still lands only through its branch's required checks."
 )
 RULE_BODIES = (ADMIN_APPROVAL_BODY, TRUSTED_APPROVAL_BODY)
+# A release back-merge: the release bot merges a release tag back into dev. It
+# is identified by its author, never by a label, and the branch name only
+# narrows it. Its approval is the approver App's own, so it is withdrawn like
+# any devflow approval and is not in RULE_BODIES.
+RELEASE_BOT_LOGIN = "futureagi-release-bot[bot]"  # REST user.login, with [bot]
+BACKMERGE_HEAD = re.compile(r"chore/backmerge-main-v([0-9]+)")  # fullmatch
+RELEASE_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")  # fullmatch, ASCII digits only
+TRAIN_JSON = "release/train.json"
+CHANGELOG = "CHANGELOG.md"
+BACKMERGE_APPROVAL_BODY = (
+    "Approved automatically: a release back-merge (dev merged with the release tag), checked mechanically. "
+    "The change still lands only through its branch's required checks."
+)
 BASE = "dev"
+MAIN = "main"  # the branch a release tag must be on
+# The five trees a back-merge is judged on: the merge base of the two parents,
+# parent 1 (dev's side), parent 2 (the tag's side), the head itself and dev's
+# tip as it is now.
+TREE_NAMES = ("base", "parent1", "parent2", "head", "dev")
+SHA = re.compile(r"[0-9a-f]{40}")  # fullmatch: a full lowercase commit sha, never a name
+# A compare status that puts its first commit on the second's history.
+ON_BRANCH = ("identical", "ahead")
+LIST_CAP = 10  # paths named in one reason
 MODES = ("devflow", "observe")
 TIERS = ("low", "medium", "high")  # ordinal
 # Changes to approval, reviewer assignment, CI or queue policy, their
@@ -411,6 +440,193 @@ def labels_of(pr: dict) -> set:
     return {label.get("name") for label in pr.get("labels") or []}
 
 
+def is_backmerge(pr: dict) -> bool:
+    """True for a release back-merge: authored by the release bot (a Bot with
+    RELEASE_BOT_LOGIN), from a backmerge branch of this repository, into dev.
+    Only the author identifies it: a writer can name any branch, and the
+    branch name alone never selects this path."""
+    user = pr.get("user") or {}
+    head, base = pr.get("head") or {}, pr.get("base") or {}
+    head_repo = (head.get("repo") or {}).get("full_name")
+    return bool(
+        user.get("login") == RELEASE_BOT_LOGIN
+        and user.get("type") == "Bot"
+        and BACKMERGE_HEAD.fullmatch(head.get("ref") or "")
+        and head_repo
+        and head_repo == (base.get("repo") or {}).get("full_name")
+        and base.get("ref") == BASE
+    )
+
+
+def dotless(tag: str) -> Optional[str]:
+    """A release tag's digits joined without the "v" ("v1.67.0" is "1670"), or
+    None when the tag is not a release tag."""
+    match = RELEASE_TAG.fullmatch(tag or "")
+    return "".join(match.groups()) if match else None
+
+
+def backmerge_tags(pr: dict, facts: Optional[dict]) -> list:
+    """The release-bot tags whose dotless form is the branch's digits. The
+    branch carries no dots, so v1.67.0, v16.7.0 and v1.6.70 all match 1670."""
+    match = BACKMERGE_HEAD.fullmatch((pr.get("head") or {}).get("ref") or "")
+    if not match or not facts:
+        return []
+    return [t for t in facts.get("tags") or [] if dotless(t.get("tag")) == match.group(1)]
+
+
+def tree_entry(tree: dict, path: str):
+    """A path's (mode, sha) in a tree map, None when the path is absent. An
+    absent path is an entry like any other: two trees agree on a path they
+    both lack."""
+    value = tree.get(path)
+    return tuple(value) if value is not None else None
+
+
+def tree_diff(left: dict, right: dict) -> set:
+    """The paths whose entry differs between two tree maps, in either direction
+    (added, removed, changed content or changed mode)."""
+    return {path for path in left.keys() | right.keys() if tree_entry(left, path) != tree_entry(right, path)}
+
+
+def path_list(paths) -> str:
+    """The paths sorted and joined, capped so one reason stays readable."""
+    names = sorted(paths)
+    text = ", ".join(names[:LIST_CAP])
+    return text + (f" and {len(names) - LIST_CAP} more" if len(names) > LIST_CAP else "")
+
+
+def tree_problems(trees: dict) -> list:
+    """The content checks of a back-merge over its five tree maps (see
+    backmerge_problems for the rule). B is the merge base, P1 and P2 the
+    parents, H the head and D dev's tip now. S is what main changed (B against
+    P2) and T what the merge brings into dev (P1 against H)."""
+    base, parent1, parent2, head, dev = (trees[name] for name in TREE_NAMES)
+    main_side, dev_side = tree_diff(base, parent2), tree_diff(parent1, head)
+    problems = []
+    # The decision can be made on an older dev commit than the one the merge
+    # lands on. If dev has since changed one of main's paths, or the
+    # changelog, the merge would combine both changes with no person looking,
+    # so those entries must still be what parent 1 has. This holds at decision
+    # time; a batch train rollup that also carries another approved change to
+    # one of main's paths is combined by the train itself, so keeping such a
+    # back-merge apart from those members is the train's job.
+    moved = {p for p in main_side | {CHANGELOG} if tree_entry(dev, p) != tree_entry(parent1, p)}
+    if moved:
+        problems.append(f"dev moved: changed on dev after parent 1, a person merges {path_list(moved)}")
+    extra = dev_side - main_side
+    if extra:
+        problems.append(f"paths: changed between parent 1 and the head but not on main: {path_list(extra)}")
+    if CHANGELOG in dev_side:
+        problems.append("CHANGELOG.md: changes between parent 1 and the head; it keeps dev's side")
+    dropped = {p for p in main_side - {CHANGELOG} if tree_entry(head, p) != tree_entry(parent2, p)}
+    if dropped:
+        problems.append(f"main's changes: the head differs from parent 2 at {path_list(dropped)}")
+    both = {p for p in main_side if tree_entry(parent1, p) != tree_entry(base, p)}
+    if both:
+        problems.append(f"both sides: changed on main and on dev, a person merges {path_list(both)}")
+    return problems
+
+
+def backmerge_problems(pr: dict, facts: Optional[dict]) -> list:
+    """One reason per failed check of a release back-merge, empty when all
+    pass. The merge must be dev (parent 1) plus the release tag (parent 2) and
+    nothing else. The head branch can be pushed to after the release bot opens
+    it, and the decision runs again on each push, so every check reads the
+    head commit's own parents and whole trees, never the branch's name or the
+    pull request's file list.
+
+    The content rule, over the trees of B (the merge base of the parents), P1
+    (parent 1), P2 (parent 2, the tag's commit), H (the head) and D (dev's tip
+    now, which can be ahead of P1). An entry is a path's (mode, sha), and an
+    absent path is an entry too. S is the set of
+    paths whose entry differs between B and P2 (what main changed); T is the
+    set that differs between P1 and H (what the merge brings into dev).
+    - T is inside S: the merge changes nothing on dev that main did not.
+    - CHANGELOG.md is not in T: it keeps dev's side.
+    - For every path in S but CHANGELOG.md, H's entry is P2's: main's changes
+      are taken whole and none is dropped.
+    - For every path in S, P1's entry is B's: a path changed on both sides
+      goes to a person.
+    - For every path in S and for CHANGELOG.md, D's entry is P1's: dev has
+      not changed them since parent 1, or a person merges.
+
+    `facts` is backmerge_facts()'s dict, or None when it could not be read. A
+    missing key is a problem of its own, never a pass:
+    - parents: the head commit's parent shas, in order.
+    - tags: [{"tag", "commit"}] for the release tags with a GitHub Release by
+      the release bot whose dotless form is the branch's digits ("commit" is
+      the peeled commit sha, None when the tag does not point at a commit).
+    - parent1_on_dev: True when parent 1 is dev's tip or one of its ancestors.
+    - tag_on_main: True when there is exactly one tag and its commit is
+      main's tip or one of its ancestors.
+    - train_json: {tag: text} of release/train.json at each of those tags'
+      commits, None for a missing file. Its "release" must be the tag itself,
+      with the "v".
+    - trees: {"base", "parent1", "parent2", "head", "dev"}, each
+      {path: [mode, sha]} for every entry that is not a tree (files, symlinks,
+      submodules), or None when that tree could not be read. "dev" is dev's
+      tip when the facts were read.
+    - trees_truncated: True when any tree listing was cut short.
+    """
+    if facts is None:
+        return ["back-merge facts could not be read"]
+    match = BACKMERGE_HEAD.fullmatch((pr.get("head") or {}).get("ref") or "")
+    if not match:
+        return ["the head branch is not a back-merge branch"]
+    problems = []
+    for key in ("parents", "tags", "parent1_on_dev", "tag_on_main", "train_json", "trees", "trees_truncated"):
+        if key not in facts:
+            problems.append(f"facts: {key} was not read")
+    parents = facts.get("parents") or []
+    if len(parents) != 2:
+        problems.append(f"parents: the head commit has {len(parents)} parents, not exactly 2")
+    tags = backmerge_tags(pr, facts)
+    tag = tags[0] if len(tags) == 1 else None
+    if not tag:
+        named = ", ".join(sorted(str(t.get("tag")) for t in tags))
+        problems.append(
+            f"tag: {len(tags)} release-bot tags match {match.group(1)}, not exactly 1"
+            + (f" ({named})" if tags else "")
+        )
+    if tag and tag.get("commit") is None:
+        problems.append(f"tag: {tag['tag']} does not point at a commit")
+    elif tag and len(parents) == 2 and parents[1] != tag.get("commit"):
+        problems.append(f"parent 2: {parents[1]} is not the commit of {tag['tag']} ({tag.get('commit')})")
+    if "parent1_on_dev" in facts and facts["parent1_on_dev"] is not True:
+        problems.append(f"parent 1: {parents[0] if parents else 'none'} is not on {BASE}")
+    if tag and tag.get("commit") is not None and "tag_on_main" in facts and facts["tag_on_main"] is not True:
+        problems.append(f"tag: {tag['tag']} ({tag['commit']}) is not on {MAIN}")
+    if tag:
+        # train.json names the release by the tag itself, with its "v". The
+        # check reads the tag's own commit, not dev.
+        version = tag["tag"]
+        text = (facts.get("train_json") or {}).get(tag["tag"])
+        try:
+            data = json.loads(text) if text is not None else None
+        except ValueError:
+            data = None
+            problems.append(f"train.json: {TRAIN_JSON} at {tag['tag']} does not parse as JSON")
+        else:
+            if text is None:
+                problems.append(f"train.json: {TRAIN_JSON} is missing at {tag['tag']}")
+            elif not isinstance(data, dict):
+                problems.append(f"train.json: {TRAIN_JSON} at {tag['tag']} is not a JSON object")
+            elif data.get("release") != version:
+                problems.append(
+                    f"train.json: release is {data.get('release')!r} at {tag['tag']}, not {version!r}"
+                )
+    if "trees" in facts:
+        trees = facts["trees"] if isinstance(facts["trees"], dict) else {}
+        if facts.get("trees_truncated"):
+            problems.append("trees: a tree listing is truncated, so the changed paths may be incomplete")
+        unread = [name for name in TREE_NAMES if not isinstance(trees.get(name), dict)]
+        if unread:
+            problems.append(f"trees: could not read the tree of {', '.join(unread)}")
+        elif not facts.get("trees_truncated"):
+            problems += tree_problems(trees)
+    return problems
+
+
 def decide(
     pr: dict,
     reviews: list,
@@ -421,10 +637,17 @@ def decide(
     tight: bool = False,
     scan: Sequence[str] = (),
     trusted: frozenset = frozenset(),
+    backmerge: Optional[dict] = None,
 ) -> dict:
     """Return {"action": "skip"|"wait"|"needs-human"|"train"|"approve", "reasons": [...], "head": sha,
     "withdraw": [review ids]}. `withdraw` is what act() dismisses: empty on
     approve and skip, else withdrawable()'s ids.
+
+    A release back-merge (is_backmerge) never reaches the reviewer gate: after
+    the open, fork, rollup, draft, base and label checks it is decided by
+    backmerge_problems() on `backmerge` (backmerge_facts()'s dict, None when
+    unread) and the scan alone. Any problem is needs-human (high); else tight
+    mode makes it train (medium), else it approves (low) with its own "body".
 
     `events` are the issue events (review requests); `assigner` is the bot
     login whose requests assign the reviewer. `edits` maps a review id
@@ -462,6 +685,28 @@ def decide(
     for label in (STOP_LABEL, HOLD_LABEL):
         if label in labels_of(pr):
             return out("wait", f"has {label}: a person decides")
+
+    if is_backmerge(pr):
+        # The scan stays on: a back-merge that touches policy files still
+        # needs a person, whatever the tag holds.
+        problems = backmerge_problems(pr, backmerge)
+        if scan:
+            problems.append("scan: " + "; ".join(scan))
+        if problems:
+            return {**out("needs-human", *problems), "tier": "high"}
+        tag = backmerge_tags(pr, backmerge)[0]["tag"]
+        checked = f"release back-merge checked mechanically against {tag}"
+        if tight:
+            return {
+                **out(
+                    "train",
+                    checked,
+                    "APPROVAL_MODE_TIGHT is 1: the lowest tier is medium",
+                    "medium: the train waits for an approval on the head by a person with write access",
+                ),
+                "tier": "medium",
+            }
+        return {**out("approve", checked), "tier": "low", "body": BACKMERGE_APPROVAL_BODY}
 
     reviewer = assigned_login(events, assigner)
     if not reviewer:
@@ -628,21 +873,140 @@ def scan_pr(repo: str, number: int, pr: dict) -> list:
     """risk_scan() on the pull request's files, read live. The base side is the
     merge base, which is what the files listing compares against."""
     files = gh_list(f"repos/{repo}/pulls/{number}/files?per_page=100")
-    head, merge_base = pr["head"]["sha"], {}
+    head, merge_base, unread = pr["head"]["sha"], {}, []
 
     def read(path, side):
         if side == "head":
             return read_file(repo, path, head)
         if "sha" not in merge_base:
-            merge_base["sha"] = gh(
+            sha = gh(
                 "api",
                 f"repos/{repo}/compare/{pr['base']['sha']}...{head}",
                 "--jq",
                 ".merge_base_commit.sha",
             ).strip()
+            # Only a full commit sha names the merge base: anything else, such
+            # as "null", could name a branch, so the base side is not read.
+            merge_base["sha"] = sha if SHA.fullmatch(sha) else None
+            if merge_base["sha"] is None:
+                unread.append("the merge base could not be read, so the scan could not compare against it")
+        if merge_base["sha"] is None:
+            return None
         return read_file(repo, path, merge_base["sha"])
 
-    return risk_scan(files, read)
+    hits = risk_scan(files, read)
+    return hits + unread
+
+
+def tag_commit(repo: str, tag: str) -> Optional[str]:
+    """The commit a tag points at: the ref's object, peeled through annotated
+    tag objects. None when it ends at anything but a commit."""
+    obj = json.loads(gh("api", f"repos/{repo}/git/ref/tags/{urllib.parse.quote(tag)}"))["object"]
+    for _ in range(5):  # a tag of a tag is legal; a long chain is not a release
+        if obj["type"] != "tag":
+            break
+        obj = json.loads(gh("api", f"repos/{repo}/git/tags/{obj['sha']}"))["object"]
+    return obj["sha"] if obj["type"] == "commit" else None
+
+
+def branch_commit(repo: str, branch: str) -> str:
+    """The commit sha a branch points at now. Every compare names shas, never
+    a branch, so a branch that moves during a run cannot change what a
+    compare answers."""
+    obj = json.loads(gh("api", f"repos/{repo}/git/ref/heads/{urllib.parse.quote(branch)}"))["object"]
+    if obj.get("type") != "commit" or not obj.get("sha"):
+        raise ValueError(f"{branch} does not point at a commit")
+    return obj["sha"]
+
+
+def compare_status(repo: str, base: str, head: str) -> str:
+    """The compare status of two commit shas: "identical" or "ahead" when
+    `base` is `head` or one of its ancestors."""
+    return gh("api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".status").strip()
+
+
+def read_tree(repo: str, sha: Optional[str]):
+    """(tree map, truncated) of a commit's whole tree: {path: [mode, sha]} for
+    every entry that is not a tree, so files, symlinks and submodules all
+    count. The map is None when the tree is unreadable (no sha, a 404, an
+    answer without a listing) or cut short, and `truncated` says which. Only a
+    full lowercase hex sha is requested: a name or a short value could resolve
+    to a different commit than the one meant, so it reads as unreadable."""
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        return None, False
+    try:
+        data = json.loads(gh("api", f"repos/{repo}/git/trees/{sha}?recursive=1"))
+    except subprocess.CalledProcessError as err:
+        if "HTTP 404" in (err.stderr or ""):
+            return None, False
+        raise
+    if not isinstance(data, dict) or not isinstance(data.get("tree"), list):
+        return None, False
+    if data.get("truncated") is not False:  # a missing flag is not an all-clear
+        return None, True
+    return {e["path"]: [e["mode"], e["sha"]] for e in data["tree"] if e.get("type") != "tree"}, False
+
+
+def backmerge_facts(repo: str, pr: dict) -> dict:
+    """The facts backmerge_problems() checks (its docstring has the shape),
+    read live through the API. A gh failure raises: a fact that cannot be read
+    is never a pass. Only the tags whose dotless form is the branch's digits
+    are resolved: no other tag can change the answer.
+
+    A draft release has no tag yet, so it is skipped. Branches are resolved to
+    commit shas first, and every compare is sha...sha. The five trees come
+    from the git trees API, which lists a whole tree or says it did not
+    (truncated); no file content is read except release/train.json. A branch
+    tip or merge base that is not a full lowercase hex sha is unread: the
+    compare it would feed reads false and its tree reads None."""
+    head = pr["head"]["sha"]
+    digits = BACKMERGE_HEAD.fullmatch(pr["head"]["ref"]).group(1)
+    dev, main = branch_commit(repo, BASE), branch_commit(repo, MAIN)
+    dev = dev if isinstance(dev, str) and SHA.fullmatch(dev) else None
+    main = main if isinstance(main, str) and SHA.fullmatch(main) else None
+    commit = json.loads(gh("api", f"repos/{repo}/commits/{head}"))
+    parents = [p["sha"] for p in commit.get("parents") or []]
+    tags = []
+    for release in gh_list(f"repos/{repo}/releases?per_page=100"):
+        tag = release.get("tag_name") or ""
+        if (
+            not release.get("draft")
+            and (release.get("author") or {}).get("login") == RELEASE_BOT_LOGIN
+            and dotless(tag) == digits
+        ):
+            tags.append({"tag": tag, "commit": tag_commit(repo, tag)})
+    on_dev = bool(parents) and dev is not None and compare_status(repo, parents[0], dev) in ON_BRANCH
+    # Only a single candidate is placed on main: several refuse anyway.
+    on_main = (
+        len(tags) == 1
+        and bool(tags[0]["commit"])
+        and main is not None
+        and compare_status(repo, tags[0]["commit"], main) in ON_BRANCH
+    )
+    train_json = {t["tag"]: read_file(repo, TRAIN_JSON, t["commit"]) for t in tags if t["commit"]}
+    # The merge base of the parents, then the five trees. A head without two
+    # parents has no base and no parent trees: they read as None. So does a
+    # merge base the compare did not name as a sha (an absent one prints as
+    # "null").
+    shas = {name: None for name in TREE_NAMES}
+    shas["head"], shas["dev"] = head, dev
+    if len(parents) == 2:
+        merge_base = gh("api", f"repos/{repo}/compare/{parents[0]}...{parents[1]}", "--jq", ".merge_base_commit.sha")
+        merge_base = merge_base.strip()
+        shas.update(base=merge_base if SHA.fullmatch(merge_base) else None, parent1=parents[0], parent2=parents[1])
+    trees, truncated = {}, False
+    for name in TREE_NAMES:
+        trees[name], cut = read_tree(repo, shas[name])
+        truncated = truncated or cut
+    return {
+        "parents": parents,
+        "tags": tags,
+        "parent1_on_dev": on_dev,
+        "tag_on_main": on_main,
+        "train_json": train_json,
+        "trees": trees,
+        "trees_truncated": truncated,
+    }
 
 
 def sweep_numbers(repo: str, approver: str) -> list:
@@ -729,7 +1093,7 @@ def act(repo: str, number: int, pr: dict, reviews: list, result: dict, approver:
         if not on_head:
             if blocked():
                 return
-            body = (
+            body = result.get("body") or (
                 "Approved automatically: a passing low-tier devflow agent review on this commit. "
                 "The change still lands only through the dev merge queue and its required checks."
             )
@@ -759,7 +1123,10 @@ def process(
     edits = review_edits(repo, number)
     logins = {(pr.get("user") or {}).get("login"), assigned_login(events, approver)} - {None}
     permissions = {lower(login): permission(repo, login) for login in logins}
-    result = decide(pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr), trusted)
+    backmerge = backmerge_facts(repo, pr) if is_backmerge(pr) else None
+    result = decide(
+        pr, reviews, events, edits, permissions, approver, tight, scan_pr(repo, number, pr), trusted, backmerge=backmerge
+    )
     print(json.dumps({"pr": number, **result}, indent=2))
     write_summary(result, number, observe)
     if not (observe or dry_run):
@@ -796,6 +1163,11 @@ def main(argv=None) -> int:
         except subprocess.CalledProcessError as err:
             # One pull request's failure never stops the sweep; the run still fails.
             print(f"#{number}: gh failed: {' '.join(err.cmd)}\n{err.stderr}", file=sys.stderr)
+            failed += 1
+        except Exception as err:  # noqa: BLE001 - any failure on one pull request is that one's failure
+            # A fact that could not be read or parsed is never a pass, and it
+            # does not stop the pull requests after it.
+            print(f"#{number}: failed: {type(err).__name__}: {err}", file=sys.stderr)
             failed += 1
     return 2 if failed else 0
 

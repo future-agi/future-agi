@@ -39,7 +39,7 @@ function sortRows(rows, sort) {
 function CardActions({ data, context }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
-  const oauth = data.kind === "oauth";
+  const oauth = data.kind === "oauth" && context.connectorsAvailable !== false;
   const rotatable =
     !oauth &&
     data.status === "active" &&
@@ -136,9 +136,9 @@ export default function CredentialCards({ rows, context, formatDate }) {
           </span>,
           row.last_used_at ? (
             <span key="used">Last used {when(row.last_used_at)}</span>
-          ) : (
+          ) : row.kind === "oauth" ? (
             "Never used"
-          ),
+          ) : null, // The use of a token or an API key is not recorded.
         ]}
         renderStatus={(row) => {
           const status = statusOf(row.status);

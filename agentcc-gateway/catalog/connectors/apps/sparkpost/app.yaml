@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sparkpost"
-version: "1.0.0"
+version: "1.0.1"
 name: "SparkPost"
 description: "High-volume transactional email delivery and predictive deliverability analytics API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.sparkpost.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.sparkpost.com/api/"

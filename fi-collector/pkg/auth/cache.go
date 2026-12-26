@@ -33,6 +33,7 @@ func KeyFingerprint(apiKey string) string {
 
 type cacheEntry struct {
 	result            *ResolveResult
+	apiKeyID          string
 	fetchedAt         time.Time
 	lastRevokeCheckMs atomic.Int64
 }
@@ -49,13 +50,16 @@ func (e *cacheEntry) isWarm(warmTTL time.Duration) bool {
 // — they always hit PG (deduplicated by singleflight). This prevents
 // unbounded memory growth from scanners sending random keys.
 type cache struct {
-	m                sync.Map
-	ttl              time.Duration
-	warmTTL          time.Duration
-	generations      [64]keyGeneration
-	projectGenMu     sync.Mutex
-	orgProjectGen    map[string]uint64
-	globalProjectGen uint64
+	m                 sync.Map
+	ttl               time.Duration
+	warmTTL           time.Duration
+	generations       [64]keyGeneration
+	apiKeyGenerations [64]keyGeneration
+	apiKeyIndexMu     sync.Mutex
+	apiKeyKeys        map[string]map[string]struct{}
+	projectGenMu      sync.Mutex
+	orgProjectGen     map[string]uint64
+	globalProjectGen  uint64
 }
 
 type projectEpoch struct {
@@ -85,7 +89,9 @@ func (c *cache) get(key string) (*cacheEntry, string) {
 		return e, "warm"
 	}
 	// An expired observation must not evict a concurrent fresh replacement.
-	c.m.CompareAndDelete(key, e)
+	if c.m.CompareAndDelete(key, e) {
+		c.removeAPIKeyIndex(e.apiKeyID, key)
+	}
 	return nil, "miss"
 }
 
@@ -107,13 +113,43 @@ func (c *cache) peek(key string) (*cacheEntry, string) {
 }
 
 func (c *cache) putPositive(key string, result *ResolveResult) {
+	c.putPositiveWithAPIKeyID(key, "", result)
+}
+
+func (c *cache) putPositiveWithAPIKeyID(key, apiKeyID string, result *ResolveResult) {
 	now := time.Now()
 	e := &cacheEntry{
 		result:    result,
+		apiKeyID:  apiKeyID,
 		fetchedAt: now,
 	}
 	e.lastRevokeCheckMs.Store(now.UnixMilli())
 	c.m.Store(key, e)
+	if apiKeyID != "" {
+		c.apiKeyIndexMu.Lock()
+		if c.apiKeyKeys == nil {
+			c.apiKeyKeys = make(map[string]map[string]struct{})
+		}
+		if c.apiKeyKeys[apiKeyID] == nil {
+			c.apiKeyKeys[apiKeyID] = make(map[string]struct{})
+		}
+		c.apiKeyKeys[apiKeyID][key] = struct{}{}
+		c.apiKeyIndexMu.Unlock()
+	}
+}
+
+func (c *cache) removeAPIKeyIndex(apiKeyID, ck string) {
+	if c == nil || apiKeyID == "" {
+		return
+	}
+	c.apiKeyIndexMu.Lock()
+	if set := c.apiKeyKeys[apiKeyID]; set != nil {
+		delete(set, ck)
+		if len(set) == 0 {
+			delete(c.apiKeyKeys, apiKeyID)
+		}
+	}
+	c.apiKeyIndexMu.Unlock()
 }
 
 func (c *cache) addProjects(key string, projects map[string]string) {

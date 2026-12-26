@@ -152,6 +152,11 @@ export function fakeApi(overrides = {}) {
     get: vi.fn(async () => detail),
     create: vi.fn(async () => detail),
     rollback: vi.fn(async () => detail),
+    redeploy: vi.fn(async () => detail),
+    revisionsList: vi.fn(async () => detail.revisions),
+    logsList: vi.fn(async () => []),
+    updateScaling: vi.fn(async () => detail),
+    updateTracing: vi.fn(async () => detail),
     rotateToken: vi.fn(async () => detail),
     remove: vi.fn(async () => ({
       id: ID,
@@ -218,7 +223,8 @@ export function emptyHosted(overrides = {}) {
  * Render a page under the shell's route shapes with a fake Omega client.
  * `parts` lists the product parts the server says work today
  * (omega_rollout/readiness.py): none by default, as on every deployment until
- * a part ships; every product is admitted.
+ * a part ships; every product is admitted. `displayMode` is the installation's
+ * mode: self-hosted by default, "cloud" where plan limits apply.
  */
 export function renderDeployments(
   element,
@@ -227,6 +233,7 @@ export function renderDeployments(
     route = "/dashboard/deployments",
     parts = [],
     hosted = emptyHosted(),
+    displayMode = "oss",
   } = {},
 ) {
   const queryClient = new QueryClient({
@@ -236,7 +243,7 @@ export function renderDeployments(
     },
   });
   queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
-    data: capabilitiesAnswer({ parts }),
+    data: capabilitiesAnswer({ parts, displayMode }),
   });
   function Wrapper({ children }) {
     return (

@@ -269,7 +269,7 @@ describe("ObserveHandoff", () => {
     );
   });
 
-  it("only closes when no code agent can take the project", async () => {
+  it("offers to build an environment when no code agent can take the project, with Close as the secondary action", async () => {
     serve(axios, {
       [`GET ${LIST}`]: { results: [] },
     });
@@ -289,11 +289,23 @@ describe("ObserveHandoff", () => {
         "No agent with an environment can take this project yet.",
       ),
     ).toBeInTheDocument();
-    // The footer's Close, not the corner icon: it is the only action.
+    expect(
+      screen.getByText(
+        "Build an environment for a code agent first, then link this project to that agent.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Build environment" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments?build=1");
     expect(
       screen.queryByRole("button", { name: "Link and continue" }),
     ).toBeNull();
-    fireEvent.click(screen.getByText("Close", { selector: "button" }));
+    // The footer's Close, not the corner icon: secondary, not the purple
+    // main action.
+    const close = screen.getByText("Close", { selector: "button" });
+    expect(close).toHaveClass("MuiButton-outlinedInherit");
+    expect(close).not.toHaveClass("MuiButton-containedPrimary");
+    fireEvent.click(close);
     expect(onClose).toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });

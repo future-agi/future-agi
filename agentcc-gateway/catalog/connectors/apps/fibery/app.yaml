@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fibery"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fibery"
 description: "Connected product discovery, feedback linking, and customizable work databases."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://the.fibery.io/@public/User_Guide"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://the.fibery.io/@public/User_Guide"

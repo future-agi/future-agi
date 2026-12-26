@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "apigee"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Apigee"
 description: "Manage Google Apigee API proxies, API products, developer apps, and environment KeyValueMaps."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/apigee/docs/reference/apis/apigee/rest"

@@ -83,7 +83,7 @@ const DatasetSelectDropDown = React.forwardRef(
             sx={{ paddingX: theme.spacing(1), paddingTop: theme.spacing(1) }}
             color="text.secondary"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             {labelText}
           </Typography>

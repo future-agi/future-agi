@@ -198,7 +198,12 @@ export default function StoredSettingsDialog({
             <Alert
               severity="warning"
               action={
-                <Button color="inherit" disabled={busy} onClick={reload}>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  disabled={busy}
+                  onClick={reload}
+                >
                   Reload
                 </Button>
               }

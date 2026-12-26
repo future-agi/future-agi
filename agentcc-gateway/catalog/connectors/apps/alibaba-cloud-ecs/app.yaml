@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "alibaba-cloud-ecs"
-version: "1.0.0"
+version: "1.0.1"
 name: "Alibaba Cloud ECS"
 description: "Orchestrate Alibaba Cloud Elastic Compute Service instances, disks, snapshots, and security groups."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-overview"

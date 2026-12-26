@@ -171,6 +171,7 @@ export default function DiagnosisPane({
   );
 
   const oneOffGroups = groupOneOffs(analysis.oneOffs);
+  const disagreementGroups = groupOneOffs(analysis.evalDisagreements ?? []);
 
   return (
     <Box sx={{ flex: 1, overflowY: "auto", minHeight: 0, px: 2.5, py: 2 }}>
@@ -185,7 +186,7 @@ export default function DiagnosisPane({
         <Stack direction="row" alignItems="flex-start" spacing={1.25}>
           <Iconify
             icon="solar:lightbulb-bolt-linear"
-            width={15}
+            width={14}
             sx={{ color: "status.discovery.solid", flexShrink: 0, mt: "2px" }}
           />
           <Box>
@@ -233,6 +234,31 @@ export default function DiagnosisPane({
           </Box>
         </Box>
       )}
+
+      {disagreementGroups.length > 0 && (
+        <Box sx={{ mt: 2.5 }} data-testid="eval-disagreements">
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            Passed by your evals, flagged by Omega
+          </Typography>
+          <Typography
+            sx={{ typography: "s3", color: "text.subtitle", mt: 0.25, mb: 1 }}
+          >
+            Your evals passed these goals, but Omega saw an issue on the call.
+            They are not counted as broken goals.
+          </Typography>
+          <Box sx={{ ...listFrame, py: 0.5 }}>
+            {disagreementGroups.map((group) => (
+              <OneOffGroup
+                key={group.phrase}
+                phrase={group.phrase}
+                ways={group.ways}
+                callIds={group.callIds}
+                onViewCalls={onViewCalls}
+              />
+            ))}
+          </Box>
+        </Box>
+      )}
     </Box>
   );
 }
@@ -252,6 +278,7 @@ DiagnosisPane.propTypes = {
     }),
     goals: PropTypes.array,
     oneOffs: PropTypes.array,
+    evalDisagreements: PropTypes.array,
   }).isRequired,
   isLoading: PropTypes.bool,
   isRequesting: PropTypes.bool,

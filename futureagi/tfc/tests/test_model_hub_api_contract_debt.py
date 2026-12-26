@@ -1092,7 +1092,7 @@ def test_model_hub_ai_writer_and_custom_model_mutations_have_request_contracts()
             "/model-hub/experiments/v2/{experiment_id}/rerun-cells/",
         ): "ExperimentRerunCells",
         ("POST", "/model-hub/experiments/v2/{experiment_id}/stop/"): (
-            "ModelHubEmptyRequest"
+            "ExperimentRunSelection"
         ),
         ("POST", "/model-hub/experiments/{experiment_id}/add-eval/"): (
             "UserEvalMutationRequest"

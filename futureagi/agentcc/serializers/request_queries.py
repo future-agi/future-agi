@@ -1,10 +1,13 @@
 """Public filters for gateway request logs and overview analytics."""
 
 import re
+from datetime import timedelta
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from agentcc.models.request_log import AgentccRequestLog
+from agentcc.services.request_log_facts import AGENT_STEPS
 
 # `AgentccRequestLog.api_key_id` holds the gateway's own key id — the value the
 # proxy stamps on each log and the one log ingestion matches against
@@ -71,6 +74,24 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
         allow_blank=True,
         help_text="Comma-separated connected account pool IDs.",
     )
+    VALID_BILLING_MODES = frozenset({"managed", "byok"})
+
+    billing_mode = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated billing modes (managed, byok).",
+    )
+
+    def validate_billing_mode(self, value):
+        if not value:
+            return value
+        modes = [token.strip() for token in value.split(",")]
+        if any(mode not in self.VALID_BILLING_MODES for mode in modes):
+            raise serializers.ValidationError(
+                "Enter comma-separated billing modes from: managed, byok."
+            )
+        return value
+
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."
@@ -81,6 +102,52 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     min_status_code = serializers.IntegerField(required=False)
     max_status_code = serializers.IntegerField(required=False)
     is_error = serializers.BooleanField(required=False)
+    error_category = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Comma-separated error categories: denied (an MCP tool call the "
+            "gateway refused), budget, rate_limit or provider. Any other than "
+            "denied alone needs started_after or run_id."
+        ),
+    )
+    run_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated agent run ids (x-agentcc-run-id).",
+    )
+    agent_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after "
+            "or run_id."
+        ),
+    )
+    step = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            f"Comma-separated agent steps ({', '.join(AGENT_STEPS)}). Needs "
+            "started_after or run_id."
+        ),
+    )
+    policy_variant = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Comma-separated routing policy variants (stable, candidate). Needs "
+            "started_after or run_id."
+        ),
+    )
+    error_class = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Comma-separated error classes: requests with at least one upstream "
+            "attempt that failed in one of them. Needs started_after or run_id."
+        ),
+    )
     cache_hit = serializers.BooleanField(required=False)
     fallback_used = serializers.BooleanField(required=False)
     guardrail_triggered = serializers.BooleanField(required=False)
@@ -96,3 +163,38 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     q = serializers.CharField(required=False, allow_blank=True)
     search = serializers.CharField(required=False, allow_blank=True)
     ordering = serializers.CharField(required=False)
+
+
+class GatewayRunQuerySerializer(serializers.Serializer):
+    """The window the runs list groups requests in; bounded, as it reads them all."""
+
+    MAX_WINDOW = timedelta(days=31)
+    DEFAULT_WINDOW = timedelta(hours=24)
+
+    start = serializers.DateTimeField(
+        required=False, help_text="Window start; 24 hours before end by default."
+    )
+    end = serializers.DateTimeField(
+        required=False, help_text="Window end; now by default."
+    )
+    q = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=255,
+        help_text="Runs with a request whose run, agent, workflow, step or model has it.",
+    )
+    page = serializers.IntegerField(required=False, min_value=1)
+    limit = serializers.IntegerField(
+        required=False, min_value=1, help_text="Runs per page, at most 100."
+    )
+
+    def validate(self, attrs):
+        end = attrs.get("end") or timezone.now()
+        start = attrs.get("start") or end - self.DEFAULT_WINDOW
+        if start >= end:
+            raise serializers.ValidationError("start must be before end.")
+        if end - start > self.MAX_WINDOW:
+            raise serializers.ValidationError(
+                f"Choose a time range of at most {self.MAX_WINDOW.days} days."
+            )
+        return {**attrs, "start": start, "end": end}

@@ -54,6 +54,7 @@ objectStorage:
   # Any S3-compatible service; here a MinIO you run in the cluster.
   backend: minio
   bucket: futureagi-uploads
+  privateBucket: futureagi-private
   existingSecret: futureagi-s3
   external:
     endpoint: http://minio.storage.svc.cluster.local:9000

@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { getConditionalNodeDefaultValues } from "./common";
+import {
+  getConditionalNodeDefaultValues,
+  getConditionalNodeValidation,
+} from "./common";
 
-const allColumns = [{ headerName: "input", field: "col_input" }];
+const allColumns = [
+  { headerName: "input", field: "col_input" },
+  { headerName: "payload", field: "col_payload" },
+];
 
 // Saved metadata is snake_case (the shape transformFormToApi writes): branch_type,
 // branch_node_config. The transform must read those keys and rebuild camelCase form values.
@@ -53,5 +59,45 @@ describe("getConditionalNodeDefaultValues", () => {
       type: "run_prompt",
       config: null,
     });
+  });
+
+  it("round-trips dot-notation and array-indexed criteria between names and column IDs", () => {
+    const schema = getConditionalNodeValidation(allColumns, false);
+    const parsed = schema.parse({
+      newColumnName: "tier_check",
+      config: [
+        {
+          branchType: "if",
+          condition:
+            "{{payload.user.tier}} == 'pro' and {{ payload.items[0].name }} == 'alpha'",
+          branchNodeConfig: {
+            type: "static_value",
+            config: { value: "match" },
+          },
+        },
+      ],
+    });
+
+    expect(parsed.config[0].condition).toBe(
+      "{{col_payload.user.tier}} == 'pro' and {{col_payload.items[0].name}} == 'alpha'",
+    );
+
+    const restored = getConditionalNodeDefaultValues(
+      {
+        new_column_name: "tier_check",
+        config: [
+          {
+            branch_type: "if",
+            condition: parsed.config[0].condition,
+            branch_node_config: parsed.config[0].branchNodeConfig,
+          },
+        ],
+      },
+      allColumns,
+    );
+
+    expect(restored.config[0].condition).toBe(
+      "{{payload.user.tier}} == 'pro' and {{payload.items[0].name}} == 'alpha'",
+    );
   });
 });

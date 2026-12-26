@@ -18,14 +18,21 @@ from litellm.llms.custom_llm import CustomLLM, ModelResponse
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.ai_model import AIModel
-from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
-from model_hub.services.custom_endpoint import post_custom_endpoint
+from model_hub.services.custom_endpoint import CustomEndpointError, post_custom_endpoint
+from model_hub.services.huggingface_access import (
+    HubAccessTokenNeeded,
+    hub_client_token,
+    hub_headers,
+    needs_access_token,
+    organization_hub_token,
+)
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
+    MODEL_VALIDATION_FAILED,
     VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
@@ -37,12 +44,8 @@ from model_hub.utils.custom_model_credentials import (
     vertex_sign_in_failed,
     vertex_token_exchange_error,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
-from tfc.settings.settings import (
-    HUGGINGFACE_API_TOKEN,
-    HUGGINGFACE_API_TOKEN_1,
-    HUGGINGFACE_API_TOKEN_2,
-)
 from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.types import ClickhouseDatatypes
@@ -373,7 +376,8 @@ def _validated_completion(provider, **kwargs):
     # Last check on what LiteLLM receives before the validation call, which
     # always carries the credentials being saved.
     check_litellm_payload_credentials(kwargs, provider, org_credential=True)
-    return litellm.completion(**kwargs)
+    with guarded_litellm_client(kwargs, provider=provider) as client_kwargs:
+        return litellm.completion(**kwargs, **client_kwargs)
 
 
 def validate_model_working(model_name, api_key, provider):
@@ -384,7 +388,7 @@ def validate_model_working(model_name, api_key, provider):
     # from the environment.
     credential_error = custom_model_credential_error(provider, api_key)
     if credential_error:
-        return Exception(credential_error)
+        return CustomModelCredentialError(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -401,7 +405,7 @@ def validate_model_working(model_name, api_key, provider):
             # at run time; a blank one is no key, and the AWS keys are used.
             bedrock_keys = bedrock_api_keys(api_key)
             if len(bedrock_keys) > 1:
-                return Exception(BEDROCK_API_KEYS_CONFLICT)
+                return CustomModelCredentialError(BEDROCK_API_KEYS_CONFLICT)
             if bedrock_keys:
                 api_key = {
                     "key": bedrock_keys[0],
@@ -413,13 +417,19 @@ def validate_model_working(model_name, api_key, provider):
                     for name, value in api_key.items()
                     if name not in ("key", "api_key")
                 }
-        if "key" in api_key.keys():
+        if "key" in api_key.keys() and not (
+            provider == "custom" or provider.startswith("custom_")
+        ):
             # The saved provider is pinned so the model name cannot pick a
             # provider that ignores this key (such as SageMaker) and signs
             # with the environment's credentials instead.
             key_kwargs = {**payload, "api_key": api_key["key"]}
             if provider == "openai":
                 key_kwargs["model"] = "openai/" + key_kwargs["model"]
+                # An OpenAI-compatible server is checked at its own address,
+                # as at run time; its key never goes to api.openai.com.
+                if api_key.get("api_base"):
+                    key_kwargs["api_base"] = api_key["api_base"]
             else:
                 key_kwargs["custom_llm_provider"] = provider
             if provider == "bedrock":
@@ -477,10 +487,15 @@ def validate_model_working(model_name, api_key, provider):
                 response = _validated_completion(provider, **payload)
             else:
                 try:
-                    config = api_key["config_json"]
+                    wrapped = (
+                        api_key.get("config_json")
+                        if isinstance(api_key, dict)
+                        else None
+                    )
+                    config = wrapped if isinstance(wrapped, dict) else api_key
                     url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
-                        raise Exception("Please provide the API Base.")
+                        raise CustomEndpointError("Please provide the API Base.")
                     response = post_custom_endpoint(
                         url=url,
                         headers=config.get("headers", {}),
@@ -494,7 +509,7 @@ def validate_model_working(model_name, api_key, provider):
                         reason = HTTPStatus(response.status_code).phrase
                         # Credentials can be embedded in the URL path as well
                         # as its query, so never repeat the configured URL.
-                        raise Exception(
+                        raise CustomEndpointError(
                             f"Custom model endpoint answered {response.status_code} "
                             f"{reason}. API Base URL must be the full "
                             "chat-completions URL, such as "
@@ -503,38 +518,43 @@ def validate_model_working(model_name, api_key, provider):
                         )
                     response.raise_for_status()
                     return response.text
+                except CustomEndpointError as e:
+                    return e
                 except Exception as e:
-                    return Exception(e)
+                    logger.warning(
+                        "custom_model_endpoint_validation_failed",
+                        provider=provider,
+                        error_type=type(e).__name__,
+                    )
+                    return Exception(MODEL_VALIDATION_FAILED)
             return response.choices[0].message.content
 
+    except CustomModelCredentialError as e:
+        return e
     except Exception as e:
         token_exchange_error = vertex_token_exchange_error(e)
         if token_exchange_error:
-            return Exception(token_exchange_error)
+            return CustomModelCredentialError(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
-        # breadcrumb. See CORE-BACKEND-119X.
+        # breadcrumb. Never log or return raw upstream error text: it may carry
+        # credentials or internal response bodies. See CORE-BACKEND-119X.
         if vertex_sign_in_failed(e):
             # A fixed message; Google's token endpoint reply is not shown.
             logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
-            return Exception(VERTEX_SIGN_IN_FAILED)
+            return CustomModelCredentialError(VERTEX_SIGN_IN_FAILED)
         if isinstance(e, CustomModelCredentialError):
             # Our own fixed message (e.g. an invalid saved Vertex AI location).
-            return Exception(str(e))
-        logger.warning(f"An error occurred: {str(e)}")
-        status = False
-        try:
-            error_message = str(e).split("litellm.")[1].split("Traceback")[0]
-            status = True
-            return Exception(error_message)
-        except Exception as e:
-            if status:
-                return Exception(error_message)
-            else:
-                return Exception(str(e))
+            return e
+        logger.warning(
+            "custom_model_validation_failed",
+            provider=provider,
+            error_type=type(e).__name__,
+        )
+        return Exception(MODEL_VALIDATION_FAILED)
 
 
 async def send_message_to_channel_async(
@@ -725,22 +745,65 @@ def broadcast_to_uuid(uuid, data, organization_id=None):
             new_loop.close()
 
 
-# Function to load huggingface dataset with token rotation
+# Rows read to infer the schema of a pinned dataset that declares none.
+_SCHEMA_SAMPLE_ROWS = 100
+
+
+def _pinned_schema(snapshot):
+    """The features of a pinned streaming dataset.
+
+    CSV and JSON files often come without a declared schema, and a streaming
+    dataset then has no features; infer them from the first rows at the same
+    commit.
+    """
+    if snapshot.features is not None:
+        return snapshot.features
+    from tfc.utils.lazy_extras import load_extra
+
+    rows = list(snapshot.take(_SCHEMA_SAMPLE_ROWS))
+    if not rows:
+        raise ValueError("The selected split has no rows to read a schema from")
+    return load_extra("datasets", "ml").Dataset.from_list(rows).features
+
+
+# Function to load huggingface dataset with the organization's token, if any
 def load_hf_dataset_with_retries(
-    dataset_name, config_name, split, organization_id, max_reties=3, streaming=True
+    dataset_name,
+    config_name,
+    split,
+    organization_id,
+    max_reties=3,
+    streaming=True,
+    revision=None,
 ):
-    auth_token = ApiKey.objects.filter(
-        organization_id=organization_id, provider="huggingface"
-    ).first()
-    hf_token = (
-        auth_token._actual_key
-        if auth_token and auth_token._actual_key
-        else HUGGINGFACE_API_TOKEN
-    )
+    # The organization's own saved Hugging Face key, or no token. The
+    # platform's token is never used for an organization's import.
+    hf_token = organization_hub_token(organization_id)
     for attempt in range(max_reties):
         try:
+            if revision:
+                # A pinned commit: the dataset viewer only serves the latest
+                # snapshot, so read the schema and rows from the commit itself.
+                from tfc.utils.lazy_extras import load_extra
+
+                snapshot = load_extra("datasets", "ml").load_dataset(
+                    dataset_name,
+                    name=config_name,
+                    split=split,
+                    streaming=True,
+                    token=hub_client_token(hf_token),
+                    revision=revision,
+                )
+                if streaming:
+                    return snapshot
+                return {
+                    "features": [
+                        {"name": name, "type": feature}
+                        for name, feature in _pinned_schema(snapshot).to_dict().items()
+                    ]
+                }
             if not streaming:
-                headers = {"Authorization": f"Bearer {hf_token}"}
+                headers = hub_headers(hf_token)
                 API_URL = f"https://datasets-server.huggingface.co/first-rows?dataset={dataset_name}&config={config_name}&split={split}"
                 response = requests.get(API_URL, headers=headers, timeout=30)
                 response.raise_for_status()
@@ -754,25 +817,25 @@ def load_hf_dataset_with_retries(
                     name=config_name,
                     split=split,
                     streaming=streaming,
-                    token=hf_token,
+                    token=hub_client_token(hf_token),
                 )
                 return hf_dataset
         except (
             HfHubHTTPError,
             requests.exceptions.ConnectionError,
             requests.exceptions.HTTPError,
-        ):
-            if hf_token == HUGGINGFACE_API_TOKEN:
-                hf_token = HUGGINGFACE_API_TOKEN_1
-            elif hf_token == HUGGINGFACE_API_TOKEN_1:
-                hf_token = HUGGINGFACE_API_TOKEN_2
-            else:
-                hf_token = HUGGINGFACE_API_TOKEN
+        ) as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.error(
-                f"Error in loading huggingface dataset attempt({attempt + 1}). Retrying with another token"
+                "huggingface_dataset_load_attempt_failed",
+                attempt=attempt + 1,
+                error_type=type(e).__name__,
             )
             time.sleep(2**attempt)
         except Exception as e:
+            if needs_access_token(e, hf_token):
+                raise HubAccessTokenNeeded() from e
             logger.exception(f"Error fetching Huggingface Dataset: {e}")
             raise e
     return None

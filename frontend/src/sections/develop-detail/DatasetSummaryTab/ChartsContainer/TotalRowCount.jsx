@@ -5,8 +5,8 @@ import React from "react";
 const TotalRowCount = ({ value, ...rest }) => {
   return value || value === 0 ? (
     <Typography
-      fontSize={"12px"}
-      lineHeight={"20px"}
+      fontSize={"11px"}
+      lineHeight={"18px"}
       fontWeight={"fontWeightMedium"}
       {...rest}
     >

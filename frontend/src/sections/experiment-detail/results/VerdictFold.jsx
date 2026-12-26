@@ -61,10 +61,10 @@ const PHONE_TEXT_SX = {
 };
 
 const TONE_ICON = {
-  worse: { icon: "mdi:alert-circle", color: "error.main" },
-  better: { icon: "mdi:check-circle-outline", color: "success.main" },
-  mixed: { icon: "mdi:alert-outline", color: "warning.main" },
-  tie: { icon: "mdi:approximately-equal", color: "text.secondary" },
+  worse: { icon: "solar:danger-circle-linear", color: "error.main" },
+  better: { icon: "solar:check-circle-linear", color: "success.main" },
+  mixed: { icon: "solar:danger-triangle-linear", color: "warning.main" },
+  tie: { icon: "solar:minus-circle-linear", color: "text.secondary" },
 };
 
 /** The one sentence with its own link (`… it fails [T25], which …`). */
@@ -106,7 +106,7 @@ function SentenceWithLink({ item, wrap }) {
     >
       <Iconify
         icon={tone.icon}
-        width={16}
+        width={14}
         sx={{ color: tone.color, flexShrink: 0 }}
       />
       <Typography
@@ -252,7 +252,7 @@ function OneLineFold({ sorted, testId, sx, after, moreActions }) {
                   size="small"
                   variant="text"
                   startIcon={
-                    a.icon ? <Iconify icon={a.icon} width={16} /> : undefined
+                    a.icon ? <Iconify icon={a.icon} width={14} /> : undefined
                   }
                   onClick={(e) => {
                     a.onClick?.(e);

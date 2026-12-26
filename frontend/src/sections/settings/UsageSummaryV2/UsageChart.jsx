@@ -11,6 +11,7 @@ import { Box, Typography, Skeleton, Stack } from "@mui/material";
 import ApexChart from "react-apexcharts";
 
 import axios, { endpoints } from "src/utils/axios";
+import { formatUsageUnit } from "./usage-units";
 
 UsageChart.propTypes = {
   dimension: PropTypes.string.isRequired,
@@ -100,14 +101,14 @@ export default function UsageChart({
       xaxis: {
         type: "datetime",
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         },
         axisBorder: { show: false },
         axisTicks: { show: false },
       },
       yaxis: {
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
           formatter: yAxisFormatter,
         },
       },
@@ -120,7 +121,8 @@ export default function UsageChart({
         theme: theme.palette.mode,
         x: { format: "MMM dd" },
         y: {
-          formatter: (val) => `${val?.toLocaleString()} ${displayUnit}`,
+          formatter: (val) =>
+            `${val?.toLocaleString()} ${formatUsageUnit(displayUnit, val)}`,
         },
       },
       annotations:
@@ -216,7 +218,8 @@ export default function UsageChart({
               }}
             />
             <Typography variant="caption" color="text.secondary">
-              Free tier ({freeAllowance.toLocaleString()} {displayUnit})
+              Free tier ({freeAllowance.toLocaleString()}{" "}
+              {formatUsageUnit(displayUnit, freeAllowance)})
             </Typography>
           </Stack>
         )}

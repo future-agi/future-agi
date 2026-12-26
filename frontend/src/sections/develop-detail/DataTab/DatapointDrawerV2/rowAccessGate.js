@@ -42,9 +42,9 @@ export function rowViewGate(opts = {}) {
 /**
  * The Activity tab's badge: N8's events and one per run, plus the row's
  * comment threads (N8 merges each thread into the feed, so the All chip
- * counts them).
+ * counts them). A row read without counts badges its comment threads alone.
  */
 export function activityBadge(counts = {}, threads = []) {
-  if (!Number.isFinite(counts.activity)) return 0;
+  if (!Number.isFinite(counts.activity)) return threads?.length ?? 0;
   return counts.activity + (counts.runs ?? 0) + (threads?.length ?? 0);
 }

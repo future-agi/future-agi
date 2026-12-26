@@ -4,6 +4,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
@@ -124,6 +125,42 @@ afterEach(() => {
 });
 
 describe("ShareDialog trace link readiness (R1, R2, R6)", () => {
+  it("reads only the caller's own links, so a member never edits a colleague's", async () => {
+    render(dialog());
+    await findReadyCopy();
+
+    expect(mocks.useGetSharedLinks).toHaveBeenCalledWith("trace", "trace-1", {
+      mine: true,
+    });
+  });
+
+  it("names a colleague's public link beside the caller's own restricted one", async () => {
+    mocks.useGetSharedLinks.mockImplementation((_type, _id, options) =>
+      linksState(
+        options?.mine
+          ? {}
+          : {
+              data: [
+                activeLink,
+                {
+                  ...activeLink,
+                  id: "link-2",
+                  access_type: "public",
+                  created_by: "colleague",
+                },
+              ],
+            },
+      ),
+    );
+    render(dialog());
+    await findReadyCopy();
+
+    expect(restrictedOption()).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText(/Someone else made a public link to this/),
+    ).toBeInTheDocument();
+  });
+
   it("AC01: copies the token URL, never the authenticated page URL", async () => {
     render(dialog());
     const button = await findReadyCopy();
@@ -306,6 +343,99 @@ describe("ShareDialog retry (R2, R3)", () => {
     expect(screen.getByText(/session has expired/i)).toBeInTheDocument();
   });
 
+  // What POST /tracer/shared-links/ answers a workspace Viewer, as the axios
+  // interceptor rejects with it. Their list read is allowed and empty.
+  it.each(["project", "trace", "error_feed_issue", "dashboard"])(
+    "tells a Viewer that sharing a %s needs edit access, without a Retry",
+    async (resourceType) => {
+      const ids = { resourceType, resourceId: `viewer-${resourceType}` };
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      const view = render(dialog(ids));
+      await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+      mocks.useCreateSharedLink.mockReturnValue(
+        createState({
+          isError: true,
+          error: {
+            status: false,
+            type: "permission_error",
+            code: "permission_denied",
+            detail: "Write access denied to this workspace",
+            message: "Write access denied to this workspace",
+            statusCode: 403,
+          },
+        }),
+      );
+      view.rerender(dialog(ids));
+
+      expect(
+        await screen.findByText(
+          "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/can't be shared from here/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(createMutate).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  const dialogAs = (role, props) => (
+    <AuthContext.Provider value={{ user: {}, authenticated: true, role }}>
+      {dialog(props)}
+    </AuthContext.Provider>
+  );
+
+  it.each([
+    ["Viewer", "project"],
+    ["workspace_viewer", "trace"],
+    ["workspace_viewer", "error_feed_issue"],
+    ["workspace_viewer", "dashboard"],
+  ])(
+    "asks for no link when a %s opens Share on a %s",
+    async (role, resourceType) => {
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      render(dialogAs(role, { resourceType, resourceId: `v-${resourceType}` }));
+
+      expect(
+        await screen.findByText(
+          "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
+        ),
+      ).toBeInTheDocument();
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(createMutate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      screen
+        .queryAllByRole("button", { name: "Create new link" })
+        .forEach((button) => expect(button).toBeDisabled());
+    },
+  );
+
+  it("still shows a Viewer a link they made earlier", async () => {
+    render(dialogAs("workspace_viewer"));
+
+    await findReadyCopy();
+    expect(
+      screen.getByText(/Changing this link needs edit access/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Anyone with the link/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(createMutate).not.toHaveBeenCalled();
+  });
+
+  it.each(["Owner", "Admin", "Member", "workspace_member"])(
+    "makes the first link when a %s opens Share",
+    async (role) => {
+      mocks.useGetSharedLinks.mockReturnValue(linksState({ data: [] }));
+      emptyRead();
+      render(dialogAs(role, { resourceId: `first-link-${role}` }));
+
+      await waitFor(() => expect(createMutate).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(/needs edit access/i)).toBeNull();
+    },
+  );
+
   it("AC08: known statuses map to safe copy and server text is never rendered", () => {
     const serverText =
       "<script>alert('x')</script> token=abc https://evil.example";
@@ -333,7 +463,18 @@ describe("ShareDialog retry (R2, R3)", () => {
       }),
     );
     view.rerender(dialog());
+    expect(screen.getByText(/needs edit access/i)).toBeInTheDocument();
+
+    mocks.useGetSharedLinks.mockReturnValue(
+      linksState({
+        data: undefined,
+        isError: true,
+        error: { response: { status: 404 } },
+      }),
+    );
+    view.rerender(dialog());
     expect(screen.getByText(/can't be shared from here/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
     mocks.useGetSharedLinks.mockReturnValue(
       linksState({
@@ -873,7 +1014,7 @@ describe("ShareDialog verifier follow-ups (V2–V5)", () => {
     );
     render(dialog());
     expect(copyButton()).toBeDisabled();
-    expect(await screen.findByText(/no longer active/i)).toBeInTheDocument();
+    expect(await screen.findByText(/has expired/i)).toBeInTheDocument();
     expect(copyButton()).toBeDisabled();
     expect(createMutate).not.toHaveBeenCalled();
   });

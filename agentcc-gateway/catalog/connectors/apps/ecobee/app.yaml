@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ecobee"
-version: "1.0.0"
+version: "1.0.1"
 name: "ecobee"
 description: "Monitor and control smart HVAC thermostats, remote room sensors, and runtime telemetry via ecobee."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.ecobee.com/home/developer/api/documentation/v1/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.ecobee.com/home/developer/api/documentation/v1/"

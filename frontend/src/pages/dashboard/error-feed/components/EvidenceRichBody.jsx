@@ -95,7 +95,7 @@ export function HighlightedProse({
               verticalAlign: "baseline",
             }}
           >
-            <Iconify icon="solar:document-text-linear" width={12} />
+            <Iconify icon="solar:document-text-linear" width={11} />
             {label}
             {!isHttp ? " · recorded artifact" : ""}
           </Box>

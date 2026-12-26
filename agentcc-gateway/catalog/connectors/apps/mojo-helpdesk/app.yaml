@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mojo-helpdesk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mojo Helpdesk"
 description: "Cloud helpdesk ticketing software with customizable queues, forms, and SLA tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-docs.mojohelpdesk.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.mojohelpdesk.com/"

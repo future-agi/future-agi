@@ -81,7 +81,7 @@ export function SeededDataCard({ env }) {
           >
             <Iconify
               icon="solar:database-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>
@@ -321,7 +321,7 @@ export function StartingDataCard({
               <>
                 <Iconify
                   icon="solar:database-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.tertiary", flexShrink: 0 }}
                 />
                 <Typography
@@ -371,7 +371,7 @@ export function StartingDataCard({
                   {row}
                   <Iconify
                     icon="solar:alt-arrow-down-linear"
-                    width={16}
+                    width={14}
                     sx={{
                       color: "text.tertiary",
                       flexShrink: 0,

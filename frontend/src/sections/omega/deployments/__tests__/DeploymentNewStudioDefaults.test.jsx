@@ -164,6 +164,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       studio: false,
       scaling: { ...DEFAULT_SCALING, minReplicas: 0 },
       tracing: { ...DEFAULT_TRACING },
+      plan: "team",
     });
     expect(validOff.ok).toBe(true);
     expect(validOff.studioError).toBeNull();
@@ -175,6 +176,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       studio: true,
       scaling: { ...DEFAULT_SCALING, minReplicas: 1 },
       tracing: { ...DEFAULT_TRACING },
+      plan: "team",
     });
     expect(validWarm.ok).toBe(true);
     expect(validWarm.studioError).toBeNull();
@@ -225,7 +227,57 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("Off ($0 zero-retention)");
-    expect(review).toHaveTextContent("10/replica server default");
-    expect(review).toHaveTextContent("300s server default");
+    // A self-hosted page: no Cloud plan lowers the default of 5.
+    expect(review).toHaveTextContent("0–5 replicas");
+    expect(review).not.toHaveTextContent("10/replica server default");
+    expect(review).not.toHaveTextContent("300s server default");
+    expect(review).not.toHaveTextContent("concurrent");
+
+    // Deploy with tracing OFF -> passes create-time observe OFF directly to api.create (no post-create updateTracing)
+    api.updateTracing = vi.fn(async () => accepted);
+    await userEvent.click(screen.getByRole("button", { name: "Deploy" }));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(api.create.mock.calls[0][0].observe).toEqual({
+      enabled: false,
+      captureContent: false,
+    });
+    expect(api.updateTracing).not.toHaveBeenCalled();
+  });
+
+  it("sends create-time observe ON directly on create without post-create updateTracing", async () => {
+    const accepted = detailView({
+      status: "queued",
+      revision: 1,
+      liveRevision: null,
+      url: null,
+      studioUrl: null,
+    });
+    const api = fakeApi({
+      list: vi.fn(async () => []),
+      create: vi.fn(async () => accepted),
+    });
+    api.updateTracing = vi.fn(async () => accepted);
+
+    renderDeployments(<DeploymentNewPage />, {
+      api,
+      route: "/dashboard/deployments/new",
+    });
+
+    await userEvent.click(
+      await screen.findByTestId("preflight-tracing-checkbox"),
+    );
+    await userEvent.click(screen.getByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    expect(screen.getByTestId("tracing-enable-switch")).toBeChecked();
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    const [payload] = api.create.mock.calls[0];
+    expect(payload.observe).toEqual({ enabled: true, captureContent: true });
+    expect(payload.tracing).toEqual(expect.objectContaining({ enabled: true }));
+    expect(payload.tracing.projectName).toMatch(/^deploy-/);
+    expect(api.updateTracing).not.toHaveBeenCalled();
   });
 });

@@ -27,6 +27,9 @@ from simulate.views.harness_quality_review import (
     HarnessScenarioQualityReviewBulkView,
     HarnessScenarioQualityReviewView,
 )
+from simulate.views.harness_release_publishing import (
+    HarnessReleasePublishingViewSet,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -38,7 +41,9 @@ from simulate.views.prompt_simulation import (
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
 )
+from simulate.views.reading_model import AgentReadingModelView
 from simulate.views.rl_front_door import (
+    HarnessCorporaView,
     ReadyRlAccessView,
     RlAccessView,
 )
@@ -57,6 +62,11 @@ from simulate.views.rl_ui import (
     RlUiScenariosView,
     RlUiSupportView,
     RlUiWorkspaceRunsView,
+)
+from simulate.views.run_calibration import (
+    RunGraderAgreementView,
+    RunGraderRegradeView,
+    RunVerdictOverrideView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -100,6 +110,23 @@ from simulate.views.run_test import (
     UpdateEvalConfigView,
 )
 from simulate.views.session_comparison_chat_sim import SessionComparisonChatSimView
+from simulate.views.suite_schedules import (
+    suite_schedule_collection,
+    suite_schedule_detail,
+    suite_schedule_history,
+    suite_schedule_pause,
+    suite_schedule_resume,
+)
+from tracer.views.run_insights import (
+    RunInsightAskView,
+    RunInsightConfigDetailView,
+    RunInsightConfigsView,
+    RunInsightEstimateView,
+    RunInsightPreviewView,
+    RunInsightRunDetailView,
+    RunInsightRunsView,
+    RunInsightUnitsView,
+)
 
 from .views import (
     AddScenarioColumnsView,
@@ -121,6 +148,7 @@ from .views import (
     RunTestDetailView,
     RunTestListView,
     ScenarioDetailView,
+    ScenarioMultiDatasetColumnsView,
     ScenariosListView,
     SimulatorAgentDetailView,
     SimulatorAgentListView,
@@ -151,6 +179,10 @@ from .views.agent_version import (
     AgentVersionListView,
     CreateAgentVersionView,
     RestoreAgentVersionView,
+)
+from .views.agent_version_diff import (
+    AgentVersionChangelogView,
+    AgentVersionDiffView,
 )
 from .views.agent_versions import (
     AgentBuildPreflightView,
@@ -312,6 +344,26 @@ urlpatterns = [
         AgentFixModelView.as_view(),
         name="agent-fix-engine-model",
     ),
+    # A reading or scenario-writer sandbox's model calls, on its run's token, at the
+    # paths a gateway client builds from its base URL (no trailing slash).
+    path(
+        "api/agent-reading-model/v1/messages",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "messages"},
+        name="agent-reading-model-messages",
+    ),
+    path(
+        "api/agent-reading-model/v1/messages/count_tokens",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "count_tokens"},
+        name="agent-reading-model-count-tokens",
+    ),
+    path(
+        "api/agent-reading-model/v1/chat/completions",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "chat_completions"},
+        name="agent-reading-model-chat-completions",
+    ),
     path(
         "test-executions/<uuid:test_execution_id>/debug-analysis/",
         TestExecutionDebugAnalysisView.as_view(),
@@ -393,6 +445,46 @@ urlpatterns = [
         name="v3-test-execution-ask-stop",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/configs/",
+        RunInsightConfigsView.as_view(),
+        name="v3-test-execution-insight-configs",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/configs/<uuid:config_id>/",
+        RunInsightConfigDetailView.as_view(),
+        name="v3-test-execution-insight-config-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/preview/",
+        RunInsightPreviewView.as_view(),
+        name="v3-test-execution-insight-preview",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/estimate/",
+        RunInsightEstimateView.as_view(),
+        name="v3-test-execution-insight-estimate",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/",
+        RunInsightRunsView.as_view(),
+        name="v3-test-execution-insight-runs",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/",
+        RunInsightRunDetailView.as_view(),
+        name="v3-test-execution-insight-run-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/units/",
+        RunInsightUnitsView.as_view(),
+        name="v3-test-execution-insight-run-units",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/ask/",
+        RunInsightAskView.as_view(),
+        name="v3-test-execution-insight-run-ask",
+    ),
+    path(
         "api/harness/ingress/<str:token>/",
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy",
@@ -403,6 +495,11 @@ urlpatterns = [
         name="hosted-harness-ingress-proxy-path",
     ),
     *build_rl_urlpatterns(_RL),
+    path(
+        "api/harness-corpora/",
+        HarnessCorporaView.as_view(),
+        name="harness-corpora",
+    ),
     path(
         "api/rl-access/<uuid:environment_id>/",
         RlAccessView.as_view(),
@@ -558,8 +655,7 @@ urlpatterns = [
     path("scenarios/", ScenariosListView.as_view(), name="scenarios-list"),
     path(
         "scenarios/get-columns/",
-        ScenariosListView.as_view(),
-        {"action": "multi-dataset"},
+        ScenarioMultiDatasetColumnsView.as_view(),
         name="get-columns",
     ),
     path("scenarios/create/", CreateScenarioView.as_view(), name="scenarios-create"),
@@ -767,6 +863,21 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
         AgentVersionPreflightLogsView.as_view(),
         name="agent-version-preflight-logs",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/diff/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/diff/<uuid:target_version_id>/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff-direct",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/changelog/",
+        AgentVersionChangelogView.as_view(),
+        name="agent-versions-changelog",
     ),
     # Simulator Agent API endpoints
     path(
@@ -1113,5 +1224,73 @@ urlpatterns = [
         "api/livekit/validate-credentials/",
         ValidateLiveKitCredentialsView.as_view(),
         name="livekit-validate-credentials",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/verdict-overrides/",
+        RunVerdictOverrideView.as_view(),
+        name="test-execution-verdict-overrides",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/grader-agreement/",
+        RunGraderAgreementView.as_view(),
+        name="test-execution-grader-agreement",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/grader-agreement/regrade/",
+        RunGraderRegradeView.as_view(),
+        name="test-execution-grader-regrade",
+    ),
+]
+
+_SUITE_SCHEDULES = "api/harness-environments/<uuid:environment_id>/suite-schedules/"
+urlpatterns += [
+    path(
+        _SUITE_SCHEDULES,
+        suite_schedule_collection,
+        name="harness-suite-schedules",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/",
+        suite_schedule_detail,
+        name="harness-suite-schedule-detail",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/pause/",
+        suite_schedule_pause,
+        name="harness-suite-schedule-pause",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/resume/",
+        suite_schedule_resume,
+        name="harness-suite-schedule-resume",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/history/",
+        suite_schedule_history,
+        name="harness-suite-schedule-history",
+    ),
+]
+
+_RELEASE_PUBLISHING = "api/harness-releases/publishing/"
+urlpatterns += [
+    path(
+        _RELEASE_PUBLISHING + "publish/",
+        HarnessReleasePublishingViewSet.as_view({"post": "publish"}),
+        name="harness-release-publish",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "versions/",
+        HarnessReleasePublishingViewSet.as_view({"get": "versions"}),
+        name="harness-release-versions",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "install/",
+        HarnessReleasePublishingViewSet.as_view({"post": "install"}),
+        name="harness-release-install",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "installs/",
+        HarnessReleasePublishingViewSet.as_view({"get": "installs"}),
+        name="harness-release-installs",
     ),
 ]

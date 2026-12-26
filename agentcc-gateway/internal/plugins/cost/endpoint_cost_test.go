@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -87,6 +88,8 @@ func TestChatCostUnderTheResellersPrice(t *testing.T) {
 	} {
 		rc := endpointRC("chat", tc.model)
 		rc.Provider = tc.provider
+		// Gemini 3.6 Flash's price is scheduled by date: these are 2026's.
+		rc.StartTime = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 		rc.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 100}}
 		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) { priced(t, rc, tc.want) })
 	}

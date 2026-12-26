@@ -1,19 +1,24 @@
 """end_user_dict_reader — batch ``user_id`` label lookups from the CH
-``end_users_dict`` (DESIGN §4.3, the EndUser reads cutover).
+``end_users`` table (DESIGN §4.3, the EndUser reads cutover).
 
 Why this exists
 ---------------
 Before the CH-derived-dimensions migration, callers resolved an EndUser's
 external ``user_id`` label by traversing the PG ``ObservationSpan.end_user`` FK
 into ``tracer_enduser`` (``end_user__user_id``). Once EndUser moves to CH, the PG
-``tracer_enduser`` table is gone, so the label now lives in the CH
-``end_users_dict`` keyed by ``end_user_id`` (the span's OWN soft-id column).
+``tracer_enduser`` table is gone, so the label now lives in the CH ``end_users``
+table keyed by ``end_user_id`` (the span's OWN soft-id column).
 
-A CH ``dictGet`` cannot run inside a PG queryset, so the read paths that used a
+A CH read cannot run inside a PG queryset, so the read paths that used a
 correlated ``Subquery``/``OuterRef`` must RESTRUCTURE: resolve the per-entity
 ``end_user_id`` in PG (a plain column read, no FK join), then call this module to
 batch-resolve the ``{end_user_id -> user_id}`` labels from CH, and merge in
 Python. This module is the CH half of that restructure.
+
+The forward lookups read ``end_users FINAL`` directly, bounded to the looked-up
+ids (and the caller's projects when given), instead of the full-table
+``end_users_dict``: no in-memory copy of every tenant's users, and a fresh row
+is visible at once.
 
 Faithfulness to the old FK semantics (the parity contract)
 ----------------------------------------------------------
@@ -24,9 +29,8 @@ NULL. We reproduce exactly:
 
   • Callers never pass a NULL ``end_user_id`` here (they map it to ``None``
     label without calling this module), covering the first case.
-  • For a present ``end_user_id`` we use ``dictGetOrNull`` — a MISSING dict key
-    returns NULL (NOT the column's ``''`` default that plain ``dictGet`` would
-    give), so an orphan id resolves to ``None`` exactly like the FK miss did.
+  • A present ``end_user_id`` with no live curated row maps to ``None``, exactly
+    like the FK miss did.
 
 This module is read-only and best-effort-free: a failure here is a real read
 error (unlike the ingest dual-write, parity reads must surface problems), so it
@@ -52,19 +56,15 @@ from tracer.services.clickhouse.v2.query_settings import (
 
 log = structlog.get_logger("ch25.end_user_dict_reader")
 
-# Dictionary + attribute the label is read from. Unqualified dict name: the
-# query runs against the connection's configured database (CH25_DATABASE), so
-# the SAME code resolves ``end_users_dict`` in dev / test (ch_test) / prod —
-# never hard-codes ``default`` (the schema/apply_schema DB-switch rule).
-_DICT_NAME = "end_users_dict"
-_LABEL_ATTR = "user_id"
-
-# Extra curated attributes the session-detail read (`_fetch_end_user_info`)
-# needs beyond the bare `user_id` label. Both are exposed by `end_users_dict`
-# (schema 017): `user_id_type` is Nullable(String) — round-trips None/'' faith-
-# fully; `user_id_hash` is a non-null String (PG NULL coerced to '' on write).
-_TYPE_ATTR = "user_id_type"
-_HASH_ATTR = "user_id_hash"
+# Point-read settings for the bounded ``end_users FINAL`` lookup. The bloom index
+# on ``end_user_id`` (017) is off under FINAL by default; it is safe here because
+# the id is the row's identity key. ``is_deleted`` is filtered in Python after
+# FINAL so no index on it can prune the granule holding a row's latest version.
+# Performance only: the server-locked native client sends no settings.
+_POINT_READ_SETTINGS = {
+    "use_skip_indexes_if_final": 1,
+    "optimize_move_to_prewhere_if_final": 0,
+}
 
 # Sentinel distinguishing "user_id_type filter omitted" (match on user_id alone)
 # from an explicit ``user_id_type=None`` (match the NULL/'' type). A bare default
@@ -127,61 +127,93 @@ def _reset_client() -> None:
         _client = None
 
 
-def resolve_user_ids(end_user_ids: Iterable[object]) -> dict[str, str | None]:
-    """Batch-resolve ``{end_user_id (str) -> user_id label}`` from the CH
-    ``end_users_dict``.
+def _project_ids(project_ids: Iterable[object] | None) -> tuple[str, ...]:
+    return tuple(sorted({str(p) for p in (project_ids or ()) if p}))
 
-    • Input ids are coerced to ``str`` and de-duplicated; ``None``/empty are
-      dropped (the caller maps those to a ``None`` label without a lookup).
-    • A key MISSING from the dict maps to ``None`` (faithful to the old FK-miss
-      → NULL), via ``dictGetOrNull``.
-    • Returns ``{}`` for empty input (no CH round-trip).
 
-    The returned dict only contains keys that were looked up; callers must treat
-    an absent key the same as a ``None`` value (both mean "no label").
+def _lookup_curated(
+    ids: set[str],
+    columns: tuple[str, ...],
+    *,
+    project_ids: Iterable[object] | None,
+    settings: dict,
+) -> dict[str, tuple]:
+    """``{input end_user_id -> (column values...)}`` for the live curated rows.
+
+    The lookup id is resolved new→old through ``end_user_id_remap`` (a new-id
+    span is not a key of the OLD-keyed ``end_users``); the returned key stays the
+    ORIGINAL input id so callers key by the id they passed. Pre-flip no id
+    matches a ``new_id``, so the resolved id is the input id. ``end_users FINAL``
+    is read only for the resolved ids (and ``project_ids`` when given), so it
+    never merges the whole table. An id with no live row is absent.
     """
-    ids = {str(e) for e in end_user_ids if e}
-    if not ids:
-        return {}
-
-    client = _get_client()
     resolved = resolved_id_expr("ids.eid")
     bounded_map = bounded_survivor_map_subquery(
         "end_user_id_remap", candidate_param="ids"
     )
-    remap_join = f"LEFT JOIN ({bounded_map}) AS id_remap ON ids.eid = id_remap.any_id"
+    params: dict[str, object] = {"ids": list(ids)}
+    project_clause = ""
+    scoped = _project_ids(project_ids)
+    if scoped:
+        project_clause = "AND project_id IN %(project_ids)s "
+        params["project_ids"] = scoped
+    selected = ", ".join(f"eu.{c}" for c in columns)
+    inner = ", ".join(columns)
+    client = _get_client()
     try:
-        # arrayJoin over the literal id list resolves the whole batch in ONE
-        # round-trip. dictGetOrNull keeps the missing-key → NULL semantics.
-        #
-        # P3b step1.5 (DESIGN §3 / id_remap_sql): a NEW (deterministic) span id is
-        # NOT a key in end_users_dict (the dict is OLD-keyed). LEFT JOIN
-        # end_user_id_remap to resolve the lookup id new→old, then dictGet on the
-        # RESOLVED id. The returned KEY is the ORIGINAL input id (`eid`) — callers
-        # key their result by the id they passed (a span's stored end_user_id),
-        # so a new-id span looks up its label by its new id and still gets the
-        # curated label. Pre-flip NO id matches a `new_id`, so the resolved id ==
-        # the input id and this is byte-identical (gate B).
         result = client.query(
             (
-                f"SELECT toString(ids.eid), "
-                f"dictGetOrNull('{_DICT_NAME}', '{_LABEL_ATTR}', {resolved}) "
-                f"FROM (SELECT arrayJoin(%(ids)s::Array(UUID)) AS eid) AS ids "
-                f"{remap_join}"
+                f"WITH r AS ("
+                f"  SELECT ids.eid AS input_id, {resolved} AS resolved_id "
+                f"  FROM (SELECT arrayJoin(%(ids)s::Array(UUID)) AS eid) AS ids "
+                f"  LEFT JOIN ({bounded_map}) AS id_remap ON ids.eid = id_remap.any_id"
+                f") "
+                f"SELECT toString(r.input_id), eu.is_deleted, {selected} "
+                f"FROM r "
+                f"INNER JOIN ("
+                f"  SELECT end_user_id, is_deleted, {inner} "
+                "  FROM end_users FINAL "
+                f"  WHERE end_user_id IN (SELECT resolved_id FROM r) "
+                f"  {project_clause}"
+                f") AS eu ON eu.end_user_id = r.resolved_id"
             ),
-            parameters={"ids": list(ids)},
-            settings=current_settings(),
+            parameters=params,
+            settings={**settings, **_POINT_READ_SETTINGS},
         )
     except Exception:
         # A read error is real (parity must not silently degrade). Reset the
         # cached handle so a transient CH blip doesn't wedge it, then re-raise.
         _reset_client()
         raise
+    # is_deleted is judged on the FINAL row, here rather than in WHERE.
+    return {row[0]: tuple(row[2:]) for row in result.result_rows if not row[1]}
 
-    out: dict[str, str | None] = {}
-    for row in result.result_rows:
-        out[row[0]] = row[1]
-    return out
+
+def resolve_user_ids(
+    end_user_ids: Iterable[object],
+    *,
+    project_ids: Iterable[object] | None = None,
+) -> dict[str, str | None]:
+    """Batch-resolve ``{end_user_id (str) -> user_id label}`` from the CH
+    ``end_users`` table.
+
+    • Input ids are coerced to ``str`` and de-duplicated; ``None``/empty are
+      dropped (the caller maps those to a ``None`` label without a lookup).
+    • An id with no live curated row maps to ``None`` (faithful to the old
+      FK-miss → NULL).
+    • ``project_ids``, when given, limits the lookup to those projects.
+    • Returns ``{}`` for empty input (no CH round-trip).
+
+    Every looked-up id is a key of the result.
+    """
+    ids = {str(e) for e in end_user_ids if e}
+    if not ids:
+        return {}
+
+    found = _lookup_curated(
+        ids, ("user_id",), project_ids=project_ids, settings=current_settings()
+    )
+    return {eid: found[eid][0] if eid in found else None for eid in ids}
 
 
 def resolve_end_user_fields(
@@ -189,83 +221,58 @@ def resolve_end_user_fields(
     *,
     timeout_ms: int | None = None,
     settings: dict | None = None,
+    project_ids: Iterable[object] | None = None,
 ) -> dict[str, dict[str, str | None]]:
     """Batch-resolve ``{end_user_id (str) -> {user_id, user_id_type,
-    user_id_hash}}`` from the CH ``end_users_dict`` — the curated fields the
+    user_id_hash}}`` from the CH ``end_users`` table — the curated fields the
     session-detail read (``_fetch_end_user_info``) used to traverse the PG
     ``ObservationSpan.end_user`` FK for (DESIGN §4.3, §5.2).
 
     Faithfulness to the old ``end_user__user_id``/``__user_id_type``/
     ``__user_id_hash`` FK reads (the parity contract):
 
-    • A key MISSING from the dict (orphan / no curated row) → every field
-      ``None``, via ``dictGetOrNull`` — exactly like the old FK miss.
+    • An id with no live curated row (orphan) → every field ``None``, exactly
+      like the old FK miss.
     • ``user_id`` and ``user_id_hash`` are non-null String columns: the writer
       coerces PG NULL → ``''`` (schema 017 / ``curated_writer``). The old FK read
       surfaced those NULLs as ``None``, so we normalize ``''`` → ``None`` here to
       match. (A genuine empty-string value would also collapse to ``None`` —
       accepted; both are display labels and the case is unobserved on the box.)
-    • ``user_id_type`` is ``Nullable(String)`` in BOTH the column and the dict,
-      so ``dictGetOrNull`` round-trips None-vs-``''`` faithfully — it is **NOT**
-      normalized (a row with a genuine ``''`` type must stay ``''`` to match the
-      old FK value, NOT collapse to ``None``).
+    • ``user_id_type`` is ``Nullable(String)``, so None-vs-``''`` round-trips
+      faithfully — it is **NOT** normalized (a row with a genuine ``''`` type
+      must stay ``''`` to match the old FK value, NOT collapse to ``None``).
 
     • Input ids are coerced to ``str`` and de-duplicated; ``None``/empty are
       dropped (the caller maps those to an all-``None`` record without a lookup).
-    • Returns ``{}`` for empty input (no CH round-trip). Callers must treat an
-      absent key the same as an all-``None`` record.
+    • ``project_ids``, when given, limits the lookup to those projects.
+    • Returns ``{}`` for empty input (no CH round-trip). Every looked-up id is a
+      key of the result.
     """
     ids = {str(e) for e in end_user_ids if e}
     if not ids:
         return {}
+    if timeout_ms is not None and timeout_ms <= 0:
+        raise ValueError("timeout_ms must be positive")
 
-    client = _get_client()
-    resolved = resolved_id_expr("ids.eid")
-    bounded_map = bounded_survivor_map_subquery(
-        "end_user_id_remap", candidate_param="ids"
-    )
-    remap_join = f"LEFT JOIN ({bounded_map}) AS id_remap ON ids.eid = id_remap.any_id"
-    try:
-        # arrayJoin over the literal id list resolves the whole batch in ONE
-        # round-trip. dictGetOrNull keeps the missing-key → NULL semantics for
-        # every attribute.
-        #
-        # P3b step1.5 (DESIGN §3 / id_remap_sql): resolve the lookup id new→old
-        # through end_user_id_remap, then dictGet every attribute on the RESOLVED
-        # id (a new-id span is not a key in the OLD-keyed dict). The returned KEY
-        # stays the ORIGINAL input id (`eid`) so callers key by the id they
-        # passed. Pre-flip a no-op (no id matches a `new_id`) → gate B.
-        query_kwargs = {"parameters": {"ids": list(ids)}}
-        if timeout_ms is not None and timeout_ms <= 0:
-            raise ValueError("timeout_ms must be positive")
-        query_kwargs["settings"] = application_read_settings(
+    found = _lookup_curated(
+        ids,
+        ("user_id", "user_id_type", "user_id_hash"),
+        project_ids=project_ids,
+        settings=application_read_settings(
             {**current_settings(), **(settings or {})},
             timeout_ms=timeout_ms,
-        )
-        result = client.query(
-            (
-                f"SELECT toString(ids.eid), "
-                f"dictGetOrNull('{_DICT_NAME}', '{_LABEL_ATTR}', {resolved}), "
-                f"dictGetOrNull('{_DICT_NAME}', '{_TYPE_ATTR}', {resolved}), "
-                f"dictGetOrNull('{_DICT_NAME}', '{_HASH_ATTR}', {resolved}) "
-                f"FROM (SELECT arrayJoin(%(ids)s::Array(UUID)) AS eid) AS ids "
-                f"{remap_join}"
-            ),
-            **query_kwargs,
-        )
-    except Exception:
-        _reset_client()
-        raise
-
+        ),
+    )
     out: dict[str, dict[str, str | None]] = {}
-    for row in result.result_rows:
-        out[row[0]] = {
+    for eid in ids:
+        user_id, user_id_type, user_id_hash = found.get(eid, (None, None, None))
+        out[eid] = {
             # NULL hash/user_id coerced to '' on write → back to None (parity
             # with the old FK-NULL). user_id_type is Nullable end-to-end → keep
-            # the dict value verbatim (None stays None, '' stays '').
-            "user_id": row[1] or None,
-            "user_id_type": row[2],
-            "user_id_hash": row[3] or None,
+            # the stored value verbatim (None stays None, '' stays '').
+            "user_id": user_id or None,
+            "user_id_type": user_id_type,
+            "user_id_hash": user_id_hash or None,
         }
     return out
 

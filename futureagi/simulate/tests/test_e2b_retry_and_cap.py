@@ -508,6 +508,7 @@ def test_rl_sessions_delete_sandbox_releases_slot_on_not_found(monkeypatch):
         id="sess-1",
         provider_ref="sbx-gone-123",
         sandbox_deleted_at=None,
+        finished_at=None,
         log_key="",
         sandbox_session_id="",
         test_evaluation_id=None,
@@ -518,6 +519,14 @@ def test_rl_sessions_delete_sandbox_releases_slot_on_not_found(monkeypatch):
     monkeypatch.setattr(
         rl_sessions.hosted_sandbox, "get_sandbox_provider", lambda: provider
     )
+    # Deleting a sandbox also settles the episode's billing; this test is
+    # about the slot only.
+    for hook in (
+        "emit_interrupted_usage",
+        "_emit_rl_sandbox_runtime_events",
+        "_revoke_rl_ephemeral_gateway_key",
+    ):
+        monkeypatch.setattr(rl_sessions, hook, lambda *_a, **_kw: None)
 
     assert rl_sessions._delete_sandbox("sess-1") is True
     assert released == ["sbx-gone-123"]

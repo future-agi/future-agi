@@ -243,3 +243,24 @@ func TestRedTeamF6_ManagedPoolServerTriggersBillingGateFailClosed(t *testing.T) 
 		t.Fatalf("managed_by_platform org server expected 402 managed_credits_exhausted, got %s", raw)
 	}
 }
+
+// Deps.SpendPause refuses a call that is not managed. A managed call does not
+// ask it: the spend guard reads the same pause.
+func TestSpendPauseIsAskedOnlyForACallThatIsNotManaged(t *testing.T) {
+	asked, refusal := 0, &Denial{Code: "managed_spend_paused"}
+	srv := NewServer(ServerConfig{})
+	t.Cleanup(srv.Close)
+	srv.SetDeps(Deps{SpendPause: func(*CallContext) *Denial {
+		asked++
+		return refusal
+	}})
+
+	own := &CallContext{Principal: Principal{OrgID: "org-1"}, Upstream: UpstreamRef{ServerID: "shop"}}
+	if d := reserveCredits(srv, own); d != refusal || own.Billing.Mode != BillingBYOK {
+		t.Errorf("a call that is not managed: denial %+v, billing mode %q", d, own.Billing.Mode)
+	}
+	managed := &CallContext{Principal: Principal{OrgID: "org-1"}, Upstream: UpstreamRef{ServerID: "fagi.exa", Managed: true}}
+	if d := reserveCredits(srv, managed); d != nil || asked != 1 {
+		t.Errorf("a managed call: denial %+v, the pause was asked %d times, want 1 in all", d, asked)
+	}
+}

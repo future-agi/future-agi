@@ -102,7 +102,7 @@ const SourcePane = ({
             >
               <Iconify
                 icon={s.icon}
-                width={16}
+                width={14}
                 sx={{
                   color: selected ? "primary.main" : "text.secondary",
                   flexShrink: 0,

@@ -561,9 +561,14 @@ class ClaudeAgentLocalizer(ErrorLocalizer):
             from agentic_eval.core_evals.fi_utils.token_count_helper import (
                 calculate_total_cost,
             )
+            from agentic_eval.core_evals.run_prompt.model_pricing import (
+                platform_price_instant,
+            )
 
             self.cost = {
-                **calculate_total_cost(MODEL, transport.usage),
+                **calculate_total_cost(
+                    MODEL, transport.usage, at=platform_price_instant()
+                ),
                 "model": MODEL,
                 "token_usage": transport.usage,
                 "requests": transport.request_count,

@@ -12,14 +12,23 @@ from simulate.services.run_reliability_v3 import (
 )
 
 
-def _reliability(calls, trials):
+def _reliability(calls, trials, *, ended=False):
     queryset = MagicMock()
     rows = queryset.order_by.return_value.annotate.return_value.values_list
     rows.return_value.iterator.return_value = iter(
-        (f"call-{index}", key, label, outcome, None, True)
-        for index, (key, label, outcome) in enumerate(calls)
+        (
+            f"call-{index}",
+            entry[0],
+            entry[1],
+            entry[2],
+            None,
+            True,
+            entry[3] if len(entry) > 3 else None,
+            entry[4] if len(entry) > 4 else False,
+        )
+        for index, entry in enumerate(calls)
     )
-    return build_reliability(queryset, trials=trials)
+    return build_reliability(queryset, trials=trials, ended=ended)
 
 
 def test_interval_is_withheld_below_ten_scenarios():
@@ -128,10 +137,10 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
         ("two-of-three", "Two of three", "failed"),
         ("pass-error", "Pass plus error", "passed"),
         ("pass-error", "Pass plus error", "passed"),
-        ("pass-error", "Pass plus error", "error"),
-        ("all-error", "All error", "error"),
+        ("pass-error", "Pass plus error", "error", None, True),
+        ("all-error", "All error", "error", None, True),
         ("all-error", "All error", "inconclusive"),
-        ("all-error", "All error", "error"),
+        ("all-error", "All error", "error", None, True),
     ]
 
     result = _reliability(calls, trials=3)
@@ -173,18 +182,9 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
     [
         # k = 1: pass^k would only repeat pass^1.
         ([("a", "A", "passed"), ("b", "B", "failed")], 1),
-        # Uneven trial counts: no single k to report.
-        (
-            [
-                ("a", "A", "passed"),
-                ("a", "A", "passed"),
-                ("b", "B", "passed"),
-            ],
-            2,
-        ),
     ],
 )
-def test_pass_hat_k_needs_one_shared_k_above_one(calls, trials):
+def test_pass_hat_k_needs_a_k_above_one(calls, trials):
     result = _reliability(calls, trials=trials)
     assert result["pass_hat_k"] is None
     assert result["pass_hat_1"] is not None
@@ -201,3 +201,164 @@ def test_fifty_scenarios_at_k_three_report_an_interval():
     interval = result["pass_rate_interval"]
     assert interval["scenarios"] == 50
     assert interval["low"] < result["pass_hat_1"] < interval["high"]
+
+
+def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
+    from simulate.services.run_results_v3 import _FIXED_FAILURE_REASONS
+
+    expected = _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+
+    all_voice = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged", True),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert all_voice["scenario_pass_rate"] is None
+    assert all_voice["not_scored_cause"] == expected
+
+    mixed_codes = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", "other_error", True),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert mixed_codes["not_scored_cause"] is None
+
+    mixed_with_none = _reliability(
+        [
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", None, True),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert mixed_with_none["not_scored_cause"] is None
+
+    some_scored = _reliability(
+        [
+            ("s1", "S1", "passed", None),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged", True),
+        ],
+        trials=1,
+        ended=True,
+    )
+    assert some_scored["not_scored_cause"] is None
+
+    unknown_code = _reliability(
+        [("s1", "S1", "error", "some_unknown_code", True)],
+        trials=1,
+        ended=True,
+    )
+    assert unknown_code["not_scored_cause"] is None
+
+    empty = _reliability([], trials=1, ended=True)
+    assert empty["not_scored_cause"] is None
+
+
+@pytest.mark.django_db
+def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
+    organization, workspace
+):
+    """Exercises the real Postgres KT('call_metadata__hosted_harness_receipt__failure__code')
+    annotation end-to-end via build_run_reliability."""
+    import uuid
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
+    from simulate.services.run_results_v3 import _FIXED_FAILURE_REASONS
+    from simulate.services.run_results_v3_queries import build_run_reliability
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Voice reliability DB run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="Voice reliability scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        trials=1,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        test_execution=execution,
+        name="voice-reliability-env",
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=3,
+        payload={"source": {"kind": "github"}, "metadata": {}},
+    )
+    for key in ("s1", "s2"):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
+            call_metadata={
+                "harness_scenario_key": key,
+                "harness_outcome_status": "error",
+                "hosted_harness_receipt": {
+                    "failure": {
+                        "code": "voice_dispatch_unacknowledged",
+                        "message": "voice_dispatch_unacknowledged: agent never joined",
+                    }
+                },
+            },
+        )
+        HostedHarnessScenario.objects.create(
+            job=job,
+            scenario_key=key,
+            call_execution=call,
+        )
+
+    reliability = build_run_reliability(execution)
+    assert reliability["scenario_pass_rate"] is None
+    assert (
+        reliability["not_scored_cause"]
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+
+    # Adding a call with a different failure code clears not_scored_cause.
+    other_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        call_metadata={
+            "harness_scenario_key": "s3",
+            "harness_outcome_status": "error",
+            "hosted_harness_receipt": {
+                "failure": {"code": "other_failure", "message": "boom"}
+            },
+        },
+    )
+    HostedHarnessScenario.objects.create(
+        job=job,
+        scenario_key="s3",
+        call_execution=other_call,
+    )
+    assert build_run_reliability(execution)["not_scored_cause"] is None

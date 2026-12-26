@@ -3,11 +3,11 @@ import { Box, Typography } from "@mui/material";
 import SvgColor from "../svg-color";
 import PropTypes from "prop-types";
 import { useAuthContext } from "src/auth/hooks";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 
 const AddRowStatusPanel = ({ handleAddRow, disabled }) => {
   const { role } = useAuthContext();
-  const isViewerRole = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const isViewerRole = READ_ONLY_ROLES.includes(role);
   const isDisabled = disabled || isViewerRole;
   return (
     <Box
@@ -29,7 +29,7 @@ const AddRowStatusPanel = ({ handleAddRow, disabled }) => {
     >
       <SvgColor
         src="/assets/icons/components/ic_add.svg"
-        sx={{ width: "16px", height: "16px", color: "text.disabled" }}
+        sx={{ width: "14px", height: "14px", color: "text.disabled" }}
       />
       <Typography typography="s2" fontWeight="fontWeightMedium">
         Add row

@@ -52,6 +52,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: false }),
   usePostLoginPath: () => "/dashboard/develop",
 }));
 vi.mock("src/components/loading-screen", () => ({

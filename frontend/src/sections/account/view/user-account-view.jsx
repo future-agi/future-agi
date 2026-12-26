@@ -17,17 +17,17 @@ const TABS = [
   {
     value: "overview",
     label: "Overview",
-    icon: <Iconify icon="solar:user-id-bold" width={24} />,
+    icon: <Iconify icon="solar:user-id-bold" width={22} />,
   },
   {
     value: "users",
     label: "Users",
-    icon: <Iconify icon="solar:key-linear" width={24} />,
+    icon: <Iconify icon="solar:key-linear" width={22} />,
   },
   {
     value: "security",
     label: "Security",
-    icon: <Iconify icon="solar:key-linear" width={24} />,
+    icon: <Iconify icon="solar:key-linear" width={22} />,
   },
 ];
 

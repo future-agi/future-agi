@@ -33,6 +33,21 @@ vi.mock("../hooks/useMCPConfig", () => ({
       },
     ],
   }),
+  // Read and render actions (#9912): idle here.
+  useReadMCPResource: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
+  useGetMCPPrompt: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
 }));
 
 const original = window.matchMedia;

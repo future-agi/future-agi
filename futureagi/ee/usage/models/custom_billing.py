@@ -471,7 +471,7 @@ class ScopedCreditGrant(BaseModel):
         validators=[MinValueValidator(Decimal("0.00"))],
     )
     remaining_balance_usd = models.DecimalField(
-        max_digits=14,
+        max_digits=16,
         decimal_places=6,
         default=Decimal("0.00"),
         validators=[MinValueValidator(Decimal("0.00"))],
@@ -565,8 +565,8 @@ class ScopedCreditLedgerEntry(BaseModel):
         db_index=True,
     )
     category = models.CharField(max_length=32, blank=True, default="")
-    amount_usd = models.DecimalField(max_digits=14, decimal_places=6)
-    balance_after_usd = models.DecimalField(max_digits=14, decimal_places=6)
+    amount_usd = models.DecimalField(max_digits=16, decimal_places=6)
+    balance_after_usd = models.DecimalField(max_digits=16, decimal_places=6)
     idempotency_key = models.CharField(max_length=160, unique=True)
     reference_id = models.CharField(max_length=128, blank=True, default="")
     metadata = models.JSONField(default=dict, blank=True)

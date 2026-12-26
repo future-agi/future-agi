@@ -1,21 +1,26 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -43,15 +48,14 @@ func hasTrustedAccountPoolAdminContext(ctx context.Context) bool {
 
 // initAccountPools initializes the encrypted multi-account provider pool engine.
 func (s *Server) initAccountPools(redisClient *redisstate.Client) {
+	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
+	requireDurable := s.hosted || config.IsCloudDeployment()
 	storePath := strings.TrimSpace(os.Getenv("GATEWAY_POOL_STORE_PATH"))
-	if storePath == "" && s.configPath != "" {
+	if storePath == "" && !requireDurable && s.configPath != "" {
 		if wd, err := os.Getwd(); err == nil && wd != "" {
 			storePath = filepath.Join(wd, "account-pools.json")
 		}
 	}
-
-	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
-	requireDurable := s.hosted || config.IsCloudDeployment()
 	vault, err := accountpool.NewVaultFromEnvRequired(requireDurable)
 	if err != nil {
 		s.accountPoolInitErr = err
@@ -98,7 +102,9 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 		slog.Error("failed to initialize account pool manager", "error", err)
 		return
 	}
-	// Evict orgProviderCache immediately on account key rotation, OAuth refresh, update, or delete (P1-2).
+	// Evict orgProviderCache and copilotPoolCache immediately on account key rotation, OAuth refresh, update, or delete (P1-2).
+	copilotCache := newCopilotPoolCache()
+	s.copilotPoolCache = copilotCache
 	mgr.SetOnAccountChanged(func(workspaceID, accountID string) {
 		cacheOrg := workspaceID + ":pool:" + accountID
 		if s.OrgProviderCache != nil {
@@ -107,10 +113,29 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 		if s.handlers != nil && s.handlers.orgProviderCache != nil && s.handlers.orgProviderCache != s.OrgProviderCache {
 			s.handlers.orgProviderCache.Evict(cacheOrg)
 		}
+		copilotCache.EvictPrefix(cacheOrg)
 	})
 	s.accountPoolMgr = mgr
 	s.accountPoolHandler = accountpool.NewHTTPHandler(mgr, s.resolveAccountPoolCaller)
+	s.accountPoolHandler.SetTrustedAdminCheck(func(r *http.Request) bool {
+		return hasTrustedAccountPoolAdminContext(r.Context())
+	})
 	s.accountPoolTestLimiter = newPoolTestRateLimiter()
+	if cpURL, cpTok := s.controlPlaneAccountPoolEndpoint(); cpURL != "" && cpTok != "" {
+		mgr.SetOnCredentialsRefreshed(func(workspaceID, accountID string, mat accountpool.CredentialMaterial) {
+			go pushRefreshedOAuthCredentialsToControlPlane(cpURL, cpTok, workspaceID, accountID, mat)
+		})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			nPol, nAcc, rehydErr := RehydrateAccountPoolFromControlPlane(ctx, mgr, cpURL, cpTok, nil)
+			if rehydErr != nil {
+				slog.Warn("account pool startup rehydration failed", "error", rehydErr)
+			} else if nPol > 0 || nAcc > 0 {
+				slog.Info("account pool rehydrated from control plane", "policies", nPol, "accounts", nAcc)
+			}
+		}()
+	}
 	mgr.StartModelRefreshTicker(context.Background(), 30*time.Minute)
 }
 
@@ -140,6 +165,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("GET", prefix+"/oauth/callback", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
+			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
@@ -160,6 +186,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("GET", prefix+"/oauth/callback", s.accountPoolHandler.OAuthCallback)
 		router.Handle("GET", prefix+"/oauth/client-config", s.accountPoolHandler.ListOAuthClientConfigs)
 		router.Handle("POST", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
+		router.Handle("PUT", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
 		router.Handle("POST", prefix+"/models/refresh", s.accountPoolHandler.RefreshModels)
@@ -172,9 +199,13 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 	}
 }
 
+// isAccountPoolAdminRole reports whether role manages an organization's
+// account pool: an organization Admin or Owner. A pool belongs to the
+// organization, so a workspace role such as "workspace_admin" (an
+// organization Member) is not one.
 func isAccountPoolAdminRole(role string) bool {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "admin", "owner", "workspace_admin":
+	case "admin", "owner":
 		return true
 	default:
 		return false
@@ -365,8 +396,8 @@ func (h *Handlers) SetAccountPoolManager(mgr *accountpool.Manager, resolver acco
 	h.accountPoolCaller = resolver
 }
 
-// mergeAccountPoolModels merges caller-accessible pooled models into a /v1/models list without duplicates.
-func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject) []models.EnrichedModelObject {
+// mergeAccountPoolModels merges caller-accessible pooled models permitted by key into a /v1/models list without duplicates.
+func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.EnrichedModelObject, key *auth.APIKey) []models.EnrichedModelObject {
 	if h.accountPoolMgr == nil || h.accountPoolCaller == nil {
 		return existing
 	}
@@ -384,12 +415,16 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 	}
 	db := h.ModelDB()
 	for _, pm := range pooled {
-		if pm.ID == "" || seen[pm.ID] {
+		if pm.ID == "" || !keyAllowsProvider(key, pm.Provider) {
 			continue
 		}
-		seen[pm.ID] = true
+		displayID, allowed := resolveAllowedModelID(key, pm.Provider, pm.ID)
+		if !allowed || seen[displayID] {
+			continue
+		}
+		seen[displayID] = true
 		em := models.EnrichedModelObject{
-			ID:      pm.ID,
+			ID:      displayID,
 			Object:  "model",
 			OwnedBy: pm.Provider,
 		}
@@ -505,6 +540,9 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
 	}
+	selReq.EstimatedTokens, selReq.EstimatedUSD = h.estimateAccountPoolReservation(rc, model)
+	// A failover re-selection replaces the previous account: drop its reservation first.
+	h.releaseAccountPoolReservation(rc)
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
@@ -520,43 +558,21 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		}
 		return nil, "", false, nil
 	}
+	reserved := true
+	defer func() {
+		// Any path below that does not hand the account to the request releases its reservation.
+		if reserved {
+			h.accountPoolMgr.Quota().Release(sel.ReservationID)
+		}
+	}()
 	secret := sel.Credentials.ActiveSecret()
 	if secret == "" {
 		return nil, "", false, nil
 	}
-	if accountpool.IsDisallowedOAuthProvider(sel.Account.Provider) ||
-		accountpool.IsDisallowedOAuthProvider(sel.Account.OAuthProvider) ||
-		accountpool.IsDisallowedAnthropicOAuthToken(secret) {
-		return nil, "", false, nil
-	}
 
-	var p providers.Provider
-	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
-		chatgptAcctID := sel.Account.ChatGPTAccountID
-		if chatgptAcctID == "" {
-			chatgptAcctID = sel.Credentials.ChatGPTAccountID
-		}
-		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
-		p = accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil)
-	} else {
-		baseURL := ""
-		if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
-			if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
-				return nil, "", false, nil
-			}
-			baseURL = sel.Account.BaseURL
-		}
-		tcfg := &tenant.ProviderConfig{
-			Enabled: true,
-			APIKey:  secret,
-			BaseURL: baseURL,
-			Models:  sel.Account.Models,
-		}
-		cacheOrg := poolProviderCacheOrg(caller.WorkspaceID, sel.Account.ID, secret)
-		p, err = h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
-		if err != nil || p == nil {
-			return nil, "", false, nil
-		}
+	p, err := buildAccountPoolProviderWithOptions(h.orgProviderCache, h.copilotPoolCache, caller.WorkspaceID, sel, secret, h.allowConfigBaseURLForOAuth)
+	if err != nil || p == nil {
+		return nil, "", false, nil
 	}
 
 	upstreamModel := model
@@ -572,6 +588,10 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 		rc.Metadata["account_pool_id"] = sel.Account.ID
 		rc.Metadata["account_pool_scope"] = string(sel.Account.Scope)
 		rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
+		if sel.ReservationID != "" {
+			rc.Metadata[accountPoolReservationKey] = sel.ReservationID
+			reserved = false
+		}
 		if rc.Request != nil {
 			rc.Request.Model = upstreamModel
 		}
@@ -582,6 +602,79 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 // extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
 // prompt, tool names, opening user messages) so ManagedPromptCaching sticky
 // account affinity operates on real production inference traffic (Truth F3).
+// accountPoolReservationKey holds the request's connected-account quota reservation id.
+const accountPoolReservationKey = "account_pool_reservation_id"
+
+// estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
+// caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
+// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
+// is set, and priced with the same model pricing the settle step uses.
+func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
+	if h == nil || rc == nil {
+		return 0, 0
+	}
+	req := rc.Request
+	if req == nil && rc.PassThrough != nil {
+		req, _ = rc.PassThrough.ChatRequest(context.Background())
+	}
+	if req == nil {
+		return 0, 0
+	}
+	prompt := billing.EstimateInputTokens(req)
+	if prompt < 0 {
+		prompt = 0
+	}
+	output := 0
+	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
+	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_count_tokens" || rc.EndpointType == "genai_embed")
+	if !noOutputAction {
+		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
+			output = *m
+		} else if m := req.MaxTokens; m != nil && *m > 0 {
+			output = *m
+		} else {
+			output = h.accountPoolFallbackOutputCap(rc, model)
+		}
+	}
+	var total int64
+	if int64(prompt) > math.MaxInt64-int64(output) {
+		total = math.MaxInt64
+	} else {
+		total = int64(prompt) + int64(output)
+	}
+	usd := 0.0
+	if db := h.ModelDB(); db != nil {
+		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
+			usd = calc
+		}
+	}
+	return total, usd
+}
+
+// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
+// maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
+// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
+// models) would refuse a few parallel calls while the account's caps are almost unused; the
+// tokens really used are recorded when each call ends.
+func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
+	modelOut := h.modelMaxOutput(rc.Provider, model)
+	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
+		modelOut = h.modelMaxOutput(rc.Provider, rc.Model)
+	}
+	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
+}
+
+// releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
+func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
+	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
+		return
+	}
+	if id := rc.Metadata[accountPoolReservationKey]; id != "" {
+		delete(rc.Metadata, accountPoolReservationKey)
+		h.accountPoolMgr.Quota().Release(id)
+	}
+}
+
 func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemPrompt string, tools []string, opening []string) {
 	if req == nil {
 		return "", nil, nil
@@ -613,7 +706,7 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 // isRetryableAccountPoolError reports whether err represents a provider 429/529/503
 // outcome that should trigger immediate cooldown and pooled account failover.
 func isRetryableAccountPoolError(err error) (int, http.Header, bool) {
-	if err == nil {
+	if err == nil || models.IsGatewayRateLimit(err) {
 		return 0, nil, false
 	}
 	var apiErr *models.APIError
@@ -668,6 +761,180 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 	return nextProv, true
 }
 
+// copilotPoolCache caches *accountpool.CopilotUpstreamProvider instances per
+// pooled account credential version so short-lived Copilot session tokens are
+// reused across requests instead of re-exchanging on every call.
+type copilotPoolCache struct {
+	mu      sync.RWMutex
+	entries map[string]*accountpool.CopilotUpstreamProvider
+}
+
+func newCopilotPoolCache() *copilotPoolCache {
+	return &copilotPoolCache{
+		entries: make(map[string]*accountpool.CopilotUpstreamProvider),
+	}
+}
+
+func (c *copilotPoolCache) GetOrCreate(cacheKey, token string, scopes []string) *accountpool.CopilotUpstreamProvider {
+	if c == nil {
+		return accountpool.NewCopilotUpstreamProvider(token, scopes, "", "", nil)
+	}
+	c.mu.RLock()
+	if existing, ok := c.entries[cacheKey]; ok {
+		c.mu.RUnlock()
+		return existing
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.entries[cacheKey]; ok {
+		return existing
+	}
+	p := accountpool.NewCopilotUpstreamProvider(token, scopes, "", "", nil)
+	c.entries[cacheKey] = p
+	return p
+}
+
+func (c *copilotPoolCache) EvictPrefix(prefix string) {
+	if c == nil || prefix == "" {
+		return
+	}
+	colonPrefix := prefix
+	if !strings.HasSuffix(colonPrefix, ":") {
+		colonPrefix += ":"
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, p := range c.entries {
+		if k == prefix || strings.HasPrefix(k, colonPrefix) {
+			if err := p.Close(); err != nil {
+				slog.Warn("failed to close cached copilot provider", "cache_key", k, "error", err)
+			}
+			delete(c.entries, k)
+		}
+	}
+}
+
+func (c *copilotPoolCache) CloseAll() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, p := range c.entries {
+		if err := p.Close(); err != nil {
+			slog.Warn("failed to close cached copilot provider", "cache_key", k, "error", err)
+		}
+		delete(c.entries, k)
+	}
+}
+
+// defaultAccountPoolOAuthTimeoutSeconds keeps pooled OAuth streams (e.g.
+// Claude Opus or Gemini reasoning models) from cutting off at 60 s when the
+// operator did not configure a provider-specific timeout in config.yaml.
+const defaultAccountPoolOAuthTimeoutSeconds = 300
+
+// usesOAuthSpecificBaseURL reports whether the provider's OAuth endpoint differs
+// from its API-key endpoint and must override any config.yaml base_url.
+func usesOAuthSpecificBaseURL(acct *accountpool.Account) bool {
+	if acct == nil {
+		return false
+	}
+	for _, raw := range []string{acct.Provider, acct.OAuthProvider} {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "xai", "xai-oauth", "grok",
+			"kimi", "kimi-oauth", "moonshot",
+			"qwen", "qwen-oauth", "dashscope", "alibaba":
+			return true
+		}
+	}
+	return false
+}
+
+func buildAccountPoolTenantConfig(sel *accountpool.SelectedAccount, secret string) (*tenant.ProviderConfig, error) {
+	return buildAccountPoolTenantConfigWithOptions(sel, secret, false)
+}
+
+func buildAccountPoolTenantConfigWithOptions(sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (*tenant.ProviderConfig, error) {
+	if sel == nil || sel.Account == nil || secret == "" {
+		return nil, accountpool.ErrNoEligibleAccount
+	}
+	if !accountpool.IsOAuthAuthType(sel.Account.AuthType) {
+		if sel.Account.BaseURL != "" && !accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+			return nil, errors.New("disallowed provider base_url")
+		}
+		return &tenant.ProviderConfig{
+			Enabled: true,
+			APIKey:  secret,
+			BaseURL: sel.Account.BaseURL,
+			Models:  sel.Account.Models,
+		}, nil
+	}
+	if sel.Account.BaseURL != "" && !usesOAuthSpecificBaseURL(sel.Account) &&
+		!accountpool.IsAllowedProviderBaseURL(sel.Account.Provider, sel.Account.AuthType, sel.Account.OAuthProvider, sel.Account.BaseURL) {
+		return nil, errors.New("disallowed provider base_url")
+	}
+	inf := accountpool.ResolveOAuthInferenceConfig(sel.Account, sel.Credentials)
+	baseURL := inf.BaseURL
+	if allowConfigBaseURL && sel.Account.BaseURL == "" {
+		baseURL = ""
+	}
+	return &tenant.ProviderConfig{
+		Enabled:     true,
+		APIKey:      secret,
+		BaseURL:     baseURL,
+		APIFormat:   inf.APIFormat,
+		Headers:     inf.Headers,
+		Models:      sel.Account.Models,
+		OAuthBearer: inf.OAuthBearer,
+	}, nil
+}
+
+// buildAccountPoolProvider builds (or reuses) the upstream provider client for
+// a selected pooled account across Codex, GitHub Copilot, and standard OAuth providers.
+func buildAccountPoolProvider(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string) (providers.Provider, error) {
+	return buildAccountPoolProviderWithOptions(orgCache, copilotCache, workspaceID, sel, secret, false)
+}
+
+func buildAccountPoolProviderWithOptions(orgCache *providers.OrgProviderCache, copilotCache *copilotPoolCache, workspaceID string, sel *accountpool.SelectedAccount, secret string, allowConfigBaseURL bool) (providers.Provider, error) {
+	if sel == nil || sel.Account == nil || secret == "" {
+		return nil, accountpool.ErrNoEligibleAccount
+	}
+	if accountpool.IsCodexOAuthAccount(sel.Account, sel.Credentials) {
+		chatgptAcctID := sel.Account.ChatGPTAccountID
+		if chatgptAcctID == "" {
+			chatgptAcctID = sel.Credentials.ChatGPTAccountID
+		}
+		// Never forward OAuth tokens to a custom base_url; always pin Codex to official DefaultCodexResponsesURL.
+		return accountpool.NewCodexUpstreamProvider(secret, chatgptAcctID, "", nil), nil
+	}
+	cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
+	if accountpool.IsGitHubCopilotOAuthAccount(sel.Account, sel.Credentials) {
+		return copilotCache.GetOrCreate(cacheOrg, secret, sel.Account.OAuthScopes), nil
+	}
+	if orgCache == nil {
+		return nil, errors.New("provider cache unavailable")
+	}
+	tcfg, err := buildAccountPoolTenantConfigWithOptions(sel, secret, allowConfigBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	// Preserve operator default_timeout when configured in config.yaml; when unset,
+	// default pooled OAuth accounts to 300s so long streams are not cut off at 60s.
+	if accountpool.IsOAuthAuthType(sel.Account.AuthType) && tcfg.Timeout == 0 && orgCache.BaseDefaultTimeout(sel.Account.Provider) <= 0 {
+		tcfg.Timeout = defaultAccountPoolOAuthTimeoutSeconds
+	}
+	p, err := orgCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, errors.New("provider unavailable")
+	}
+	return p, nil
+}
+
 // poolProviderCacheOrg builds a provider cache key that binds the account ID AND a
 // short SHA-256 fingerprint of the active secret so an in-flight request using an old
 // credential can never re-cache a stale provider after rotation. Prefix eviction on
@@ -675,6 +942,103 @@ func (h *Handlers) failoverAccountPoolAttempt(ctx context.Context, rc *models.Re
 func poolProviderCacheOrg(workspaceID, accountID, secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return workspaceID + ":pool:" + accountID + ":" + hex.EncodeToString(sum[:8])
+}
+
+// metaAccountPoolAttempt names the metadata key that says whose credential
+// the latest upstream attempt of a request routed to a pooled account used:
+// the pooled account's ID when the attempt was sent through that account's
+// own provider instance, "" when it was sent through any other provider.
+// It is absent until an attempt names its provider instance.
+const metaAccountPoolAttempt = "account_pool_attempt"
+
+// isAccountPoolInstance reports whether p is a provider instance that
+// selectAccountPoolProvider builds for pooled account accountID of
+// workspaceID: a Codex upstream (built only when a pooled Codex OAuth account
+// is selected, which also sets the account the request names), or the org
+// provider cache's instance keyed by poolProviderCacheOrg, whose ID ends in
+// "_org_<workspace>:pool:<account>:<16 hex digits>".
+func isAccountPoolInstance(p any, workspaceID, accountID string) bool {
+	if p == nil || accountID == "" {
+		return false
+	}
+	if _, ok := p.(*accountpool.CodexUpstreamProvider); ok {
+		return true
+	}
+	if _, ok := p.(*accountpool.CopilotUpstreamProvider); ok {
+		return true
+	}
+	named, ok := p.(interface{ ID() string })
+	if !ok {
+		return false
+	}
+	id := named.ID()
+	marker := "_org_" + workspaceID + ":pool:" + accountID + ":"
+	i := strings.LastIndex(id, marker)
+	if i <= 0 {
+		return false
+	}
+	fingerprint := id[i+len(marker):]
+	if len(fingerprint) != 16 {
+		return false
+	}
+	_, err := hex.DecodeString(fingerprint)
+	return err == nil
+}
+
+// noteAccountPoolAttempt records on rc, for a request routed to a pooled
+// account, whose credential the attempt being sent uses
+// (metaAccountPoolAttempt). selected is the attempt's provider instance; an
+// attempt sent without one leaves no note, so its outcome is attributed to
+// neither side.
+func noteAccountPoolAttempt(rc *models.RequestContext, selected ...providers.Provider) {
+	if rc == nil || rc.Metadata == nil {
+		return
+	}
+	accountID := strings.TrimSpace(rc.Metadata["account_pool_id"])
+	if accountID == "" {
+		return
+	}
+	if len(selected) == 0 || selected[0] == nil {
+		rc.DeleteMetadata(metaAccountPoolAttempt)
+		return
+	}
+	workspaceID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
+	if isAccountPoolInstance(selected[0], workspaceID, accountID) {
+		rc.SetMetadata(metaAccountPoolAttempt, accountID)
+		return
+	}
+	rc.SetMetadata(metaAccountPoolAttempt, "")
+}
+
+// accountPoolOutcomeOwner reports whether rc's latest upstream call was made
+// with pooled account accountID (own), and whether that is known at all
+// (known). The latest attempt's note (noteAccountPoolAttempt) decides; with
+// no note, the instance that answered (rc.ServedBy) decides. Model fallback
+// and failover hops never resolve to a pooled account, so a hop sent after
+// the pooled account's attempt leaves a note that is not this account's.
+func accountPoolOutcomeOwner(rc *models.RequestContext, accountID string) (own, known bool) {
+	if rc == nil || rc.Metadata == nil || accountID == "" {
+		return false, false
+	}
+	if noted, ok := rc.Metadata[metaAccountPoolAttempt]; ok {
+		return noted == accountID, true
+	}
+	if rc.ServedBy != nil {
+		workspaceID := strings.TrimSpace(rc.Metadata["account_pool_workspace_id"])
+		return isAccountPoolInstance(rc.ServedBy, workspaceID, accountID), true
+	}
+	return false, false
+}
+
+// markAccountPoolReauth flags pooled account accountID reauth_required after
+// an upstream 401, only when own says the 401 came from that account's own
+// upstream call (accountPoolOutcomeOwner). A 401 that cannot be tied to the
+// account leaves it as it is.
+func (h *Handlers) markAccountPoolReauth(accountID string, own bool) {
+	if !own {
+		return
+	}
+	h.accountPoolMgr.MarkReauthRequired(accountID, true)
 }
 
 // recordAccountPoolOutcome feeds real inference traffic outcomes (tokens used,
@@ -689,6 +1053,9 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
+	// The reservation is settled below by recording the actual usage; it is released on every path
+	// (success after the usage is recorded, error, cache hit, dry run).
+	defer h.releaseAccountPoolReservation(rc)
 	if rc.Flags.AdmissionDryRun != nil || rc.Flags.CacheHit {
 		return
 	}
@@ -699,10 +1066,24 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if rc.Metadata["account_pool_recorded"] == "true" {
 		return
 	}
-	rc.Metadata["account_pool_recorded"] = "true"
-
 	if err == nil && len(rc.Errors) > 0 {
 		err = rc.Errors[len(rc.Errors)-1]
+	}
+	// Gateway-local rate-limit refusals happen before dispatching to the
+	// pooled upstream account and must never cool down or mark the pool recorded.
+	if err != nil && (models.IsGatewayRateLimit(err) || h.isProviderRateLimitErr(err)) {
+		return
+	}
+	rc.Metadata["account_pool_recorded"] = "true"
+
+	// Only the pooled account's own upstream call speaks for it. When the
+	// latest call went to another provider (a model fallback or failover hop
+	// tried after the pooled account), its status, cooldown and usage are
+	// never recorded on this account. reauth_required is set only on positive
+	// proof that the 401 came from this account's own call.
+	own, known := accountPoolOutcomeOwner(rc, accountID)
+	if known && !own {
+		return
 	}
 
 	if err != nil {
@@ -726,7 +1107,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
 			if status == http.StatusUnauthorized {
-				h.accountPoolMgr.MarkReauthRequired(accountID, true)
+				h.markAccountPoolReauth(accountID, own)
 			}
 		}
 		return
@@ -735,7 +1116,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
 		if explicitStatus == http.StatusUnauthorized {
-			h.accountPoolMgr.MarkReauthRequired(accountID, true)
+			h.markAccountPoolReauth(accountID, own)
 		}
 		return
 	}
@@ -766,10 +1147,15 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 			if modelName == "" {
 				modelName = rc.Model
 			}
-			if calc, ok := db.CalculateCost(modelName, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+			// Priced at the request's start, as the cost plugin prices it.
+			at := rc.StartTime
+			if at.IsZero() {
+				at = modeldb.Now()
+			}
+			if calc, ok := db.CalculateProviderCostAt(modelName, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 				usd = calc
 			} else if rc.Model != "" && rc.Model != modelName {
-				if calc, ok := db.CalculateCost(rc.Model, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+				if calc, ok := db.CalculateProviderCostAt(rc.Model, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 					usd = calc
 				}
 			}
@@ -782,4 +1168,190 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		TotalTokens:      totalTokens,
 		USDUsed:          usd,
 	})
+}
+
+func (s *Server) controlPlaneAccountPoolEndpoint() (string, string) {
+	var base, tok string
+	if s.cfg != nil {
+		base = strings.TrimSpace(s.cfg.ControlPlane.URL)
+		tok = strings.TrimSpace(s.cfg.ControlPlane.AdminToken)
+	}
+	if base == "" {
+		base = strings.TrimSpace(os.Getenv("AGENTCC_CONTROL_PLANE_URL"))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("AGENTCC_CONTROL_PLANE_TOKEN"))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("AGENTCC_ADMIN_TOKEN"))
+	}
+	return strings.TrimRight(base, "/"), tok
+}
+
+type controlPlanePoolPolicyExport struct {
+	WorkspaceID          string  `json:"workspace_id"`
+	FallbackToBYOK       bool    `json:"fallback_to_byok"`
+	Strategy             string  `json:"strategy"`
+	DefaultStrategy      string  `json:"default_strategy"`
+	ManagedPromptCaching *bool   `json:"managed_prompt_caching"`
+	SoftBalanceCapPct    float64 `json:"soft_balance_cap_pct"`
+	StickyAffinityTTLSec int     `json:"sticky_affinity_ttl_sec"`
+}
+
+type controlPlanePoolStateResponse struct {
+	Policies []controlPlanePoolPolicyExport `json:"policies"`
+	Accounts []struct {
+		WorkspaceID string                              `json:"workspace_id"`
+		OwnerUserID string                              `json:"owner_user_id"`
+		Account     accountpool.RehydrateAccountPayload `json:"account"`
+	} `json:"accounts"`
+}
+
+const (
+	rehydrateMaxAttempts    = 3
+	rehydrateInitialBackoff = 100 * time.Millisecond
+)
+
+func rehydrateAccountPoolOnce(
+	ctx context.Context,
+	controlPlaneURL string,
+	adminToken string,
+	httpClient *http.Client,
+) (controlPlanePoolStateResponse, bool, error) {
+	var payload controlPlanePoolStateResponse
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		strings.TrimRight(controlPlaneURL, "/")+"/agentcc/account-pools/internal/state/",
+		nil,
+	)
+	if err != nil {
+		return payload, false, err
+	}
+	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return payload, true, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		return payload, retryable, errors.New("control plane state returned status " + strconv.Itoa(resp.StatusCode))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return payload, false, err
+	}
+	return payload, false, nil
+}
+
+// RehydrateAccountPoolFromControlPlane fetches persisted pool policies and mirrored
+// OAuth accounts from Django at startup with bounded retry/backoff so policy settings
+// and OAuth accounts survive a Redis/file store wipe without waiting for an admin UI visit.
+func RehydrateAccountPoolFromControlPlane(
+	ctx context.Context,
+	mgr *accountpool.Manager,
+	controlPlaneURL string,
+	adminToken string,
+	httpClient *http.Client,
+) (int, int, error) {
+	if mgr == nil || strings.TrimSpace(controlPlaneURL) == "" || strings.TrimSpace(adminToken) == "" {
+		return 0, 0, nil
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 3 * time.Second}
+	}
+
+	var (
+		payload controlPlanePoolStateResponse
+		err     error
+	)
+	backoff := rehydrateInitialBackoff
+	for attempt := 1; attempt <= rehydrateMaxAttempts; attempt++ {
+		var retryable bool
+		payload, retryable, err = rehydrateAccountPoolOnce(ctx, controlPlaneURL, adminToken, httpClient)
+		if err == nil || !retryable || attempt == rehydrateMaxAttempts {
+			break
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0, 0, ctx.Err()
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+
+	def := accountpool.DefaultPoolPolicy()
+	nPolicies := 0
+	for _, pol := range payload.Policies {
+		if strings.TrimSpace(pol.WorkspaceID) == "" {
+			continue
+		}
+		strategy := strings.TrimSpace(pol.Strategy)
+		if strategy == "" {
+			strategy = strings.TrimSpace(pol.DefaultStrategy)
+		}
+		managedPromptCaching := def.ManagedPromptCaching
+		if pol.ManagedPromptCaching != nil {
+			managedPromptCaching = *pol.ManagedPromptCaching
+		}
+		if err := mgr.RehydratePolicy(pol.WorkspaceID, accountpool.PoolPolicy{
+			FallbackToBYOK:       pol.FallbackToBYOK,
+			Strategy:             accountpool.Strategy(strategy),
+			ManagedPromptCaching: managedPromptCaching,
+			SoftBalanceCapPct:    pol.SoftBalanceCapPct,
+			StickyAffinityTTLSec: pol.StickyAffinityTTLSec,
+		}); err == nil {
+			nPolicies++
+		}
+	}
+	nAccounts := 0
+	for _, item := range payload.Accounts {
+		if err := mgr.RehydrateAccount(item.WorkspaceID, item.OwnerUserID, item.Account); err == nil {
+			nAccounts++
+		}
+	}
+	return nPolicies, nAccounts, nil
+}
+
+func pushRefreshedOAuthCredentialsToControlPlane(
+	controlPlaneURL string,
+	adminToken string,
+	workspaceID string,
+	accountID string,
+	mat accountpool.CredentialMaterial,
+) {
+	bodyBytes, err := json.Marshal(map[string]any{
+		"workspace_id": workspaceID,
+		"account_id":   accountID,
+		"credentials":  mat,
+	})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		strings.TrimRight(controlPlaneURL, "/")+"/agentcc/account-pools/internal/mirror/",
+		bytes.NewReader(bodyBytes),
+	)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("failed to mirror refreshed OAuth credentials to control plane", "account_id", accountID, "error", err)
+		return
+	}
+	_ = resp.Body.Close()
 }

@@ -133,10 +133,16 @@ describe("BudgetRBACSection", () => {
     (_who, level) => {
       mockOrgLevel = level;
       renderPage();
-      // R3-02: the cap is grouped; the plain spend display is unchanged.
+      // Below Admin GET /agentcc/spend-summary/ answers the reader's own spend
+      // only: it is never shown against the organization's limit.
       expect(
-        screen.getByText(amountsPair("$125.00 / $1,000.00")),
+        screen.getByText(amountsPair("Spend unavailable / $1,000.00")),
       ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Only an organization Owner or Admin sees this spend/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/\$125\.00/)).toBeNull();
+      expect(screen.queryByText(/12\.5%/)).toBeNull();
       expectAdminOnly(screen.getByRole("button", { name: "Set budget" }));
       expectAdminOnly(screen.getByRole("button", { name: /remove budget/i }));
       mockOrgLevel = 8;
@@ -146,6 +152,10 @@ describe("BudgetRBACSection", () => {
   it.each(ADMIN_LEVELS)("%s can set and remove budgets", (_who, level) => {
     mockOrgLevel = level;
     renderPage();
+    // R3-02: the cap is grouped; the plain spend display is unchanged.
+    expect(
+      screen.getByText(amountsPair("$125.00 / $1,000.00")),
+    ).toBeInTheDocument();
     expectEditable(screen.getByRole("button", { name: "Set budget" }));
     expectEditable(screen.getByRole("button", { name: /remove budget/i }));
     mockOrgLevel = 8;

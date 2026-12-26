@@ -217,7 +217,12 @@ def test_get_user_does_not_misattribute_inviter_after_home_org_changes_to_older_
     member.refresh_from_db()
     assert member.invited_by_id is None
 
-    ctx = ToolContext(user=inviter, organization=org_older, workspace=ws_older)
+    ctx = ToolContext(
+        user=inviter,
+        organization=org_older,
+        workspace=ws_older,
+        support_session=False,
+    )
     result = run_tool("get_user", {"user_id": str(member.id)}, ctx)
     assert not result.is_error, result.content
     assert "**Invited By:** —" in result.content

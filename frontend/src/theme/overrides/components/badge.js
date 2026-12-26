@@ -24,10 +24,10 @@ export function badge(theme) {
             [`&.${badgeClasses.invisible}`]: {
               transform: "unset",
             },
-            width: 10,
+            width: 9,
             zIndex: 9,
             padding: 0,
-            height: 10,
+            height: 9,
             minWidth: "auto",
             "&:before, &:after": {
               content: "''",

@@ -269,25 +269,102 @@ describe("PrimaryGraph", () => {
   });
 
   it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
-    axios.post.mockResolvedValue({ data: { result: {
-      metric_name: "cost", query_complete: true, query_status: "complete", query_sampled: false,
-      data: [{ timestamp: "2026-10-20T12:00:00Z", value: 0.625, primary_traffic: 2,
-        cost_coverage: { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 } }],
-    } } });
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" defaultMetric="cost" />);
+    axios.post.mockResolvedValue({
+      data: {
+        result: {
+          metric_name: "cost",
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          data: [
+            {
+              timestamp: "2026-10-20T12:00:00Z",
+              value: 0.625,
+              primary_traffic: 2,
+              cost_coverage: {
+                status: "partial",
+                known_subtotal: 1.25,
+                known_fact_count: 1,
+                unknown_fact_count: 1,
+              },
+            },
+          ],
+        },
+      },
+    });
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        defaultMetric="cost"
+      />,
+    );
     const chart = await screen.findByTestId("apex-chart");
     expect(chart).not.toHaveAttribute("data-primary-first-y");
-    expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
+    expect(chart.getAttribute("data-primary-series-name")).toContain(
+      "Cost coverage incomplete",
+    );
+  });
+
+  // An empty trace list must not sit under a flat zero line and its legend.
+  it("shows the empty state, not a flat line, when no bucket saw traffic", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-03T00:00:00Z", null, 0),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(
+      await screen.findByText("No data available for this time range"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("apex-chart")).not.toBeInTheDocument();
+  });
+
+  it("plots a range once any bucket saw traffic, its zero buckets included", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()).toHaveLength(2);
+  });
+
+  it("still plots a zero reading from buckets that report no traffic", async () => {
+    serveLatencyBuckets([{ timestamp: "2026-09-01T00:00:00Z", value: 0 }]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    expect(plottedLatencyPoints()[0].y).toBe(0);
   });
 
   it("requests the version split on the active trace graph only after the operator chooses it", async () => {
-    const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
-      filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" allowSkillSplit extraFilters={[filter]} />);
+    const filter = {
+      column_id: "skill.version_id",
+      filter_config: {
+        col_type: "SKILL",
+        filter_op: "equals",
+        filter_type: "text",
+        filter_value: "33333333-3333-4333-8333-333333333333",
+      },
+    };
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        allowSkillSplit
+        extraFilters={[filter]}
+      />,
+    );
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
     fireEvent.click(screen.getByLabelText("Split by skill version"));
-    await waitFor(() => expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"));
+    await waitFor(() =>
+      expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"),
+    );
   });
 
   it("uses observeIdOverride as the graph project id", async () => {
@@ -535,6 +612,78 @@ describe("PrimaryGraph", () => {
         }),
       ),
     );
+  });
+
+  it("formats tooltip series titles as plain text while keeping the colon suffix", async () => {
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 0, 0),
+      latencyBucket("2026-09-02T00:00:00Z", 12, 3),
+    ]);
+
+    mountLatencyGraph();
+
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+    const titleFormatter =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter;
+    expect(typeof titleFormatter).toBe("function");
+    expect(titleFormatter(`<tag attr="v" data='1 & 2'>label</tag>`)).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(titleFormatter("Latency (ms)")).toBe("Latency (ms): ");
+    expect(titleFormatter(0)).toBe("0: ");
+    expect(titleFormatter("")).toBe("");
+    expect(titleFormatter(null)).toBe("");
+  });
+
+  it("keeps raw annotation display names for axis binding while formatting tooltip titles as plain text", async () => {
+    const rawLabel = `<tag attr="v" data='1 & 2'>label</tag>`;
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          metrics: [
+            {
+              category: "system_metric",
+              name: "latency",
+              display_name: "Latency",
+              source: "traces",
+              property_id: "system_attribute:traces:latency",
+              type: "number",
+            },
+            {
+              category: "annotation_metric",
+              name: "annotation-1",
+              display_name: rawLabel,
+              source: "traces",
+              property_id: "annotation:annotation-1",
+              output_type: "numeric",
+            },
+          ],
+        },
+      },
+    });
+    serveLatencyBuckets([
+      latencyBucket("2026-09-01T00:00:00Z", 4, 2),
+      latencyBucket("2026-09-02T00:00:00Z", 5, 3),
+    ]);
+
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" />,
+    );
+    expect(await screen.findByTestId("apex-chart")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText("Latency"));
+    fireEvent.click(await screen.findByText(rawLabel));
+
+    await waitFor(() =>
+      expect(apexChart.props?.series?.[0]?.name).toBe(rawLabel),
+    );
+    expect(apexChart.props?.options?.yaxis?.[0]?.seriesName).toBe(rawLabel);
+    const formattedTitle =
+      apexChart.props?.options?.tooltip?.y?.title?.formatter(rawLabel);
+    expect(formattedTitle).toBe(
+      "&lt;tag attr=&quot;v&quot; data=&#039;1 &amp; 2&#039;&gt;label&lt;/tag&gt;: ",
+    );
+    expect(formattedTitle).not.toContain("<");
   });
 
   it("loads legacy metric pages after bounded scroll gestures when responses omit page", async () => {

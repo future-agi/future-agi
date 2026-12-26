@@ -33,7 +33,7 @@ const CustomYAxisTick = (props) => {
               color: tagForeground,
               // padding: "2px 4px",
               borderRadius: "6px",
-              fontSize: "12px",
+              fontSize: "11px",
               marginRight: "8px",
               display: "flex",
               height: "24px",
@@ -49,7 +49,7 @@ const CustomYAxisTick = (props) => {
           <Tooltip title={payload.value}>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 fontWeight: 500,
               }}
@@ -73,7 +73,7 @@ const CustomXAxisTick = (props) => {
       x={x}
       y={y + 20}
       textAnchor="middle"
-      fontSize={12}
+      fontSize={11}
       fill="currentColor"
     >
       {payload.value}%
@@ -135,11 +135,11 @@ const CompareEvalCharts = ({ multiChartData, metricColumns }) => {
                     justifyContent: "center",
                   }}
                 >
-                  <Iconify icon="solar:check-linear" width={14} height={14} />
+                  <Iconify icon="solar:check-linear" width={13} height={13} />
                 </IconButton>
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 500,
                     color: "text.primary",
                   }}

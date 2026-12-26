@@ -96,6 +96,10 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: {} }),
 }));
 
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {
@@ -305,6 +309,7 @@ describe("Logs page frame", () => {
     );
     expect(params().get("session_id")).toBeNull();
     expect(params().get("run_id")).toBe("run-7");
+    expect(params().get("model")).toBe("gpt-4o");
     expect(table.props.onClearFilters).toBeInstanceOf(Function);
   });
 

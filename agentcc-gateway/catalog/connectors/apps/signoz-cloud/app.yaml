@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "signoz-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "SigNoz"
 description: "Operate SigNoz OpenTelemetry APM alerts, dashboards, saved views, and notification channels."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://signoz.io/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://signoz.io/docs/api/"

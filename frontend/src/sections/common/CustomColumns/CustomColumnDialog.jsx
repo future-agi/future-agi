@@ -4,7 +4,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -15,7 +14,9 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { shownRowOrder } from "src/sections/experiment-detail/results/boardEntryLabel";
 import {
   NAME_ERROR,
   NAME_RULE,
@@ -107,7 +108,7 @@ const CustomColumnDialog = ({
           const ids = (res.example_ids ?? []).slice(0, PREVIEW_ROWS);
           const lines = ids.flatMap((id) =>
             Object.entries(res.values?.[id] ?? {}).map(([target, cols]) => ({
-              row: res.row_orders?.[id] ?? id,
+              row: shownRowOrder(res.row_orders?.[id], true) ?? id,
               target: target === "row" ? "Row" : runLabels[target] ?? target,
               value: cols.draft,
               error: res.cell_errors?.[id]?.[target]?.draft ?? null,
@@ -183,7 +184,7 @@ const CustomColumnDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       PaperProps={{ sx: { width: 600, maxWidth: "calc(100vw - 32px)" } }}
@@ -324,7 +325,7 @@ const CustomColumnDialog = ({
                   key={`${l.row}-${l.target}`}
                   direction="row"
                   gap={1}
-                  sx={{ fontFamily: MONO, fontSize: 12.5 }}
+                  sx={{ fontFamily: MONO, fontSize: 11 }}
                 >
                   <Box sx={{ width: 64, color: "text.secondary" }}>
                     Row {l.row}
@@ -380,7 +381,7 @@ const CustomColumnDialog = ({
           Save column
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

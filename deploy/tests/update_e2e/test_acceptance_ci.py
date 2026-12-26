@@ -877,6 +877,9 @@ class AcceptancePlanTests(unittest.TestCase):
                          'scripts/update_rehearsal_usage_reference.py',
                          'scripts/update_rehearsal_call_snapshot_reference.py',
                          'scripts/update_rehearsal_test_execution_reference.py',
+                         'scripts/update_rehearsal_model_hub_reference.py',
+                         'scripts/update_rehearsal_model_hub_cell_reference.py',
+                         'scripts/update_rehearsal_inventory.py',
                          'deploy/standalone/bin/bootstrap.py'):
                 self.assertEqual(inventory[name],hashlib.sha256((ROOT/name).read_bytes()).hexdigest())
             self.assertFalse(any(name.endswith('.pyc') for name in inventory))

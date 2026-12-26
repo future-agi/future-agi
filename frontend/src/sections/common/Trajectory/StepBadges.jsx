@@ -34,10 +34,10 @@ export default function StepBadges({ entry, isRoot = false }) {
         >
           <Typography
             component="span"
+            typography="s3"
             data-testid="step-badge"
             data-kind={b.kind}
             sx={{
-              fontSize: 9.5,
               fontWeight: 600,
               color: COLOR[b.kind],
               whiteSpace: "nowrap",
@@ -50,9 +50,9 @@ export default function StepBadges({ entry, isRoot = false }) {
       {tokens ? (
         <Typography
           component="span"
+          typography="s3"
           data-testid="step-tokens"
           sx={{
-            fontSize: 9.5,
             color: "text.disabled",
             whiteSpace: "nowrap",
             fontVariantNumeric: "tabular-nums",

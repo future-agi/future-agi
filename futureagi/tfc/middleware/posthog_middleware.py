@@ -11,10 +11,11 @@ refused with 401/403 produces a separate, anonymous api_request_rejected
 event (route template, canonical method, status, latency, auth-scheme hint,
 environment and a suppressed-event count only). Rejected events are
 rate-limited per process by a token bucket keyed on (route template, status
-code). Once the key table is full, all new keys share one overflow bucket
-(route "__overflow__") across both status codes. Each bucket reports its own
-dropped-event count as suppressed_since_last on its next emitted event.
-Other unauthenticated requests are not tracked.
+code) and by a per-process global cap across all routes. Once the key table
+is full, all new keys share one overflow bucket (route "__overflow__") across
+both status codes. Each bucket reports its own dropped-event count as
+suppressed_since_last on its next emitted event. Other unauthenticated
+requests are not tracked.
 
 Add AFTER authentication middleware so user context is available.
 
@@ -31,12 +32,18 @@ Configuration via env vars:
     POSTHOG_HOST - optional, defaults to https://us.i.posthog.com
 """
 
+import json
 import os
+import re
 import threading
 import time
+from collections.abc import Callable
+from typing import Any
 
 import structlog
 from django.http import HttpRequest, HttpResponse
+
+from tfc.utils.request_id import ensure_request_id
 
 logger = structlog.get_logger(__name__)
 
@@ -69,6 +76,10 @@ REJECTED_BUCKET_PERIOD_S = 60.0
 # Keep the first max_keys (route template, status) buckets for the lifetime of
 # the limiter. One additional bucket serves every other key, without eviction.
 REJECTED_BUCKET_MAX_KEYS = 512
+# Per process across all routes and statuses (including overflow), cap total
+# rejected events so a wide multi-route burst stays bounded.
+REJECTED_GLOBAL_CAPACITY = 600
+REJECTED_GLOBAL_PERIOD_S = 60.0
 OVERFLOW_ROUTE = "__overflow__"
 
 # Methods reported as-is on api_request_rejected; anything else is "OTHER".
@@ -114,24 +125,41 @@ class RejectedEventLimiter:
         period_s: float = REJECTED_BUCKET_PERIOD_S,
         max_keys: int = REJECTED_BUCKET_MAX_KEYS,
         clock=time.monotonic,
+        global_capacity: int = REJECTED_GLOBAL_CAPACITY,
+        global_period_s: float | None = None,
     ):
         self.capacity = float(capacity)
         self.period_s = float(period_s)
         self.max_keys = max(1, int(max_keys))
+        self.global_capacity = float(max(1, int(global_capacity)))
+        self.global_period_s = (
+            float(global_period_s) if global_period_s is not None else self.period_s
+        )
         self._clock = clock
         self._lock = threading.Lock()
         self._buckets: dict[object, _Bucket] = {}
-        self._overflow = _Bucket(self.capacity, self._clock())
+        now = self._clock()
+        self._overflow = _Bucket(self.capacity, now)
+        self._global = _Bucket(self.global_capacity, now)
 
     def __len__(self) -> int:
         """Number of per-key buckets (the shared overflow bucket is separate)."""
         with self._lock:
             return len(self._buckets)
 
-    def _refill(self, bucket: _Bucket, now: float) -> None:
+    def _refill(
+        self,
+        bucket: _Bucket,
+        now: float,
+        *,
+        capacity: float | None = None,
+        period_s: float | None = None,
+    ) -> None:
+        cap = self.capacity if capacity is None else capacity
+        period = self.period_s if period_s is None else period_s
         elapsed = max(0.0, now - bucket.updated)
-        refill = elapsed * self.capacity / self.period_s
-        bucket.tokens = min(self.capacity, bucket.tokens + refill)
+        refill = elapsed * cap / period
+        bucket.tokens = min(cap, bucket.tokens + refill)
         bucket.updated = now
 
     def acquire_key(self, key) -> tuple:
@@ -148,8 +176,15 @@ class RejectedEventLimiter:
                     charged_key = OVERFLOW_ROUTE
                     bucket = self._overflow
             self._refill(bucket, now)
-            if bucket.tokens >= 1.0:
+            self._refill(
+                self._global,
+                now,
+                capacity=self.global_capacity,
+                period_s=self.global_period_s,
+            )
+            if bucket.tokens >= 1.0 and self._global.tokens >= 1.0:
                 bucket.tokens -= 1.0
+                self._global.tokens -= 1.0
                 suppressed = bucket.suppressed
                 bucket.suppressed = 0
                 return True, suppressed, charged_key
@@ -195,11 +230,48 @@ def _route_template(request) -> str:
     return str(route)[:200]
 
 
+_REGION = re.compile(r"[A-Za-z0-9-]{1,32}")
+# Machine codes in this app are both lower-case (DRF) and upper-case
+# (e.g. FREE_TIER_LIMIT); still a bounded token, never free text.
+_ERROR_CODE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_MAX_ERROR_JSON_BYTES = 16 * 1024
+
+
+def _response_error_code(response: HttpResponse) -> str | None:
+    data = getattr(response, "data", None)  # DRF retains ErrorDetail.code here.
+    if data is None:
+        media_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
+        if response.streaming or not (
+            media_type == "application/json" or media_type.endswith("+json")
+        ):
+            return None
+        body = response.content
+        if len(body) > _MAX_ERROR_JSON_BYTES:
+            return None
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+
+    if not isinstance(data, dict):
+        return None
+    for value in (
+        data.get("error_code"),
+        data.get("code"),
+        getattr(data.get("detail"), "code", None),
+    ):
+        # ErrorDetail is a str subclass whose text is a message, not a code.
+        code = getattr(value, "code", value)
+        if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+            return code
+    return None
+
+
 class PostHogMiddleware:
-    def __init__(self, get_response):
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]):
         self.get_response = get_response
         # Lazy import to avoid circular imports at module level
-        self._tracker = None
+        self._tracker: Any = None
         # One middleware instance per process, so this limiter is per process.
         self._rejected_limiter = RejectedEventLimiter()
 
@@ -211,7 +283,19 @@ class PostHogMiddleware:
             self._tracker = posthog_tracker
         return self._tracker
 
+    def process_exception(self, request, exception):
+        # Django converts exceptions escaping the view into responses before
+        # get_response returns. Retain only the class name, never the exception.
+        request._posthog_exception_class = type(exception).__name__
+
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        request_id = ensure_request_id(request)
+        with structlog.contextvars.bound_contextvars(request_id=request_id):
+            response = self._track_request(request, request_id)
+            response["X-Request-ID"] = request_id
+            return response
+
+    def _track_request(self, request: HttpRequest, request_id: str) -> HttpResponse:
         # Skip excluded paths
         if request.path.startswith(EXCLUDED_PREFIXES):
             return self.get_response(request)
@@ -235,14 +319,18 @@ class PostHogMiddleware:
             return response
 
         try:
-            self._capture_api_event(request, response, duration_ms)
+            self._capture_api_event(request, response, duration_ms, request_id)
         except Exception:
             # Never let analytics break the request
             logger.debug("posthog_middleware_error", exc_info=True)
 
         return response
 
-    def _capture_api_event(self, request, response, duration_ms):
+    def _capture_api_event(
+        self, request, response, duration_ms, request_id: str | None = None
+    ):
+        if request_id is None:
+            request_id = ensure_request_id(request)
         user = getattr(request, "user", None)
         if not user or not getattr(user, "is_authenticated", False):
             # Refused credentials get their own anonymous event; every other
@@ -261,7 +349,19 @@ class PostHogMiddleware:
             "duration_ms": duration_ms,
             "content_type": response.get("Content-Type", ""),
             "environment": os.getenv("ENV_TYPE", "local"),
+            "request_id": request_id,
         }
+        region = os.environ.get("REGION", "")  # settings.REGION defaults to "us".
+        if _REGION.fullmatch(region):
+            properties["region"] = region.lower()
+
+        if response.status_code >= 400:
+            error_code = _response_error_code(response)
+            if error_code is not None:
+                properties["error_code"] = error_code
+            exception_class = getattr(request, "_posthog_exception_class", None)
+            if exception_class is not None:
+                properties["exception_class"] = exception_class
 
         # Add query params count (not values, for privacy)
         if request.GET:

@@ -272,13 +272,17 @@ class UsageReferenceTests(unittest.TestCase):
                     if kind=='DecimalField': self.assertEqual((options['max_digits'],options['decimal_places']),(16,8))
                 self.assertEqual(actual,u.SOURCE_FIELDS[name])
                 self.assertEqual(unique,{'log_id'} if name=='APICallLog' else {'name'})
-        check_usage_models(
-            (ROOT/'futureagi/ee/usage/models/usage.py').read_text(),
-            source(REVISIONS[0],'tfc/utils/base_model.py'),
+        from deploy.tests.reference_inventory_sources import (
+            read_source,
+            source_revisions,
         )
+        # The seed runs on each seedable release and on dev: one reviewed shape each.
+        for revision in [*source_revisions(), None]:
+            with self.subTest(revision=revision or 'dev'):
+                check_usage_models(read_source(revision,'futureagi/ee/usage/models/usage.py'),
+                    read_source(revision,'futureagi/tfc/utils/base_model.py'))
+        # The billing contract (not a field list) stays on the two reviewed commits.
         for revision in REVISIONS:
-            raw=source(revision,'ee/usage/models/usage.py')
-            check_usage_models(raw, source(revision,'tfc/utils/base_model.py'))
             constants=ast.parse(source(revision,'tfc/constants/api_calls.py'))
             choices={n.value.elts[0].value for n in cls(constants,'APICallTypeChoices').body if isinstance(n,ast.Assign)}
             self.assertTrue(set(u.CALL_TYPES)<=choices); self.assertNotIn('jev_evaluator',choices)

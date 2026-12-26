@@ -24,6 +24,8 @@ import VoiceDrawerHeader from "src/components/VoiceDetailDrawerV2/VoiceDrawerHea
 import { shareResourceFor } from "src/components/VoiceDetailDrawerV2/shareResource";
 import ChatLeftPanel from "./ChatLeftPanel";
 import ChatRightPanel from "./ChatRightPanel";
+import AddChatToDatasetDialog from "./AddChatToDatasetDialog";
+import { chatValues } from "./chatRow";
 import ChatCompareView from "./Compare/ChatCompareView";
 import {
   CHAT_IMAGINE_PROMPTS,
@@ -71,6 +73,11 @@ const ChatDetailDrawerV2 = ({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
   const [queueAnchorEl, setQueueAnchorEl] = useState(null);
+  const [chatRowOpen, setChatRowOpen] = useState(false);
+  const chatRow = useMemo(
+    () => chatValues(data?.transcript),
+    [data?.transcript],
+  );
   const [deleteTabId, setDeleteTabId] = useState(null);
 
   // Observe chat payloads carry no tags, and Add tags saves the whole list,
@@ -176,13 +183,16 @@ const ChatDetailDrawerV2 = ({
       // Only imagine views reorder here. Reassign just the position slots
       // those views already occupy (in the new order) and leave every other
       // view's stored position untouched, so trace views in ObserveTabBar
-      // keep their order.
-      const orderedSet = new Set(orderedIds);
+      // keep their order. An unsaved tab can be among the dragged ones; it has
+      // no record to order.
+      const savedIds = new Set(customViews.map((v) => v.id));
+      const moved = orderedIds.filter((id) => savedIds.has(id));
+      const orderedSet = new Set(moved);
       const slots = customViews
         .filter((v) => orderedSet.has(v.id))
         .map((v) => v.position)
         .sort((a, b) => (a ?? 0) - (b ?? 0));
-      const order = orderedIds.map((id, i) => ({
+      const order = moved.map((id, i) => ({
         id,
         position: slots[i] ?? i,
       }));
@@ -282,6 +292,8 @@ const ChatDetailDrawerV2 = ({
                 project_id: projectId,
               },
             });
+          // A simulated chat has no trace: its own messages become the row.
+          else setChatRowOpen(true);
           break;
         default:
           break;
@@ -551,6 +563,13 @@ const ChatDetailDrawerV2 = ({
         sourceIds={data?.trace_id ? [data.trace_id] : data?.id ? [data.id] : []}
         itemName={data?.customer_name || "Chat"}
       />
+
+      {chatRowOpen && chatRow && (
+        <AddChatToDatasetDialog
+          values={chatRow}
+          onClose={() => setChatRowOpen(false)}
+        />
+      )}
 
       {/* Delete saved-view confirmation */}
       <ConfirmDialog

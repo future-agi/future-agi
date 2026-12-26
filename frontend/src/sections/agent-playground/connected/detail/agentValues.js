@@ -79,8 +79,9 @@ export function newNameProblem(name, rows, madeByEnvironment = []) {
 }
 
 // The request body for the change: values to set and names to remove.
-export const changeBody = (draft) => ({
+export const changeBody = (draft, sourceVersionId) => ({
   kind: "credentials",
+  ...(sourceVersionId ? { source_version_id: sourceVersionId } : {}),
   ...(Object.keys(draft.set).length ? { secret_values: draft.set } : {}),
   ...(Object.keys(filesOf(draft)).length
     ? { files: Object.values(filesOf(draft)).map((file) => file.secret_ref) }

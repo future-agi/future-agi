@@ -24,7 +24,7 @@ import {
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
@@ -281,7 +281,7 @@ function RoomContent({ onDisconnected, callId }) {
                     justifyContent: "center",
                     bgcolor: `${color}.o10`,
                     color: `${color}.500`,
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 600,
                     border: "1.5px solid",
                     borderColor: p.isSpeaking ? `${color}.400` : `${color}.200`,
@@ -483,10 +483,7 @@ export default function LiveCallMonitor({ callId, open, onClose }) {
           {connected && <Chip label="LIVE" size="small" color="error" />}
         </Stack>
         <IconButton size="small" onClick={handleClose}>
-          <SvgColor
-            src="/assets/icons/custom/lucide--x.svg"
-            sx={{ width: 14, height: 14 }}
-          />
+          <Iconify icon="solar:close-linear" width={13} />
         </IconButton>
       </Box>
 

@@ -18,7 +18,15 @@ describe("task-compare DS tokens and structured status rows", () => {
       expect(stepKindColor(theme, "retrieval")).toBe(palette.data[0]);
       expect(stepKindColor(theme, "reply")).toBe(palette.data[1]);
       expect(stepKindColor(theme, "tool")).toBe(palette.data[2]);
+      expect(stepKindColor(theme, "file_edit")).toBe(palette.data[3]);
+      expect(stepKindColor(theme, "command")).toBe(palette.data[3]);
+      expect(stepKindColor(theme, "test")).toBe(palette.data[3]);
+      expect(stepKindColor(theme, "subagent")).toBe(palette.data[3]);
       expect(stepKindColor(theme, "customer")).toBe(palette.data[7]);
+      expect(stepKindColor(theme, "end")).toBe(palette.status.neutral.solid);
+      const neutralFallback = palette.border?.strong ?? palette.divider;
+      expect(stepKindColor(theme, "think")).toBe(neutralFallback);
+      expect(stepKindColor(theme, "unknown_future_kind")).toBe(neutralFallback);
       expect(stepErrorColor(theme)).toBe(palette.status.danger.fg);
       expect(stepDiffColor(theme)).toBe(palette.status.discovery.fg);
     },

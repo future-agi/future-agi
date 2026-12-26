@@ -455,6 +455,10 @@ type RedisStateConfig struct {
 	Prefix         string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
 	FileTTL        time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
 	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
+	// QuotaURL is the platform backend's Redis (redis:// or rediss://, with its
+	// database), when that is not the one above: usage pauses, free limits and
+	// their counters are written there. Empty reads them from the one above.
+	QuotaURL string `yaml:"quota_url" json:"-"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -1076,6 +1080,7 @@ type ServerConfig struct {
 
 type ProviderConfig struct {
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
+	OAuthBearer            bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
 	APIKey                 string `yaml:"api_key" json:"-"`
 	APIFormat              string `yaml:"api_format" json:"api_format"`
@@ -1097,6 +1102,10 @@ type ProviderConfig struct {
 	// ConnPoolSize is how many idle upstream connections the instance keeps
 	// per host. Unset (0): 1024 remote, 10 local. A value set here wins.
 	ConnPoolSize int `yaml:"conn_pool_size" json:"conn_pool_size"`
+	// RateLimit sets optional operator-wide distributed rate limits (shared via
+	// Redis across replicas) for this provider entry. Separate from the per-pod
+	// MaxConcurrent transport bulkhead above.
+	RateLimit *ProviderRateLimitConfig `yaml:"rate_limit" json:"rate_limit,omitempty"`
 	// QueueTimeout is the longest a call waits for one of the MaxConcurrent
 	// slots. Past it the call is refused before it is sent upstream: 503
 	// provider_busy with Retry-After, charged nothing. Unset (0):
@@ -1200,6 +1209,15 @@ type CostTrackingConfig struct {
 type CustomPricing struct {
 	InputPerMTok  float64 `yaml:"input_per_mtok" json:"input_per_mtok"`
 	OutputPerMTok float64 `yaml:"output_per_mtok" json:"output_per_mtok"`
+}
+
+// ProviderRateLimitConfig holds optional operator-wide distributed rate limits
+// for a single gateway provider entry (shared via Redis across replicas).
+type ProviderRateLimitConfig struct {
+	RPM           int `yaml:"rpm" json:"rpm"`
+	TPM           int `yaml:"tpm" json:"tpm"`
+	RPS           int `yaml:"rps" json:"rps"`
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
 // RateLimitConfig controls request rate limiting.
@@ -1693,6 +1711,15 @@ type OTelConfig struct {
 	// someone passes service-account JSON through extra_body — is never
 	// exported. Values are redacted with the privacy config. nil = default true.
 	BodyAttributes *bool `yaml:"body_attributes" json:"body_attributes"`
+
+	// RefusalSpansPerSecond caps the SERVER spans exported for requests
+	// refused before tracing (the key gate, IP ACL, auth and RBAC refusals),
+	// after sampling. Their callers are often unauthenticated, so a
+	// key-scanning burst would otherwise fill the export queue and push out
+	// spans for real traffic. 0 = the default, 10 per second with a burst of
+	// 20; negative = no cap. Refusals past the cap are still counted in the
+	// request log and metrics, they only get no span.
+	RefusalSpansPerSecond float64 `yaml:"refusal_spans_per_second" json:"refusal_spans_per_second"`
 }
 
 // PrometheusConfig controls the Prometheus metrics endpoint.
@@ -1785,6 +1812,14 @@ type ControlPlaneConfig struct {
 	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
 	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
 
+	// LogsWebhookURL optionally sends request logs to a dedicated backend
+	// (for example a separate logs-webhook deployment) instead of URL, so a
+	// burst of request logs cannot starve the API pods that serve key sync
+	// and org configs. Empty means URL. It receives the webhook secret, so it
+	// must be an operator-owned http(s) URL without credentials, query or
+	// fragment. The /agentcc/webhook/logs/ path is added when missing.
+	LogsWebhookURL string `yaml:"logs_webhook_url" json:"logs_webhook_url"`
+
 	// KeySyncGrace is how long after a key is created through the admin API
 	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app
 	// creates a key on the gateway first and stores its own row when its
@@ -1795,6 +1830,15 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+}
+
+// LogsWebhookBase is the base URL request logs are posted to: the dedicated
+// LogsWebhookURL when set, otherwise the control plane URL.
+func (c ControlPlaneConfig) LogsWebhookBase() string {
+	if v := strings.TrimSpace(c.LogsWebhookURL); v != "" {
+		return v
+	}
+	return c.URL
 }
 
 // SyncsKeys reports whether the gateway has a control plane. In that mode
@@ -1903,6 +1947,12 @@ func DefaultConfig() *Config {
 // per usable CPU, and never fewer than 512. Without a gate, a burst past a few
 // thousand concurrent requests piles up on the Redis pool, and the auth and
 // quota lookups that time out there fail requests for valid keys.
+// DefaultRedisPoolSize scales the Redis connection pool with available CPUs
+// (at least 64) so high-concurrency standalone nodes avoid pool starvation.
+func DefaultRedisPoolSize() int {
+	return max(runtime.GOMAXPROCS(0)*16, 64)
+}
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
 }
@@ -2445,6 +2495,10 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	if cfg.Redis.Enabled && cfg.Redis.PoolSize == 0 {
+		cfg.Redis.PoolSize = DefaultRedisPoolSize()
+	}
+	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
 	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
@@ -2486,6 +2540,9 @@ func loadFromEnv(cfg *Config) {
 	// Control plane env overrides.
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
 		cfg.ControlPlane.URL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_LOGS_WEBHOOK_URL")); v != "" {
+		cfg.ControlPlane.LogsWebhookURL = v
 	}
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_TOKEN"); v != "" {
 		cfg.ControlPlane.AdminToken = v
@@ -2567,6 +2624,9 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_QUOTA_REDIS_URL")); v != "" {
+		cfg.Redis.QuotaURL = v
+	}
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
 	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
 		switch strings.ToLower(v) {
@@ -2663,6 +2723,9 @@ func (c *Config) Validate() error {
 	if err := validateConditionalRoutes(c.Routing.ConditionalRoutes); err != nil {
 		return err
 	}
+	if v := strings.TrimSpace(c.ControlPlane.LogsWebhookURL); v != "" && !validServiceURL(v) {
+		return fmt.Errorf("control_plane.logs_webhook_url must be an http(s) URL with a host and no credentials, query or fragment")
+	}
 	// Delegated batch membership/revocation snapshots must refresh within
 	// the release's bound, including a configured "disabled" interval.
 	if c.ControlPlane.URL != "" && (c.ControlPlane.SyncInterval <= 0 || c.ControlPlane.SyncInterval > time.Minute) {
@@ -2728,6 +2791,9 @@ func (c *Config) Validate() error {
 		}
 		if p.MaxConcurrent < 0 || p.ConnPoolSize < 0 || p.QueueTimeout < 0 {
 			return fmt.Errorf("provider %q: max_concurrent, conn_pool_size and queue_timeout must not be negative (0 takes the default)", name)
+		}
+		if p.RateLimit != nil && (p.RateLimit.RPM < 0 || p.RateLimit.TPM < 0 || p.RateLimit.RPS < 0 || p.RateLimit.MaxConcurrent < 0) {
+			return fmt.Errorf("provider %q: rate_limit.rpm, tpm, rps and max_concurrent must not be negative", name)
 		}
 	}
 	if c.ProviderDefaults.QueueTimeout < 0 {

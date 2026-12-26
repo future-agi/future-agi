@@ -389,7 +389,7 @@ function EndpointView({ ep, pageAccess, back }) {
               </Button>
               <Button
                 variant="contained"
-                endIcon={<Iconify icon="eva:arrow-ios-downward-fill" />}
+                endIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
                 onClick={(e) => setTestMenu(e.currentTarget)}
                 disabled={test.isPending || types.length === 0}
               >
@@ -399,7 +399,7 @@ function EndpointView({ ep, pageAccess, back }) {
                 aria-label="More actions"
                 onClick={(e) => setMoreMenu(e.currentTarget)}
               >
-                <Iconify icon="eva:more-horizontal-fill" />
+                <Iconify icon="solar:menu-dots-bold" />
               </IconButton>
             </Stack>
           )}

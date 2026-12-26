@@ -19,7 +19,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_events as sql
-from tracer.services.why import events, lanes
+from tracer.services.why import events, explain, lanes
 from tracer.services.why.collectors import model, prompt
 
 EVENTS = "/tracer/why/events/"
@@ -363,6 +363,9 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
     ]
 
 
+# The agent lane reads release markers from Postgres, so lane-wide reads need
+# the database even for a project that has no rows.
+@pytest.mark.django_db
 def test_lanes_without_data_or_a_collector_are_not_connected():
     result = events.collect(Project(), *window(), run=lambda *_: [])
     states = {row["source"]: row["state"] for row in result["sources"]}
@@ -371,6 +374,7 @@ def test_lanes_without_data_or_a_collector_are_not_connected():
     assert [row["source"] for row in only["sources"]] == ["model"]
 
 
+@pytest.mark.django_db
 def test_a_lane_over_its_read_budget_is_unavailable_and_the_others_answer():
     def run(query, _params):
         if "prompt_version_id" in query:
@@ -456,6 +460,7 @@ def test_a_key_below_the_minimum_share_is_not_a_change():
     assert [point["share"] for point in found[0][2]] == [0.0099, 0.1]
 
 
+@pytest.mark.django_db
 def test_a_lane_with_too_many_new_keys_is_over_its_budget(monkeypatch):
     monkeypatch.setattr(lanes, "MAX_NEW_KEYS", 2)
     rows = [mrow(H0, "gpt-4o", "openai", 3)]
@@ -513,6 +518,114 @@ def test_ramp_reads_are_bounded_by_project_window_and_llm_spans(build):
     ):
         assert bound in query
     assert params["start"] == datetime(2026, 11, 1) and params["project_id"] == "p1"
+
+
+def released(name, at, ref="m1"):
+    return lanes.event("agent", f"{name}:{ref}", at, name, "from release markers", ref)
+
+
+def changed(kind, label, at):
+    return lanes.event(kind, label, at, label, "from fixtures", ref="v1", ramp=[])
+
+
+def test_a_release_with_the_label_of_a_change_that_close_is_folded_into_it():
+    at = H0.replace(tzinfo=UTC)
+    version = changed("prompt", "Prompt v2.4", at + timedelta(minutes=1))
+    release = released("Prompt v2.4", at)
+    other = released("Agent 1.9", at + timedelta(hours=3), ref="m2")
+    asked = []
+
+    def metadata(refs):
+        asked.append(refs)
+        return {}
+
+    found = events.fold_releases([release, version, other], metadata)
+    # The release is left out; the version keeps it, and the order holds.
+    assert [event["id"] for event in found] == [version["id"], other["id"]]
+    assert found[0][explain.FOLDED] == {
+        "kind": "agent",
+        "id": release["id"],
+        "label": "Prompt v2.4",
+        "at": at,
+    }
+    assert found[0]["label"] == "Prompt v2.4"
+    # Both releases have a change that close, so their metadata is asked for.
+    assert asked == [["m1", "m2"]]
+    # The events given are not changed.
+    assert explain.FOLDED not in version
+
+
+def test_a_release_names_a_change_by_its_metadata():
+    at = H0.replace(tzinfo=UTC)
+    version = changed("prompt", "support-agent system prompt v2.4", at)
+    gpt = changed("model", "openai/gpt-5.1-mini", at)
+    shipped = released("Prompt v2.4", at, ref="m1")
+    swapped = released("Swap model", at, ref="m2")
+    meta = {
+        "m1": {"component": "prompt", "current": "Prompt v2.4"},
+        "m2": {"component": "model", "current": "gpt-5.1-mini"},
+    }
+    found = events.fold_releases([version, gpt, shipped, swapped], lambda _: meta)
+    assert [event["id"] for event in found] == [version["id"], gpt["id"]]
+    assert found[0][explain.FOLDED]["id"] == shipped["id"]
+    assert found[1][explain.FOLDED]["id"] == swapped["id"]
+    # Metadata about another lane, or another version, names nothing.
+    assert not events.names(shipped, gpt, meta["m1"])
+    other = {"component": "prompt", "current": "Prompt v2.5"}
+    assert not events.names(shipped | {"label": "Ship"}, version, other)
+
+
+def test_a_release_far_from_the_change_keeps_its_own_row_and_says_it_is_one():
+    at = H0.replace(tzinfo=UTC)
+    version = changed("prompt", "Prompt v2.4", at)
+    release = released("Prompt v2.4", at + events.SAME_CHANGE + timedelta(hours=1))
+    asked = []
+
+    def metadata(refs):
+        asked.append(refs)
+        return {}
+
+    found = events.fold_releases([version, release], metadata)
+    assert [event["label"] for event in found] == [
+        "Prompt v2.4",
+        "Prompt v2.4 (release)",
+    ]
+    assert explain.FOLDED not in found[0]
+    # No change landed close to it, so no metadata was read.
+    assert asked == []
+    # Releases alone, as release attribution reads them, are kept as they are.
+    alone = [released("Prompt v2.4", at)]
+    assert events.fold_releases(alone, metadata) == alone
+
+
+def noted(label, at, key="n1"):
+    """A manual note the agent lane shows, as ``marked_changes`` writes it."""
+    return lanes.event(
+        "agent", f"marked-{key}", at, label, "from marked changes", ref=""
+    )
+
+
+def test_a_manual_note_in_the_agent_lane_is_not_a_release():
+    at = H0.replace(tzinfo=UTC)
+    version = changed("prompt", "Prompt v2.4", at + timedelta(minutes=1))
+    release = released("Prompt v2.4", at)
+    near = noted("Prompt v2.4", at)
+    later = at + events.SAME_CHANGE + timedelta(hours=1)
+    far = noted("Prompt v2.4", later, key="n2")
+    asked = []
+
+    def metadata(refs):
+        asked.append(refs)
+        return {}
+
+    found = events.fold_releases([near, release, version, far], metadata)
+    # The release is folded into the version; the notes named like it are
+    # neither folded into it nor labelled a release, near it or far from it.
+    assert [event["id"] for event in found] == [near["id"], version["id"], far["id"]]
+    assert found[1][explain.FOLDED]["id"] == release["id"]
+    assert found[0] == near and found[2] == far
+    # Only the release's metadata is asked for.
+    assert asked == [["m1"]]
 
 
 def test_only_the_unlinked_read_touches_the_attribute_map():

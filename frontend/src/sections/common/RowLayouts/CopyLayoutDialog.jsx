@@ -10,7 +10,6 @@ import {
   Alert,
   Autocomplete,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -18,12 +17,15 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import {
-  useDevelopDatasetList,
-  useGetDatasetColumns,
-} from "src/api/develop/develop-detail";
+import { ClosableDialog } from "src/components/custom-dialog";
+import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { useSavedViews } from "src/api/develop/r3";
-import { LAYOUT_SURFACE } from "./layoutModel";
+import { useDatasetColumns } from "src/sections/develop-detail/DataTab/DatapointDrawerV2/itemHooks";
+import {
+  buildRowModel,
+  isUserColumn,
+} from "src/sections/develop-detail/DataTab/DatapointDrawerV2/rowModel";
+import { LAYOUT_SURFACE, layoutColumns } from "./layoutModel";
 import { copyLayoutTo, copyResultLine, targetColumns } from "./layoutMatch";
 import { rendererAuthorOf, withRendererAuthor } from "./useRowLayouts";
 
@@ -47,26 +49,25 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
     [list.data, datasetId],
   );
   const targetId = target?.id;
-  const userCols = useGetDatasetColumns(targetId, {
-    enabled: Boolean(targetId),
-  });
-  const allCols = useGetDatasetColumns(
-    targetId,
-    { enabled: Boolean(targetId) },
-    { include_prompt: true },
-  );
+  // The columns the target's own Row tab lays out: every generated kind, not
+  // only prompt runs.
+  const columns = useDatasetColumns(targetId);
   const saved = useSavedViews(LAYOUT_SURFACE, targetId);
-  const ready = Boolean(targetId) && userCols.isSuccess && allCols.isSuccess;
+  const ready = Boolean(targetId) && columns.isSuccess;
   const result = useMemo(
     () =>
       ready
         ? copyLayoutTo(
             view?.state?.layout,
-            targetColumns(userCols.data ?? [], allCols.data ?? []),
+            targetColumns(
+              columns.data.filter(isUserColumn),
+              layoutColumns(buildRowModel(columns.data)),
+            ),
           )
         : null,
-    [ready, view, userCols.data, allCols.data],
+    [ready, view, columns.data],
   );
+  const failedRead = [list, columns].find((query) => query.isError);
   const shared = view?.shared === true && !viewer;
   const author = rendererAuthorOf(view);
   const copy = async () => {
@@ -84,9 +85,10 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
   };
   if (!view) return null;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
+      closeLabel="Close dialog"
       fullWidth
       maxWidth="sm"
       data-testid="copy-layout-dialog"
@@ -125,12 +127,13 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
             label="Name in that dataset"
             value={name}
             onChange={(e) => setName(e.target.value)}
+            inputProps={{ "data-testid": "copy-layout-name", maxLength: 80 }}
             disabled={Boolean(done)}
           />
           <Typography typography="s2" color="text.secondary">
             {shared
               ? "It is shared with everyone on that dataset, like this one."
-              : "It is saved for you only, like this one."}
+              : `It is saved for you only${view.shared ? "" : ", like this one"}.`}
           </Typography>
           {author && result?.spec?.renderer && !done && (
             <Typography
@@ -155,6 +158,26 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
               {result.matched === 0
                 ? "No field of this layout is a column there, so there is nothing to copy."
                 : "None of the fields this layout shows is a column there; the copy would show only hidden fields."}
+            </Alert>
+          )}
+          {failedRead && !done && (
+            <Alert
+              severity="error"
+              sx={{ typography: "s2" }}
+              data-testid="copy-layout-read-error"
+              action={
+                <Button
+                  size="small"
+                  color="inherit"
+                  onClick={() => failedRead.refetch()}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {failedRead === list
+                ? "Your datasets didn't load."
+                : "The columns of that dataset didn't load."}
             </Alert>
           )}
           {error && (
@@ -191,7 +214,7 @@ const CopyLayoutDialog = ({ open, view, datasetId, viewer, onClose }) => {
           </Button>
         )}
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

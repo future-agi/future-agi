@@ -4,7 +4,7 @@ import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExecution
+from simulate.models import AgentOptimiserRun, TestExecution
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.services.scoring_status import summary_job_alive
 from simulate.utils.agent_optimiser import (
@@ -184,6 +184,14 @@ def execute_optimiser_run(run_id: str):
     pending = AgentOptimiserRun.objects.filter(
         id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
     )
+    from simulate.selectors.debug_failures import calls_replaced_since
+
+    execution_id = (run.input_data or {}).get("test_execution_id")
+    if execution_id and calls_replaced_since(execution_id, run.created_at):
+        pending.update(
+            status=AgentOptimiserRun.OptimiserStatus.CANCELLED, updated_at=now
+        )
+        return {"status": "skipped", "run_id": str(run_id), "reason": "calls_replaced"}
     if now > run.created_at + OPTIMISER_RUN_LATEST_START:
         marked = pending.update(
             status=AgentOptimiserRun.OptimiserStatus.FAILED, updated_at=now
@@ -284,9 +292,9 @@ def run_agent_prompt_optimiser_task(prompt_optimiser_run_id: str):
     Temporal activity to run the agent prompt optimiser.
     """
 
-    prompt_optimiser_run = AgentPromptOptimiserRun.objects.get(
-        id=prompt_optimiser_run_id
-    )
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
     prompt_optimiser_run.mark_as_running()
 
     try:

@@ -208,15 +208,29 @@ def test_sync_run_reads_ground_truth_from_the_request_organization(
     assert run.call_args.args[0].inputs["ground_truth_blocks"] == blocks
 
 
-def test_standalone_eval_emits_count_units_not_credits(
+@pytest.mark.parametrize(
+    "cost,price",
+    [
+        ({"total_cost": 0.05}, None),
+        # An evaluator that reports no cost is charged like any other run.
+        (None, None),
+        # A model without a known price is flagged: old plans pay nothing for it.
+        ({"total_cost": None, "pricing_source": "unknown"}, "unknown"),
+    ],
+)
+def test_standalone_eval_is_billed_as_one_run_whatever_it_cost(
     user,
     request_org,
     eval_template,
     standalone_eval_result,
     metered,
     monkeypatch,
+    cost,
+    price,
 ):
     from sdk.utils import evaluations
+
+    standalone_eval_result.cost = cost
 
     class HighCreditBillingConfig:
         @classmethod
@@ -255,10 +269,10 @@ def test_standalone_eval_emits_count_units_not_credits(
     assert standalone_event.amount == 1
     assert standalone_event.properties["unit"] == "run"
     assert standalone_event.properties["count_is_runs"] is True
-    assert standalone_event.properties["legacy_credits"] == "50.0"
+    assert standalone_event.properties.get("pricing_source") == price
 
 
-def test_protect_eval_emits_count_units_not_credits(
+def test_protect_eval_is_billed_as_one_check_whatever_it_cost(
     user,
     request_org,
     eval_template,
@@ -311,4 +325,3 @@ def test_protect_eval_emits_count_units_not_credits(
     assert protect_event.amount == 1
     assert protect_event.properties["unit"] == "check"
     assert protect_event.properties["count_is_runs"] is True
-    assert protect_event.properties["legacy_credits"] == "50.0"

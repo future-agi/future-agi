@@ -5,6 +5,8 @@ Some links carry their credential in the URL path:
 - account activation, password reset and invitation links
   (``/accounts/<route>/<uidb64>/<token>/``);
 - public shared trace links (``/tracer/shared/<token>/...``);
+- outside review links (``/model-hub/review-links/<token>/...`` and their page
+  ``/review/<token>``);
 - hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``).
 
 Request logs record the path, so each place that logs one passes it through
@@ -30,14 +32,16 @@ _TOKEN_PATH = re.compile(
     r"|/auth/jwt/(?:invitation/(?:accept|set-password)|verify)/"
     r"[^/?#\s\"']+/"
     r"|/tracer/shared/"
-    r"|(?:(?<=^)|(?<=[\s\"'(\[=]))(?:https?://[^/?#\s\"']+)?/shared/"
+    r"|/model-hub/review-links/"
+    r"|(?:(?<=^)|(?<=[\s\"'(\[=]))(?:https?://[^/?#\s\"']+)?/(?:shared|review)/"
     r"|/simulate/api/harness/ingress/"
     r")[^/?#\s\"']+"
 )
 
-# Django logs the request path in these: "Bad Request: <path>" and the like
-# from django.request, and the request line from runserver's django.server.
-REQUEST_LOGGERS = ("django.request", "django.server")
+# The request path is logged in these: "Bad Request: <path>" and the like from
+# django.request, and the request line from the server: runserver's
+# django.server, and granian.access where the access log is on.
+REQUEST_LOGGERS = ("django.request", "django.server", "granian.access")
 
 
 def redact_token_path(text: str) -> str:
@@ -108,7 +112,7 @@ TOKEN_PATH_FILTER = TokenPathFilter()
 
 
 def install_request_log_filter() -> None:
-    """Attach the filter to Django's request loggers.
+    """Attach the filter to the request loggers.
 
     Safe to call more than once: a logger holds a given filter only once.
     """

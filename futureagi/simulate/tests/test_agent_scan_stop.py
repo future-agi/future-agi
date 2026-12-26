@@ -20,7 +20,7 @@ from simulate.services.agent_reading_sandbox import (
     scan_source,
     stop_scan,
 )
-from simulate.tests.test_agent_reading_jobs import _Provider
+from simulate.tests.test_agent_reading_jobs import ORG, _Provider
 from simulate.tests.test_agent_reading_jobs import (  # noqa: F401
     simulator as simulator,
 )
@@ -290,7 +290,13 @@ class TestSandboxStart:
             raise ScanStopped("scan-1")
 
         with pytest.raises(ScanStopped):
-            with _sandbox(b"source", {"job_id": "job-1"}, {}, on_created=stopped):
+            with _sandbox(
+                b"source",
+                {"job_id": "job-1"},
+                {},
+                on_created=stopped,
+                organization_id=ORG,
+            ):
                 raise AssertionError("the reading must not start")
 
         assert fake.sandbox.uploads == {}
@@ -307,7 +313,13 @@ class TestSandboxStart:
         def created(sandbox):
             handed.append((sandbox, dict(sandbox.uploads)))
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}, on_created=created):
+        with _sandbox(
+            b"source",
+            {"job_id": "job-1"},
+            {},
+            on_created=created,
+            organization_id=ORG,
+        ):
             pass
 
         assert handed == [(fake.sandbox, {})]

@@ -25,6 +25,15 @@ const EnvHostedOneKeyActivation = "AGENTCC_HOSTED_ONEKEY_ACTIVATION"
 
 func (c *Config) IsHosted() bool { return c.deploymentProfile == "hosted" }
 
+// DeploymentProfile returns the operator deployment profile reported by
+// GET /-/config so the control plane can distinguish hosted from self-hosted.
+func (c *Config) DeploymentProfile() string {
+	if c.IsHosted() {
+		return "hosted"
+	}
+	return "self-hosted"
+}
+
 // Read before loadFromEnv: that legacy path tolerates malformed overrides and
 // logs their values. Hosted config must refuse them without echoing values.
 func (c *Config) loadDeploymentProfile() error {
@@ -89,6 +98,12 @@ func (c *Config) loadDeploymentProfile() error {
 // setting is present. The triggers and the raw API proxy drive connector
 // credentials through the MCP runtime, so on the hosted profile they follow
 // the MCP qualification gate.
+// ConnectorTriggersConfigured reports whether any connector webhook trigger
+// setting is configured on this gateway.
+func (c *Config) ConnectorTriggersConfigured() bool {
+	return c.connectorTriggersConfigured()
+}
+
 func (c *Config) connectorTriggersConfigured() bool {
 	return c.Admin.TriggerAdminTokenSHA256 != "" || c.Admin.TriggerAdminTokenSHA256Next != "" || c.Server.ConnectorTriggerPublicURL != ""
 }
@@ -115,6 +130,7 @@ func (c *Config) validateHosted() error {
 		{adminTokenProblem(c.internalBackendKey) == "", "valid AGENTCC_INTERNAL_API_KEY"},
 		{adminTokenProblem(c.ControlPlane.WebhookSecret) == "", "valid control_plane.webhook_secret"},
 		{validServiceURL(c.ControlPlane.URL), "control_plane.url without embedded credentials"},
+		{strings.TrimSpace(c.ControlPlane.LogsWebhookURL) == "" || validServiceURL(strings.TrimSpace(c.ControlPlane.LogsWebhookURL)), "control_plane.logs_webhook_url without embedded credentials"},
 		{c.ControlPlane.SyncOnStartup, "control_plane.sync_on_startup=true"},
 		{c.ControlPlane.SyncInterval > 0 && c.ControlPlane.SyncInterval <= 5*time.Minute, "control_plane.sync_interval in (0,5m]"},
 		{c.Guardrails.Enabled, "guardrails.enabled=true"},

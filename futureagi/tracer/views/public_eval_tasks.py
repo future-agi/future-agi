@@ -396,7 +396,7 @@ class PublicEvalTaskListView(_PublicEvalTaskView):
         # Only while still pending: a start that did reach the workflow
         # service may already have moved it on.
         EvalTask.objects.filter(pk=task.pk, status=EvalTaskStatus.PENDING).update(
-            status=EvalTaskStatus.FAILED
+            status=EvalTaskStatus.FAILED, failure_reason=None
         )
         logger.warning(
             "public_eval_task.start_failed",

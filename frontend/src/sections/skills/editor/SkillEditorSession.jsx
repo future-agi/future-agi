@@ -68,7 +68,9 @@ const contextGridSx = {
 };
 const savingState = (session) => session.dirty || session.status === 'saving';
 // Opening or closing AI assistance only rewrites these params on the editor's own route; the session stays mounted, so no edits are at risk.
-const ASSIST_PARAMS = ['assist', 'run', 'case'];
+const ASSIST_PARAMS = ['assist', 'run', 'case', 'cases'];
+// Assistance kinds the editor opens from its `assist` param; summaries open only inside the publish review.
+const EDITOR_ASSIST_KINDS = ['draft', 'description', 'revise'];
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
 const DELETION_OPERATION = 'checkpoint-delete:';
@@ -81,13 +83,18 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const [params, setParams] = useSearchParams();
   const [mobilePanel, setMobilePanel] = useState(params.get('tab') === 'tests' ? 'review' : 'editor');
   const [panel, setPanel] = useState(params.get('tab') === 'tests' ? 'tests' : 'checks');
-  const assistParam = !isContext && ['draft', 'description'].includes(params.get('assist')) ? params.get('assist') : null;
+  const assistParam = !isContext && EDITOR_ASSIST_KINDS.includes(params.get('assist')) ? params.get('assist') : null;
   const sourceRunId = params.get('run');
+  // A revision from failures arrives with the failing test cases picked on the run; the panel shows them checked for the author to confirm.
+  const failingCaseIds = (params.get('cases') || '').split(',').filter(Boolean);
   const openAssist = (value, selection = {}) => setParams((previous) => {
     const next = new URLSearchParams(previous);
     next.set('assist', value);
     if (selection.sourceRunId) next.set('run', selection.sourceRunId);
     if (selection.caseId) next.set('case', selection.caseId);
+    // Only a revision carries a case list; any other kind drops one left over from an earlier revision.
+    if (selection.caseIds?.length) next.set('cases', selection.caseIds.join(','));
+    else next.delete('cases');
     return next;
   });
   const closeAssist = () => setParams((previous) => { const next = new URLSearchParams(previous); next.delete('assist'); return next; });
@@ -310,7 +317,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     {isContext && <Box data-slot="context-details" sx={{ flexShrink: 0, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
       <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1} rowGap={0.5} sx={{ px: 1, py: 0.5, minWidth: 0 }}>
         <Button size="small" aria-expanded={detailsOpen} aria-controls="context-details-panel" onClick={() => setDetailsOpen((open) => !open)} sx={{ flexShrink: 0 }}
-          startIcon={<Iconify icon={detailsOpen ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={16} />}>Linked skills and settings</Button>
+          startIcon={<Iconify icon={detailsOpen ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={14} />}>Linked skills and settings</Button>
         <Typography variant="s3" color="text.secondary" noWrap sx={{ flexShrink: 0 }}>{linkCount} linked skill{linkCount === 1 ? '' : 's'}</Typography>
         {/* The purpose is one line, so it is edited in the summary row itself: changing it never opens the
             panel or takes room from the editor. It is versioned with the instructions and accepted skills. */}
@@ -356,10 +363,10 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
           <Typography variant="s3">Checks cover the saved context, including its linked skills.</Typography>
           {session.dirty ? <Alert severity="info">For earlier content. Save and review the complete context again.</Alert> : session.checks ? <ChecksList checks={session.checks} onSelect={(check) => openFile(check.path, check.line)} dense /> : <Alert severity="info">Compiled checks are unavailable. Review is required before publication.</Alert>}
         </Stack> : <DraftChecksPanel validation={validation} files={session.files} onSelect={(check) => openFile(check.path, check.line)} />}</Box>
-        <Box sx={{ pt: 1.5 }} hidden={panel !== 'tests'}>{isContext ? contextControls.renderTests?.({ session, onSave: session.flush, onOpenFile: openFile }) : <EditorTestsPanel skill={skill} draft={session} isDirty={session.dirty} onSave={session.flush} onOpenFile={openFile} onImproveSelection={options.data?.assistEnabled ? (selection) => openAssist('description', selection) : undefined} />}</Box>
+        <Box sx={{ pt: 1.5 }} hidden={panel !== 'tests'}>{isContext ? contextControls.renderTests?.({ session, onSave: session.flush, onOpenFile: openFile }) : <EditorTestsPanel skill={skill} draft={session} isDirty={session.dirty} onSave={session.flush} onOpenFile={openFile} onImproveSelection={options.data?.assistEnabled ? (selection) => openAssist('description', selection) : undefined} onReviseFailures={assistOn ? (selection) => openAssist('revise', selection) : undefined} />}</Box>
       </Box>
     </Box>
-    {assistKind && !publishDraft && <Stack spacing={1.5}><Box><Button size="small" onClick={closeAssist}>Close assistance</Button></Box><AssistPanel skill={skill} draft={session} kind={assistKind} sourceRunId={sourceRunId} isDirty={session.dirty} onSave={session.flush} onApplied={session.reload} /></Stack>}
+    {assistKind && !publishDraft && <Stack spacing={1.5}><Box><Button size="small" onClick={closeAssist}>Close assistance</Button></Box><AssistPanel skill={skill} draft={session} kind={assistKind} sourceRunId={sourceRunId} caseIds={assistKind === 'revise' ? failingCaseIds : undefined} isDirty={session.dirty} onSave={session.flush} onApplied={session.reload} /></Stack>}
     {isContext && conflictOpen ? <Stack spacing={1.5}>
       <Button onClick={refreshConflict}>Load current server draft</Button>
       <RecoverableDraftChanges scopeKey={scopeKey} session={session} baseFiles={contextControls.baseFiles} serverDraft={serverDraft} onReload={(draft) => { session.reload(draft); setConflictOpen(false); }} />

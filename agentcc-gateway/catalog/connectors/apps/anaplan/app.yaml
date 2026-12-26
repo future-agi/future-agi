@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "anaplan"
-version: "1.0.0"
+version: "1.0.1"
 name: "Anaplan"
 description: "Enterprise connected planning platform powering FP&A models, budget cubes, and scenario imports."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://anaplanbulkapi20.docs.apiary.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://anaplanbulkapi20.docs.apiary.io/"

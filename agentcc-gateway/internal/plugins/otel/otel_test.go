@@ -132,8 +132,8 @@ func TestPlugin_FullSpanLifecycle(t *testing.T) {
 	if s.TraceID != "trace-abc" {
 		t.Fatalf("TraceID = %q, want trace-abc", s.TraceID)
 	}
-	if s.Name != "chat_completion" {
-		t.Fatalf("Name = %q, want chat_completion", s.Name)
+	if s.Name != "chat gpt-4" {
+		t.Fatalf("Name = %q, want %q", s.Name, "chat gpt-4")
 	}
 	if s.Status != "OK" {
 		t.Fatalf("Status = %q, want OK", s.Status)
@@ -639,8 +639,11 @@ func TestPlugin_StdoutExporterJSON(t *testing.T) {
 		t.Fatalf("output is not valid JSON: %v\n%s", err, output)
 	}
 
-	if decoded["name"] != "chat_completion" {
-		t.Fatalf("name = %v, want chat_completion", decoded["name"])
+	if decoded["name"] != "chat gpt-4" {
+		t.Fatalf("name = %v, want %q", decoded["name"], "chat gpt-4")
+	}
+	if decoded["kind"] != "SERVER" {
+		t.Fatalf("kind = %v, want SERVER", decoded["kind"])
 	}
 }
 

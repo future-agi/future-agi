@@ -28,16 +28,16 @@ ARG BACKEND_IMAGE
 # Fails the build on a base without them, before the SDK install.
 RUN python -c "import daytona, e2b" && git --version
 
-# Published SDK version (public PyPI); resolved at release time. The runner/
-# backend contract is the versioned job schema, so a mismatch fails fast.
-ARG FI_VERSION
+# Published SDK version (public PyPI), pinned to an exact release so image
+# rebuilds stay deterministic; release builds may override with an exact version.
+ARG FI_VERSION=0.3.9
 ARG FI_PACKAGE=agent-learning-kit
 # Keep the native LiveKit stack aligned with the ALK release lock. An
 # unconstrained install currently resolves livekit-agents 1.6.x, whose native
 # local-inference module crashes in linux/amd64 containers under Rosetta.
 ARG LIVEKIT_AGENTS_VERSION=1.8.3
 
-RUN test -n "${FI_VERSION}" || (echo "FI_VERSION build-arg is required" && exit 1) \
+RUN printf '%s' "${FI_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+)?$' || (echo "FI_VERSION must be an exact release version (got: '${FI_VERSION}')" && exit 1) \
     && python -m venv /opt/alk-venv \
     && /opt/alk-venv/bin/pip install --no-cache-dir \
         "${FI_PACKAGE}[livekit]==${FI_VERSION}" \
@@ -50,6 +50,9 @@ RUN test -n "${FI_VERSION}" || (echo "FI_VERSION build-arg is required" && exit 
         "livekit-plugins-silero==${LIVEKIT_AGENTS_VERSION}" \
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint, fi.simulate.simulation.engines.livekit" \
     && /opt/alk-venv/bin/pip freeze > /opt/alk-venv/requirements.lock
+
+RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
+    /opt/alk-venv/bin/python -I /opt/alk_redirect_check.py
 
 # The activity reads this to spawn the SDK child.
 ENV ALK_RUNNER_PYTHON=/opt/alk-venv/bin/python

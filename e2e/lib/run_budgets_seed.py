@@ -158,28 +158,29 @@ def main() -> None:
         else {"eval_hashes": {}, "enable_tool_evaluation": False}
     )
 
-    # Basis run 1: 72 sim + 18 eval = 90 credits across 6 calls (15 cr/call).
+    # One simulation credit is $1.00, so each figure below is the same in dollars and credits.
+    # Basis run 1: $72 sim + $18 eval = 90 credits across 6 calls (15 cr/call).
     _seed_basis_run(
         environment,
         scenario_keys,
         grading_snapshot,
-        sim_usd=Decimal("0.7200"),
-        eval_usd=Decimal("0.1800"),
+        sim_usd=Decimal("72.0000"),
+        eval_usd=Decimal("18.0000"),
         minutes_ago=60,
     )
-    # Basis run 2: 114 sim + 36 eval = 150 credits across 6 calls (25 cr/call).
+    # Basis run 2: $114 sim + $36 eval = 150 credits across 6 calls (25 cr/call).
     _seed_basis_run(
         environment,
         scenario_keys,
         grading_snapshot,
-        sim_usd=Decimal("1.1400"),
-        eval_usd=Decimal("0.3600"),
+        sim_usd=Decimal("114.0000"),
+        eval_usd=Decimal("36.0000"),
         minutes_ago=30,
     )
 
-    # Stopped-at-limit run: 4 completed calls (480K text tokens = $0.96 = 96 cr,
-    # plus $0.28 = 28 cr evaluations -> 124 credits total; initial final_usd = $1.20
-    # = 120 credits, late-usage adjustment +4 credits) and 2 calls not started
+    # Stopped-at-limit run: 4 completed calls ($96 = 96 cr simulation, plus $28 = 28 cr
+    # evaluations -> 124 credits total; initial final_usd = $120 = 120 credits,
+    # late-usage adjustment +4 credits) and 2 calls not started
     # (usage_exhausted). Has only 4 billable receipts (< MIN_BASIS_CALLS=5), so
     # estimate_run skips it and keeps the clean 90-150 credit range from the 2 basis runs.
     now = timezone.now()
@@ -300,9 +301,9 @@ def main() -> None:
         current_stage="failed",
         max_credits=120,
         limit_reached_at=now - timedelta(minutes=15),
-        fix_cost_usd=Decimal("0.9600"),
-        fix_eval_cost_usd=Decimal("0.2800"),
-        final_usd=Decimal("1.2000"),
+        fix_cost_usd=Decimal("96.0000"),
+        fix_eval_cost_usd=Decimal("28.0000"),
+        final_usd=Decimal("120.0000"),
         cost_final_at=now - timedelta(minutes=10),
         cost_adjusted_at=now - timedelta(minutes=2),
     )

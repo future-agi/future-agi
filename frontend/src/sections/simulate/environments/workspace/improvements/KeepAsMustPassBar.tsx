@@ -3,11 +3,16 @@ import { Button, Stack, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
-import type { AgentFixRunDetailApi } from "src/generated/api-contracts/api.schemas";
+import type {
+  AgentFixCandidateDetailApi,
+  AgentFixRunDetailApi,
+} from "src/generated/api-contracts/api.schemas";
+import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 import { useAmendScenarios } from "src/api/simulate-environments/scenariosHooks";
 
 import { refusalText } from "../evals/refusalText";
 import { isReadyToShip, isShipped, winnerOf } from "./fixRunView";
+import { scenarioOutcomes } from "./scenarioOutcomes";
 
 interface AmendPayload {
   rework: boolean;
@@ -29,28 +34,77 @@ interface AmendResponse {
   receipts?: AmendReceipt[];
 }
 
+interface ScenarioOutcomeRow {
+  key: string;
+  outcome: string;
+}
+
 export interface KeepAsMustPassBarProps {
   fix: AgentFixRunDetailApi;
 }
 
-// Post-ship bar: lets the user lock the Epoch's target scenarios as must-pass
-// so future changes cannot regress the failures this Epoch just fixed.
-export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
+// Only non-variation target scenarios that the winning candidate actually fixed
+// should be offered as must-pass. Held-back scenarios, generated variations,
+// and still-failing targets are excluded.
+export function fixedTargetScenarioKeys(
+  fix: AgentFixRunDetailApi,
+  outcomes: ScenarioOutcomeRow[],
+): string[] {
+  const targetKeys = fix.request?.target_scenario_keys ?? [];
+  if (!targetKeys.length) return [];
+
+  const heldBackKeys = new Set(fix.request?.held_back_scenario_keys ?? []);
+  const variationKeys = new Set(
+    Object.keys(fix.request?.variation_parents ?? {}),
+  );
+  const fixedOutcomeKeys = new Set(
+    outcomes.filter((row) => row.outcome === "fixed").map((row) => row.key),
+  );
+
+  return Array.from(
+    new Set(
+      targetKeys.filter(
+        (key) =>
+          !heldBackKeys.has(key) &&
+          !variationKeys.has(key) &&
+          fixedOutcomeKeys.has(key),
+      ),
+    ),
+  );
+}
+
+interface KeepAsMustPassBarContentProps {
+  fix: AgentFixRunDetailApi;
+  winner: AgentFixCandidateDetailApi;
+}
+
+function KeepAsMustPassBarContent({
+  fix,
+  winner,
+}: KeepAsMustPassBarContentProps) {
   const [kept, setKept] = useState(false);
   const amend = useAmendScenarios(fix.environment_id);
   const mutateAmend = amend.mutateAsync as unknown as (
     payload: AmendPayload,
   ) => Promise<AmendResponse | undefined>;
+  const { before, after, isLoading, isError } = useFixScenarioRows(
+    fix,
+    winner.id,
+  );
 
-  const winner = winnerOf(fix);
-  const shipped =
-    isReadyToShip(fix) &&
-    Boolean(winner?.pull_request_url || isShipped(fix, winner));
-  const targetKeys = fix.request?.target_scenario_keys ?? [];
+  if (isLoading || isError) return null;
 
-  if (!shipped || !targetKeys.length) return null;
+  const outcomes = scenarioOutcomes(
+    before,
+    after,
+    winner.verdict,
+    fix.scenario_names,
+  ) as ScenarioOutcomeRow[];
+  const fixedKeys = fixedTargetScenarioKeys(fix, outcomes);
 
-  const count = targetKeys.length;
+  if (!fixedKeys.length) return null;
+
+  const count = fixedKeys.length;
   const noun = count === 1 ? "scenario" : "scenarios";
 
   const handleKeep = async () => {
@@ -60,7 +114,7 @@ export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
         changes: [
           {
             op: "set_field",
-            scenarios: targetKeys,
+            scenarios: fixedKeys,
             field: "must_pass",
             value: true,
           },
@@ -114,7 +168,7 @@ export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
     >
       <Iconify
         icon={kept ? "solar:check-circle-linear" : "solar:shield-check-linear"}
-        width={16}
+        width={14}
         sx={{
           color: kept ? "status.success.fg" : "text.secondary",
           flexShrink: 0,
@@ -145,4 +199,18 @@ export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
       )}
     </Stack>
   );
+}
+
+// Post-ship bar: lets the user lock the Epoch's fixed non-variation target
+// scenarios as must-pass so future changes cannot regress what this Epoch fixed.
+export default function KeepAsMustPassBar({ fix }: KeepAsMustPassBarProps) {
+  const winner = winnerOf(fix) as AgentFixCandidateDetailApi | undefined;
+  const shipped =
+    isReadyToShip(fix) &&
+    Boolean(winner?.pull_request_url || isShipped(fix, winner));
+  const targetKeys = fix.request?.target_scenario_keys ?? [];
+
+  if (!shipped || !winner?.id || !targetKeys.length) return null;
+
+  return <KeepAsMustPassBarContent fix={fix} winner={winner} />;
 }

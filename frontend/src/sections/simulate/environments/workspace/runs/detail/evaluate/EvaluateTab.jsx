@@ -70,6 +70,7 @@ export default function EvaluateTab({
   const [stopping, setStopping] = useState(false);
   const isComposing = composing ?? !asks.length;
   const openId = isComposing ? null : picked ?? asks[0]?.id ?? null;
+  const blankFormOpen = isComposing && !seed;
   const detail = useRunAsk(executionId, openId);
   const open = detail.data?.id === openId ? detail.data : null;
 
@@ -194,19 +195,25 @@ export default function EvaluateTab({
           minHeight: { md: "calc(100vh - 142px)" },
         }}
       >
-        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          sx={{ mb: 1, minHeight: 28 }}
+        >
           <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
             Results
           </Typography>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
-            onClick={() => compose()}
-            sx={{ color: "text.primary" }}
-          >
-            New
-          </Button>
+          {!blankFormOpen && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
+              onClick={() => compose()}
+              sx={{ color: "text.primary" }}
+            >
+              New
+            </Button>
+          )}
         </Stack>
         {isLoading && <CircularProgress size={16} />}
         {error && (
@@ -273,6 +280,7 @@ export default function EvaluateTab({
         </Stack>
         {hasNextPage && (
           <Button
+            variant="outlined"
             size="small"
             onClick={() => fetchNextPage()}
             disabled={isFetchingNextPage}
@@ -285,18 +293,22 @@ export default function EvaluateTab({
 
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
-          {/* A saved result open: no tab is showing, so either opens. */}
-          <SegmentedTabs
-            value={isComposing ? mode : false}
-            onChange={(_, value) =>
-              (!isComposing || value !== mode) && compose(null, value)
-            }
+        {isComposing && !isLoading && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 2.5 }}
           >
-            <Tab value={MODES.ASK} label="Ask a question" />
-            <Tab value={MODES.EVALUATION} label="Use an evaluation" />
-          </SegmentedTabs>
-        </Stack>
+            <SegmentedTabs
+              value={mode}
+              onChange={(_, value) => value !== mode && compose(null, value)}
+            >
+              <Tab value={MODES.ASK} label="Ask a question" />
+              <Tab value={MODES.EVALUATION} label="Use an evaluation" />
+            </SegmentedTabs>
+          </Stack>
+        )}
 
         {isComposing ? (
           isLoading ? null : mode === MODES.EVALUATION ? (

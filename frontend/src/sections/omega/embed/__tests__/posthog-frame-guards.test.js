@@ -203,3 +203,75 @@ describe("PostHog replay network timings", () => {
     ]);
   });
 });
+
+describe("PostHog masking for Omega auth-url sign-in link shapes", () => {
+  const HANDOFF_CODE = "A".repeat(43);
+
+  it.each([
+    [
+      "accounts/accept-invitation request path",
+      "https://app.example.test/accounts/accept-invitation/uid-1/inv-secret-999/",
+      "inv-secret-999",
+    ],
+    [
+      "accounts/password-reset-confirm request path",
+      "https://app.example.test/accounts/password-reset-confirm/uid-2/reset-secret-888/",
+      "reset-secret-888",
+    ],
+    [
+      "model-hub/review-links request path",
+      "https://app.example.test/api/model-hub/review-links/rev-secret-777/?tab=1",
+      "rev-secret-777",
+    ],
+    [
+      "review path token",
+      "https://app.example.test/review/rev-link-secret-666?tab=1",
+      "rev-link-secret-666",
+    ],
+    [
+      "43-char sign-in handoff code= outside /sos",
+      `https://app.example.test/dashboard/develop?code=${HANDOFF_CODE}&tab=runs`,
+      HANDOFF_CODE,
+    ],
+    [
+      "percent-encoded accounts/accept-invitation inside returnTo=",
+      "https://app.example.test/auth/jwt/login?returnTo=" +
+        encodeURIComponent(
+          "/accounts/accept-invitation/uid-3/encoded-inv-secret/",
+        ),
+      "encoded-inv-secret",
+    ],
+  ])("redacts %s in events and stored values", async (_label, url, secret) => {
+    const register = vi.fn();
+    mocks.posthog.persistence = {
+      props: { $initial_person_info: { u: url, r: url } },
+      register,
+    };
+    const { config } = await initAt("/dashboard/develop");
+
+    const sent = config.before_send({
+      event: "$pageview",
+      properties: {
+        $current_url: url,
+        $referrer: url,
+      },
+    });
+    expect(JSON.stringify(sent)).not.toContain(secret);
+    expect(register).toHaveBeenCalled();
+    expect(JSON.stringify(register.mock.calls.at(-1)?.[0])).not.toContain(
+      secret,
+    );
+  });
+
+  it("keeps short non-handoff code= values unchanged", async () => {
+    const { config } = await initAt("/dashboard/develop");
+
+    const safeUrl =
+      "https://app.example.test/dashboard/gateway/models?access=managed&code=python";
+    const sent = config.before_send({
+      event: "$pageview",
+      properties: { $current_url: safeUrl },
+    });
+    expect(sent.properties.$current_url).toBe(safeUrl);
+  });
+});

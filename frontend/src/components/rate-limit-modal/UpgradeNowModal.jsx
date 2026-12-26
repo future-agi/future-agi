@@ -35,6 +35,9 @@ const PLAN_TYPES = {
   CUSTOM: "custom",
 };
 
+// Tiers only the new plans have. "enterprise" is also an old add-on.
+const NEW_PLAN_KEYS = ["developer", "team", "business"];
+
 const planData = {
   [PLAN_TYPES.FREE]: {
     name: "Free plan",
@@ -137,7 +140,7 @@ function PlanCard({
           <Typography
             variant="subtitle1"
             mt={0.5}
-            fontSize={"16px"}
+            fontSize={"14px"}
             fontWeight="600"
             sx={{ minWidth: "fit-content", display: "flex", gap: 1 }}
           >
@@ -166,7 +169,7 @@ function PlanCard({
                 background: `linear-gradient(to right, ${theme.palette.primary.main}, ${theme.palette.pink[500]})`,
                 WebkitBackgroundClip: "text",
                 color: "transparent",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 400,
               }}
             >
@@ -179,7 +182,7 @@ function PlanCard({
         {plan != PLAN_TYPES.CUSTOM && !isPaygPlan && (
           <Typography
             variant="h5"
-            sx={{ fontSize: "16px" }}
+            sx={{ fontSize: "14px" }}
             color={"text.primary"}
             fontWeight={600}
           >
@@ -187,7 +190,7 @@ function PlanCard({
             <Typography
               component="span"
               variant="body2"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
               fontWeight={400}
               color="text.primary"
             >
@@ -200,7 +203,7 @@ function PlanCard({
           <Box>
             <Typography
               variant="h5"
-              sx={{ fontSize: "16px" }}
+              sx={{ fontSize: "14px" }}
               color={"text.primary"}
               fontWeight={600}
             >
@@ -208,7 +211,7 @@ function PlanCard({
             </Typography>
             <Typography
               variant="body2"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
               fontWeight={400}
               color="text.primary"
             >
@@ -221,7 +224,7 @@ function PlanCard({
           <Typography
             variant="subtitle1"
             mt={0.5}
-            fontSize={"16px"}
+            fontSize={"14px"}
             color={"text.primary"}
             fontWeight={600}
           >
@@ -233,7 +236,7 @@ function PlanCard({
       {includesLowerTier && (
         <Typography
           variant="subtitle2"
-          fontSize={"12px"}
+          fontSize={"11px"}
           color={"text.primary"}
           fontWeight={600}
           sx={{ mt: 1 }}
@@ -292,7 +295,7 @@ function PlanCard({
         currentPlan == PLAN_TYPES.PRO) && (
         <Typography
           component="div"
-          fontSize={"12px"}
+          fontSize={"11px"}
           sx={{
             mt: 0.5,
           }}
@@ -345,7 +348,19 @@ const PricingDialog = ({ open, onClose, title, description }) => {
     return acc;
   }, {});
 
-  const currentPlan = result?.current_plan || PLAN_TYPES.FREE;
+  // Without a reply the plan is unknown: never assume Free, whose button starts
+  // the old Pay-as-you-go checkout.
+  const currentPlan = result ? result.current_plan || PLAN_TYPES.FREE : null;
+  const hasNewPlans = (result?.tiers || []).some((tier) =>
+    NEW_PLAN_KEYS.includes(tier?.key),
+  );
+  const showOldPlans = Boolean(result) && !hasNewPlans;
+  const newPlanNames = hasNewPlans
+    ? result.tiers.map((tier) => tier.display_name).filter(Boolean)
+    : [];
+  // The old cards carry their own link for Free and Pay-as-you-go.
+  const showSeePlans =
+    !showOldPlans || !Object.values(PLAN_TYPES).includes(currentPlan);
   const data = {
     ...plansByKey,
     [PLAN_TYPES.CUSTOM]:
@@ -385,7 +400,7 @@ const PricingDialog = ({ open, onClose, title, description }) => {
         >
           <Typography
             variant="body2"
-            fontSize="16px"
+            fontSize="14px"
             color="text.primary"
             fontWeight="600"
           >
@@ -405,7 +420,7 @@ const PricingDialog = ({ open, onClose, title, description }) => {
         </Box>
         <Typography
           variant="body2"
-          fontSize={"12px"}
+          fontSize={"11px"}
           color="text.secondary"
           sx={{ mb: 1 }}
         >
@@ -420,35 +435,58 @@ const PricingDialog = ({ open, onClose, title, description }) => {
         />
       ) : (
         <DialogContent>
+          {showSeePlans && (
+            <Section variant="panel" sx={{ p: 2, mb: 1.5 }}>
+              <Typography variant="body2" sx={{ mb: 2 }}>
+                {newPlanNames.length > 0
+                  ? `Compare ${newPlanNames.join(", ")} and choose the plan that fits your usage.`
+                  : "Compare the plans and choose the one that fits your usage."}
+              </Typography>
+              <Button
+                variant="contained"
+                color="primary"
+                onClick={redirectToPlan}
+              >
+                See plans
+              </Button>
+            </Section>
+          )}
           <Grid container spacing={1.5}>
-            <Grid item xs={12} md={4}>
-              <PlanCard
-                {...planData[PLAN_TYPES?.FREE]}
-                features={formatFeatures(data?.[PLAN_TYPES?.FREE]?.features)}
-                currentPlan={currentPlan}
-                plan={PLAN_TYPES?.FREE}
-                redirectToPlan={redirectToPlan}
-                icon="star"
-                theme={theme}
-              />
-            </Grid>
+            {showOldPlans && (
+              <>
+                <Grid item xs={12} md={4}>
+                  <PlanCard
+                    {...planData[PLAN_TYPES?.FREE]}
+                    features={formatFeatures(
+                      data?.[PLAN_TYPES?.FREE]?.features,
+                    )}
+                    currentPlan={currentPlan}
+                    plan={PLAN_TYPES?.FREE}
+                    redirectToPlan={redirectToPlan}
+                    icon="star"
+                    theme={theme}
+                  />
+                </Grid>
 
-            <Grid item xs={12} md={4}>
-              <PlanCard
-                {...planData[PLAN_TYPES?.PRO]}
-                price={businessMonthlyPrice}
-                features={formatFeatures(data?.[PLAN_TYPES?.PRO]?.features)}
-                currentPlan={currentPlan}
-                plan={PLAN_TYPES?.PRO}
-                redirectToPlan={redirectToPlan}
-                icon="target"
-                theme={theme}
-              />
-            </Grid>
+                <Grid item xs={12} md={4}>
+                  <PlanCard
+                    {...planData[PLAN_TYPES?.PRO]}
+                    price={businessMonthlyPrice}
+                    features={formatFeatures(data?.[PLAN_TYPES?.PRO]?.features)}
+                    currentPlan={currentPlan}
+                    plan={PLAN_TYPES?.PRO}
+                    redirectToPlan={redirectToPlan}
+                    icon="target"
+                    theme={theme}
+                  />
+                </Grid>
+              </>
+            )}
 
-            <Grid item xs={12} md={4}>
+            <Grid item xs={12} md={showOldPlans ? 4 : 12}>
               <PlanCard
                 {...planData[PLAN_TYPES?.CUSTOM]}
+                includesLowerTier={showOldPlans}
                 features={formatFeatures(data?.[PLAN_TYPES?.CUSTOM]?.features)}
                 currentPlan={currentPlan}
                 plan={PLAN_TYPES?.CUSTOM}

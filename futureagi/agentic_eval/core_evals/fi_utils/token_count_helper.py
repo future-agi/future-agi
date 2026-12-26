@@ -1,4 +1,5 @@
 import math
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -188,6 +189,32 @@ def _nonnegative_number(value: Any) -> bool:
     return math.isfinite(value) and value >= 0
 
 
+def optional_usage_count(value: object) -> int | None:
+    """Parse a reported whole count, preserving zero without fabricating usage."""
+    if not isinstance(value, (int, str, float)) or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and (
+        not math.isfinite(value) or not value.is_integer()
+    ):
+        return None
+    try:
+        count = int(value)
+        return count if count >= 0 else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def optional_audio_seconds(value: object) -> float | None:
+    """Parse a reported non-negative audio duration in seconds."""
+    if not isinstance(value, (int, str, float)) or isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
 def _warn_unknown_pricing(model_name: str, pricing: dict) -> None:
     logger.warning(
         f"Unknown pricing structure for model '{model_name}': {pricing}",
@@ -230,12 +257,63 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
+# ``pricing_source`` of a usage event whose model cost nobody collected: the
+# work made model calls, but nothing reads their cost, so the event bills a
+# model cost of 0. That is not an unknown price (``"unknown"`` means the price
+# list lacks a model), and is kept apart so counts of unknown prices stay clean.
+PRICING_SOURCE_NOT_COLLECTED = "not_collected"
+
+
+def cost_is_unknown(cost: dict | None) -> bool:
+    """Whether a cost dict is for a model with no known price: no total and the
+    source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
+    and flags the usage event with this."""
+    cost = cost or {}
+    return cost.get("total_cost") is None and cost.get("pricing_source") == "unknown"
+
+
+def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
+    """The ``total_cost`` of a cost dict as a number billing can add to.
+
+    A model with no known price reports ``total_cost: None``. Its run is still
+    billed (per-run fee on top of 0) and the unknown price is logged so
+    operators can price the model, instead of the arithmetic raising and the
+    usage event being dropped.
+    """
+    cost = cost or {}
+    total = cost.get("total_cost")
+    if total is None and "total_cost" in cost:
+        logger.warning(
+            "eval_cost_unknown",
+            pricing_source=cost.get("pricing_source"),
+            **log_fields,
+        )
+    return total or 0
+
+
+def usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
+    """The dollars a usage event bills for ``cost``, and the event properties
+    that flag an unknown price.
+
+    A model with no known price reports ``total_cost: None`` and
+    ``pricing_source: "unknown"``. That bills 0 (and is logged by
+    ``known_total_cost``), like an eval run on such a model, and the event says
+    so instead of looking like a free call that was priced. Spread the second
+    value into the event's ``properties``.
+    """
+    return (
+        known_total_cost(cost, **log_fields),
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
+    )
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
     fallback_pricing: dict | None = None,
     *,
     custom_endpoint: bool = False,
+    at: datetime | None = None,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -262,6 +340,8 @@ def calculate_total_cost(
         custom_endpoint: The caller resolved a custom endpoint, so
             fallback_pricing is that endpoint's configured rate and wins over
             a catalogue entry that only matches the endpoint's name.
+        at: The instant the usage happened, timezone-aware; catalogue prices
+            are those in force then. None means now.
 
     Returns:
         Dict with keys:
@@ -270,7 +350,10 @@ def calculate_total_cost(
             - completion_cost (float): Output cost in USD (rounded to 6 decimals)
             - pricing_source (str): "available_models", "fallback", or "default"
     """
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from agentic_eval.core_evals.run_prompt.model_pricing import (
+        _has_numeric_pricing,
+        get_model_pricing,
+    )
     from evaluations.decision_models import is_decision_model
 
     if is_decision_model(model_name):
@@ -283,29 +366,34 @@ def calculate_total_cost(
         pricing = fallback_pricing
         pricing_source = "fallback"
     else:
-        # Try to get pricing from available_models.py
-        pricing = get_model_pricing(model_name)
+        # Try to get pricing from available_models.py. Placeholder entries with
+        # no finite numeric rate (e.g. "Varies by deployment", "pay-per-token",
+        # "N/A") are treated as missing so they never report verified $0.
+        pricing = get_model_pricing(model_name, at=at)
+        if isinstance(pricing, dict) and not _has_numeric_pricing(pricing):
+            pricing = None
         pricing_source = "available_models"
 
     # Fallback chain
     if pricing is None:
-        # Determine appropriate fallback based on token_usage fields
+        # Determine appropriate fallback based on non-zero unit evidence.
         if fallback_pricing:
             pricing = fallback_pricing
             fallback_type = "custom"
-        elif "images_generated" in token_usage:
+        elif token_usage.get("images_generated"):
             # Image generation model
             pricing = DEFAULT_IMAGE_FALLBACK_PRICING
             fallback_type = "default_image"
         elif (
-            "input_characters" in token_usage and "output_characters" not in token_usage
+            token_usage.get("input_characters")
+            and "output_characters" not in token_usage
         ):
             # TTS model. TTS callers send input characters plus token estimates
             # and never output characters. A chat provider that reports both
             # character counts is not billed as TTS.
             pricing = DEFAULT_TTS_FALLBACK_PRICING
             fallback_type = "default_tts"
-        elif "audio_seconds" in token_usage:
+        elif token_usage.get("audio_seconds"):
             # STT model
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
@@ -333,14 +421,29 @@ def calculate_total_cost(
     prompt_cost = 0.0
     completion_cost = 0.0
 
-    # Token-based pricing (LLM/Chat models)
-    if "input_per_1M_tokens" in pricing and "output_per_1M_tokens" in pricing:
-        input_cost_per_1M = pricing["input_per_1M_tokens"]
-        output_cost_per_1M = pricing["output_per_1M_tokens"]
+    # Token-based and multimodal input pricing (LLM/Chat, embedding, vision).
+    # Embeddings omit output_per_1M_tokens; multimodal models may also specify
+    # input_per_image or its image_input_per_image alias.
+    if (
+        "input_per_1M_tokens" in pricing
+        or "output_per_1M_tokens" in pricing
+        or "input_per_image" in pricing
+        or "image_input_per_image" in pricing
+    ):
+        input_cost_per_1M = pricing.get("input_per_1M_tokens", 0)
+        output_cost_per_1M = pricing.get("output_per_1M_tokens", 0)
         cached_input_rate = pricing.get("cached_input_per_1M_tokens")
+        has_input_image_rate = (
+            "input_per_image" in pricing or "image_input_per_image" in pricing
+        )
+        input_image_rate = pricing.get(
+            "input_per_image", pricing.get("image_input_per_image")
+        )
         rates = [input_cost_per_1M, output_cost_per_1M]
         if cached_input_rate is not None:
             rates.append(cached_input_rate)
+        if has_input_image_rate:
+            rates.append(input_image_rate)
         if not all(_nonnegative_number(rate) for rate in rates):
             _warn_unknown_pricing(model_name, pricing)
         else:
@@ -366,6 +469,13 @@ def calculate_total_cost(
             completion_cost = round(
                 (completion_tokens / 1_000_000) * output_cost_per_1M, 6
             )
+            if has_input_image_rate and isinstance(input_image_rate, (int, float)):
+                raw_num_images = token_usage.get("num_images")
+                if raw_num_images is None:
+                    raw_num_images = token_usage.get("images_generated")
+                num_images = optional_usage_count(raw_num_images) or 0
+                image_cost = round(num_images * input_image_rate, 6)
+                prompt_cost = round(prompt_cost + image_cost, 6)
 
     # Character-based pricing (TTS models)
     elif "input_per_1M_characters" in pricing:
@@ -427,8 +537,8 @@ def calculate_total_cost(
         else:
             # Simple per-image pricing (dall-e, imagen, flux, etc.)
             cost_per_image = pricing.get("per_image", DEFAULT_IMAGE_COST_PER_IMAGE)
-            # Handle "N/A" or invalid pricing
-            if not isinstance(cost_per_image, (int, float)):
+            # Handle "N/A" or invalid pricing (including bool / NaN / negative)
+            if not _nonnegative_number(cost_per_image):
                 cost_per_image = DEFAULT_IMAGE_COST_PER_IMAGE
 
         total_image_cost = cost_per_image * images_generated

@@ -1,5 +1,6 @@
 """Shared usage and comparison HTTP contracts against real ClickHouse."""
 
+import json
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -12,11 +13,14 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.models.skills_hub import HubSkillLabelEvent, HubSkillUsageDaily
 from model_hub.services.skills_hub import runtime_api, runtime_reads
+from model_hub.services.skills_hub.v11.types import SkillScope
+from model_hub.services.skills_hub.versions import create_skill
 from model_hub.tests.skills_hub.test_runtime_usage import END, START, span
 from model_hub.tests.skills_hub.test_runtime_usage import (
     runtime_ch as shared_runtime_ch,
 )
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.query_builders import skill_runtime
 from tracer.tests._ch_seed import seed_ch_spans
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -665,6 +669,191 @@ def test_completed_move_flags_same_agent_regression(
         runtime["regression"] is True and runtime["move"]["verdict"] == "worse_so_far"
     )
 
+    # The last actual event need not be production or within the badge horizon.
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(label="canary")
+    for clock, verdict in [
+        (END, "worse_so_far"),
+        (START + timedelta(days=10), "worse"),
+    ]:
+        detail = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(hub_skill.pk),
+                "label": "canary",
+                "as_of": clock.isoformat(),
+            },
+            "comparison",
+        )
+        assert detail.status_code == 200 and detail.data["result"]["verdict"] == verdict
+        assert evidence_ids(
+            user, organization, workspace, hub_skill, clock, regressed=True
+        ) == {str(hub_skill.pk)}
+    removed = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="staging", from_version=2, to_version=None
+    )
+    HubSkillLabelEvent.objects.filter(pk=removed.pk).update(created_at=END)
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, END, regressed=True
+    )
+    assert evidence_ids(
+        user, organization, workspace, hub_skill, END, regressed=True, label="canary"
+    )
+
+
+def evidence_ids(user, organization, workspace, skill, as_of, **params):
+    from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+
+    principal = SkillPrincipal(
+        SkillScope(organization.pk, workspace.pk), user.pk, None, "human"
+    )
+    return runtime_api.library_evidence_ids(
+        principal=principal,
+        workspace=workspace,
+        candidate_ids=[skill.pk],
+        as_of=as_of,
+        **params,
+    )
+
+
+def test_no_recorded_loads_is_verified_across_versions(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    old = publish_skill(hub_skill).version
+    publish_skill(hub_skill, files=make_skill_files(body="Updated"))
+
+    def matched():
+        return evidence_ids(
+            user, organization, workspace, hub_skill, END, no_runtime_load_days=1
+        )
+
+    assert not matched()
+    bucket = fetch_bucket(hub_skill, old, "reader", START.date(), START)
+    assert not matched()
+    bucket.sdk_version = "99.0.0"
+    bucket.last_at = END
+    bucket.save(update_fields=["sdk_version", "last_at"])
+    assert not matched()
+    bucket.last_at = START
+    bucket.save(update_fields=["last_at"])
+    bad = load(project, old)
+    bad["span_attributes"]["fi.skill.digest"] = "elsewhere"
+    deleted = load(project, old)
+    tombstone = {
+        **deleted,
+        "deleted": True,
+        "created_at": START + timedelta(seconds=1),
+        "span_attributes": {},
+    }
+    foreign = {**load(project, old), "project_id": str(uuid4())}
+    seed_ch_spans(
+        [
+            bad,
+            deleted,
+            tombstone,
+            foreign,
+            load(project, old, status="ERROR"),
+            load(project, old, start_time=END),
+            load(project, old, start_time=END - timedelta(days=1, microseconds=1)),
+        ],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert matched() == {str(hub_skill.pk)}
+    seed_ch_spans(
+        [load(project, old, start_time=END - timedelta(days=1))],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert not matched()
+
+
+def test_idle_skill_uses_current_consumer_modes_and_ignores_unrelated_loads(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    version = publish_skill(hub_skill).version
+
+    def bucket(key, at, mode):
+        row = fetch_bucket(hub_skill, version, key, at.date(), at)
+        row.sdk_version, row.tracing_mode = "99.0.0", mode
+        row.save(update_fields=["sdk_version", "tracing_mode"])
+
+    def idle():
+        return evidence_ids(
+            user, organization, workspace, hub_skill, END, no_runtime_load_days=2
+        )
+
+    bucket("reader", START - timedelta(days=1), "on")
+    bucket("reader", START, "off")
+    assert not idle()
+
+    bucket("other", START, "on")
+    # Same authorized project and window, but every physical key reports a
+    # different catalogue identity. None consume this skill's replay budget.
+    seed_ch_spans(
+        [span(str(project.pk), str(uuid4())) for _ in range(1025)],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert idle() == {str(hub_skill.pk)}
+
+
+def test_no_recorded_loads_pages_past_one_key_batch_for_a_busy_skill(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    version = publish_skill(hub_skill).version
+    bucket = fetch_bucket(hub_skill, version, "reader", START.date(), START)
+    bucket.sdk_version = "99.0.0"
+    bucket.save(update_fields=["sdk_version"])
+
+    def idle():
+        return evidence_ids(
+            user, organization, workspace, hub_skill, END, no_runtime_load_days=1
+        )
+
+    assert idle() == {str(hub_skill.pk)}
+    # Retired loads fill more than one key batch. The read pages through them
+    # instead of refusing, and none of them is a live load. Each tombstone keeps
+    # its load's logical span identity but has a different physical sort key,
+    # so merges cannot replace the retired rows and leave one short page.
+    retired = [load(project, version) for _ in range(1025)]
+    tombstones = [
+        {
+            **row,
+            "observation_type": "corrected",
+            "deleted": True,
+            "created_at": START + timedelta(seconds=1),
+            "span_attributes": {},
+        }
+        for row in retired
+    ]
+    seed_ch_spans(
+        retired + tombstones, client=live_service, version_from_created_at=True
+    )
+    assert idle() == {str(hub_skill.pk)}
+    # A live load that sorts after every retired key is found on a later page.
+    seed_ch_spans(
+        [load(project, version, service_name="zz-after-retired")],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert idle() == set()
+    # More live loads than one key batch: an answer, not a refusal.
+    seed_ch_spans(
+        [load(project, version) for _ in range(1025)],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert idle() == set()
+
 
 def rooted_loads(project, version, at, *, failed=0, agent="worker", count=30):
     rows = []
@@ -762,6 +951,9 @@ def test_move_verdict_excludes_agent_pinned_to_old_version(
     assert runtime["regression"] is False and runtime["move"]["verdict"] == "watching"
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False and closed["move"]["verdict"] == "no_change"
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_move_verdict_without_new_version_loads_is_watching(
@@ -815,6 +1007,9 @@ def test_move_verdict_without_new_version_loads_is_watching(
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False
     assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_move_verdict_counts_only_new_version_loads_of_mixed_agent(
@@ -917,6 +1112,9 @@ def test_move_verdict_with_too_few_new_version_loads_is_watching(
     closed = library_move(user, organization, workspace, hub_skill, LIST_CLOSED)
     assert closed["regression"] is False
     assert closed["move"]["verdict"] not in TOO_FEW_FORBIDDEN
+    assert not evidence_ids(
+        user, organization, workspace, hub_skill, LIST_CLOSED, regressed=True
+    )
 
 
 def test_context_usage_and_closure_comparison(
@@ -1009,6 +1207,8 @@ def test_context_usage_and_closure_comparison(
         if row["metric"] == "traces"
     )
     assert traces["after"] == 2  # context.load without any leaf load is a cohort member
+    # Attribution belongs to the skill card; a context lists changed_skills.
+    assert compared.data["result"]["attribution"] is None
     assert compared.data["result"]["changed_skills"] == [
         {
             "skill_id": str(hub_skill.pk),
@@ -1688,3 +1888,360 @@ def test_version_selection_does_not_call_other_published_contents_mismatched(
     assert response.status_code == 200, response.data
     assert response.data["result"]["summary"]["loads"] == 1
     assert response.data["result"]["mismatch"] is None
+
+
+def new_skill(
+    organization, workspace, hub_actor, publish_skill, make_skill_files, name
+):
+    """A second skill in the workspace, with two published versions."""
+    skill = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name=name,
+        description="Use when a support request needs a clear and verifiable next step.",
+        tags=[],
+    )
+    one = publish_skill(skill).version
+    two = publish_skill(
+        skill, files=make_skill_files(skill.name, body=f"Second {name} instructions.")
+    ).version
+    return skill, one, two
+
+
+def co_loads(project, rows, version, indexes):
+    """Load another skill inside traces of `rows`, adding no cost, tokens or root."""
+    loads = [row for row in rows if row["name"] == "skill.load"]
+    return [
+        load(
+            project,
+            version,
+            trace=loads[index]["trace_id"],
+            start_time=loads[index]["start_time"],
+            cost=0,
+            total_tokens=0,
+        )
+        for index in indexes
+    ]
+
+
+def trace_ids(rows):
+    return [row["trace_id"] for row in rows if row["name"] == "skill.load"]
+
+
+def attribution_query(skill, event):
+    return {
+        "resource_id": str(skill.pk),
+        "event_id": str(event.pk),
+        "window": "1h",
+        "as_of": END.isoformat(),
+    }
+
+
+def metric_row(metrics, name):
+    return next(row for row in metrics if row["metric"] == name)
+
+
+def without_attribution(result):
+    return {key: value for key, value in result.items() if key != "attribution"}
+
+
+def test_move_attribution_names_changed_co_loaded_skills_and_only_this_skill(
+    user,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    args = (organization, workspace, hub_actor, publish_skill, make_skill_files)
+    triage, t1, t2 = new_skill(*args, "triage")
+    steady, s1, _ = new_skill(*args, "steady")
+    before_at, after_at = START - timedelta(minutes=30), START + timedelta(minutes=30)
+    old = rooted_loads(project, v1, before_at, count=60)
+    new = rooted_loads(project, v2, after_at, count=60, failed=6)
+    # An agent pinned to v1 is outside the same-agent cohort, so it is not counted.
+    pinned = rooted_loads(project, v1, START - timedelta(minutes=20), agent="pinned")
+    rows = [
+        *old,
+        *new,
+        *pinned,
+        *co_loads(project, old, t1, range(10)),
+        *co_loads(project, new, t2, range(12)),
+        *co_loads(project, old, s1, range(50, 55)),
+        *co_loads(project, new, s1, range(50, 55)),
+        *co_loads(project, pinned, t1, range(5)),
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    response = get(
+        user,
+        organization,
+        workspace,
+        attribution_query(hub_skill, event),
+        "comparison",
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"]
+    attribution = result["attribution"]
+    assert attribution["available"] is True and "reason" not in attribution
+    assert attribution["before"] == {"traces": 60, "multi_skill_traces": 15}
+    assert attribution["after"] == {"traces": 60, "multi_skill_traces": 17}
+    assert attribution["unrecognized"] == {"before": 0, "after": 0}
+    # Changed rows come first; versions are the observed version numbers.
+    assert attribution["co_loaded"] == [
+        {
+            "skill_id": str(triage.pk),
+            "name": triage.name,
+            "before_versions": [t1.number],
+            "after_versions": [t2.number],
+            "before_traces": 10,
+            "after_traces": 12,
+            "changed": True,
+        },
+        {
+            "skill_id": str(steady.pk),
+            "name": steady.name,
+            "before_versions": [s1.number],
+            "after_versions": [s1.number],
+            "before_traces": 5,
+            "after_traces": 5,
+            "changed": False,
+        },
+    ]
+    only = attribution["only_this_skill"]
+    assert only["agents"] == 1
+    traces = metric_row(only["metrics"], "traces")
+    assert (traces["before"], traces["after"]) == (45, 43)
+    # Every failed after-trace also loaded another skill: only this skill is clean,
+    # while the verdict's pooled cohort still carries all six failures.
+    failed = metric_row(only["metrics"], "failed_requests")
+    assert failed["after_count"] == 0 and failed["delta"] == pytest.approx(0)
+    pooled = metric_row(result["same_agents"]["metrics"], "failed_requests")
+    assert pooled["after_count"] == 6 and pooled["delta"] == pytest.approx(0.1)
+    # The links open exactly the traces with no other skill load.
+    old_ids, new_ids = trace_ids(old), trace_ids(new)
+    skipped_old = {*range(10), *range(50, 55)}
+    skipped_new = {*range(12), *range(50, 55)}
+    clean_old = {old_ids[i] for i in range(60) if i not in skipped_old}
+    clean_new = {new_ids[i] for i in range(60) if i not in skipped_new}
+    before_link = only["links"]["before"]["traces"]
+    after_link = only["links"]["after"]["traces"]
+    assert landing_ids(live_service, before_link, old_ids) == clean_old
+    assert landing_ids(live_service, after_link, new_ids) == clean_new
+    assert after_link["source"]["version_id"] == str(v2.pk)
+
+
+def test_attribution_leaves_verdict_trigger_and_cohorts_byte_identical(
+    user,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    args = (organization, workspace, hub_actor, publish_skill, make_skill_files)
+    _, t1, t2 = new_skill(*args, "triage")
+    old = rooted_loads(project, v1, START - timedelta(minutes=30), count=60)
+    new = rooted_loads(project, v2, START + timedelta(minutes=30), count=60, failed=9)
+    seed_ch_spans([*old, *new], client=live_service, version_from_created_at=True)
+    query = attribution_query(hub_skill, event)
+    alone = get(user, organization, workspace, query, "comparison")
+    assert alone.status_code == 200, alone.data
+    base = alone.data["result"]
+    assert base["verdict"] == "worse" and base["trigger"] is not None
+    assert base["attribution"]["before"]["multi_skill_traces"] == 0
+    seed_ch_spans(
+        [
+            *co_loads(project, old, t1, range(40)),
+            *co_loads(project, new, t2, range(45)),
+        ],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    shared = get(user, organization, workspace, query, "comparison")
+    assert shared.status_code == 200, shared.data
+    result = shared.data["result"]
+    assert result["attribution"]["before"]["multi_skill_traces"] == 40
+    assert result["attribution"]["after"]["multi_skill_traces"] == 45
+    for key in ("verdict", "trigger", "same_agents", "by_agent"):
+        assert json.dumps(result[key], sort_keys=True, default=str) == json.dumps(
+            base[key], sort_keys=True, default=str
+        )
+    assert without_attribution(result) == without_attribution(base)
+
+
+def test_attribution_never_names_foreign_archived_or_mismatched_skills(
+    user,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    hub_other_workspace,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    from model_hub.models.skills_hub import HubSkill
+
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    args = (organization, workspace, hub_actor, publish_skill, make_skill_files)
+    named, n1, _ = new_skill(*args, "triage")
+    foreign, f1, _ = new_skill(*args, "foreign-skill")
+    archived, a1, _ = new_skill(*args, "archived-skill")
+    HubSkill._base_manager.filter(pk=foreign.pk).update(workspace=hub_other_workspace)
+    HubSkill._base_manager.filter(pk=archived.pk).update(deleted=True)
+    old = rooted_loads(project, v1, START - timedelta(minutes=30), count=40)
+    new = rooted_loads(project, v2, START + timedelta(minutes=30), count=40)
+    wrong_digest = co_loads(project, old, n1, range(8, 12))
+    wrong_skill = co_loads(project, old, n1, range(12, 16))
+    unknown_version = co_loads(project, old, n1, range(16, 20))
+    for row in wrong_digest:
+        row["span_attributes"]["fi.skill.digest"] = "sha256:" + "e" * 64
+    for row in wrong_skill:
+        row["span_attributes"]["fi.skill.id"] = str(foreign.pk)
+    for row in unknown_version:
+        row["span_attributes"]["fi.skill.version_id"] = str(uuid4())
+    rows = [
+        *old,
+        *new,
+        *co_loads(project, old, f1, range(0, 4)),
+        *co_loads(project, old, a1, range(4, 8)),
+        *wrong_digest,
+        *wrong_skill,
+        *unknown_version,
+        *co_loads(project, old, n1, range(20, 25)),
+    ]
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    response = get(
+        user,
+        organization,
+        workspace,
+        attribution_query(hub_skill, event),
+        "comparison",
+    )
+    assert response.status_code == 200, response.data
+    attribution = response.data["result"]["attribution"]
+    assert attribution["before"] == {"traces": 40, "multi_skill_traces": 25}
+    assert attribution["after"] == {"traces": 40, "multi_skill_traces": 0}
+    # Every unverifiable identity is only counted; each also ends "only this skill".
+    assert attribution["unrecognized"] == {"before": 20, "after": 0}
+    assert [row["skill_id"] for row in attribution["co_loaded"]] == [str(named.pk)]
+    assert attribution["co_loaded"][0]["before_traces"] == 5
+    traces = metric_row(attribution["only_this_skill"]["metrics"], "traces")
+    assert (traces["before"], traces["after"]) == (15, 40)
+    body = json.dumps(response.data, default=str)
+    for hidden in (foreign, archived):
+        assert hidden.name not in body and str(hidden.pk) not in body
+    for version in (f1, a1):
+        assert str(version.pk) not in body and version.digest not in body
+
+
+def break_member_reads(monkeypatch, error):
+    healthy = runtime_api.V2AnalyticsQueryService
+
+    class Service(healthy):
+        def execute_ch_query(self, sql, params, **kwargs):
+            if "member_trace_ids" in params:
+                raise error
+            return super().execute_ch_query(sql, params, **kwargs)
+
+    monkeypatch.setattr(runtime_api, "V2AnalyticsQueryService", Service)
+
+
+@pytest.mark.parametrize("failure", ["deadline", "overflow"])
+def test_attribution_fails_soft_on_deadline_or_sentinel(
+    user,
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+    monkeypatch,
+    failure,
+):
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    args = (organization, workspace, hub_actor, publish_skill, make_skill_files)
+    _, t1, t2 = new_skill(*args, "triage")
+    old = rooted_loads(project, v1, START - timedelta(minutes=30), count=40)
+    new = rooted_loads(project, v2, START + timedelta(minutes=30), count=40, failed=4)
+    seed_ch_spans(
+        [
+            *old,
+            *new,
+            *co_loads(project, old, t1, range(10)),
+            *co_loads(project, new, t2, range(10)),
+        ],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    query = attribution_query(hub_skill, event)
+    healthy = get(user, organization, workspace, query, "comparison")
+    assert healthy.status_code == 200, healthy.data
+    assert healthy.data["result"]["attribution"]["available"] is True
+    if failure == "deadline":
+        break_member_reads(monkeypatch, ReadDeadlineExceeded("internal diagnostic"))
+    else:
+        monkeypatch.setattr(skill_runtime, "_MEMBER_LOAD_SENTINEL", 3)
+        monkeypatch.setattr(runtime_api, "MEMBER_LOAD_LIMIT", 2)
+    soft = get(user, organization, workspace, query, "comparison")
+    assert soft.status_code == 200, soft.data
+    result = soft.data["result"]
+    assert result["attribution"] == {"available": False, "reason": failure}
+    assert without_attribution(result) == without_attribution(healthy.data["result"])
+    assert "internal diagnostic" not in str(soft.data)
+
+
+def test_move_consequence_verdict_is_unchanged_by_co_loaded_skills(
+    organization,
+    workspace,
+    hub_actor,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    v1, v2, event = moved_skill(hub_skill, publish_skill, make_skill_files)
+    event.refresh_from_db()
+    args = (organization, workspace, hub_actor, publish_skill, make_skill_files)
+    _, t1, t2 = new_skill(*args, "triage")
+    old = rooted_loads(project, v1, START - timedelta(minutes=30), count=40)
+    new = rooted_loads(project, v2, START + timedelta(minutes=30), count=40, failed=6)
+    seed_ch_spans([*old, *new], client=live_service, version_from_created_at=True)
+    scope = SkillScope(hub_skill.organization_id, hub_skill.workspace_id)
+
+    def judge():
+        return runtime_api.move_consequence_verdict(
+            scope=scope,
+            workspace=workspace,
+            resource=hub_skill,
+            event=event,
+            now=START + timedelta(hours=2),
+            window_hours=1,
+        )
+
+    alone = judge()
+    assert alone["finished"] is True and alone["agents"] == 1
+    seed_ch_spans(
+        [
+            *co_loads(project, old, t1, range(30)),
+            *co_loads(project, new, t2, range(30)),
+        ],
+        client=live_service,
+        version_from_created_at=True,
+    )
+    assert judge() == alone

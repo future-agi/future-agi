@@ -70,6 +70,12 @@ _DEFAULT_DIAGNOSTIC_MESSAGES: dict[str, str] = {
     "source_processor_invalid": (
         "The source reader returned an unexpected response. Try again, or remove this file."
     ),
+    "source_processor_failed": (
+        "The source reader encountered an error while processing this file. Try again, or remove this file."
+    ),
+    "source_processor_empty_response": (
+        "The source reader returned no response for this file. Try again, or remove this file."
+    ),
     "source_request_invalid": (
         "This file couldn't be processed as uploaded. Check the file and upload it again."
     ),

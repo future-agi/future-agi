@@ -604,8 +604,65 @@ describe("OME-1383: Real SSE/JSON Code runner parsing & honest AuthProxy enforce
     });
     fireEvent.click(screen.getByTestId("code-interpreter-run"));
     await waitFor(() => expect(exec).toHaveBeenCalledTimes(2));
-    expect(exec.mock.calls[1][1].command).toBe("echo hello-bash");
+    expect(exec.mock.calls[1][1].command).toBe("bash -c 'echo hello-bash'");
     expect(runCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("sandboxesApi.runCode never reports exit 0 when the stream closes without an end frame", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        { event: "started", data: { executionCount: 3 } },
+        { event: "stdout", data: { chunk: "partial\n" } },
+      ]),
+    );
+    const api = createWiredApi(fetchImpl);
+    const res = await api.runCode("sbx_1", { code: "print(1)", language: "python" });
+    expect(res.stdout).toBe("partial\n");
+    expect(res.exitCode).toBeNull();
+    expect(res.incomplete).toBe(true);
+    expect(res.failure).toMatch(/before the sandbox reported an exit status/i);
+  });
+
+  it("CodeInterpreterPanel shows no exit status (not exit 0) for a cut /code or exec stream", async () => {
+    const sandbox = sandboxView({ id: "sbx_code_cut", state: "active" });
+    const runCode = vi.fn().mockResolvedValueOnce({
+      stdout: "partial\n",
+      stderr: "",
+      results: [],
+      error: null,
+      exitCode: null,
+      incomplete: true,
+      failure: "The run stream ended before the sandbox reported an exit status, so the result is unknown.",
+    });
+    const exec = vi.fn((_id, _body, { onEvent }) => ({
+      close: vi.fn(),
+      done: Promise.resolve().then(() => {
+        onEvent?.({ event: "stdout", json: { data: "bash partial\n" } });
+        return { ok: true, ended: true };
+      }),
+    }));
+
+    render(
+      <SandboxesApiProvider api={{ runCode, exec }}>
+        <CodeInterpreterPanel sandbox={sandbox} />
+      </SandboxesApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("code-interpreter-run"));
+    expect(await screen.findByText(/^partial/)).toBeInTheDocument();
+    let statuses = screen.getAllByTestId("code-cell-status");
+    expect(statuses[0]).toHaveTextContent("no exit status");
+    expect(statuses[0]).not.toHaveTextContent(/exit 0/);
+
+    fireEvent.change(screen.getByTestId("code-interpreter-language"), {
+      target: { value: "bash" },
+    });
+    fireEvent.click(screen.getByTestId("code-interpreter-run"));
+    expect(await screen.findByText(/bash partial/)).toBeInTheDocument();
+    expect(exec.mock.calls[0][1].command).toMatch(/^bash -c '/);
+    statuses = screen.getAllByTestId("code-cell-status");
+    expect(statuses).toHaveLength(2);
+    statuses.forEach((s) => expect(s).toHaveTextContent("no exit status"));
   });
 
   it("AuthProxyPanel displays honest in-memory warning and never falsely claims server-enforced unless enforced: true", async () => {

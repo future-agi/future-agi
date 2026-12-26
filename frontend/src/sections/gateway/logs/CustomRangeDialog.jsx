@@ -96,7 +96,7 @@ export default function CustomRangeDialog({ open, filters, onClose, onApply }) {
       <DialogTitle
         id="logs-custom-range-title"
         sx={{
-          fontSize: 16,
+          fontSize: 14,
           fontWeight: 600,
         }}
       >

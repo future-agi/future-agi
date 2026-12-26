@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ups"
-version: "1.0.0"
+version: "1.0.1"
 name: "UPS"
 description: "Generate UPS parcel labels, negotiate rating quotes, validate addresses, and track deliveries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.ups.com/api/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.ups.com/api/reference"

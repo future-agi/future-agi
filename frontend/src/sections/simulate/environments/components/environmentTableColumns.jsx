@@ -28,7 +28,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       accessorKey: "status",
       header: "Status",
       enableSorting: false,
-      size: 140,
+      size: 176,
       cell: ({ getValue, row }) => (
         <StatusPill
           status={getValue()}
@@ -36,6 +36,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
           awaitingApproval={row?.original?.awaitingApproval}
           designing={row?.original?.designing}
           adapting={row?.original?.adapting}
+          staleBuild={row?.original?.staleBuild}
         />
       ),
     },
@@ -127,7 +128,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
               }}
               sx={{ color: "text.subtitle" }}
             >
-              <Iconify icon="solar:menu-dots-bold" width={16} />
+              <Iconify icon="solar:menu-dots-bold" width={14} />
             </IconButton>
           </Stack>
         );

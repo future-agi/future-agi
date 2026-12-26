@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "africas-talking"
-version: "1.0.0"
+version: "1.0.1"
 name: "Africa's Talking"
 description: "Pan-African telecom API for programmable SMS, Voice, USSD interactive sessions, and Airtime."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.africastalking.com/docs/sms/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.africastalking.com/docs/sms/overview"

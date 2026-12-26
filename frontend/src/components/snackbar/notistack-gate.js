@@ -68,6 +68,10 @@ export function enqueueSnackbar(messageOrOptions, options) {
       messageOrOptions,
       options,
     );
+  // Before a SnackbarProvider mounts notistack has no enqueueSnackbar. Callers
+  // that guard with `typeof enqueueSnackbar === "function"` relied on that, so
+  // show nothing rather than throw.
+  if (typeof notistack.enqueueSnackbar !== "function") return undefined;
   return notistack.enqueueSnackbar(messageOrOptions, options);
 }
 

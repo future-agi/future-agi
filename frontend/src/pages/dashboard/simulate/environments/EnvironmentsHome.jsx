@@ -5,7 +5,7 @@ export default function EnvironmentsHomePage() {
   return (
     <>
       <Helmet>
-        <title>Environments | Future AGI</title>
+        <title>RL Environments | Future AGI</title>
       </Helmet>
       <EnvironmentsHome />
     </>

@@ -1,0 +1,432 @@
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
+
+import BuilderConsole from "../BuilderConsole";
+import { Turn } from "../ConsoleTurn";
+import {
+  groupTurnSteps,
+  mergeActivityTurns,
+  summarizeStepGroup,
+} from "../stepGroups";
+
+const builderTurn = (steps, extra = {}) => ({
+  id: "t1",
+  role: "builder",
+  steps,
+  ...extra,
+});
+
+describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
+  it("collapses consecutive build activity steps between assistant messages by default and expands in order", async () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          { id: "m1", kind: "note", text: "Starting the environment build." },
+          {
+            id: "g1",
+            kind: "group",
+            count: 2,
+            lines: ["Scanning repository", "Moved to Generating world"],
+          },
+          {
+            id: "s1",
+            kind: "tool",
+            label: "write_world",
+            state: "completed",
+            result: "Wrote world.py",
+          },
+          {
+            id: "s2",
+            kind: "file",
+            path: "world.py",
+            note: "seeded entities",
+          },
+          { id: "m2", kind: "note", text: "The world is ready." },
+        ])}
+      />,
+    );
+
+    // Assistant messages always stay visible outside any group.
+    expect(
+      screen.getByText("Starting the environment build."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The world is ready.")).toBeInTheDocument();
+
+    // Consecutive activity folds into one collapsed row showing step count + stage.
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "completed");
+    expect(group).toHaveAttribute("data-message-id", "step-group-g1");
+    expect(screen.getByTestId("step-group-status-icon")).toHaveAttribute(
+      "data-status",
+      "completed",
+    );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Ran 4 steps · generating world");
+    expect(screen.queryByTestId("step-group-list")).toBeNull();
+    expect(screen.queryByText("write_world")).toBeNull();
+
+    // Expanding lists every step in order.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", "step-group-g1-list");
+    const list = screen.getByTestId("step-group-list");
+    expect(list).toHaveAttribute("id", "step-group-g1-list");
+    expect(list).toHaveTextContent(
+      /Scanning repository.*Moved to Generating world.*write_world.*world\.py/,
+    );
+
+    // Clicking again collapses the group (Collapse unmounts after exit transition).
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() =>
+      expect(screen.queryByTestId("step-group-list")).toBeNull(),
+    );
+  });
+
+  it("shows the current running step and spinner while a group is running", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "read_agent",
+            state: "completed",
+            result: "ok",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "verify_scenarios",
+            state: "running",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "running");
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Running 2 steps · verify_scenarios");
+    expect(screen.getByTestId("step-group-spinner")).toBeInTheDocument();
+  });
+
+  it("marks a group failed and keeps the failed step and error visible without expanding", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "install_deps",
+            state: "completed",
+            result: "installed",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "run_checks",
+            state: "failed",
+            result: "Exit code 1: missing STRIPE_KEY",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Ran 2 steps · 1 failed · run_checks");
+    expect(screen.getByTestId("step-group-failed-detail")).toHaveTextContent(
+      "Exit code 1: missing STRIPE_KEY",
+    );
+    expect(screen.queryByText("install_deps")).toBeNull();
+
+    // Expanding shows all steps in order.
+    fireEvent.click(toggle);
+    expect(screen.getByText("install_deps")).toBeInTheDocument();
+    expect(screen.getByText("run_checks")).toBeInTheDocument();
+  });
+
+  it("keeps earlier failures visible with danger styling while a later step is running", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "install_deps",
+            state: "failed",
+            result: "Exit code 1: missing STRIPE_KEY",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "retry_install",
+            state: "running",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "running");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+    expect(screen.getByTestId("step-group-spinner")).toBeInTheDocument();
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent(
+      "Running 2 steps · 1 failed · retry_install",
+    );
+    expect(screen.getByTestId("step-group-failed-detail")).toHaveTextContent(
+      "install_deps: Exit code 1: missing STRIPE_KEY",
+    );
+  });
+
+  it("renders interrupted step groups as unfinished rather than green success", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "read_agent",
+            state: "completed",
+            result: "ok",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "verify_scenarios",
+            state: "interrupted",
+            result: "Didn't finish",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "interrupted");
+    expect(screen.getByTestId("step-group-status-icon")).toHaveAttribute(
+      "data-status",
+      "interrupted",
+    );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Ran 2 steps · 1 didn't finish");
+
+    fireEvent.click(toggle);
+    expect(screen.getByText("verify_scenarios")).toBeInTheDocument();
+    expect(screen.getByText("Didn't finish")).toBeInTheDocument();
+  });
+
+  it("never hides user questions inside a step group", () => {
+    const question = {
+      prompt: "Which entrypoint should we build?",
+      options: [{ label: "app.py" }, { label: "server.py" }],
+      multiSelect: false,
+      step: 1,
+      total: 1,
+    };
+
+    render(
+      <Turn
+        turn={builderTurn([
+          { id: "s1", kind: "tool", label: "scan_files", state: "completed" },
+          { id: "s2", kind: "tool", label: "read_config", state: "completed" },
+          { id: "q1", kind: "ask", question, onSubmit: vi.fn() },
+          { id: "s3", kind: "tool", label: "build_image", state: "completed" },
+          { id: "s4", kind: "tool", label: "run_smoke", state: "completed" },
+        ])}
+      />,
+    );
+
+    // Question stays visible outside both collapsed groups.
+    expect(
+      screen.getByText("Which entrypoint should we build?"),
+    ).toBeInTheDocument();
+    const toggles = screen.getAllByTestId("step-group-toggle");
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveTextContent("Ran 2 steps");
+    expect(toggles[1]).toHaveTextContent("Ran 2 steps");
+    expect(screen.queryByText("scan_files")).toBeNull();
+    expect(screen.queryByText("build_image")).toBeNull();
+  });
+
+  it("reveals a tool step's full output on click after expanding the group", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          { id: "s1", kind: "tool", label: "prepare_env", state: "completed" },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "run_build_check",
+            state: "completed",
+            result: '{"passed":4,"status":"ok"}',
+          },
+        ])}
+      />,
+    );
+
+    // Step details stay hidden while the group is collapsed.
+    expect(screen.queryByTestId("tool-step-output")).toBeNull();
+
+    // Expand group, then click step to reveal its formatted tool output.
+    fireEvent.click(screen.getByTestId("step-group-toggle"));
+    expect(screen.queryByTestId("tool-step-output")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "run_build_check" }));
+    expect(screen.getByTestId("tool-step-output")).toHaveTextContent(
+      '"passed": 4',
+    );
+  });
+
+  it("merges adjacent background run activity and tool turns in BuilderConsole into one group", () => {
+    const turns = [
+      {
+        id: "bg-1",
+        role: "builder",
+        title: "Background run activity",
+        steps: [
+          {
+            id: "g1",
+            kind: "group",
+            count: 2,
+            lines: ["Extracting tools", "Moved to Generating world"],
+          },
+        ],
+      },
+      {
+        id: "b-1",
+        role: "builder",
+        steps: [
+          {
+            id: "s1",
+            kind: "tool",
+            label: "seed_world",
+            state: "completed",
+            result: "ok",
+          },
+          { id: "m1", kind: "note", text: "Environment built." },
+        ],
+      },
+    ];
+
+    render(<BuilderConsole turns={turns} running={false} />);
+
+    expect(screen.getByText("Environment built.")).toBeInTheDocument();
+    expect(screen.queryByText("Background run activity")).toBeNull();
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveTextContent("Ran 3 steps · generating world");
+    expect(screen.queryByText("seed_world")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(screen.getByText("Extracting tools")).toBeInTheDocument();
+    expect(screen.getByText("seed_world")).toBeInTheDocument();
+  });
+});
+
+describe("stepGroups pure helpers", () => {
+  it("keeps a single standalone tool or group unbundled and bundles 2+ consecutive activity steps", () => {
+    expect(groupTurnSteps([])).toEqual([]);
+    const singleTool = [{ id: "t1", kind: "tool", label: "Read" }];
+    expect(groupTurnSteps(singleTool)).toEqual([
+      { type: "step", step: singleTool[0] },
+    ]);
+
+    const singleGroup = [
+      { id: "g1", kind: "group", count: 2, lines: ["a", "b"] },
+    ];
+    expect(groupTurnSteps(singleGroup)).toEqual([
+      { type: "step", step: singleGroup[0] },
+    ]);
+
+    const multi = groupTurnSteps([
+      { id: "t1", kind: "tool", label: "Read", state: "completed" },
+      { id: "f1", kind: "file", path: "a.py", note: "created" },
+    ]);
+    expect(multi).toHaveLength(1);
+    expect(multi[0].type).toBe("group");
+    expect(multi[0].steps).toHaveLength(2);
+  });
+
+  it("merges interleaved background activity turns without merging across user or custom-titled turns", () => {
+    const merged = mergeActivityTurns([
+      {
+        id: "b1",
+        role: "builder",
+        steps: [
+          { id: "n1", kind: "note", text: "Working on it." },
+          { id: "t1", kind: "tool", label: "scan", state: "completed" },
+        ],
+      },
+      {
+        id: "bg1",
+        role: "builder",
+        title: "Background run activity",
+        steps: [
+          {
+            id: "g1",
+            kind: "group",
+            count: 1,
+            lines: ["Moved to Writing scenarios"],
+          },
+        ],
+      },
+      {
+        id: "b2",
+        role: "builder",
+        steps: [
+          { id: "t2", kind: "tool", label: "prove", state: "completed" },
+          { id: "n2", kind: "note", text: "All done." },
+        ],
+      },
+    ]);
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0].steps).toHaveLength(5);
+
+    const grouped = groupTurnSteps(merged[0].steps);
+    expect(grouped.map((g) => g.type)).toEqual(["step", "group", "step"]);
+    expect(summarizeStepGroup(grouped[1].steps).summary).toBe(
+      "Ran 3 steps · writing scenarios",
+    );
+  });
+
+  it("summarizes mixed failed+running and interrupted step groups accurately", () => {
+    const failedWhileRunning = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "install_deps",
+        state: "failed",
+        result: "Exit code 1",
+      },
+      { id: "s2", kind: "tool", label: "retry_install", state: "running" },
+    ]);
+    expect(failedWhileRunning.status).toBe("running");
+    expect(failedWhileRunning.failedCount).toBe(1);
+    expect(failedWhileRunning.summary).toBe(
+      "Running 2 steps · 1 failed · retry_install",
+    );
+    expect(failedWhileRunning.failedDetail).toBe("install_deps: Exit code 1");
+
+    const interrupted = summarizeStepGroup([
+      { id: "s1", kind: "tool", label: "read_agent", state: "completed" },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "verify_scenarios",
+        state: "interrupted",
+        result: "Didn't finish",
+      },
+    ]);
+    expect(interrupted.status).toBe("interrupted");
+    expect(interrupted.interruptedCount).toBe(1);
+    expect(interrupted.summary).toBe("Ran 2 steps · 1 didn't finish");
+  });
+});

@@ -77,7 +77,8 @@ COLLECTOR_LOCAL_TAG = "local"
 # Manifest component -> (repository, default command of its image, env key).
 COMPONENTS: Dict[str, Tuple[str, List[str], str]] = {
     "backend": ("futureagi/future-agi", ["serve", "80"], "FUTURE_AGI_VERSION"),
-    "frontend": ("futureagi/frontend", ["serve", "80"], "FRONTEND_VERSION"),
+    # Like the real image (nginx as uid 101), on 8080: the compose files map it.
+    "frontend": ("futureagi/frontend", ["serve", "8080"], "FRONTEND_VERSION"),
     "fi_collector": ("futureagi/fi-collector", ["serve", "4318"], "FI_COLLECTOR_VERSION"),
     "agentcc_gateway": ("futureagi/agentcc-gateway", ["serve", "8080"], "AGENTCC_GATEWAY_VERSION"),
     "serving": ("futureagi/serving", ["serve", "8080"], "SERVING_VERSION"),
@@ -153,7 +154,22 @@ case "$role" in
     ;;
   serve)
     port="${1:-80}"
-    mkdir -p /www/health
+    mkdir -p /www/health /usr/local/bin
+    cat <<'PYEOF' > /usr/local/bin/python
+#!/bin/sh
+if [ "${1:-}" = "manage.py" ] && [ "${2:-}" = "seal_org_api_keys" ]; then
+  if [ -n "${FAKE_SEAL_CHECK_FAIL:-}" ] || [ -f /data/fail-seal-check ]; then
+    echo '{"legacy_plaintext":1}' >&2
+    exit 1
+  fi
+  echo '{"total":0,"sealed":0,"legacy_plaintext":0,"undecryptable":0,"missing_hash":0,"rehash_needed":0,"missing_hint":0,"needs_hash_or_hint":0}'
+  exit 0
+fi
+echo "fake python: unexpected arguments: $*" >&2
+exit 127
+PYEOF
+    chmod +x /usr/local/bin/python
+    ln -sf /usr/local/bin/python /bin/python
     echo "$COMPONENT $VERSION $MODE" > /www/version.txt
     echo "<html><body>$COMPONENT $VERSION</body></html>" > /www/index.html
     if [ "$MODE" != unhealthy ]; then
@@ -236,7 +252,7 @@ services:
   frontend:
     image: @REGISTRY@/futureagi/frontend:${FRONTEND_VERSION:-latest}
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FRONTEND_PORT:-3000}:8080"
     environment:
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
     depends_on:
@@ -602,6 +618,11 @@ def distributed_env(project: str, *, versions: Mapping[str, Optional[str]], prof
         "",
         "# --- secrets -----------------------------------------------------------",
         f"SECRET_KEY={secret}",
+        f"FI_API_SECRET_PEPPER={e2e.E2E_OPERATOR_PEPPER}",
+        f"AGENTCC_MCP_STATE_KEYS={e2e.E2E_OPERATOR_MCP_STATE_KEYS}",
+        f"CODE_EXECUTOR_API_TOKEN={e2e.E2E_OPERATOR_EXECUTOR_TOKEN}",
+        f"AGENTCC_ADMIN_TOKEN={e2e.E2E_OPERATOR_GATEWAY_ADMIN_TOKEN}",
+        f"AGENTCC_INTERNAL_API_KEY={e2e.E2E_OPERATOR_GATEWAY_INTERNAL_KEY}",
         f'PG_PASSWORD="{pg_password}"',
         "EXTRA_SETTING=kept byte for byte # with a trailing comment",
         "",
@@ -629,6 +650,9 @@ def production_env(project: str, *, versions: Mapping[str, Optional[str]], backe
         "",
         "# ---- REQUIRED ----",
         f"SECRET_KEY={secret}",
+        f"FI_API_SECRET_PEPPER={e2e.E2E_OPERATOR_PEPPER}",
+        f"AGENTCC_MCP_STATE_KEYS={e2e.E2E_OPERATOR_MCP_STATE_KEYS}",
+        f"CODE_EXECUTOR_API_TOKEN={e2e.E2E_OPERATOR_EXECUTOR_TOKEN}",
         f"AGENTCC_ADMIN_TOKEN={admin_token}",
         f"PG_PASSWORD='{pg_password}'",
         "",

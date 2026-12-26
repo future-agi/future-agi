@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adp-run"
-version: "1.0.0"
+version: "1.0.1"
 name: "RUN Powered by ADP"
 description: "Small-business payroll, tax filings, contractor payouts, and employee onboarding MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.adp.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.adp.com"

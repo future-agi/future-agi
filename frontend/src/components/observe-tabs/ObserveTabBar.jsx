@@ -26,7 +26,11 @@ import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -34,15 +38,18 @@ import {
   useCreateSavedView,
   getOwnViewNames,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   HUB_TABS,
   defaultHubTab,
   hubPath,
+  hubTabsFor,
 } from "src/sections/insights-hub/insightsHubLinks";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 
@@ -57,6 +64,11 @@ const FIXED_TABS = [
   },
   { key: "users", label: "Users", icon: "solar:user-linear", shortcut: "3" },
   { key: "query", label: "Query", icon: "solar:database-linear" },
+  {
+    key: "score-analytics",
+    label: "Score Analytics",
+    icon: "solar:chart-2-linear",
+  },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
   {
@@ -71,7 +83,7 @@ const FIXED_TABS = [
 // ---------------------------------------------------------------------------
 // Sortable wrapper for custom view tabs
 // ---------------------------------------------------------------------------
-const SortableViewTab = ({ tab, idx, ...tabProps }) => {
+const SortableViewTab = ({ tab, idx, canMove, ...tabProps }) => {
   const {
     attributes,
     listeners,
@@ -86,11 +98,15 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
     transition,
     opacity: isDragging ? 0.5 : 1,
     flexShrink: 0,
-    cursor: "grab",
+    ...(canMove && { cursor: "grab" }),
   };
 
   return (
-    <Box ref={setNodeRef} style={style} {...attributes} {...listeners}>
+    <Box
+      ref={setNodeRef}
+      style={style}
+      {...(canMove && { ...attributes, ...listeners })}
+    >
       <CustomViewTab
         view={tab.view}
         shortcut={idx + 4 <= 9 ? String(idx + 4) : undefined}
@@ -103,6 +119,7 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
 SortableViewTab.propTypes = {
   tab: PropTypes.object.isRequired,
   idx: PropTypes.number.isRequired,
+  canMove: PropTypes.bool,
 };
 
 // ---------------------------------------------------------------------------
@@ -132,14 +149,45 @@ export function typingInto(element) {
   );
 }
 
+// A dialog, menu or popover that holds focus (e.g. Save view) owns the keys
+// pressed in it: leaving the page would drop what is open there.
+const OVERLAY_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[aria-modal="true"]',
+  ".MuiPopover-root",
+  ".MuiModal-root",
+].join(", ");
+function insideOverlay(element) {
+  if (!element || typeof element !== "object") return false;
+  return Boolean(element.closest?.(OVERLAY_SELECTOR));
+}
+
+const HUB_TAB_LABELS = {
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Reports",
+};
+// "Topics, Ask and Reports"
+const listHubTabs = (tabs) => {
+  const labels = tabs.map((tab) => HUB_TAB_LABELS[tab]);
+  return labels.length > 1
+    ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`
+    : labels[0];
+};
+
 const ObserveTabBar = ({
   projectId,
   activeTab,
   onTabChange,
   renderRight,
   projectSource,
+  projectName,
   canSaveView = true,
 }) => {
+  const navigate = useNavigate();
   // Hide Sessions/Users tabs for voice (simulator) projects
   const visibleFixedTabs = useMemo(() => {
     if (projectSource === "simulator") {
@@ -150,20 +198,34 @@ const ObserveTabBar = ({
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
-  // With the insightsHub flag on, "Insights ↗" opens this project in the hub,
-  // on the tab the hub opens for it (Ask for voice projects, which have no
-  // Reports). It is marked when that tab's feature is denied.
+  // With the insightsHub flag on, "Insights hub ↗" opens this project in the
+  // hub, on the tab the hub opens for it (Topics, else Reports, for voice
+  // projects too). It is marked when that tab's feature is denied.
   const insightsHubEnabled = useInsightsHubEnabled();
-  const hubLinkTab = defaultHubTab(projectSource);
+  const topicsTabEnabled = useTopicsTabEnabled();
+  const hubLinkTab = defaultHubTab(projectSource, topicsTabEnabled);
   const hubLinkLocked =
-    hubLinkTab === HUB_TABS.REPORTS ? insightsDenied : instantEvalDenied;
+    hubLinkTab === HUB_TABS.ASK ? instantEvalDenied : insightsDenied;
+  // With Topics on too, its tooltip names the project and the hub's tabs
+  // (Topics, Ask and Reports, voice projects included), and T opens Topics.
+  const hubTabs = hubTabsFor(projectSource, topicsTabEnabled);
+  const topicsShortcut =
+    insightsHubEnabled && hubTabs.includes(HUB_TABS.TOPICS);
+  const hubLinkHint = topicsTabEnabled
+    ? `Opens Insights for ${projectName || "this project"}: ${listHubTabs(
+        hubTabs,
+      )}${topicsShortcut ? " · Press T" : ""}`
+    : "Open in Insights hub";
   const { user } = useAuthContext();
   const { canEdit } = useObserveProjectPermissions();
   const showCreateView =
-    canEdit && canSaveView && !["insights", "query"].includes(activeTab);
-  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
+    canEdit &&
+    canSaveView &&
+    !["insights", "query", "score-analytics"].includes(activeTab);
+  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs
+  // and the drawer's shared display (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
-    (v) => v.tab_type !== "imagine",
+    (v) => v.tab_type !== "imagine" && v.tab_type !== TRACE_DRAWER_TAB_TYPE,
   );
   // Guard against the unfiltered list — project uniqueness includes imagine views.
   const ownViewNames = getOwnViewNames(savedViewsData?.custom_views, user?.id);
@@ -305,6 +367,14 @@ const ObserveTabBar = ({
           onTabChange("insights");
         return;
       }
+      if (e.key === "t" || e.key === "T") {
+        // A held key's repeats and an IME composition are not a fresh press.
+        if (e.repeat || e.isComposing || e.keyCode === 229) return;
+        if (insideOverlay(e.target) || insideOverlay(document.activeElement))
+          return;
+        if (topicsShortcut) navigate(hubPath(projectId, HUB_TABS.TOPICS));
+        return;
+      }
       const num = parseInt(e.key, 10);
       if (isNaN(num) || num < 1 || num > 9) return;
 
@@ -323,7 +393,15 @@ const ObserveTabBar = ({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onTabChange, allCustomTabs, visibleFixedTabs, activeTab]);
+  }, [
+    onTabChange,
+    allCustomTabs,
+    visibleFixedTabs,
+    activeTab,
+    topicsShortcut,
+    navigate,
+    projectId,
+  ]);
 
   // -----------------------------------------------------------------------
   // Tab action handlers
@@ -423,16 +501,17 @@ const ObserveTabBar = ({
               }
             />
           ))}
-          {/* A link, not a tab: it leaves Observe for the Insights hub. Its
-              own name keeps it apart from the Insights tab. Like a tab, it
+          {/* A link, not a tab: it leaves Observe for the Insights hub. It
+              is bordered like the tabs, with the hub's own icon and name and
+              a ↗, so it is not read as a second Insights tab. Like a tab, it
               carries the Enterprise mark when it opens onto an upgrade gate. */}
           {insightsHubEnabled && (
             <CustomTooltip
               show
               title={
                 hubLinkLocked
-                  ? "Enterprise feature · Open in Insights hub"
-                  : "Open in Insights hub"
+                  ? `Enterprise feature · ${hubLinkHint}`
+                  : hubLinkHint
               }
               placement="bottom"
               arrow
@@ -451,32 +530,40 @@ const ObserveTabBar = ({
                 sx={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: 0.5,
+                  gap: 0.75,
                   height: 26,
                   px: "5px",
+                  // The tabs' chip (FixedTab): border, radius and surface.
+                  border: "1px solid",
+                  borderColor: "divider",
                   borderRadius: "4px",
-                  color: "text.secondary",
+                  bgcolor: "background.paper",
+                  color: "text.primary",
+                  flexShrink: 0,
                   transition: "background-color 100ms",
-                  "&:hover": {
-                    bgcolor: "background.neutral",
-                    color: "text.primary",
-                  },
+                  "&:hover": { bgcolor: "background.neutral" },
                 }}
               >
+                {/* The Insights hub's icon in the sidebar. */}
+                <Iconify icon="solar:chart-2-linear" width={14} />
                 <Typography
                   component="span"
                   variant="s1"
                   sx={{
                     fontWeight: 500,
-                    // The same typeface as the Insights tab beside it (FixedTab).
+                    // The same typeface as the tabs beside it (FixedTab).
                     fontFamily: "'IBM Plex Sans', sans-serif",
                     color: "inherit",
                     whiteSpace: "nowrap",
                   }}
                 >
-                  Insights
+                  Insights hub
                 </Typography>
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify
+                  icon="solar:arrow-right-up-linear"
+                  width={13}
+                  sx={{ color: "text.secondary" }}
+                />
                 {hubLinkLocked && <EnterpriseMark compact />}
               </ButtonBase>
             </CustomTooltip>
@@ -532,8 +619,11 @@ const ObserveTabBar = ({
                   isDirty={isDirty}
                   isRenaming={editingTabId === tab.view.id}
                   onClick={onTabChange}
-                  onClose={handleClose}
-                  onContextMenu={handleContextMenu}
+                  // The server refuses a Viewer every change of a view, their
+                  // own included.
+                  canMove={canEdit}
+                  onClose={canEdit ? handleClose : undefined}
+                  onContextMenu={canEdit ? handleContextMenu : undefined}
                   onRenameSubmit={handleRenameSubmit}
                   onRenameCancel={handleRenameCancel}
                 />
@@ -573,7 +663,7 @@ const ObserveTabBar = ({
             >
               <Iconify
                 icon="solar:add-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.primary" }}
               />
             </ButtonBase>
@@ -627,6 +717,7 @@ ObserveTabBar.propTypes = {
   onTabChange: PropTypes.func.isRequired,
   renderRight: PropTypes.node,
   projectSource: PropTypes.string,
+  projectName: PropTypes.string,
   canSaveView: PropTypes.bool,
 };
 

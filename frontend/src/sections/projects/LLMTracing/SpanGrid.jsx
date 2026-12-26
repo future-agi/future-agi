@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { Box, Chip, Stack, Tooltip, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import PropTypes from "prop-types";
@@ -40,6 +40,10 @@ import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
 import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
@@ -158,7 +162,7 @@ export const SkillLoadNameCell = (props) => {
         <Box component="span" sx={{ display: "inline-flex", pl: 1.5 }}>
           <Iconify
             icon="solar:book-bookmark-linear"
-            width={14}
+            width={13}
             aria-label={OBSERVE_SKILL_COPY.card.title}
             sx={{ color: failed ? "error.main" : "text.secondary" }}
           />
@@ -181,7 +185,7 @@ SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
 // `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
 // column defs and their cell renderers with it.
-const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
+export const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -246,6 +250,16 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // A side listed in content_unavailable holds only a preview. Route it to
+      // IPOPCell even when that preview is empty, so the cell shows the
+      // marker instead of the preview or "-".
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell };
+      }
+
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -293,6 +307,12 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       ? {
           tooltipComponent: IPOPTooltipComponent,
           tooltipValueGetter: (params) => {
+            // Never hand a content_unavailable side's preview to the tooltip.
+            // The non-empty value also keeps the tooltip opening when that
+            // preview is empty.
+            if (isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
@@ -360,7 +380,7 @@ const SpanGrid = React.forwardRef(
         wrapperBorder: { width: 0 },
         wrapperBorderRadius: 0,
         rowBorder: { width: 1, color: theme.palette.border.subtle },
-        headerFontSize: "13px",
+        headerFontSize: "12px",
         headerFontWeight: theme.typography.fontWeightMedium,
         headerBackgroundColor: "transparent",
         headerTextColor: theme.palette.text.primary,
@@ -535,8 +555,8 @@ const SpanGrid = React.forwardRef(
         autoRefreshBackoff.current.reset();
         refreshGrid(false);
       };
-      const autoRefresh = () => {
-        if (!enabled) return;
+      const autoRefresh = (event) => {
+        if (!enabled || event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
@@ -549,7 +569,7 @@ const SpanGrid = React.forwardRef(
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
@@ -1149,7 +1169,7 @@ const SpanGrid = React.forwardRef(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",

@@ -319,14 +319,18 @@ class SamlSocketGuard:
         threshold = timezone.now() - timedelta(
             minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES
         )
-        return AuthToken.objects.filter(
-            id=token_id,
-            user_id=self.consumer.scope["user"].id,
-            auth_type=AuthTokenType.ACCESS.value,
-            is_active=True,
-            user__is_active=True,
-            last_used_at__gte=threshold,
-        ).exists()
+        return (
+            AuthToken.objects.using("default")
+            .filter(
+                id=token_id,
+                user_id=self.consumer.scope["user"].id,
+                auth_type=AuthTokenType.ACCESS.value,
+                is_active=True,
+                user__is_active=True,
+                last_used_at__gte=threshold,
+            )
+            .exists()
+        )
 
     async def _check_unavailable(self, error_type: str) -> None:
         """Close with 1011 at connect; allow a recovery window after admission."""
@@ -366,7 +370,8 @@ class SamlSocketGuard:
     def _validate(self):
         token_id = self.consumer.scope.get("auth_token_id")
         token_row = (
-            AuthToken.objects.filter(id=token_id)
+            AuthToken.objects.using("default")
+            .filter(id=token_id)
             .values(
                 "id",
                 "user_id",

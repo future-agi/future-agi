@@ -109,7 +109,7 @@ export default function ActionBar({ items = [], setSortConfig, sortConfig }) {
         {items?.map((child, index) => (
           <Stack key={index} direction={"row"} alignItems={"center"}>
             <SvgColor
-              sx={{ height: 16, width: 16, color: "text.tertiary" }}
+              sx={{ height: 14, width: 14, color: "text.tertiary" }}
               src="/assets/icons/custom/lucide--chevron-right.svg"
             />
             <Link
@@ -147,7 +147,7 @@ export default function ActionBar({ items = [], setSortConfig, sortConfig }) {
         </Typography>
         <SvgColor
           src={"/assets/icons/ic_sort.svg"}
-          sx={{ height: 16, width: 16 }}
+          sx={{ height: 14, width: 14 }}
         />
       </Button>
       <Menu
@@ -175,7 +175,7 @@ export default function ActionBar({ items = [], setSortConfig, sortConfig }) {
               <ListItemText
                 primary={sortOption.label}
                 primaryTypographyProps={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: isSelected ? 500 : 400,
                 }}
               />
@@ -183,7 +183,7 @@ export default function ActionBar({ items = [], setSortConfig, sortConfig }) {
                 <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
                   <SvgColor
                     src={sortOption.icon[currentDirection]}
-                    sx={{ width: 16, height: 16, ml: 0.5 }}
+                    sx={{ width: 14, height: 14, ml: 0.5 }}
                   />
                 </ListItemIcon>
               )}

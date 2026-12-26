@@ -64,7 +64,7 @@ describe("approval card link to Tool calls follows the explorer", () => {
     state.status = features({ tool_call_explorer: true });
     render(<ApprovalsTab gatewayId="gw" />);
     const link = within(card()).getByRole("link", { name: LINK });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=55$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=55$/);
   });
 
   it.each([
@@ -118,7 +118,7 @@ describe("used approval's link to Tool calls follows the explorer", () => {
     state.status = features({ tool_call_explorer: true });
     render(<ApprovalsTab gatewayId="gw" />);
     const link = within(card()).getByRole("link", { name: USED_LINK });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=66$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=66$/);
   });
 
   it.each([

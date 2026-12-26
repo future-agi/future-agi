@@ -372,6 +372,7 @@ def _review_amendments(
     cases: list[tuple[str, str]],
     removed: dict[str, set[str]],
     rewording: dict[str, str],
+    added_rules: list[tuple[str, str]] | None = None,
 ) -> list[str]:
     return [
         *(
@@ -390,6 +391,11 @@ def _review_amendments(
             for item_id, text in rules
             if item_id in rewording and item_id not in removed["rule"]
         ),
+        *(
+            f"rule added - {rewording.get(item_id, text)}: added in the design review"
+            for item_id, text in (added_rules or [])
+            if item_id not in removed["rule"]
+        ),
     ]
 
 
@@ -402,11 +408,18 @@ def apply_edits_to_contract(
     cases = numbered_items(edited.get("real_use_cases"), "use-case")
     removed: dict[str, set[str]] = {kind: set() for kind in KINDS}
     rewording: dict[str, str] = {}
+    added_rules: list[tuple[str, str]] = []
+    seen_added: set[str] = set()
     for edit in edits:
         if edit["op"] == "remove":
             removed[edit["kind"]].add(str(edit.get("id")))
         elif edit["op"] == "edit" and edit["kind"] == "rule":
             rewording[str(edit.get("id"))] = edit["text"]
+        elif edit["op"] == "add" and edit["kind"] == "rule":
+            item_id = str(edit.get("id") or "")
+            if item_id and item_id not in seen_added:
+                seen_added.add(item_id)
+                added_rules.append((item_id, edit["text"]))
     removed_rules = _removed_texts(rules, removed["rule"])
     reworded = {
         text: rewording[item_id]
@@ -414,9 +427,16 @@ def apply_edits_to_contract(
         if item_id in rewording and item_id not in removed["rule"]
     }
     edited["hard_constraints"] = [
-        rewording.get(item_id, text)
-        for item_id, text in rules
-        if item_id not in removed["rule"]
+        *(
+            rewording.get(item_id, text)
+            for item_id, text in rules
+            if item_id not in removed["rule"]
+        ),
+        *(
+            rewording.get(item_id, text)
+            for item_id, text in added_rules
+            if item_id not in removed["rule"]
+        ),
     ]
     edited["hard_constraint_details"] = _kept_details(
         edited.get("hard_constraint_details"), removed_rules, reworded
@@ -430,7 +450,7 @@ def apply_edits_to_contract(
         {},
     )
     _drop_tools_and_tables(edited, removed["tool"], removed["table"])
-    changes = _review_amendments(rules, cases, removed, rewording)
+    changes = _review_amendments(rules, cases, removed, rewording, added_rules)
     if changes:
         held = edited.get("amendments")
         edited["amendments"] = [*(held if isinstance(held, list) else []), *changes]

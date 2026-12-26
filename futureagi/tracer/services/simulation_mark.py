@@ -40,6 +40,7 @@ _PROJECT_NAME_KEY = "project_name"
 _EXPORT_VARIABLE = "FI_SIMULATION_EXPORT"
 _TRACES_ENDPOINT_VARIABLE = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 _TRACES_PATH = "/v1/traces"
+_TRACEAI_TRACES_URL_VARIABLE = "FI_TRACES_URL"
 _TRACEAI_BASE_URL_VARIABLE = "FI_BASE_URL"
 # An agent that traces nothing itself is measured by the sandbox: it turns on the model SDKs'
 # instrumentors and sends their spans here. No agent reads these names, so an OpenTelemetry
@@ -115,8 +116,11 @@ def customer_code_environment(
                 # The traces-only name, so a metrics or logs exporter never follows it.
                 _TRACES_ENDPOINT_VARIABLE: traces_endpoint,
             }
-        # traceAI reads its own base URL, not the OpenTelemetry endpoint.
+        # Newer traceAI (>= 1.5.0 / @traceai/fi-core >= 1.4.0) reads FI_TRACES_URL
+        # for span export; keep FI_BASE_URL alongside it so older customer lockfiles
+        # that only read FI_BASE_URL still export to the sandbox collector.
         if instrumentation == "traceai":
+            export_entries[_TRACEAI_TRACES_URL_VARIABLE] = collector_url
             export_entries[_TRACEAI_BASE_URL_VARIABLE] = collector_url
 
     pairs = [*project_pairs, _pair(RESOURCE_MARK_KEY, _MARK_VALUE)]

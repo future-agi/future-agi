@@ -226,8 +226,8 @@ const ImageCellRenderer = ({
                     }}
                   >
                     <Iconify
-                      icon="mdi:upload-outline"
-                      width={16}
+                      icon="solar:upload-linear"
+                      width={14}
                       sx={{ flexShrink: 0 }}
                     />
                   </Box>
@@ -261,8 +261,8 @@ const ImageCellRenderer = ({
                 <SvgColor
                   src={`/assets/icons/ic_edit.svg`}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     PointerEvents: "none",
                   }}
@@ -282,8 +282,8 @@ const ImageCellRenderer = ({
                   <SvgColor
                     src={"/assets/icons/components/ic_delete.svg"}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       PointerEvents: "none",
                     }}

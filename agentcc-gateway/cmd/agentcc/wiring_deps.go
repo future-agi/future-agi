@@ -7,18 +7,22 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolcatalog"
 )
 
@@ -33,15 +37,21 @@ type wiringDeps struct {
 	redis          *redisstate.Client // nil without Redis
 	stateRedis     *redisstate.Client // redis's pool with the state stores' own breaker; nil without Redis
 	keyStore       *auth.KeyStore
+	tenantStore    *tenant.Store
 	catalogStore   *catalog.Store
 	catalogSources []catalog.Source
 	creditStore    *redisstate.CreditStore // nil without Redis
+	quota          *quotaplugin.Plugin     // nil without Redis
 
 	// plugins is the pipeline being assembled; inits append to it.
 	plugins []pipeline.Plugin
 
 	// orgLedger holds the org balances managed requests draw on (credits).
 	orgLedger *creditsplugin.OrgLedger
+	// creditsPlugin owns managed-key credit buffers drained during graceful shutdown.
+	creditsPlugin *creditsplugin.Plugin
+	// mcpCreditsDrain flushes pending MCP settlements before Redis closes on shutdown.
+	mcpCreditsDrain func(context.Context) (before, remaining int)
 	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
 	spendGuard *spendguard.Guard
 	// keyScopeSpend tracks scoped-key spend budgets (keyscope).
@@ -56,6 +66,7 @@ type wiringDeps struct {
 	// connectors.catalog_dir): the connectors step sets it, the MCP pool and
 	// the org config handlers place a catalog_ref server's credential by it.
 	connectorCatalog    credtemplate.Catalog
+	connectorManifest   *manifest.Catalog
 	triggerControlPlane server.ConnectorTriggerControlPlane
 
 	// Injected dependencies: seedInjected sets their
@@ -70,6 +81,7 @@ type wiringDeps struct {
 
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
 	otelPlugin *otelplugin.Plugin
+	metrics    *metrics.Registry
 	engine     *pipeline.Engine
 	server     *server.Server
 	handlers   *server.Handlers

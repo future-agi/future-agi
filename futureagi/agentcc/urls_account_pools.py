@@ -8,13 +8,29 @@ from agentcc.views.account_pools import (
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
     AccountPoolsHealthView,
+    AccountPoolsModelsRefreshView,
+    AccountPoolsModelsView,
+    AccountPoolsOAuthCallbackView,
     AccountPoolsOAuthClientConfigView,
     AccountPoolsOAuthRefreshView,
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
+    AccountPoolsTestView,
+    account_pools_internal_mirror,
+    account_pools_internal_state,
 )
 
 urlpatterns = [
+    re_path(
+        r"^account-pools/internal/state/?$",
+        account_pools_internal_state,
+        name="agentcc-account-pools-internal-state",
+    ),
+    re_path(
+        r"^account-pools/internal/mirror/?$",
+        account_pools_internal_mirror,
+        name="agentcc-account-pools-internal-mirror",
+    ),
     re_path(
         r"^account-pools/?$",
         AccountPoolsCollectionView.as_view(),
@@ -24,6 +40,16 @@ urlpatterns = [
         r"^account-pools/analytics/?$",
         AccountPoolsAnalyticsView.as_view(),
         name="agentcc-account-pools-analytics",
+    ),
+    re_path(
+        r"^account-pools/models/refresh/?$",
+        AccountPoolsModelsRefreshView.as_view(),
+        name="agentcc-account-pools-models-refresh",
+    ),
+    re_path(
+        r"^account-pools/models/?$",
+        AccountPoolsModelsView.as_view(),
+        name="agentcc-account-pools-models",
     ),
     re_path(
         r"^account-pools/health/?$",
@@ -36,6 +62,11 @@ urlpatterns = [
         name="agentcc-account-pools-policy",
     ),
     re_path(
+        r"^account-pools/test/?$",
+        AccountPoolsTestView.as_view(),
+        name="agentcc-account-pools-test",
+    ),
+    re_path(
         r"^account-pools/oauth/start/?$",
         AccountPoolsOAuthStartView.as_view(),
         name="agentcc-account-pools-oauth-start",
@@ -44,6 +75,11 @@ urlpatterns = [
         r"^account-pools/oauth/exchange/?$",
         AccountPoolOAuthExchangeView.as_view(),
         name="agentcc-account-pools-oauth-exchange",
+    ),
+    re_path(
+        r"^account-pools/oauth/callback/?$",
+        AccountPoolsOAuthCallbackView.as_view(),
+        name="agentcc-account-pools-oauth-callback",
     ),
     re_path(
         r"^account-pools/oauth/client-config/?$",

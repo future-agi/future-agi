@@ -420,11 +420,24 @@ def test_build_cua_csat_evidence_formats_all_sections_and_bounds_large_timelines
         assert alk_sim._build_cua_csat_evidence(empty_cua) is None
 
 
-def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() -> None:
+def _csat_test_execution() -> SimpleNamespace:
+    return SimpleNamespace(
+        run_test_id=uuid.uuid4(),
+        run_test=SimpleNamespace(
+            organization_id=uuid.uuid4(), workspace_id=uuid.uuid4()
+        ),
+    )
+
+
+@pytest.mark.parametrize("publish_fails", [False, True])
+def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript(
+    publish_fails: bool,
+) -> None:
     call_id = str(uuid.uuid4())
     call = SimpleNamespace(
         id=call_id,
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.TEXT,
         recording_url=None,
@@ -462,6 +475,11 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() ->
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
+        patch(
+            "simulate.utils.websocket_notifications.schedule_environment_update",
+            side_effect=RuntimeError("offline") if publish_fails else None,
+        ) as publish,
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=None),
@@ -474,6 +492,7 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() ->
     ):
         alk_sim.calculate_alk_voice_csat_score._original_func(call_id)
 
+    publish.assert_called_once()
     mock_eval_cls.assert_called_once()
     assert (
         mock_eval_cls.call_args.kwargs["rule_prompt"] == alk_sim._CUA_CSAT_RULE_PROMPT
@@ -493,6 +512,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     voice_call = SimpleNamespace(
         id=str(uuid.uuid4()),
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.VOICE,
         recording_url="https://cdn.example.com/audio.wav",
@@ -509,8 +529,12 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
+        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_voice),
         patch.object(alk_sim, "call_errored", return_value=False),
+        # No database here: the call's run is taken as one that keeps recordings.
+        patch.object(alk_sim, "call_recordings_kept", return_value=True),
         patch.object(
             alk_sim, "server_reachable_url", return_value="http://minio:9000/audio.wav"
         ),
@@ -531,6 +555,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     chat_call = SimpleNamespace(
         id=str(uuid.uuid4()),
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.TEXT,
         recording_url=None,
@@ -547,6 +572,8 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
+        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_chat),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(
@@ -586,6 +613,7 @@ def test_calculate_csat_skips_cua_call_with_zero_evidence() -> None:
     qs.get.return_value = call
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=None),

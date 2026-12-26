@@ -94,7 +94,9 @@ def implementation_inventory(root: Path = ROOT) -> dict:
         'update_rehearsal_qualification.py', 'update_rehearsal_resources.py', 'update_rehearsal_spool.py',
         'update_rehearsal_trace_reference.py', 'update_rehearsal_eval_task_reference.py',
         'update_rehearsal_usage_reference.py', 'update_rehearsal_investigation_reference.py',
-        'update_rehearsal_call_snapshot_reference.py', 'update_rehearsal_test_execution_reference.py')]
+        'update_rehearsal_call_snapshot_reference.py', 'update_rehearsal_test_execution_reference.py',
+        'update_rehearsal_model_hub_reference.py', 'update_rehearsal_model_hub_cell_reference.py',
+        'update_rehearsal_inventory.py')]
     paths.extend(root / name for name in ('bin/update', 'deploy/standalone/bin/start',
         'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf', *HOST_RUNTIME_CONTRACTS))
     base = root / 'deploy/update'
@@ -305,7 +307,7 @@ def build(target: dict, policy: dict, evidence: Path, *, run_id: int,
                 fetched = FetchedManifest("retained-predecessor", evidence,
                     evidence / (previous["raw_manifest_sha256"] + ".json"), raw, old, bundle)
                 require(verifier.verify(fetched).verified)
-        layout = topology_profile(previous["mode"], previous["profiles"])
+        layout = topology_profile(previous["mode"], previous["profiles"], has_code_executor=(previous["mode"] == "standalone" and "code_executor" in previous["active_components"]))
         binding = {key: row[key] for key in binding_keys}
         properties = {"inputs_hash": digest, "binding_hash": manifest_hash(binding),
                       "repository": repository, "run_id": str(run_id)}

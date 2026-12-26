@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pulumi-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pulumi Cloud MCP Server"
 description: "Remote MCP server for Pulumi Cloud stacks, preview diffs, ESC environments, and Neo policies."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.pulumi.com/docs/iac/guides/ai/mcp-server/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.pulumi.com/docs/iac/guides/ai/mcp-server/"

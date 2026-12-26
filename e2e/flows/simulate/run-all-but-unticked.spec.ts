@@ -138,10 +138,12 @@ test(
       expect(one.body).not.toHaveProperty('scenario_ids');
     }
 
-    // Check 2 records from the Run click to its answer: every mutating request the run start makes.
+    // Check 2 records from the Run click to its answer: every mutating request the run start makes. The
+    // readiness POST is a read; the plan reads it again when the run's job update is pushed.
     const sent: { method: string; path: string; body: unknown }[] = [];
     const record = (request: Request) => {
-      if (request.method() !== 'GET' && request.url().includes('/simulate/')) {
+      if (request.method() !== 'GET' && request.url().includes('/simulate/')
+        && new URL(request.url()).pathname !== READINESS(env)) {
         sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: request.postDataJSON() });
       }
     };

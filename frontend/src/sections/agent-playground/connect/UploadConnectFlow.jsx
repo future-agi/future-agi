@@ -14,6 +14,8 @@ import {
   useStartScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { DEFAULT_BUNDLE_PATH } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
   FormFooter,
   PreflightRow,
@@ -48,6 +50,8 @@ import {
   draftHasProgress,
   preflightMissingFileNames,
   preflightMissingNames,
+  mergeEnvSources,
+  preflightEnvSources,
   preflightRejectedNames,
   preflightChoiceGroups,
   preflightRequiredNames,
@@ -91,6 +95,7 @@ export default function UploadConnectFlow({
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -376,6 +381,7 @@ export default function UploadConnectFlow({
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const connectable = check.keys ? check.keys.proceed : check.ready;
+  const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -514,6 +520,7 @@ export default function UploadConnectFlow({
           testId="connect-upload-dropzone"
         />
         {found}
+        {showLocalAlk && <RunWithAlk path={DEFAULT_BUNDLE_PATH} />}
       </>
     );
     const ready = !!scanId && (manual || !!picked);
@@ -539,7 +546,7 @@ export default function UploadConnectFlow({
         color="primary"
         disabled={actionDisabled}
         onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
         sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
@@ -556,6 +563,11 @@ export default function UploadConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          envSources={mergeEnvSources(
+            picked?.envSources,
+            picked?.env_sources,
+            preflightEnvSources(check.result),
+          )}
           choiceGroups={preflightChoiceGroups(check.result)}
           requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
@@ -613,7 +625,7 @@ export default function UploadConnectFlow({
               status: check.status,
               result: check.result,
               error: check.error,
-              readyToSubmit: check.ready,
+              readyToSubmit: readyToConnect,
             }}
             canRun={!!name.trim() && !entryProblem && canConnect}
             blockedReason={
@@ -622,7 +634,7 @@ export default function UploadConnectFlow({
             onRun={() => check.run(checkSource())}
             readyTitle="Ready to connect"
           />
-          {!check.ready &&
+          {!readyToConnect &&
             check.keys?.proceed &&
             check.keys.unchecked.length > 0 && (
               <KeysNotChecked names={check.keys.unchecked} />
@@ -668,7 +680,7 @@ export default function UploadConnectFlow({
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
@@ -689,7 +701,7 @@ export default function UploadConnectFlow({
               color="inherit"
               onClick={backToPick}
               startIcon={
-                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={13} />
               }
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >
@@ -715,4 +727,5 @@ UploadConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };

@@ -1,0 +1,26 @@
+meta {
+  name: Review import plan again
+  type: http
+  seq: 31
+}
+
+post {
+  url: {{backend_url}}/model-hub/skills/import/plans/{{import_plan_id}}/revise/
+  body: json
+  auth: none
+}
+
+headers {
+  X-Api-Key: {{api_key}}
+  X-Secret-Key: {{secret_key}}
+  X-Workspace-Id: {{workspace_id}}
+}
+
+body:json {
+  {"expected_fingerprint":"{{import_plan_fingerprint}}","items":[{"item_key":"{{import_item_key}}","name":"help-desk-2"}]}
+}
+
+docs {
+  Returns a new plan for the listed items (1 to 50) from the retained bytes. Nothing is uploaded again and the first plan is unchanged.
+  A name rewrites only the name line of SKILL.md. Leave the name out to refresh the destination and status.
+}

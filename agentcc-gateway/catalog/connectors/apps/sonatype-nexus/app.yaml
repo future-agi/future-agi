@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sonatype-nexus"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sonatype Nexus Repository"
 description: "Administer Sonatype Nexus Repository package repos, components, blob stores, and cleanup tasks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.sonatype.com/en/rest-and-integration-api.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.sonatype.com/en/rest-and-integration-api.html"

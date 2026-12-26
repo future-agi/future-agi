@@ -113,6 +113,9 @@ func TestPricesDoNotFallBackToUnsourcedEntries(t *testing.T) {
 // segment. These are the provider's own sourced prices and must stay priced,
 // from the entry named here.
 func TestPricesKeepTheVendorsOwnSubProviderEntries(t *testing.T) {
+	// Prices are compared with the stored entries, which hold 2026's prices
+	// for the entries the schedule dates.
+	pricingClockAt(t, lastSecondOf2026)
 	db := bundledDB()
 	const haikuProfile = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
 	for _, tc := range []struct {

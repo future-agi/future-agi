@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "creatomate"
-version: "1.0.0"
+version: "1.0.1"
 name: "Creatomate"
 description: "Automate dynamic social videos, branded templates, and animated banners via Creatomate."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://creatomate.com/docs/api/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://creatomate.com/docs/api/introduction"

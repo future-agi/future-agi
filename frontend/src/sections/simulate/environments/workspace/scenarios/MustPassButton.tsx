@@ -112,7 +112,7 @@ export default function MustPassButton({
             color: accentColor,
           }}
         >
-          <Iconify icon={pillIconName} width={14} />
+          <Iconify icon={pillIconName} width={13} />
         </Box>
         {showLabel && (
           <Typography
@@ -143,7 +143,7 @@ export default function MustPassButton({
         aria-description={active && failing ? "Failing now" : undefined}
         aria-pressed={active}
         onClick={handleClick}
-        startIcon={<Iconify icon={iconName} width={14} />}
+        startIcon={<Iconify icon={iconName} width={13} />}
         sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
       >
         Must pass
@@ -185,7 +185,7 @@ export default function MustPassButton({
           },
         }}
       >
-        <Iconify icon={iconName} width={16} />
+        <Iconify icon={iconName} width={14} />
       </IconButton>
     );
   }

@@ -87,7 +87,9 @@ const AgentNodeChange = ({ dock }) => {
                 size="small"
                 label={c.label}
                 disabled={!canEdit}
-                icon={<Iconify icon="mdi:creation-outline" width={14} />}
+                icon={
+                  <Iconify icon="solar:stars-minimalistic-linear" width={13} />
+                }
                 onClick={() => setPrompt(c.text)}
                 variant="outlined"
                 sx={(theme) => ({
@@ -111,7 +113,7 @@ const AgentNodeChange = ({ dock }) => {
         aria-label={`${node.id} prompt`}
         sx={{
           fontFamily: MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.55,
           p: 1,
           borderRadius: 0.5,
@@ -146,8 +148,8 @@ const AgentNodeChange = ({ dock }) => {
           data-testid="agent-save-as"
         >
           <Iconify
-            icon="mdi:content-save-outline"
-            width={14}
+            icon="solar:diskette-linear"
+            width={13}
             sx={{ color: "text.disabled" }}
           />
           <Typography typography="s3" color="text.secondary">

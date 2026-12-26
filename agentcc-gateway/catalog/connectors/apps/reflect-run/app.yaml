@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "reflect-run"
-version: "1.0.0"
+version: "1.0.1"
 name: "Reflect"
 description: "Run SmartBear Reflect codeless browser tests, test suites, hostname overrides, and CI executions."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://reflect.run/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://reflect.run/docs/api/"

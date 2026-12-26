@@ -176,7 +176,7 @@ function CopyColumns({
               >
                 {l.label}
               </Typography>
-              <Iconify icon="mdi:arrow-right" width={14} />
+              <Iconify icon="solar:arrow-right-linear" width={13} />
               {target === "new" ? (
                 <Typography
                   typography="s2"
@@ -243,6 +243,8 @@ const AddResultsToDatasetDialog = ({
   pills,
   focusedRunId,
   metrics = [],
+  initialExpected = "keep",
+  initialTrial = 1,
 }) => {
   const navigate = useNavigate();
   const [target, setTarget] = useState("new");
@@ -295,10 +297,10 @@ const AddResultsToDatasetDialog = ({
     setOtherId("");
     setNewName("");
     setRunId(sourceRunFor({ pills, runs, baselineId, focusedRunId }));
-    setExpectedChoice("keep");
+    setExpectedChoice(initialExpected);
     setNote("");
     setTouchedNote(false);
-    setTrial(1);
+    setTrial(initialTrial);
     setPicks({ otherId: "", map: {} });
     setIncluded({});
     setNameError("");
@@ -704,7 +706,7 @@ const AddResultsToDatasetDialog = ({
                     onClose(false);
                     navigate(partial.link);
                   }}
-                  startIcon={<Iconify icon="mdi:open-in-new" width={16} />}
+                  startIcon={<Iconify icon="solar:square-top-down-linear" width={14} />}
                 >
                   {`Open ${partial.datasetName ?? "the dataset"}`}
                 </Button>
@@ -715,7 +717,7 @@ const AddResultsToDatasetDialog = ({
                   variant="text"
                   disabled={add.isPending}
                   onClick={retryFailed}
-                  startIcon={<Iconify icon="mdi:refresh" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 >
                   {retryLabel}
                 </Button>
@@ -1036,6 +1038,9 @@ AddResultsToDatasetDialog.propTypes = {
   pills: PropTypes.array,
   focusedRunId: PropTypes.string,
   metrics: PropTypes.array,
+  // What a door that names its choice opens with; the person can change both.
+  initialExpected: PropTypes.oneOf(["keep", "none", "output", "output_review"]),
+  initialTrial: PropTypes.number,
 };
 
 export default AddResultsToDatasetDialog;

@@ -8,9 +8,15 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
+import { buildSkillTraceLink } from "src/sections/skills/utils/traces";
 import LLMTracingView from "../LLMTracingView";
+import { OBSERVE_SKILL_COPY } from "../skillFilters";
 
 const harness = vi.hoisted(() => ({
   updateSavedView: vi.fn(),
@@ -136,7 +142,9 @@ vi.mock("../states", async () => {
 vi.mock("../TraceGrid", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef(({ compareType, enabled }, ref) => {
+    default: ReactModule.forwardRef((props, ref) => {
+      const { compareType, enabled } = props;
+      if (compareType === "primary") harness.traceGridProps = props;
       ReactModule.useImperativeHandle(ref, () => ({ api: harness.gridApi }));
       return (
         <div
@@ -148,13 +156,20 @@ vi.mock("../TraceGrid", async () => {
   };
 });
 
+vi.mock("../SkillCohortStrip", () => ({ default: () => null }));
+
 vi.mock("../SpanGrid", async () => {
   const ReactModule = await import("react");
   return { default: ReactModule.forwardRef((_props, _ref) => null) };
 });
 
 // Keep the real toolbar and date picker. Only unrelated expensive panels are stubbed.
-vi.mock("../DisplayPanel", () => ({ default: () => null }));
+vi.mock("../DisplayPanel", () => ({
+  default: (props) => {
+    harness.displayPanelProps = props;
+    return null;
+  },
+}));
 vi.mock("../TraceFilterPanel", () => ({ default: () => null }));
 vi.mock("../BulkActionsBar", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -316,23 +331,36 @@ afterEach(() => {
   queryClient?.clear();
 });
 
-async function mountView() {
+async function mountView(role) {
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // The app always renders under a theme; the toolbar's search reads its
+  // breakpoints.
+  const element = () => (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider theme={createTheme()}>
+        <MemoryRouter>
+          <AuthContext.Provider
+            value={{ user: { id: "u" }, authenticated: Boolean(role), role }}
+          >
+            <React.Suspense fallback={<div>Loading</div>}>
+              <LLMTracingView />
+            </React.Suspense>
+          </AuthContext.Provider>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+  let view;
   await act(async () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <React.Suspense fallback={<div>Loading</div>}>
-          <LLMTracingView />
-        </React.Suspense>
-      </QueryClientProvider>,
-    );
+    view = render(element());
   });
   await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
   await waitFor(() =>
     expect(harness.observeHeader.registerGetViewConfig).toHaveBeenCalled(),
   );
+  return { rerenderView: () => act(async () => view.rerender(element())) };
 }
 
 // The latest config getter the view registered with the Observe header.
@@ -650,5 +678,383 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     expect(harness.observeHeader.setActiveViewConfig).toHaveBeenCalledWith(
       payload.config,
     );
+  });
+});
+
+// The Trace tab itself: no saved view, no `view-` tab in the address.
+const openTraceTab = () => {
+  window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
+  harness.observeHeader.activeViewConfig = null;
+};
+
+// PUT /tracer/saved-views/<id>/ answers a Viewer with 403, "Write access denied
+// to this workspace"; the Trace tab's filters are kept in the browser.
+describe("LLMTracingView filter Save by role", () => {
+  const storageKey = "observe-filters-project-1";
+  const editedView = () =>
+    savedView({ extra_filters: canonicalFilter("primary") });
+  const comparedView = () =>
+    savedView({
+      compare_extra_filters: canonicalFilter("compare-only"),
+      display: {
+        dateFilter: { dateOption: "Custom", dateFilter: originalRange },
+        showCompare: true,
+      },
+    });
+  const saveButton = () => screen.queryByRole("button", { name: "Save" });
+
+  it.each(["Viewer", "workspace_viewer"])(
+    "is not offered to a %s on a saved view",
+    async (role) => {
+      harness.observeHeader.activeViewConfig = editedView();
+      await mountView(role);
+      await waitFor(() =>
+        expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+      );
+      expect(harness.filterChipsProps.onSave).toBeUndefined();
+
+      // The filter itself stays theirs to change.
+      await act(async () => harness.filterChipsProps.onClearAll());
+      await waitFor(() =>
+        expect(harness.filterChipsProps.extraFilters).toHaveLength(0),
+      );
+    },
+  );
+
+  it("is not offered to a Viewer on a compared saved view; Clear is", async () => {
+    harness.observeHeader.activeViewConfig = comparedView();
+    await mountView("workspace_viewer");
+
+    expect(screen.getByRole("button", { name: "Clear" })).toBeInTheDocument();
+    expect(saveButton()).toBeNull();
+  });
+
+  // Without a role the account is still loading: nothing is held back.
+  it.each(["Member", "workspace_member", undefined])(
+    "stores the saved view for role %s",
+    async (role) => {
+      harness.observeHeader.activeViewConfig = editedView();
+      await mountView(role);
+      await waitFor(() =>
+        expect(harness.filterChipsProps?.onSave).toBeTypeOf("function"),
+      );
+      await act(async () => harness.filterChipsProps.onSave());
+      expect(harness.updateSavedView).toHaveBeenCalledTimes(1);
+
+      cleanup();
+      harness.observeHeader.activeViewConfig = comparedView();
+      await mountView(role);
+      fireEvent.click(saveButton());
+      expect(harness.updateSavedView).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("keeps a Viewer's filters of the Trace tab in the browser", async () => {
+    openTraceTab();
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        tabType: "trace",
+        filters: [],
+        extra_filters: [...canonicalFilter("one"), ...canonicalFilter("two")],
+      }),
+    );
+    await mountView("Viewer");
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+    await act(async () => harness.filterChipsProps.onSave());
+
+    expect(
+      JSON.parse(window.localStorage.getItem(storageKey)).extra_filters,
+    ).toEqual(canonicalFilter("two"));
+    expect(harness.updateSavedView).not.toHaveBeenCalled();
+  });
+});
+
+describe("LLMTracingView filters saved on the Trace tab", () => {
+  const storageKey = "observe-filters-project-1";
+  const chipValues = () =>
+    harness.filterChipsProps?.extraFilters.map(
+      (f) => f.filter_config.filter_value,
+    );
+
+  it("keeps them visible and clearable once saved and after a reload; only Save goes", async () => {
+    openTraceTab();
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        tabType: "trace",
+        filters: [],
+        extra_filters: [...canonicalFilter("one"), ...canonicalFilter("two")],
+      }),
+    );
+    await mountView();
+    await waitFor(() => expect(chipValues()).toEqual(["one", "two"]));
+    expect(harness.filterChipsProps.onSave).toBeUndefined();
+
+    // An edit is unsaved: Save is offered again, and saving hides only Save.
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+    await act(async () => harness.filterChipsProps.onSave());
+    expect(chipValues()).toEqual(["two"]);
+    expect(harness.filterChipsProps.onSave).toBeUndefined();
+
+    // Reload on what that Save itself stored.
+    cleanup();
+    harness.filterChipsProps = null;
+    await mountView();
+    await waitFor(() => expect(chipValues()).toEqual(["two"]));
+
+    await act(async () => harness.filterChipsProps.onClearAll());
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() => expect(chipValues()).toEqual([]));
+  });
+
+  it("brings them back when a saved view is left for the Trace tab", async () => {
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: canonicalFilter("the view's own"),
+    });
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        tabType: "trace",
+        filters: [],
+        extra_filters: canonicalFilter("ERROR"),
+      }),
+    );
+    const { rerenderView } = await mountView();
+    await waitFor(() => expect(chipValues()).toEqual(["the view's own"]));
+
+    openTraceTab();
+    await rerenderView();
+
+    await waitFor(() => expect(chipValues()).toEqual(["ERROR"]));
+    expect(harness.filterChipsProps.onSave).toBeUndefined();
+  });
+
+  it.each([
+    ["nothing is stored", null],
+    ["the stored entry is broken", "{"],
+  ])("leaves the Trace tab unfiltered when %s", async (_name, stored) => {
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: canonicalFilter("the view's own"),
+    });
+    if (stored) window.localStorage.setItem(storageKey, stored);
+    const { rerenderView } = await mountView();
+    await waitFor(() => expect(chipValues()).toEqual(["the view's own"]));
+
+    openTraceTab();
+    await rerenderView();
+
+    await waitFor(() => expect(chipValues()).toEqual([]));
+  });
+});
+
+describe("LLMTracingView opened from a skill's slowest requests", () => {
+  const from = "2026-11-01T00:00:00.000000Z";
+  const to = "2026-11-02T00:00:00.000000Z";
+  const latency = { column_id: "latency", direction: "desc" };
+  const { sortNotApplied } = OBSERVE_SKILL_COPY.sourceBar;
+
+  afterEach(() => {
+    act(() => setSkillTracesOverride(null));
+    harness.emptyFilters = [];
+  });
+
+  // The server narrows the link's traces to the bookmarked ones and keeps the
+  // order (test_trace_bookmarks.py), so the page keeps asking for it.
+  it("orders by latency with Bookmarked on, too", async () => {
+    setSkillTracesOverride(true);
+    harness.observeHeader.activeViewConfig = null;
+    // What useLLMTracingFilters returns for the link's dates.
+    harness.emptyFilters = [
+      {
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: [from, to],
+        },
+      },
+    ];
+    window.history.replaceState(
+      {},
+      "",
+      buildSkillTraceLink({
+        kind: "slowest",
+        skillTraces: true,
+        link: {
+          project_id: "project-1",
+          from,
+          to,
+          filters: [
+            {
+              column_id: "skill.trace_cohort",
+              filter_config: {
+                col_type: "SKILL",
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "b".repeat(64),
+              },
+            },
+          ],
+          sort: latency,
+          source: {
+            skill_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            context_id: null,
+            version_id: null,
+            agent_key: null,
+            event_id: null,
+            side: null,
+            metric: "latency_p95",
+          },
+        },
+      }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.traceGridProps.runtimeLatencySort).toEqual(latency),
+    );
+    // The source bar is there, without its notice.
+    expect(await screen.findByRole("link", { name: /^Back to/ })).toBeVisible();
+    expect(screen.queryByText(sortNotApplied)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bookmarked" }));
+    await waitFor(() =>
+      expect(harness.traceGridProps.bookmarkedOnly).toBe(true),
+    );
+    expect(harness.traceGridProps.runtimeLatencySort).toEqual(latency);
+    expect(screen.queryByText(sortNotApplied)).toBeNull();
+  });
+});
+
+describe("LLMTracingView filter chip removal localStorage sync", () => {
+  const storageKey = "observe-filters-project-1";
+
+  it("clears persisted localStorage entry when removing the last active chip via onRemoveFilter", async () => {
+    const oneFilter = canonicalFilter("only");
+    openTraceTab();
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: oneFilter }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+    );
+  });
+
+  it("keeps persisted localStorage entry when removing 1 of 2 active chips via onRemoveFilter", async () => {
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    const seededPayload = JSON.stringify({ extra_filters: twoFilters });
+    openTraceTab();
+    window.localStorage.setItem(storageKey, seededPayload);
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBe(seededPayload);
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+  });
+
+  it("clears persisted localStorage entry when removing all chips via onRemoveFilters([0, 1])", async () => {
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    openTraceTab();
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: twoFilters }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilters([0, 1]));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+    );
+  });
+
+  // The stored filters are the Trace tab's: a saved view has its own.
+  it.each([
+    ["Clear all", (chips) => chips.onClearAll()],
+    ["removing its last chip", (chips) => chips.onRemoveFilter(0)],
+    ["removing its last chip group", (chips) => chips.onRemoveFilters([0])],
+  ])(
+    "%s in a saved view clears it there and leaves the Trace tab's filter stored",
+    async (_name, clear) => {
+      const stored = JSON.stringify({
+        tabType: "trace",
+        filters: [],
+        extra_filters: canonicalFilter("ERROR"),
+      });
+      window.localStorage.setItem(storageKey, stored);
+      harness.observeHeader.activeViewConfig = savedView({
+        extra_filters: canonicalFilter("the view's own"),
+      });
+      await mountView();
+      await waitFor(() =>
+        expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+      );
+
+      await act(async () => clear(harness.filterChipsProps));
+
+      await waitFor(() =>
+        expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+      );
+      expect(window.localStorage.getItem(storageKey)).toBe(stored);
+    },
+  );
+
+  it("Reset deletes the stored filter on the Trace tab, not in a saved view", async () => {
+    const stored = JSON.stringify({ extra_filters: canonicalFilter("ERROR") });
+    window.localStorage.setItem(storageKey, stored);
+    await mountView();
+    await act(async () => harness.displayPanelProps.onResetView());
+    expect(window.localStorage.getItem(storageKey)).toBe(stored);
+
+    cleanup();
+    openTraceTab();
+    await mountView();
+    await act(async () => harness.displayPanelProps.onResetView());
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+  });
+
+  it("Clear in a compared saved view leaves the Trace tab's filter stored", async () => {
+    window.localStorage.setItem(storageKey, "the tab's own");
+    harness.observeHeader.activeViewConfig = savedView({
+      compare_extra_filters: canonicalFilter("compare-only"),
+      display: {
+        dateFilter: { dateOption: "Custom", dateFilter: originalRange },
+        showCompare: true,
+      },
+    });
+    await mountView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+    expect(viewConfig().compare_extra_filters ?? []).toEqual([]);
+    expect(window.localStorage.getItem(storageKey)).toBe("the tab's own");
   });
 });

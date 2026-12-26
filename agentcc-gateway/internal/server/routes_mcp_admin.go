@@ -54,6 +54,53 @@ func (s *Server) registerMCPAdminRoutes(router *Router) {
 		items, err := m.AdminPrompts(org)
 		return map[string]any{"prompts": items}, err
 	})
+	router.Handle("POST", "/-/mcp/resources/read", func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkAdminAuth(w, r) {
+			return
+		}
+		var req struct {
+			OrgID string `json:"org_id"`
+			URI   string `json:"uri"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_json", "invalid request body"))
+			return
+		}
+		switch {
+		case req.OrgID == "":
+			models.WriteError(w, models.ErrBadRequest("missing_org_id", "org_id is required"))
+			return
+		case strings.TrimSpace(req.URI) == "":
+			models.WriteError(w, models.ErrBadRequest("missing_uri", "resource uri is required"))
+			return
+		}
+		res, err := m.AdminReadResource(r, req.OrgID, req.URI)
+		writeMCPAdmin(w, res, err)
+	})
+	router.Handle("POST", "/-/mcp/prompts/get", func(w http.ResponseWriter, r *http.Request) {
+		if !s.checkAdminAuth(w, r) {
+			return
+		}
+		var req struct {
+			OrgID     string            `json:"org_id"`
+			Name      string            `json:"name"`
+			Arguments map[string]string `json:"arguments"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcpAdminMaxBody)).Decode(&req); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_json", "invalid request body"))
+			return
+		}
+		switch {
+		case req.OrgID == "":
+			models.WriteError(w, models.ErrBadRequest("missing_org_id", "org_id is required"))
+			return
+		case strings.TrimSpace(req.Name) == "":
+			models.WriteError(w, models.ErrBadRequest("missing_name", "prompt name is required"))
+			return
+		}
+		res, err := m.AdminGetPrompt(r, req.OrgID, req.Name, req.Arguments)
+		writeMCPAdmin(w, res, err)
+	})
 	router.Handle("POST", "/-/mcp/test", func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAdminAuth(w, r) {
 			return

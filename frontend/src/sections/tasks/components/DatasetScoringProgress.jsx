@@ -128,7 +128,7 @@ const DatasetScoringProgress = ({
         sx={{ mb: 1 }}
       >
         <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
-          <Iconify icon="solar:database-linear" width={16} />
+          <Iconify icon="solar:database-linear" width={14} />
           <Typography variant="subtitle2" fontWeight={600}>
             Dataset Scoring Progress
           </Typography>
@@ -166,7 +166,7 @@ const DatasetScoringProgress = ({
             color="primary"
             disabled={disabled || isRunning}
             onClick={() => handleRunDataset(false)}
-            startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
           >
             {isRunning ? "Running..." : "Run on dataset"}
           </Button>

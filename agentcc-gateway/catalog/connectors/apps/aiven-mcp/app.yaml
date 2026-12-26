@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aiven-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Aiven Managed Data MCP"
 description: "Official Aiven remote MCP server for inspecting managed PostgreSQL, Kafka, and OpenSearch services."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://aiven.io/docs/tools/mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://aiven.io/docs/tools/mcp"

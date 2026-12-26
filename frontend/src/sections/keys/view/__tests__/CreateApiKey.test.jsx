@@ -9,6 +9,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { handleError } from "src/utils/queryErrorHandler";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import CreateApiKey from "../CreateApiKey";
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
@@ -41,14 +42,14 @@ vi.mock("@mui/x-date-pickers/DatePicker", () => {
   return { DatePicker };
 });
 
-const renderDialog = () => {
+const renderDialog = (props = {}) => {
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} />
+      <CreateApiKey open onClose={vi.fn()} refreshGrid={vi.fn()} {...props} />
     </QueryClientProvider>,
   );
 };
@@ -85,6 +86,36 @@ describe("CreateApiKey", () => {
       "/accounts/key/generate_secret_key/",
       { key_name: "ci key" },
     );
+  });
+
+  it("creates a key with the narrower access that was chosen", async () => {
+    renderDialog();
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "reader" },
+    });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Access/ }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Full access", "Read-only (Observe)", "Run evaluations"]);
+    fireEvent.click(
+      screen.getByRole("option", { name: "Read-only (Observe)" }),
+    );
+    expect(screen.getByText(/Can't send data/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/accounts/key/generate_secret_key/",
+        { key_name: "reader", scope: "observe:read" },
+      ),
+    );
+  });
+
+  it("offers no narrower access for a key made for a code snippet", () => {
+    renderDialog({ showAccess: false });
+    expect(
+      screen.queryByRole("combobox", { name: /Access/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("explains when to copy both keys after creation", async () => {
@@ -173,5 +204,20 @@ describe("CreateApiKey", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     fireEvent.keyDown(screen.getByLabelText(/Key name/), { key: "Enter" });
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it("marks the revealed API key and secret key container as replay-blocked", async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "ci key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    const apiKeyInput = await screen.findByLabelText("API key");
+    const blockedAncestor = apiKeyInput.closest(
+      `[data-sentry-block].${REPLAY_BLOCK_CLASS}`,
+    );
+    expect(blockedAncestor).not.toBeNull();
   });
 });

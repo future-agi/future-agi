@@ -24,13 +24,16 @@ ActionLock.propTypes = {
  * them, or run saved evaluators. Each action shows only when its handler is
  * given; with none, nothing renders. Instant eval and Insights are
  * Enterprise: without them an action is marked and still opens, onto the
- * upgrade gate its page shows.
+ * upgrade gate its page shows. With `addEvaluatorsDisabledReason` that action
+ * stays listed, switched off, and says why in place of its detail.
  */
 export default function EvaluateMenu({
   unit,
   onAsk,
   onFindPatterns,
   onAddEvaluators,
+  addEvaluatorsDisabledReason,
+  onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
   const menuId = useId();
@@ -56,8 +59,18 @@ export default function EvaluateMenu({
       key: "evaluators",
       icon: "solar:list-check-linear",
       title: "Add evaluators",
-      detail: "Run saved evaluators on this view, once or continuously.",
+      detail:
+        addEvaluatorsDisabledReason ||
+        "Run saved evaluators on this view, once or continuously.",
+      disabled: Boolean(addEvaluatorsDisabledReason),
       onClick: onAddEvaluators,
+    },
+    onScoreAnalytics && {
+      key: "score-analytics",
+      icon: "solar:chart-2-linear",
+      title: "Score analytics",
+      detail: "Inspect score distributions, trends, and annotator agreement.",
+      onClick: onScoreAnalytics,
     },
   ].filter(Boolean);
   if (!actions.length) return null;
@@ -72,8 +85,8 @@ export default function EvaluateMenu({
         aria-haspopup="menu"
         aria-expanded={open ? "true" : undefined}
         aria-controls={open ? menuId : undefined}
-        startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(event) => setAnchor(event.currentTarget)}
         sx={{
           ...pillSx,
@@ -103,7 +116,9 @@ export default function EvaluateMenu({
         {actions.map((action) => (
           <MenuItem
             key={action.key}
+            disabled={action.disabled}
             onClick={() => {
+              if (action.disabled) return;
               setAnchor(null);
               action.onClick();
             }}
@@ -128,7 +143,7 @@ export default function EvaluateMenu({
                 bgcolor: "action.hover",
               }}
             >
-              <Iconify icon={action.icon} width={16} />
+              <Iconify icon={action.icon} width={14} />
             </Box>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="body2" fontWeight={600}>
@@ -158,4 +173,6 @@ EvaluateMenu.propTypes = {
   onAsk: PropTypes.func,
   onFindPatterns: PropTypes.func,
   onAddEvaluators: PropTypes.func,
+  addEvaluatorsDisabledReason: PropTypes.string,
+  onScoreAnalytics: PropTypes.func,
 };

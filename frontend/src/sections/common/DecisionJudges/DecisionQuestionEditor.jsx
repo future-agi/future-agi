@@ -31,7 +31,7 @@ const TYPE_LABEL = {
   score: "A score on ordered rubric levels",
 };
 
-const small = { "& .MuiInputBase-input": { fontSize: 13 } };
+const small = { "& .MuiInputBase-input": { fontSize: 12 } };
 
 /**
  * The decision question a decision-model judge asks (W1, PR #3289 parity):
@@ -165,7 +165,7 @@ export default function DecisionQuestionEditor({
       }}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="mdi:scale-balance" width={18} />
+        <Iconify icon="solar:scale-linear" width={16} />
         <Typography typography="s1" fontWeight="fontWeightSemiBold">
           Decision question
         </Typography>
@@ -325,7 +325,7 @@ export default function DecisionQuestionEditor({
                 aria-label={`Remove label ${l}`}
                 onClick={() => removeLabel(i)}
               >
-                <Iconify icon="mdi:close" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Stack>
           ))}
@@ -333,7 +333,7 @@ export default function DecisionQuestionEditor({
             size="small"
             sx={{ mt: 0.5 }}
             onClick={addLabel}
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
           >
             Add label
           </Button>
@@ -385,7 +385,7 @@ export default function DecisionQuestionEditor({
                 onClick={() => moveLevel(i, -1)}
                 disabled={i === 0}
               >
-                <Iconify icon="mdi:arrow-up" width={16} />
+                <Iconify icon="solar:arrow-up-linear" width={14} />
               </IconButton>
               <IconButton
                 size="small"
@@ -393,14 +393,14 @@ export default function DecisionQuestionEditor({
                 onClick={() => moveLevel(i, 1)}
                 disabled={i === levels.length - 1}
               >
-                <Iconify icon="mdi:arrow-down" width={16} />
+                <Iconify icon="solar:arrow-down-linear" width={14} />
               </IconButton>
               <IconButton
                 size="small"
                 aria-label={`Remove level ${i}`}
                 onClick={() => setLevels(levels.filter((_, j) => j !== i))}
               >
-                <Iconify icon="mdi:close" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Stack>
           ))}
@@ -408,7 +408,7 @@ export default function DecisionQuestionEditor({
             size="small"
             sx={{ mt: 0.5 }}
             onClick={() => setLevels([...levels, ""])}
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             disabled={levels.length >= 10}
           >
             Add level
@@ -441,8 +441,8 @@ export default function DecisionQuestionEditor({
           onClick={() => setShowBody((v) => !v)}
           startIcon={
             <Iconify
-              icon={showBody ? "mdi:chevron-down" : "mdi:chevron-right"}
-              width={14}
+              icon={showBody ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+              width={13}
             />
           }
         >
@@ -458,7 +458,7 @@ export default function DecisionQuestionEditor({
               p: 1,
               bgcolor: "background.neutral",
               borderRadius: 0.5,
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
               maxHeight: 220,

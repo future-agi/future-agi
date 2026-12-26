@@ -230,7 +230,7 @@ class TestAddItemsEnumeratedRegression:
             },
             format="json",
         )
-        assert resp.status_code == 200, resp.data
+        assert resp.status_code == 400, resp.data
         assert resp.data["result"]["added"] == 0
         assert resp.data["result"]["errors"]
 
@@ -280,8 +280,8 @@ class TestAddItemsEnumeratedRegression:
     def test_enumerated_add_ch_failure_fails_open(
         self, auth_client, active_queue, observe_project
     ):
-        """A CH read failure during resolve fails OPEN — the unresolved items surface in
-        ``errors`` and the request is a clean 200, never a 500 that pins a worker."""
+        """A CH read failure during resolve adds nothing and returns a retryable
+        503, never a 500 that pins a worker."""
         import uuid
         from unittest import mock
 
@@ -308,10 +308,10 @@ class TestAddItemsEnumeratedRegression:
                 resp = auth_client.post(
                     _add_items_url(active_queue.id), payload, format="json"
                 )
-        assert resp.status_code == 200, resp.data
-        assert resp.data["result"]["added"] == 0
-        assert resp.data["result"]["errors"]
-        # A CH fail-open emits one canonical, alertable event carrying the
+        assert resp.status_code == 503, resp.data
+        assert resp.data.get("code") == "source_resolve_unavailable"
+        assert QueueItem.objects.filter(queue=active_queue, deleted=False).count() == 0
+        # A CH outage emits one canonical, alertable event carrying the
         # source_type and the caller — so an add-time outage is queryable as
         # ch_bulk_resolve_failed{caller="add_items"} without a bespoke per-name
         # query, and isn't bucketed under render errors that misdirect oncall.
@@ -321,6 +321,92 @@ class TestAddItemsEnumeratedRegression:
             and e.get("caller") == "add_items"
             for e in logs
         )
+
+    def test_enumerated_retryable_trajectory_read_error_returns_503_not_400(
+        self, auth_client, active_queue, observe_project
+    ):
+        """When every span hits a retryable store/trajectory read error, add-items
+        returns a retryable 503 with nothing added rather than 400 Not found."""
+        import uuid
+        from unittest import mock
+
+        class _RetryableTrajectoryReadError(RuntimeError):
+            retryable = True
+
+        class _RaisingTrajectoryReaderCM:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def list_by_ids(self, *args, **kwargs):
+                raise _RetryableTrajectoryReadError(
+                    "trajectory store temporarily unavailable"
+                )
+
+        span_ids = [
+            f"traj-span-{uuid.uuid4().hex[:12]}",
+            f"traj-span-{uuid.uuid4().hex[:12]}",
+        ]
+        payload = {
+            "items": [
+                {"source_type": "observation_span", "source_id": sid}
+                for sid in span_ids
+            ],
+            "project_id": str(observe_project.id),
+        }
+        with mock.patch(
+            "tracer.services.clickhouse.v2.get_reader",
+            return_value=_RaisingTrajectoryReaderCM(),
+        ):
+            resp = auth_client.post(
+                _add_items_url(active_queue.id), payload, format="json"
+            )
+        assert resp.status_code == 503, resp.data
+        assert resp.data.get("code") == "source_resolve_unavailable"
+        assert QueueItem.objects.filter(queue=active_queue, deleted=False).count() == 0
+
+    def test_enumerated_missing_span_still_reports_not_found(
+        self, auth_client, active_queue, observe_project
+    ):
+        """A genuinely missing span (store read succeeds with empty result) still
+        reports Not found (the all-fail 400) rather than a 503 store outage."""
+        import uuid
+        from unittest import mock
+
+        class _EmptyReaderCM:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def list_by_ids(self, *args, **kwargs):
+                return []
+
+        span_id = f"missing-span-{uuid.uuid4().hex[:12]}"
+        payload = {
+            "items": [{"source_type": "observation_span", "source_id": span_id}],
+            "project_id": str(observe_project.id),
+        }
+        with mock.patch(
+            "tracer.services.clickhouse.v2.get_reader",
+            return_value=_EmptyReaderCM(),
+        ):
+            resp = auth_client.post(
+                _add_items_url(active_queue.id), payload, format="json"
+            )
+        assert resp.status_code == 400, resp.data
+        assert resp.data["result"]["added"] == 0
+        assert resp.data["result"]["errors"] == [
+            {
+                "source_type": "observation_span",
+                "source_id": span_id,
+                "code": "not_found",
+                "error": f"Not found: observation_span={span_id}",
+            }
+        ]
 
     def test_enumerated_over_cap_returns_413(
         self, auth_client, active_queue, observe_project
@@ -640,6 +726,49 @@ class TestAddItemsFilterMode:
         )
         assert not QueueItem.objects.filter(queue=active_queue, trace=trace).exists()
 
+    def test_filter_mode_availability_read_stops_at_the_request_deadline(
+        self, auth_client, active_queue, observe_project, monkeypatch
+    ):
+        import model_hub.views.annotation_queues as views_mod
+        from model_hub.services.bulk_selection import ResolveResult
+        from tracer.services.clickhouse.v2.query_settings import current_settings
+
+        trace = Trace.objects.create(project=observe_project, name="capped-trace")
+        seen = {}
+
+        def available(_source_type, ids, *, deadline=None, **_kwargs):
+            seen["cap_seconds"] = current_settings()["max_execution_time"]
+            seen["deadline"] = deadline
+            return list(ids), 0, None, {}
+
+        monkeypatch.setitem(
+            views_mod.FILTER_MODE_RESOLVERS,
+            "trace",
+            lambda **_kwargs: ResolveResult(
+                ids=[str(trace.id)], total_matching=1, truncated=False
+            ),
+        )
+        monkeypatch.setattr(
+            views_mod, "filter_available_source_ids_for_annotation", available
+        )
+
+        resp = auth_client.post(
+            _add_items_url(active_queue.id),
+            {
+                "selection": {
+                    "mode": "filter",
+                    "source_type": "trace",
+                    "project_id": str(observe_project.id),
+                }
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.data
+        wall_ms = views_mod.ADD_ITEMS_FILTER_MODE_WALL_MS
+        assert 0 < seen["cap_seconds"] <= wall_ms / 1000
+        assert seen["deadline"].total_ms == wall_ms
+
     def test_filter_mode_queue_item_count_matches_added(
         self, auth_client, active_queue, observe_project
     ):
@@ -869,6 +998,40 @@ def test_bounded_bulk_selector_receives_only_the_request_remainder(monkeypatch):
         ("selector", 4_321),
         ("remaining", 1),
     ]
+
+
+def test_availability_read_starts_no_batch_after_the_deadline(monkeypatch):
+    from model_hub.utils import annotation_queue_helpers as helpers
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+    batches = []
+
+    class Reader:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def roots_by_trace_ids(self, trace_ids, **_kwargs):
+            batches.append(len(trace_ids))
+            return []
+
+    class Deadline:
+        def remaining_ms(self, *, floor_ms):
+            if batches:
+                raise ReadDeadlineExceeded("read deadline exceeded")
+            return 1_000
+
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)
+    helpers.filter_available_source_ids_for_annotation(
+        "trace",
+        [f"trace-{index}" for index in range(helpers._CH_TRACE_ID_BATCH + 1)],
+        project_id="project-1",
+        deadline=Deadline(),
+    )
+
+    assert batches == [helpers._CH_TRACE_ID_BATCH]
 
 
 def test_filter_mode_pg_statements_receive_shrinking_timeouts(monkeypatch):

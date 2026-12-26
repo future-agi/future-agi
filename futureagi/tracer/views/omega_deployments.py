@@ -226,7 +226,16 @@ _ADMIN_OBSERVE_LINK_ROLES = frozenset(
 
 def _is_ee_service_request(request) -> bool:
     """Return True when the request carries Omega EE's internal service token and expected-org header."""
-    expected_token = (os.getenv("OMEGA_EE_INTERNAL_TOKEN") or "").strip()
+    from django.conf import settings as django_settings
+
+    configured_token = (
+        getattr(django_settings, "OMEGA_EE_INTERNAL_TOKEN", "")
+        if getattr(django_settings, "configured", False)
+        else ""
+    )
+    expected_token = (
+        os.getenv("OMEGA_EE_INTERNAL_TOKEN") or configured_token or ""
+    ).strip()
     if not expected_token:
         return False
     provided = (

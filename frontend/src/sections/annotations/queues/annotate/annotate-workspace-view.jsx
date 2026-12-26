@@ -31,6 +31,7 @@ import {
   useAnnotationQueueDetail,
   useNextItem,
   useSubmitAnnotations,
+  useSubmitPairwise,
   useCompleteItem,
   useSkipItem,
   useQueueProgress,
@@ -40,16 +41,23 @@ import {
 } from "src/api/annotation-queues/annotation-queues";
 import AnnotateHeader from "./annotate-header";
 import AnnotateItemError from "./annotate-item-error";
+import QueueLoadError, {
+  isQueueUnavailable,
+} from "../components/queue-load-error";
 import AnnotateFooter from "./annotate-footer";
 import ContentPanel from "./content-panel";
 import LabelPanel from "./label-panel";
 import ResizableSplit from "./resizable-split";
 import AnnotationComparisonPanel from "./annotation-comparison-panel";
+import PairwiseReviewPanel from "./pairwise-review-panel";
+import PairwiseVotePanel from "./pairwise-vote-panel";
 import { CollaborationDrawer } from "./discussion-panel";
 import ItemAssignmentPanel from "./item-assignment-panel";
+import { sidesSwapped, swapSides } from "./blindSides";
 import {
   ALL_ANNOTATORS,
   WORKSPACE_MODES,
+  annotationBelongsToCurrentUser,
   annotationSubmitSuccessMessage,
   canDiscussQueueItem,
   canReviewCurrentQueueItem,
@@ -190,6 +198,16 @@ function itemAssignedToOther({ queueDetail, detail, currentUserId }) {
   );
 }
 
+const isPairDetail = (detail) => detail?.item?.source_type === "pairwise";
+
+// What people handed in for the item: votes on a pair, else label answers.
+// Both name their annotator, so the same rules apply to them.
+function itemSubmissions(detail) {
+  return (
+    (isPairDetail(detail) ? detail?.pairwise_votes : detail?.annotations) || []
+  );
+}
+
 function isLockedForReview({
   detail,
   requiresReview,
@@ -204,7 +222,7 @@ function isLockedForReview({
     return false;
   }
 
-  const currentUserHasAnnotations = (detail?.annotations || []).some(
+  const currentUserHasAnnotations = itemSubmissions(detail).some(
     (annotation) => String(annotation?.annotator) === String(currentUserId),
   );
   const hasOpenReworkForCurrentUser = (detail?.review_comments || []).some(
@@ -258,16 +276,22 @@ export default function AnnotateWorkspaceView() {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
+    // The queue's own read says what is wrong; this one adds no toast.
+    meta: { errorHandled: true },
   });
   const {
     data: queueDetail,
     isFetching: isQueueDetailFetching,
+    error: queueError,
     refetch: refetchQueueDetail,
   } = useAnnotationQueueDetail(queueId, {
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: 15000,
+    // Only a queue that opened is kept up to date; one that did not has its
+    // own screen below, which offers to try again.
+    refetchInterval: (query) => (query.state.data ? 15000 : false),
+    meta: { errorHandled: true },
   });
   const currentUserId = String(
     user?.id ||
@@ -619,6 +643,7 @@ export default function AnnotateWorkspaceView() {
 
   const { mutate: submitAnnotations, isPending: isSubmitting } =
     useSubmitAnnotations();
+  const { mutate: submitVote, isPending: isVoting } = useSubmitPairwise();
   const { mutate: completeItem, isPending: isCompleting } = useCompleteItem();
   const { mutate: skipItem, isPending: isSkipping } = useSkipItem();
   const { mutate: reviewItem, isPending: isReviewing } = useReviewItem();
@@ -626,10 +651,23 @@ export default function AnnotateWorkspaceView() {
     useAssignQueueItems();
 
   const isPendingReview = detail?.item?.review_status === "pending_review";
-  const hasSubmittedAnnotations = (detail?.annotations || []).length > 0;
+  const isPairwiseItem = isPairDetail(detail);
+  // The last item stays on screen while the next one loads. A vote or a review
+  // names the next one, so neither is taken until it is shown.
+  const isShownItemStale =
+    String(detail?.item?.id || "") !== String(currentItemId || "");
+  const submissions = itemSubmissions(detail);
+  // A blind review's A and B are the places on the page, not the runs that the
+  // stored answers name: exchanged here on the way in, and again on submit.
+  const swapped = sidesSwapped(detail?.item);
+  const shownAnnotations = useMemo(() => {
+    const annotations = detail?.annotations || [];
+    return swapped ? swapSides(annotations) : annotations;
+  }, [detail?.annotations, swapped]);
+  const hasSubmittedAnnotations = submissions.length > 0;
   const canReviewCurrentItem = canReviewCurrentQueueItem({
     item: detail?.item,
-    annotations: detail?.annotations || [],
+    annotations: submissions,
     currentUserId,
     isReviewMode: isReviewWorkspaceMode,
   });
@@ -640,9 +678,7 @@ export default function AnnotateWorkspaceView() {
     !canReviewCurrentItem;
   const isCurrentItemCompleted = detail?.item?.status === "completed";
   const completedByCurrentUser =
-    !isReviewWorkspaceMode &&
-    isCurrentItemCompleted &&
-    (detail?.annotations || []).length > 0;
+    !isReviewWorkspaceMode && isCurrentItemCompleted && hasSubmittedAnnotations;
   const showReviewActions = canReviewCurrentItem;
   const isAnnotateLockedForReview = isLockedForReview({
     detail,
@@ -1016,6 +1052,64 @@ export default function AnnotateWorkspaceView() {
     setSearchParams(nextParams, { replace: true });
   }, [canUseCompletedControls, queueDetail, searchParams, setSearchParams]);
 
+  const openNextAfterSubmit = useCallback(
+    (data) => {
+      isSubmittingRef.current = false;
+      const result = data?.data?.result || data?.data;
+      const nextItem = result?.nextItem || result?.next_item;
+      enqueueSnackbar(
+        annotationSubmitSuccessMessage({
+          requiresReview,
+          hasNextItem: Boolean(nextItem?.id),
+        }),
+        { variant: "success" },
+      );
+      if (nextItem?.id) {
+        dispatch({ type: "push", id: nextItem.id });
+      } else {
+        navigate(`/dashboard/annotations/queues/${queueId}`);
+      }
+    },
+    [enqueueSnackbar, navigate, queueId, requiresReview],
+  );
+
+  // One request saves the vote, completes the pair and names the next one.
+  const handleVote = useCallback(
+    ({ choice, comment }) => {
+      if (!currentItemId || isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
+      submitVote(
+        {
+          queueId,
+          itemId: currentItemId,
+          choice,
+          comment,
+          exclude: itemHistory,
+          excludeReviewStatus: requiresReview ? "pending_review" : undefined,
+          includeCompleted: includeCompletedItems,
+        },
+        {
+          onSuccess: (data) => {
+            isDirtyRef.current = false;
+            openNextAfterSubmit(data);
+          },
+          onError: () => {
+            isSubmittingRef.current = false;
+          },
+        },
+      );
+    },
+    [
+      currentItemId,
+      includeCompletedItems,
+      itemHistory,
+      openNextAfterSubmit,
+      queueId,
+      requiresReview,
+      submitVote,
+    ],
+  );
+
   const handleSubmitAndNext = useCallback(
     ({ annotations, notes, itemNotes }) => {
       if (!currentItemId || isSubmittingRef.current) return;
@@ -1023,7 +1117,15 @@ export default function AnnotateWorkspaceView() {
 
       // First submit, then complete
       submitAnnotations(
-        { queueId, itemId: currentItemId, annotations, notes, itemNotes },
+        {
+          queueId,
+          itemId: currentItemId,
+          annotations: swapped
+            ? swapSides(annotations, detail?.labels)
+            : annotations,
+          notes,
+          itemNotes,
+        },
         {
           onSuccess: () => {
             completeItem(
@@ -1037,23 +1139,7 @@ export default function AnnotateWorkspaceView() {
                 includeCompleted: includeCompletedItems,
               },
               {
-                onSuccess: (data) => {
-                  isSubmittingRef.current = false;
-                  const result = data?.data?.result || data?.data;
-                  const nextItem = result?.nextItem || result?.next_item;
-                  enqueueSnackbar(
-                    annotationSubmitSuccessMessage({
-                      requiresReview,
-                      hasNextItem: Boolean(nextItem?.id),
-                    }),
-                    { variant: "success" },
-                  );
-                  if (nextItem?.id) {
-                    dispatch({ type: "push", id: nextItem.id });
-                  } else {
-                    navigate(`/dashboard/annotations/queues/${queueId}`);
-                  }
-                },
+                onSuccess: openNextAfterSubmit,
                 onError: () => {
                   isSubmittingRef.current = false;
                 },
@@ -1069,13 +1155,14 @@ export default function AnnotateWorkspaceView() {
     [
       queueId,
       currentItemId,
+      detail?.labels,
+      swapped,
       itemHistory,
       submitAnnotations,
       completeItem,
+      openNextAfterSubmit,
       requiresReview,
       includeCompletedItems,
-      enqueueSnackbar,
-      navigate,
     ],
   );
 
@@ -1422,6 +1509,10 @@ export default function AnnotateWorkspaceView() {
     [],
   );
 
+  if (queueError && (!queueDetail || isQueueUnavailable(queueError))) {
+    return <QueueLoadError error={queueError} onRetry={refetchQueueDetail} />;
+  }
+
   // Loading state
   if (
     isInitialItemLoading ||
@@ -1643,13 +1734,18 @@ export default function AnnotateWorkspaceView() {
 
       <ResizableSplit
         storageKey={
-          isReviewWorkspaceMode
-            ? "annotate-workspace-split:review"
-            : "annotate-workspace-split:annotate"
+          isPairwiseItem
+            ? "annotate-workspace-split:pairwise"
+            : isReviewWorkspaceMode
+              ? "annotate-workspace-split:review"
+              : "annotate-workspace-split:annotate"
         }
-        initialRightWidth={isReviewWorkspaceMode ? 620 : 400}
+        // The two sources of a pair need the width, the votes on it do not.
+        initialRightWidth={
+          isPairwiseItem ? 360 : isReviewWorkspaceMode ? 620 : 400
+        }
         minLeftWidth={420}
-        minRightWidth={isReviewWorkspaceMode ? 440 : 320}
+        minRightWidth={isReviewWorkspaceMode && !isPairwiseItem ? 440 : 320}
         maxRightWidth={isReviewWorkspaceMode ? 820 : 560}
         rightBackground={
           isReviewWorkspaceMode ? "background.default" : "background.paper"
@@ -1726,27 +1822,40 @@ export default function AnnotateWorkspaceView() {
                     </Alert>
                   )}
                   <Box sx={{ flex: 1, minHeight: 0 }}>
-                    <AnnotationComparisonPanel
-                      item={detail?.item}
-                      annotations={detail?.annotations || []}
-                      labels={detail?.labels || []}
-                      spanNotes={detail?.span_notes || []}
-                      annotators={queueAnnotators}
-                      currentUserId={currentUserId}
-                      viewingAnnotatorId={viewingAnnotatorId}
-                      onViewingAnnotatorChange={handleViewingAnnotatorChange}
-                      onApprove={handleApprove}
-                      onReject={handleReject}
-                      onDirtyChange={handleDirtyChange}
-                      isPending={isReviewing}
-                      reviewStatus={detail?.item?.review_status}
-                      reviewNotes={detail?.item?.review_notes || ""}
-                      reviewComments={reviewComments}
-                      queueId={queueId}
-                      itemId={currentItemId}
-                      showReviewActions={showReviewActions}
-                      focusedCommentScope={focusedCommentScope}
-                    />
+                    {isPairwiseItem ? (
+                      <PairwiseReviewPanel
+                        key={detail.item.id}
+                        votes={submissions}
+                        reviewNotes={detail.item.review_notes || ""}
+                        showReviewActions={showReviewActions}
+                        isPending={isReviewing || isShownItemStale}
+                        onApprove={handleApprove}
+                        onReject={handleReject}
+                        onDirtyChange={handleDirtyChange}
+                      />
+                    ) : (
+                      <AnnotationComparisonPanel
+                        item={detail?.item}
+                        annotations={shownAnnotations}
+                        labels={detail?.labels || []}
+                        spanNotes={detail?.span_notes || []}
+                        annotators={queueAnnotators}
+                        currentUserId={currentUserId}
+                        viewingAnnotatorId={viewingAnnotatorId}
+                        onViewingAnnotatorChange={handleViewingAnnotatorChange}
+                        onApprove={handleApprove}
+                        onReject={handleReject}
+                        onDirtyChange={handleDirtyChange}
+                        isPending={isReviewing}
+                        reviewStatus={detail?.item?.review_status}
+                        reviewNotes={detail?.item?.review_notes || ""}
+                        reviewComments={reviewComments}
+                        queueId={queueId}
+                        itemId={currentItemId}
+                        showReviewActions={showReviewActions}
+                        focusedCommentScope={focusedCommentScope}
+                      />
+                    )}
                   </Box>
                 </>
               ) : isBlockedAssignedToOther ? (
@@ -1758,7 +1867,7 @@ export default function AnnotateWorkspaceView() {
                 >
                   <Iconify
                     icon="solar:lock-linear"
-                    width={48}
+                    width={43}
                     color="text.disabled"
                   />
                   <Typography variant="subtitle1" color="text.secondary">
@@ -1778,12 +1887,49 @@ export default function AnnotateWorkspaceView() {
                     Skip to Next Item
                   </Button>
                 </Stack>
+              ) : isPairwiseItem ? (
+                <Box sx={{ flex: 1, minHeight: 0 }}>
+                  {isViewingOtherAnnotator ? (
+                    <PairwiseReviewPanel
+                      key={detail.item.id}
+                      votes={submissions}
+                      reviewNotes={detail.item.review_notes || ""}
+                      onApprove={handleApprove}
+                      onReject={handleReject}
+                    />
+                  ) : (
+                    <PairwiseVotePanel
+                      key={detail.item.id}
+                      vote={submissions.find((vote) =>
+                        annotationBelongsToCurrentUser(vote, currentUserId),
+                      )}
+                      instructions={detail?.queue?.instructions}
+                      reviewFeedback={
+                        detail.item.review_status === "rejected"
+                          ? detail.item.review_notes || ""
+                          : ""
+                      }
+                      onSubmit={handleVote}
+                      onDirtyChange={handleDirtyChange}
+                      isPending={isVoting || isShownItemStale}
+                      // The server says when it would refuse a vote, for
+                      // example when the pair has all its votes.
+                      readOnly={
+                        labelPanelReadOnly ||
+                        Boolean(detail.pairwise_vote_refusal)
+                      }
+                      readOnlyReason={
+                        labelPanelReadOnlyReason || detail.pairwise_vote_refusal
+                      }
+                    />
+                  )}
+                </Box>
               ) : isViewingAllAnnotators ? (
                 <Box sx={{ flex: 1, minHeight: 0 }}>
                   <AnnotationComparisonPanel
                     item={detail?.item}
                     labels={detail?.labels || []}
-                    annotations={detail?.annotations || []}
+                    annotations={shownAnnotations}
                     spanNotes={detail?.span_notes || []}
                     annotators={queueAnnotators}
                     currentUserId={currentUserId}
@@ -1803,7 +1949,8 @@ export default function AnnotateWorkspaceView() {
                   <LabelPanel
                     ref={labelPanelRef}
                     labels={detail?.labels || []}
-                    annotations={detail?.annotations || []}
+                    annotations={shownAnnotations}
+                    sidesSwapped={swapped}
                     initialItemNotes={detail?.existing_notes || ""}
                     reviewFeedback={detail?.item?.review_notes || ""}
                     reviewComments={detail?.review_comments || []}

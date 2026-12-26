@@ -18,8 +18,12 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     vertex_ai_sdk_available,
     vertex_model_requires_sdk,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import ApiKey
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import (
+    CustomAIModel,
+    invalidate_custom_model_pricing_cache,
+)
 from model_hub.models.metric import Metric
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -30,6 +34,10 @@ from model_hub.serializers.contracts import (
     CustomAIModelDeleteRequestSerializer,
     CustomAIModelEditRequestSerializer,
     CustomAIModelEditResponseSerializer,
+    CustomAIModelPriceListResponseSerializer,
+    CustomAIModelPriceRequestSerializer,
+    CustomAIModelPriceResponseSerializer,
+    CustomAIModelPriceSerializer,
     CustomAIModelUpdateRequestSerializer,
     ModelHubPaginatedResponseSerializer,
     ModelHubStatusMessageResponseSerializer,
@@ -39,16 +47,27 @@ from model_hub.serializers.custom_models import (
     CustomAIModelSerializer,
     CustomAIModelsListSerializer,
 )
+from model_hub.services.custom_endpoint import CustomEndpointError
+from model_hub.services.custom_model_prices import PriceRefused, add_price
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_IS_JSON_TEXT,
     BEDROCK_API_KEYS_CONFLICT,
+    CREDENTIALS_NOT_AN_OBJECT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
+    OPENAI_BASE_URL_MISSPELLED,
+    CustomModelCredentialError,
+    api_base_url_error,
+    api_key_is_json_text,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
     model_name_provider_mismatch,
+    openai_base_url_is_misspelled,
 )
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import (
@@ -113,11 +132,6 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
         and vertex_model_requires_sdk(model_name, "vertex_ai")
         and not vertex_ai_sdk_available()
     )
-
-
-def _restore_plain_key_config_for_save(ai_model):
-    if ai_model.key_config:
-        ai_model.key_config = ai_model.actual_json
 
 
 def _rename_credential_error(ai_model, new_model_name):
@@ -339,6 +353,8 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            if config_json and not isinstance(config_json, dict):
+                return self._gm.bad_request(CREDENTIALS_NOT_AN_OBJECT)
             # Every check below, validation and the saved row use one spelling,
             # so "Vertex_AI" cannot skip the Vertex AI branch.
             model_provider = str(model_provider).strip().lower()
@@ -393,6 +409,16 @@ class CustomAIModelCreateView(APIView):
 
             elif str(model_provider).strip().lower() == "azure":
                 normalized = normalize_azure_custom_model_config(config_json)
+                raw_api_base = config_json.get("api_base") or config_json.get("apiBase")
+                if (
+                    not key
+                    and isinstance(raw_api_base, str)
+                    and raw_api_base.strip()
+                    and not normalized.get("api_base")
+                ):
+                    base_error = api_base_url_error(raw_api_base)
+                    if base_error:
+                        return self._gm.bad_request(base_error)
                 required_keys = ["api_base", "api_key"]
                 if normalized.get("azure_endpoint_type") != "foundry":
                     required_keys.append("api_version")
@@ -458,6 +484,10 @@ class CustomAIModelCreateView(APIView):
                 )
                 if credential_error:
                     return self._gm.bad_request(credential_error)
+                if api_key_is_json_text(credentials):
+                    return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
+                if openai_base_url_is_misspelled(model_provider, credentials):
+                    return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                 if disallowed_credential_fields(credentials):
                     return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
 
@@ -465,7 +495,9 @@ class CustomAIModelCreateView(APIView):
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
             if isinstance(res, Exception):
-                return self._gm.bad_request(str(res))
+                if isinstance(res, (CustomModelCredentialError, CustomEndpointError)):
+                    return self._gm.bad_request(str(res))
+                return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if _org_model_name_exists(request, model_name):
                 return self._gm.bad_request(
@@ -498,6 +530,10 @@ class CustomAIModelCreateView(APIView):
                     "message": f"{model_name} Model created successfully",
                     "data": {"id": model.id},
                 }
+            )
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_create")
             )
         except Exception as e:
             logger.exception(f"Erro in CustomAIModelCreateView: {e}")
@@ -565,7 +601,6 @@ class CustomAIModelDetailsView(APIView):
                 if rename_error:
                     return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
-            _restore_plain_key_config_for_save(ai_model)
             try:
                 with transaction.atomic():
                     ai_model.save()
@@ -621,7 +656,6 @@ class UpdateMetricCustomAIModelView(APIView):
                 .get()
             )
             ai_model.default_metric = new_metrics
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -660,7 +694,6 @@ class UpdateBaselineDatasetCustomAIModelView(APIView):
                 return _org_model_read_only_response()
             ai_model.baseline_model_environment = environment
             ai_model.baseline_model_version = version
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -737,9 +770,15 @@ class DeleteCustomAIModelView(APIView):
                 write_queryset = write_queryset.filter(workspace__isnull=False)
             for model_id in ai_model_ids:
                 # SECURITY: Only delete models belonging to user's organization
-                write_queryset.filter(
-                    id=model_id,
-                ).update(deleted=True, user_model_id=self._gm.generate_random_text())
+                models_qs = write_queryset.filter(id=model_id)
+                previous = models_qs.values_list(
+                    "organization_id", "workspace_id", "user_model_id"
+                ).first()
+                if previous and models_qs.update(
+                    deleted=True, user_model_id=self._gm.generate_random_text()
+                ):
+                    # QuerySet.update bypasses save().
+                    invalidate_custom_model_pricing_cache(*previous)
 
             return self._gm.success_response("AI model deleted successfully")
 
@@ -768,10 +807,13 @@ class EditCustomModel(APIView):
             model = _custom_ai_model_read_queryset(request).get(id=model_id)
             if _is_read_only_org_model(model.workspace_id, request):
                 return _org_model_read_only_response()
+            # The columns go stale when a scheduled price takes effect, so the
+            # form shows the price in effect now.
+            price = model.price_at()
             data = {
                 "model_name": model.user_model_id,
-                "input_token_cost": model.input_token_cost,
-                "output_token_cost": model.output_token_cost,
+                "input_token_cost": price.input_token_cost,
+                "output_token_cost": price.output_token_cost,
                 "model_provider": (
                     model.provider
                     if not model.provider.startswith("custom_")
@@ -848,15 +890,11 @@ class EditCustomModel(APIView):
                 if key:
                     validation_params = {"api_key": key}
                 else:
-                    validation_config = (
+                    # Validate the same flat config shape that is saved below.
+                    validation_params = (
                         config_json.copy()
                         if isinstance(config_json, dict)
                         else config_json
-                    )
-                    validation_params = (
-                        {"config_json": validation_config}
-                        if model.provider in ["vertex_ai", "custom"]
-                        else validation_config
                     )
                 # Check both what is validated now and what is saved below:
                 # with key and config_json both sent, config_json is saved.
@@ -874,6 +912,10 @@ class EditCustomModel(APIView):
                     )
                     if credential_error:
                         return self._gm.bad_request(credential_error)
+                    if api_key_is_json_text(credentials):
+                        return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
+                    if openai_base_url_is_misspelled(model.provider, credentials):
+                        return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                     if disallowed_credential_fields(credentials):
                         return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:
@@ -884,11 +926,13 @@ class EditCustomModel(APIView):
                     )
 
                     if isinstance(res, Exception):
-                        return self._gm.bad_request(
-                            "Model_validation Failed. Please enter correct details."
-                        )
+                        if isinstance(
+                            res, (CustomModelCredentialError, CustomEndpointError)
+                        ):
+                            return self._gm.bad_request(str(res))
+                        return self._gm.bad_request(MODEL_VALIDATION_FAILED)
                 except Exception:
-                    return self._gm.bad_request("Model Validation failed.")
+                    return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if model_name != model.user_model_id and _org_model_name_exists(
                 request, model_name, exclude_id=model.id
@@ -906,8 +950,6 @@ class EditCustomModel(APIView):
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
-            else:
-                _restore_plain_key_config_for_save(model)
             try:
                 with transaction.atomic():
                     model.save()
@@ -920,7 +962,57 @@ class EditCustomModel(APIView):
 
             return self._gm.success_response("Model updated Successfully")
 
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_edit")
+            )
         except CustomAIModel.DoesNotExist:
             return self._gm.bad_request("AI model not found")
         except Exception as e:
             return self._gm.bad_request(str(e))
+
+
+class CustomAIModelPriceHistoryView(APIView):
+    """Effective-dated prices of a custom model (USD per 1M tokens).
+
+    Rows are append-only: a new price applies to spans that start at or after
+    its effective_from; stored span costs are never re-priced."""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @swagger_auto_schema(
+        responses={
+            200: CustomAIModelPriceListResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
+    )
+    def get(self, request, id, *args, **kwargs):
+        ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
+        if not ai_model:
+            return self._gm.not_found("Custom AI model not found")
+        prices = ai_model.price_history.order_by("effective_from")
+        return self._gm.success_response(
+            CustomAIModelPriceSerializer(prices, many=True).data
+        )
+
+    @validated_request(
+        request_serializer=CustomAIModelPriceRequestSerializer,
+        responses={
+            200: CustomAIModelPriceResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request, id, *args, **kwargs):
+        data = request.validated_data
+        ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
+        if not ai_model:
+            return self._gm.not_found("Custom AI model not found")
+        if _is_read_only_org_model(ai_model.workspace_id, request):
+            return _org_model_read_only_response()
+        try:
+            price = add_price(ai_model, data, created_by=request.user)
+        except PriceRefused as exc:
+            return self._gm.bad_request(str(exc))
+        return self._gm.success_response(CustomAIModelPriceSerializer(price).data)

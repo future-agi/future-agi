@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spacelift-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spacelift IaC MCP"
 description: "Remote MCP server for Spacelift Terraform/OpenTofu stacks, plan runs, and OPA policy checks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.spacelift.io/integrations/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.spacelift.io/integrations/api"

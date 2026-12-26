@@ -141,7 +141,8 @@ export function reviewSentence({
   )}${scope}, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
-const BUDGET_STEPS = [500, 1000, 1500, 2500, 5000, 10000, 25000, 50000];
+// Whole credits ($1 each), up to the API's budget_credits maximum.
+const BUDGET_STEPS = [5, 10, 15, 25, 50, 100, 250, 500];
 const MINUTE_STEPS = [15, 30, 60, 120, 150, 240, 480, 1440];
 
 function stepsWithin(base, value, max) {
@@ -318,6 +319,20 @@ export function guardsError({
     return "The cost limit must be a number of dollars above 0.";
   }
   return null;
+}
+
+// When the run itself has too few cases to fix, what to ask the environment's
+// builder for: more cases like the failing ones. Null when the run has enough,
+// so picking more is the way forward, or none to model new cases on.
+export function addCasesMessage(options) {
+  const failing = options.scenarios.filter((s) => s.failing_sub_goals.length);
+  const min = options.limits.scenarios_min;
+  if (!failing.length || failing.length >= min) return null;
+  const cases = failing
+    .map((s) => `${s.key} (${s.failing_sub_goals.join(", ")})`)
+    .join("; ");
+  // As many per case as the fix writes itself, so some can pass and still leave enough.
+  return `Add ${options.limits.variations_per_case} more cases like each of these, which fail in this run, checking the same sub-goals: ${cases}. Improving the agent needs at least ${min} failing cases.`;
 }
 
 export const scenarioStatus = (passed) => {

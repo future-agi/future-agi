@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ContextTestsPanel from './ContextTestsPanel';
 import ContextDependentsPanel from './ContextDependentsPanel';
@@ -126,9 +127,11 @@ it.each([['versions', 'Label request'], ['consumers', 'Consumer rows'], ['unknow
 it('hides viewer creation and import actions in both empty and populated libraries', () => {
   state.isViewer = true;
   const props = { scopeKey: 'scope', query: { scopeKey: 'scope', data: { results: [], count: 0, page: 1, pageSize: 25 } }, importActions: { onCreate: vi.fn() } };
-  const view = mount(<ContextLibraryView {...props} />);
+  // The populated library's Filter button mounts Tracing's filter panel, which runs React Query hooks even while closed.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = mount(<QueryClientProvider client={client}><ContextLibraryView {...props} /></QueryClientProvider>);
   expect(screen.queryByRole('button', { name: /Create agent context|New agent context|Import AGENTS.md/ })).not.toBeInTheDocument();
-  view.rerender(<MemoryRouter><ContextLibraryView {...props} query={{ ...props.query, data: { ...props.query.data, results: [{ id: 'c', name: 'support-agent', labels: [] }], count: 1 } }} /></MemoryRouter>);
+  view.rerender(<MemoryRouter><QueryClientProvider client={client}><ContextLibraryView {...props} query={{ ...props.query, data: { ...props.query.data, results: [{ id: 'c', name: 'support-agent', labels: [] }], count: 1 } }} /></QueryClientProvider></MemoryRouter>);
   expect(screen.queryByRole('button', { name: /New agent context|Import AGENTS.md/ })).not.toBeInTheDocument();
 });
 it.each([true, false])('disables editing for viewer or denied server permission (viewer=%s)', (viewer) => {

@@ -949,3 +949,119 @@ def test_a_fact_is_the_seeded_value_only_when_it_is_exactly_that_value(
     from simulate.services.harness_starting_record_rework import _same
 
     assert _same(fact, seeded) is same
+
+
+def test_rework_refuses_setup_that_changes_chosen_record_and_setup_only_save(
+    user, workspace, storage, auth_client
+):
+    from simulate.services.harness_starting_record_rework import _setup_row_digest
+    from simulate.services.harness_starting_records import scenario_files
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.tests.test_harness_amend_archive import NAMES
+    from simulate.tests.test_harness_starting_records import CONTRACT, SCENARIO, STORE
+    from simulate.tests.test_harness_versioning_record import _authoring, _scenario
+
+    environment = _rides(user, workspace, storage, "rework-setup-mutates")
+    assert _rework(auth_client, environment).status_code == 202
+    rework = _requests(environment).get()
+
+    priya_doc = _scenario(
+        SCENARIO,
+        fixture={
+            **FIXTURE,
+            "identity": {"rider_id": "rdr_priya", "first_name": "Priya"},
+        },
+    )
+    mutating_setup = (
+        "def setup(world):\n"
+        '    world.change("users", by="rider_id", key="rdr_priya", first_name="Impostor")\n'
+    )
+    passing_proof = {
+        "format": 2,
+        "holds": True,
+        "proved": True,
+        "kept_as_written": False,
+        "blocked_reason": None,
+        "why": "",
+        "proved_at": timezone.now().isoformat(),
+    }
+    # 1. Fixture matches seeded rdr_priya, but setup.py mutates rdr_priya and proof does not vouch for it.
+    mutating_archive = _authoring(
+        names=NAMES[:1],
+        contract=CONTRACT,
+        **{
+            "scenarios.json": json.dumps([priya_doc]),
+            f"scenarios/{SCENARIO}/scenario.json": json.dumps(priya_doc),
+            f"scenarios/{SCENARIO}/setup.py": mutating_setup,
+            "proofs.json": json.dumps({KEY: passing_proof}),
+            "store.json": json.dumps(STORE),
+        },
+    )
+    with pytest.raises(HostedHarnessError) as error:
+        _save(storage, rework, mutating_archive)
+    assert error.value.code == "starting_record_not_as_seeded"
+
+    # 2. Document unchanged, only setup.py changed in the same rework turn -> refused.
+    current_doc = scenario_files(environment, KEY).document
+    setup_only_archive = _authoring(
+        names=NAMES[:1],
+        contract=CONTRACT,
+        **{
+            "scenarios.json": json.dumps([current_doc]),
+            f"scenarios/{SCENARIO}/scenario.json": json.dumps(current_doc),
+            f"scenarios/{SCENARIO}/setup.py": mutating_setup,
+            "proofs.json": json.dumps({KEY: passing_proof}),
+            "store.json": json.dumps(STORE),
+        },
+    )
+    with pytest.raises(HostedHarnessError) as error:
+        _save(storage, rework, setup_only_archive)
+    assert error.value.code == "starting_record_not_as_seeded"
+
+    # 3. Setup changes an unrelated row and proof vouches for rdr_priya via unchanged_setup_rows -> accepted & proven.
+    unrelated_setup = (
+        "def setup(world):\n"
+        '    world.put("rides", {"ride_id": "rd_extra", "status": "open"})\n'
+    )
+    probe_archive = _authoring(
+        names=NAMES[:1],
+        contract=CONTRACT,
+        **{
+            "scenarios.json": json.dumps([priya_doc]),
+            f"scenarios/{SCENARIO}/scenario.json": json.dumps(priya_doc),
+            f"scenarios/{SCENARIO}/setup.py": unrelated_setup,
+            "store.json": json.dumps(STORE),
+        },
+    )
+    from simulate.services.harness_starting_records import archive_scenario_files
+
+    probe_files = archive_scenario_files(probe_archive, KEY)
+    assert probe_files is not None
+    priya_row = next(
+        one for one in STORE["rows"]["users"] if one["rider_id"] == "rdr_priya"
+    )
+    digest = _setup_row_digest(
+        probe_files,
+        table="users",
+        key_field="rider_id",
+        key="rdr_priya",
+        row=priya_row,
+    )
+    assert digest is not None and digest.startswith("sha256:")
+    proven_archive = _authoring(
+        names=NAMES[:1],
+        contract=CONTRACT,
+        **{
+            "scenarios.json": json.dumps([priya_doc]),
+            f"scenarios/{SCENARIO}/scenario.json": json.dumps(priya_doc),
+            f"scenarios/{SCENARIO}/setup.py": unrelated_setup,
+            "proofs.json": json.dumps(
+                {KEY: {**passing_proof, "unchanged_setup_rows": [digest]}}
+            ),
+            "store.json": json.dumps(STORE),
+        },
+    )
+    _save(storage, rework, proven_archive)
+    _turn_ends(environment, rework)
+    served = auth_client.get(_url(environment)).json()
+    assert served["rework"]["state"] == "proven"

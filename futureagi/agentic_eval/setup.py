@@ -8,7 +8,7 @@ setup(
     author="",
     author_email="",
     description="couple of ai agents to find error in your ai",
-    install_requires=["dspy", "openai==1.55.3", "chromadb", "sentence-transformers"],
+    install_requires=["dspy", "openai==1.55.3", "sentence-transformers"],
     extras_require={},
     packages=find_packages(exclude=("archive", "configs", "experiments", "tests")),
 )

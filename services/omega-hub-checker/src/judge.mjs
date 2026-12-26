@@ -61,6 +61,13 @@ export const AS_ENTRY = `setpriv --reuid=${ENTRY_UID} --regid=${ENTRY_UID} --cle
 /** The judge node: root, the preload on its argv (never NODE_OPTIONS), HOME on a read-only path, no inspector. */
 export const judgeNode = (args) => `HOME=${JUDGE_HOME} ${JUDGE_NODE} --disable-sigusr1 --require ${JUDGE_PRELOAD} ${args}`;
 
+/**
+ * The judge node under the in-container deadline, so a run still ends when the worker that started it
+ * has died. `timeout` execs its first operand as a program, so the HOME assignment goes through `env`:
+ * `timeout ... HOME=... node` would look for a program named `HOME=...` and exit 127 on every check.
+ */
+export const judgeNodeWithDeadline = (args) => `timeout -s KILL "\${OMEGA_HUB_TIMEOUT_SECS:-240}" env ${judgeNode(args)}`;
+
 export const JUDGE_SCRIPT = [
   'IFS= read -r OHC_NONCE || exit 70',
   'case "$OHC_NONCE" in *[!0-9a-f]*|"") exit 70;; esac',
@@ -68,7 +75,7 @@ export const JUDGE_SCRIPT = [
   JUDGE_HARDENED,
   `${AS_ENTRY} ${JUDGE_SHELL} -c 'mkdir -p /work/hub && tar -xzf - -C /work && mv /work/entry "/work/hub/$OMEGA_HUB_ENTRY_ID" `
     + `&& { [ -z "$OMEGA_HUB_SOURCE" ] || mv /work/source "/work/$OMEGA_HUB_SOURCE"; }' 1>&2 || exit 72`,
-  `OHC_OUT=$(timeout -s KILL "\${OMEGA_HUB_TIMEOUT_SECS:-240}" ${judgeNode('/omega/packages/cli/dist/index.js hub check "$OMEGA_HUB_ENTRY_ID" --json')})`,
+  `OHC_OUT=$(${judgeNodeWithDeadline('/omega/packages/cli/dist/index.js hub check "$OMEGA_HUB_ENTRY_ID" --json')})`,
   'OHC_CODE=$?',
   `printf '${FRAME} begin %s\\n%s\\n${FRAME} end %s %s\\n' "$OHC_NONCE" "$OHC_OUT" "$OHC_NONCE" "$OHC_CODE"`,
   'exit "$OHC_CODE"',

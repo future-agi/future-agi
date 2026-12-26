@@ -2,6 +2,15 @@
 import React from "react";
 
 import FeatureOffState from "src/components/feature-off-state";
+import Box from "@mui/material/Box";
+import { GATEWAY_MONO } from "../utils/fonts";
+import PropTypes from "prop-types";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  isHostedDeployment,
+  useOptionalGatewayContext,
+} from "./hooks/hostedAvailability";
 
 // The Connectors page's body on a deployment that runs with MCP off. It is a
 // state, not an error: nothing failed, and there is nothing to connect here.
@@ -19,21 +28,45 @@ export const MCP_SETUP_GUIDE =
 const ADMIN_DETAILS = (
   <p>
     Connectors run on the gateway&apos;s MCP. Configure{" "}
-    <code>AGENTCC_MCP_STATE_KEYS</code>, set <code>mcp.enabled: true</code> in
+    <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>AGENTCC_MCP_STATE_KEYS</Box>, set <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>mcp.enabled: true</Box> in
     the gateway config, then restart the gateway.
   </p>
 );
 
-const MCPOffState = () => (
-  <FeatureOffState
-    testId="connectors-off-state"
-    showHeader={false}
-    title="Connectors"
-    status={CONNECTORS_OFF_TITLE}
-    adminLine={CONNECTORS_OFF_LINE}
-    docsHref={MCP_SETUP_GUIDE}
-    adminDetails={ADMIN_DETAILS}
-  />
-);
+const MCPOffState = ({ hosted: hostedProp, status } = {}) => {
+  const gwCtx = useOptionalGatewayContext();
+  const hosted = isHostedDeployment({
+    status,
+    gatewayHosted: hostedProp ?? gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
+  if (hosted) {
+    return (
+      <FeatureOffState
+        testId="connectors-off-state"
+        showHeader={false}
+        title="Connectors"
+        status={HOSTED_UNAVAILABLE_TITLE}
+        adminLine={HOSTED_UNAVAILABLE_MESSAGE}
+      />
+    );
+  }
+  return (
+    <FeatureOffState
+      testId="connectors-off-state"
+      showHeader={false}
+      title="Connectors"
+      status={CONNECTORS_OFF_TITLE}
+      adminLine={CONNECTORS_OFF_LINE}
+      docsHref={MCP_SETUP_GUIDE}
+      adminDetails={ADMIN_DETAILS}
+    />
+  );
+};
+
+MCPOffState.propTypes = {
+  hosted: PropTypes.bool,
+  status: PropTypes.object,
+};
 
 export default MCPOffState;

@@ -2,6 +2,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from ee.evals.localizer.error_localizer import (
     ErrorLocalizer,
     _enforce_verdict,
@@ -710,3 +711,35 @@ def test_enforce_verdict_image_empty_returns_whole_image_with_dims():
     assert out[0]["unit_key"] == "whole_image"
     coords = out[0]["orgPatch"]["coordinates"]
     assert coords["bottom_right"] == [640, 480]
+
+
+@pytest.mark.unit
+@patch("ee.evals.llm.agent_evaluator.context.client.EvalLLMClient")
+@patch("ee.falcon_ai.agent.AgentLoop")
+def test_invoke_llm_sets_strict_json_schema_response_format(
+    mock_agent_cls, _mock_client_cls
+):
+    el = _make_localizer(input_data={"r": "Hello."}, input_type={"r": "text"})
+    agent_instance = mock_agent_cls.return_value
+
+    async def _fake_run(**kwargs):
+        return _agent_response([])
+
+    agent_instance.run.side_effect = _fake_run
+
+    el._invoke_llm(
+        "text",
+        "r",
+        [{"type": "text", "text": "<sentence_1>Hello.</sentence_1>"}],
+        "rid",
+    )
+
+    fmt = agent_instance.llm_client.response_format
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["name"] == "error_localizer_result"
+    root = fmt["json_schema"]["schema"]
+    assert root["additionalProperties"] is False
+    assert set(root["required"]) == set(root["properties"].keys())
+    item_schema = root["properties"]["entries"]["items"]
+    assert item_schema["additionalProperties"] is False
+    assert set(item_schema["required"]) == set(item_schema["properties"].keys())

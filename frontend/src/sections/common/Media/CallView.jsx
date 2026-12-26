@@ -236,7 +236,9 @@ export default function CallView({
             href={seekable.urls[1] ?? seekable.urls[0] ?? undefined}
             disabled={!seekable.ready}
             download={`${call.call_id}-agent.wav`}
-            startIcon={<Iconify icon="mdi:download" width={16} />}
+            startIcon={
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            }
             sx={{ typography: "s3" }}
           >
             Download recording
@@ -291,8 +293,12 @@ export default function CallView({
           }}
         >
           <Iconify
-            icon={textOnly ? "mdi:message-text-outline" : "mdi:alert-outline"}
-            width={16}
+            icon={
+              textOnly
+                ? "solar:chat-round-line-linear"
+                : "solar:danger-triangle-linear"
+            }
+            width={14}
             sx={{ color: textOnly ? "text.disabled" : "warning.dark" }}
           />
           <Typography

@@ -27,9 +27,10 @@ import axios, { endpoints } from "src/utils/axios";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { validateDag } from "src/sections/common/EvalTypes/dagModel";
 import useDagInputs from "../dag/useDagInputs";
+import { dagRefusalOf } from "./dagEditorModel";
 import DagPathSteps from "src/sections/common/EvalTypes/DagPathSteps";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 const cellText = (v) => {
   const x = v && typeof v === "object" && "cell_value" in v ? v.cell_value : v;
   return x == null ? "" : typeof x === "string" ? x : JSON.stringify(x);
@@ -114,9 +115,7 @@ export default function DagTestPanel({
       setResult(res);
       onPath?.({ steps: res.path ?? [], leafId: res.leaf?.id ?? null });
     } catch (e) {
-      setError(
-        e?.response?.data?.errors?.join(" · ") ?? e?.message ?? "Test failed",
-      );
+      setError(dagRefusalOf(e, "Test failed"));
     } finally {
       setBusy(false);
     }

@@ -10,6 +10,7 @@ import {
   Tab,
   Box,
   Stack,
+  TextField,
   Typography,
   CircularProgress,
   IconButton,
@@ -45,6 +46,7 @@ import ProviderConfigTab from "./ProviderConfigTab";
 import GuardrailConfigTab from "./GuardrailConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 import CacheConfigTab from "./CacheConfigTab";
+import { cacheSemanticThresholdInvalid } from "./semanticThreshold";
 import RateLimitingConfigTab from "./RateLimitingConfigTab";
 import BudgetsConfigTab from "./BudgetsConfigTab";
 import SecurityConfigTab from "./SecurityConfigTab";
@@ -53,7 +55,11 @@ import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import A2AConfigTab from "./A2AConfigTab";
 import AuditConfigTab from "./AuditConfigTab";
-import { notEnforcedReason, sectionEnforcement } from "./sectionEnforcement";
+import {
+  gatewayCacheEnabled as gatewayCacheOn,
+  notEnforcedReason,
+  sectionEnforcement,
+} from "./sectionEnforcement";
 import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 
@@ -207,6 +213,7 @@ const ScopedOrgConfigEditor = ({
   const [receipt, setReceipt] = useState(savedReceipt);
   const [savedVersion, setSavedVersion] = useState(null);
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const [changeNote, setChangeNote] = useState("");
   const savedSnapshot = useRef(null);
   const active = useRef(false);
   useEffect(() => {
@@ -230,6 +237,7 @@ const ScopedOrgConfigEditor = ({
   const [alertEntry, setAlertEntry] = useState(null);
   const latestAlertEntry = useRef(alertEntry);
   latestAlertEntry.current = alertEntry;
+  const [cacheThresholdEntry, setCacheThresholdEntry] = useState(null);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   // The gateway's own report of what it enforces and how it runs guardrails.
@@ -266,6 +274,7 @@ const ScopedOrgConfigEditor = ({
       setSaved(sections);
       setDraft(sections);
       setAlertEntry(null);
+      setCacheThresholdEntry(null);
       setSavedVersion(
         useRetained
           ? retained.version
@@ -324,6 +333,10 @@ const ScopedOrgConfigEditor = ({
       ? { ...draft.budgets, enabled: saved.budgets.enabled }
       : draft.budgets;
   const budgetAlert = orgBudgetAlert(budgetsForSave, alertEntry);
+  const cacheThresholdInvalid = cacheSemanticThresholdInvalid(
+    draft.cache,
+    cacheThresholdEntry,
+  );
   const admissionBlocked =
     budgetAlert.invalidEntry ||
     saveConfig.isPending ||
@@ -383,6 +396,7 @@ const ScopedOrgConfigEditor = ({
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
+      cacheThresholdInvalid ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
@@ -391,7 +405,7 @@ const ScopedOrgConfigEditor = ({
     setSaveUnconfirmed(false);
     const submittedDraft = draft;
     saveConfig.mutate(
-      { gatewayId, patch, saved },
+      { gatewayId, patch, saved, changeDescription: changeNote },
       {
         onSuccess: (result) => {
           if (!active.current) return;
@@ -527,7 +541,7 @@ const ScopedOrgConfigEditor = ({
     >
       {/* The dialog title is the largest text in the editor (16/600); the
           tab section headings sit under it at 14/600. */}
-      <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
         {canEdit ? "Edit organization config" : "View organization config"}
       </DialogTitle>
       {(closeBlocked || draftOpen) && (
@@ -569,7 +583,7 @@ const ScopedOrgConfigEditor = ({
                   : `Last save: version ${receipt.version}.`}
               </Typography>
               <Typography variant="body2">
-                {dirty || budgetAlert.invalidEntry
+                {dirty || budgetAlert.invalidEntry || cacheThresholdInvalid
                   ? "This receipt describes the stored configuration. Unsaved changes are not applied."
                   : "All edits stored."}
               </Typography>
@@ -694,7 +708,11 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
-                gatewayCacheEnabled={gatewayCacheEnabled}
+                gatewayCacheEnabled={
+                  gatewayCacheEnabled ?? gatewayCacheOn(gatewayConfigQuery)
+                }
+                thresholdEntry={cacheThresholdEntry}
+                onThresholdEntryChange={setCacheThresholdEntry}
               />
             </Stack>
           )}
@@ -763,6 +781,10 @@ const ScopedOrgConfigEditor = ({
                 setDraft((d) => ({ ...d, tool_policy }))
               }
               ipAclOff={ipAclOff || null}
+              effectiveLogStorageMode={
+                gatewayConfigQuery.data?.gateway_log_storage_mode
+              }
+              onLogStorageSaved={() => gatewayConfigQuery.refetch?.()}
             />
           )}
           {shownTab === "alerting" && (
@@ -789,7 +811,21 @@ const ScopedOrgConfigEditor = ({
           )}
         </Box>
       </DialogContent>
-      <DialogActions sx={{ px: 3, py: 2 }}>
+      <DialogActions sx={{ px: 3, py: 2, gap: 1.5, flexWrap: "wrap" }}>
+        {canEdit && (
+          <TextField
+            size="small"
+            placeholder="Change note (optional)"
+            value={changeNote}
+            onChange={(e) => setChangeNote(e.target.value)}
+            inputProps={{
+              maxLength: 500,
+              "aria-label": "Change note",
+              "data-testid": "org-config-change-note",
+            }}
+            sx={{ flex: 1, minWidth: 220, mr: "auto" }}
+          />
+        )}
         {canEdit && budgetAlert.blocksSave && (
           <Typography
             id={alertErrorId}
@@ -800,6 +836,15 @@ const ScopedOrgConfigEditor = ({
             {budgetAlert.showLegacyAlert
               ? "Fix the alert threshold in Budgets."
               : "Turn budgets back on to fix the alert threshold."}
+          </Typography>
+        )}
+        {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
+          <Typography
+            variant="caption"
+            color="error.main"
+            sx={{ minWidth: 0, mr: "auto" }}
+          >
+            Fix the similarity threshold in Cache.
           </Typography>
         )}
         <Button
@@ -824,6 +869,7 @@ const ScopedOrgConfigEditor = ({
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
+              cacheThresholdInvalid ||
               isSaving ||
               admissionBusy ||
               applyBusy ||

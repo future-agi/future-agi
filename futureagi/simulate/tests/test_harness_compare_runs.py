@@ -389,6 +389,7 @@ def _grade(calls: list[CallExecution], outcome: str) -> None:
                 ),
             }
             for eval_id, output in call.eval_outputs.items()
+            if outcome != "inconclusive"
         }
         call.save(update_fields=["status", "call_metadata", "eval_outputs"])
     cache.clear()
@@ -1003,6 +1004,67 @@ class TestSemantics:
         # Regressions lead the default order.
         assert after["rows"][0]["movement"] == "regressed"
 
+    def test_undecided_trials_can_overturn_movement_in_either_direction(
+        self, auth_client, workspace
+    ):
+        environment = build_environment(workspace, runs=2, scenarios=1, trials=12)
+        runs = _runs(environment)
+        for run, decided in zip(runs, ("passed", "failed"), strict=True):
+            calls = _key_calls(run, "t-cmp-0000")
+            _grade(calls[:4], decided)
+            _grade(calls[4:], "inconclusive")
+
+        for order in (runs, runs[::-1]):
+            whole = _ok(_compare(auth_client, environment, order))
+            assert whole["baseline_execution_id"] == str(order[0].id)
+            for run in whole["runs"]:
+                counts = run["status_counts"]
+                is_pass_run = run["execution"]["id"] == str(runs[0].id)
+                assert counts["passed" if is_pass_run else "failed"] == 4
+                assert counts["inconclusive"] == 8
+            assert len(whole["rows"]) == 1
+            (scenario_row,) = whole["rows"]
+            assert scenario_row["movement"] == "inconclusive"
+            assert len(scenario_row["trials"]) == 12
+
+            # Requesting a single-row page still computes the scenario's
+            # full-trial movement verdict across all 12 trials.
+            paged = _ok(_compare(auth_client, environment, order, page_size=1, page=1))
+            (row,) = paged["rows"]
+            assert row["movement"] == "inconclusive"
+            assert len(row["trials"]) == 12
+
+    @pytest.mark.parametrize(
+        "failure,movement",
+        [
+            ({"domain": "simulator", "code": "judge_undecided"}, "inconclusive"),
+            (None, "regressed"),
+        ],
+    )
+    def test_only_sealed_errors_can_overturn_a_regression(
+        self, auth_client, workspace, failure, movement
+    ):
+        environment = build_environment(workspace, runs=2, scenarios=1, trials=10)
+        runs = _runs(environment)
+        key = "t-cmp-0000"
+        _grade(_key_calls(runs[0], key), "passed")
+        candidate = _key_calls(runs[1], key)
+        _grade(candidate[:2], "failed")
+        for call in candidate[2:]:
+            receipt = call.call_metadata["hosted_harness_receipt"]
+            receipt["status"] = "errored"
+            call.call_metadata["harness_outcome_status"] = "errored"
+            if failure is not None:
+                receipt["failure"] = failure
+            call.save(update_fields=["call_metadata"])
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        before, after = (run["status_counts"] for run in body["runs"])
+        assert before["passed"] == 10
+        assert (after["failed"], after["error"]) == (2, 8)
+        assert _row(body, key)["movement"] == movement
+
     def test_a_trial_flipped_to_an_outcome_already_in_the_row_is_changed(
         self, auth_client, environment
     ):
@@ -1403,19 +1465,40 @@ def test_a_use_case_alone_tells_scenario_versions_apart(columns, same):
 
 
 @pytest.mark.parametrize(
+    "outcome,domain,counts",
+    [
+        ("passed", None, (1, 1, 0)),
+        ("failed", "agent", (0, 1, 0)),
+        ("no_score", None, (0, 0, 1)),
+        ("inconclusive", None, (0, 0, 1)),
+        ("error", "infrastructure", (0, 0, 1)),
+        ("error", None, (0, 0, 0)),
+        ("queued", None, (0, 0, 0)),
+        ("in_progress", None, (0, 0, 0)),
+        ("cancelled", None, (0, 0, 0)),
+    ],
+)
+def test_movement_counts_sealed_errors_but_not_unrun_calls(outcome, domain, counts):
+    from simulate.services.run_compare_page import _counts
+
+    row = {"result_outcome": outcome, "result_failure_domain": domain}
+    assert _counts([row]) == counts
+
+
+@pytest.mark.parametrize(
     "baseline,candidates,movement",
     [
-        ((1, 1), [(0, 1)], "inconclusive"),
-        ((0, 1), [(1, 1)], "inconclusive"),
-        ((1, 2), [(0, 2), (2, 2)], "inconclusive"),
-        ((1, 2), [(1, 2)], "same"),
-        ((5, 10), [(10, 20)], "same"),
-        ((10, 10), [(0, 10)], "regressed"),
-        ((0, 10), [(10, 10)], "improved"),
-        ((5, 10), [(0, 10), (10, 10)], "mixed"),
-        ((10, 10), [(0, 10), (9, 10)], "regressed"),
-        ((5, 10), [(0, 0)], "same"),
-        ((0, 0), [(10, 10)], "same"),
+        ((1, 1, 0), [(0, 1, 0)], "inconclusive"),
+        ((0, 1, 0), [(1, 1, 0)], "inconclusive"),
+        ((1, 2, 0), [(0, 2, 0), (2, 2, 0)], "inconclusive"),
+        ((1, 2, 0), [(1, 2, 0)], "same"),
+        ((5, 10, 0), [(10, 20, 0)], "same"),
+        ((10, 10, 0), [(0, 10, 0)], "regressed"),
+        ((0, 10, 0), [(10, 10, 0)], "improved"),
+        ((5, 10, 0), [(0, 10, 0), (10, 10, 0)], "mixed"),
+        ((10, 10, 0), [(0, 10, 0), (9, 10, 0)], "regressed"),
+        ((5, 10, 0), [(0, 0, 0)], "same"),
+        ((0, 0, 0), [(10, 10, 0)], "same"),
     ],
 )
 def test_movement_is_the_verdict_against_the_baseline(baseline, candidates, movement):
@@ -2442,8 +2525,9 @@ def test_list_groups_hold_the_calls_the_calls_page_groups(auth_client, workspace
 # Queries a compare makes: a constant plus one per run warm, five per run cold.
 # +2 fixed since dev: the run payload's readiness labels and its batched connected-call count.
 # -1 each since the environment lookup dropped the list projection prefetch.
-COLD_QUERIES = (26, 5)
-WARM_QUERIES = (17, 1)
+# +1 each for batched resume_states execution/receipt check across terminal jobs.
+COLD_QUERIES = (27, 5)
+WARM_QUERIES = (18, 1)
 
 
 @pytest.mark.integration

@@ -145,18 +145,20 @@ export function quickstartSnippets(baseUrl, model) {
       key: "omega",
       label: "Omega SDK",
       code: [
-        "// Install: npm install @future-agi/omega",
-        'import { createAgent } from "@future-agi/omega";',
+        "// Install: npm install @future-agi/omega-sdk",
+        `// Set ${API_KEY_ENV} (and AGENTCC_BASE_URL=${url}) before running.`,
+        'import { agent, runAgent } from "@future-agi/omega-sdk";',
         "",
-        "const agent = createAgent({",
-        `  model: ${name},`,
-        `  baseURL: ${JSON.stringify(url)},`,
-        `  apiKey: process.env.${API_KEY_ENV},`,
+        `const model = ${name};`,
+        "const assistant = agent({",
+        '  name: "Assistant",',
+        '  instructions: "You are a helpful assistant.",',
+        "  model: `futureagi:${model}`,",
         "});",
         "",
         ...inAsyncMain([
-          'const result = await agent.run("Hello");',
-          "console.log(result.output);",
+          'const result = await runAgent(assistant, "Hello");',
+          "console.log(result.content);",
         ]),
       ].join("\n"),
     },
@@ -237,9 +239,18 @@ export function configuredRouteCandidates(providers) {
   }));
   const seen = new Set();
   const candidates = list.flatMap((provider) => {
-    const health = providerStatusKey(provider);
+    const status = providerStatusKey(provider);
+    // The providers read's status is the gateway's breaker, not the org's own
+    // failures: at 50% or more failed, never call the provider healthy.
+    const health =
+      status === "healthy" && Number(provider?.error_rate) >= 50
+        ? "unknown"
+        : status;
+    // `pushed` is optional in the providers read: only an explicit false says
+    // the gateway does not have the provider.
     if (
-      provider?.pushed !== true ||
+      !provider ||
+      provider.pushed === false ||
       provider.healthy === false ||
       ["unhealthy", "degraded", "not_pushed"].includes(health)
     )

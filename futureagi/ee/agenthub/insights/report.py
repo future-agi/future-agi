@@ -38,6 +38,7 @@ from ee.agenthub.insights.summary import (
     verified,
     write_summary,
 )
+from ee.agenthub.insights.units import shortened
 
 logger = structlog.get_logger(__name__)
 
@@ -127,7 +128,7 @@ def _unit_payload(unit: dict, contents: dict[str, str], v2: bool) -> dict:
     item["evidence"] = [
         {"evidence_id": e.get("evidence_id"), "quote": e.get("quote")} for e in evidence
     ]
-    item["content"] = contents.get(unit["key"], "")[:UNIT_CONTENT_CHARS]
+    item["content"] = shortened(contents.get(unit["key"], ""), UNIT_CONTENT_CHARS)
     return item
 
 
@@ -818,15 +819,19 @@ def answer(
             contents,
             v2=insight_agent.is_v2(engine),
         )
-    from ee.agenthub.insights.llm import THINKING, chat_json
+    from ee.agenthub.insights.llm import THINKING, THINKING_TOKENS, chat_json
 
+    # A call has no user: for calls the prompt names calls and no users.
+    of_calls = getattr(run, "unit", "") == "calls"
     lines = []
     for c in result["categories"]:
         st = c["stats"]
         indent = "  " if c.get("level") == 2 else ""
         lines.append(
-            f"{indent}[{c['id']}] {c['name']}: {st['count']} ({round(st['share'] * 100)}%), "
-            f"{st.get('users', 0)} users, failure {round((st.get('failure_rate') or 0) * 100)}%, "
+            f"{indent}[{c['id']}] {c['name']}: {st['count']}{' calls' if of_calls else ''} "
+            f"({round(st['share'] * 100)}%), "
+            f"{'' if of_calls else str(st.get('users', 0)) + ' users, '}"
+            f"failure {round((st.get('failure_rate') or 0) * 100)}%, "
             f"unresolved {round((st.get('unresolved_rate') or 0) * 100)}%"
         )
     examples = [
@@ -838,8 +843,13 @@ def answer(
     )
     prompt = (
         f"Report question: {run.settings.get('question', '')}\n"
-        f"Totals: {result['totals'].get('count')} analysed, {result['totals'].get('users')} users.\n"
-        "Categories:\n"
+        f"Totals: {result['totals'].get('count')} "
+        + (
+            "calls analysed.\n"
+            if of_calls
+            else f"analysed, {result['totals'].get('users')} users.\n"
+        )
+        + "Categories:\n"
         + "\n".join(lines)
         + "\n\nExamples:\n"
         + "\n".join(examples)
@@ -848,7 +858,13 @@ def answer(
         '"unit_keys": ["..."], "category_ids": ["..."]}}], "follow_ups": '
         '["up to 3 short next questions"]}.'
     )
-    reply = chat_json(_ASK_SYSTEM, prompt, tier=THINKING, max_tokens=1600, spend=spend)
+    reply = chat_json(
+        _ASK_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=1600 + THINKING_TOKENS,
+        spend=spend,
+    )
     return _answer_payload(
         reply if isinstance(reply, dict) else {}, result, units, contents
     )

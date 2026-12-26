@@ -15,8 +15,11 @@ import useWorkflowExecution from "../../hooks/useWorkflowExecution";
 import useCanEditAgent from "../../hooks/useCanEditAgent";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ContentSkeleton from "src/components/content-skeleton";
+import { IMAGE_URL_RE } from "../../utils/constants";
 
 function FormField({ label, value, onChange, readOnly }) {
+  const isImageUrl = IMAGE_URL_RE.test(value ?? "");
+
   return (
     <Stack
       direction={"column"}
@@ -60,6 +63,20 @@ function FormField({ label, value, onChange, readOnly }) {
         onChange={onChange}
         InputProps={{ readOnly }}
       />
+      {isImageUrl && (
+        <Box
+          component="img"
+          src={value}
+          alt={`${label} preview`}
+          sx={{
+            alignSelf: "flex-start",
+            maxHeight: 80,
+            maxWidth: "100%",
+            objectFit: "contain",
+            p: 1,
+          }}
+        />
+      )}
     </Stack>
   );
 }

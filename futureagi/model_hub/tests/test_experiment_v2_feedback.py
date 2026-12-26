@@ -4,11 +4,13 @@ Test cases for Experiment V2 Feedback API endpoints.
 Run with: pytest model_hub/tests/test_experiment_v2_feedback.py -v
 """
 
+import threading
 import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import connections
 from rest_framework import status
 
 from accounts.models import Organization, User
@@ -25,7 +27,11 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, Feedback, UserEvalMetric
-from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from model_hub.models.experiments import (
+    ExperimentDatasetTable,
+    ExperimentPromptConfig,
+    ExperimentsTable,
+)
 
 # ==================== Fixtures ====================
 
@@ -1048,8 +1054,12 @@ class TestExperimentFeedbackSubmitV2:
         assert call_kwargs.kwargs.get("base_eval_only") is True or (
             call_kwargs[1].get("base_eval_only") is True
         )
+        # Every row by name: without rows the worker skips the scores that this
+        # request just emptied.
         row_ids = call_kwargs.kwargs.get("row_ids", call_kwargs[1].get("row_ids", []))
-        assert row_ids == []
+        assert row_ids == [str(row.id)]
+        eval_cell_base.refresh_from_db()
+        assert eval_cell_base.status == CellStatus.RUNNING.value
 
     @patch("model_hub.views.experiment_feedback_v2.EmbeddingManager")
     @patch("model_hub.views.experiment_feedback_v2.EvaluationRunner")
@@ -1488,6 +1498,147 @@ class TestExperimentRerunCellsV2:
         assert response.status_code == status.HTTP_200_OK, response.json()
         mock_workflow.assert_called_once()
         assert mock_workflow.call_args.kwargs["max_concurrent_rows"] == 2
+
+
+START_CELLS = "tfc.temporal.experiments.start_rerun_cells_v2_workflow"
+
+
+@pytest.fixture
+def stopped_experiment(
+    experiment_with_evals,
+    experiment_dataset,
+    output_column,
+    snapshot_dataset,
+    eval_cell_per_edt,
+    eval_cell_base,
+    row,
+):
+    """A stopped experiment with an answer and two scores, all paid for."""
+    output_column.source_id = str(experiment_dataset.id)
+    output_column.save()
+    ExperimentPromptConfig.objects.create(
+        experiment_dataset=experiment_dataset, name="Prompt", model="gpt-4o"
+    )
+    Cell.objects.create(
+        dataset=snapshot_dataset,
+        column=output_column,
+        row=row,
+        value="earlier answer",
+        value_infos={"reason": "kept"},
+        status=CellStatus.PASS.value,
+    )
+    experiment_with_evals.status = StatusType.CANCELLED.value
+    experiment_with_evals.save()
+    return experiment_with_evals
+
+
+def _results(experiment):
+    dataset = experiment.snapshot_dataset_id
+    cells = Cell.objects.filter(dataset=dataset).order_by("id")
+    columns = Column.objects.filter(dataset=dataset).order_by("id")
+    return (
+        list(cells.values_list("id", "value", "value_infos", "status")),
+        list(columns.values_list("id", "status")),
+        ExperimentsTable.objects.get(id=experiment.id).status,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "selection", ["answer", "score", "base score", "evaluation", "whole variant"]
+)
+def test_a_rerun_that_cannot_start_keeps_every_result(
+    selection,
+    auth_client,
+    stopped_experiment,
+    experiment_dataset,
+    output_column,
+    eval_column_per_edt,
+    eval_column_base,
+    user_eval_metric,
+    row,
+):
+    def cell_of(column):
+        return {"cells": [{"column_id": str(column.id), "row_id": str(row.id)}]}
+
+    body = {
+        "answer": cell_of(output_column),
+        "score": cell_of(eval_column_per_edt),
+        "base score": cell_of(eval_column_base),
+        "evaluation": {"user_eval_metric_ids": [str(user_eval_metric.id)]},
+        "whole variant": {"source_ids": [str(experiment_dataset.id)]},
+    }[selection]
+    before = _results(stopped_experiment)
+
+    with patch(START_CELLS, side_effect=RuntimeError("no worker")) as start:
+        response = auth_client.post(
+            f"{BASE_URL}/{stopped_experiment.id}/rerun-cells/", body, format="json"
+        )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    start.assert_called_once()
+    assert _results(stopped_experiment) == before
+
+
+@pytest.mark.django_db
+def test_feedback_whose_rerun_cannot_start_keeps_every_result(
+    auth_client, stopped_experiment, feedback_per_edt, user_eval_metric
+):
+    before = _results(stopped_experiment)
+
+    view = "model_hub.views.experiment_feedback_v2"
+    with (
+        patch(f"{view}.EmbeddingManager"),
+        patch(f"{view}.EvaluationRunner") as runner,
+        patch(START_CELLS, side_effect=RuntimeError("no worker")) as start,
+    ):
+        runner.return_value._get_required_fields_and_mappings.return_value = ([], {})
+        response = auth_client.post(
+            url(stopped_experiment.id, "submit-feedback/"),
+            {
+                "feedback_id": str(feedback_per_edt.id),
+                "user_eval_metric_id": str(user_eval_metric.id),
+                "action_type": "recalculate_dataset",
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    start.assert_called_once()
+    assert _results(stopped_experiment) == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_fast_worker_never_reads_the_rerun_as_stopped(
+    auth_client, stopped_experiment, output_column, row
+):
+    """It sees only what is committed, and drops the rerun of a stopped experiment."""
+    seen = []
+
+    def started(**_):
+        def worker():
+            try:
+                experiments = ExperimentsTable.no_workspace_objects
+                seen.append(experiments.get(id=stopped_experiment.id).status)
+            finally:
+                connections.close_all()
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(10)
+        return "wf-cells"
+
+    with patch(START_CELLS, side_effect=started):
+        response = auth_client.post(
+            f"{BASE_URL}/{stopped_experiment.id}/rerun-cells/",
+            {"cells": [{"column_id": str(output_column.id), "row_id": str(row.id)}]},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert seen == [StatusType.RUNNING.value]
+    answer = Cell.objects.get(column=output_column, row=row)
+    assert (answer.value, answer.status) == ("", CellStatus.RUNNING.value)
 
 
 @pytest.mark.django_db

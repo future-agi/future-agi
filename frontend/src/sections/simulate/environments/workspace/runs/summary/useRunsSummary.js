@@ -54,7 +54,7 @@ export function useRunsSummary(
     // two observers of this key cache different shapes. Only the `select` is
     // this caller's own.
     queries: scoredRuns.map((r) => ({
-      ...kpisQueryOptions(r.executionId),
+      ...kpisQueryOptions(r.executionId, { includeDebugCounts: false }),
       // Skip the fetch when the run already carries its scores (a mock run).
       enabled: !!r.executionId && !r.scores,
       select: (data) => extractKpis(data || {}, data?.agent_type).evalMetrics,

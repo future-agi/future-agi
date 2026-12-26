@@ -20,6 +20,7 @@ import functools
 import hashlib
 import json
 import os
+import random
 import shutil
 import tempfile
 import time
@@ -46,6 +47,7 @@ from simulate.temporal.types.hosted_runner import (
     RunHostedJobInput,
     RunHostedJobOutput,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -84,9 +86,100 @@ def _customer_provider_env_keys() -> frozenset[str]:
     )
 
 
+def _is_customer_provider_env_key(name: str) -> bool:
+    return name in _customer_provider_env_keys() or name == "VAPI_PUBLIC_API_KEY"
+
+
 _CHILD_SLOT_HEARTBEAT_SECONDS = float(
     os.getenv("ALK_RUNNER_SLOT_HEARTBEAT_SECONDS", "20")
 )
+
+# Offload serialized StartRunnerJob payloads above this byte threshold to
+# private object storage so Temporal history stays well under its 2 MB
+# payload limit on large or text-heavy dataset runs.
+_DEFAULT_INLINE_JOB_JSON_MAX_BYTES = 256 * 1024
+_HOSTED_RUNNER_JOB_STORAGE_PREFIX = "harness-bundles/hosted-runner-jobs/"
+
+
+def _inline_job_json_max_bytes() -> int:
+    raw = os.getenv("ALK_RUNNER_INLINE_JOB_JSON_MAX_BYTES")
+    if raw is not None:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return _DEFAULT_INLINE_JOB_JSON_MAX_BYTES
+
+
+def _runner_job_storage_key(
+    test_execution_id: str, job_id: str, payload_bytes: bytes
+) -> str:
+    digest = hashlib.sha256(payload_bytes).hexdigest()[:16]
+    safe_exec = "".join(
+        ch if ch.isalnum() or ch in ("-", "_") else "_"
+        for ch in str(test_execution_id or "unknown")
+    )
+    safe_job = "".join(
+        ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(job_id or "job")
+    )
+    return f"{_HOSTED_RUNNER_JOB_STORAGE_PREFIX}{safe_exec}/{safe_job}-{digest}.json"
+
+
+async def _encode_runner_job_payload(
+    *,
+    test_execution_id: str,
+    job_id: str,
+    job: dict[str, Any],
+) -> tuple[str, str | None]:
+    """Return ``(job_json, job_storage_key)``, offloading large payloads."""
+    serialized = json.dumps(job)
+    payload_bytes = serialized.encode("utf-8")
+    if len(payload_bytes) <= _inline_job_json_max_bytes():
+        return serialized, None
+
+    from simulate.services.harness_storage import put_private
+
+    storage_key = _runner_job_storage_key(test_execution_id, job_id, payload_bytes)
+    await asyncio.to_thread(
+        put_private,
+        storage_key,
+        payload_bytes,
+        "application/json",
+    )
+    logger.info(
+        "hosted_runner_job_payload_offloaded",
+        job_id=job_id,
+        test_execution_id=test_execution_id,
+        payload_bytes=len(payload_bytes),
+        storage_key=storage_key,
+    )
+    return "", storage_key
+
+
+async def _load_runner_job_payload(input: RunHostedJobInput) -> dict[str, Any]:
+    """Load the StartRunnerJob document from private storage or inline JSON."""
+    if input.job_storage_key:
+        if not input.job_storage_key.startswith(
+            _HOSTED_RUNNER_JOB_STORAGE_PREFIX
+        ) or ".." in input.job_storage_key.split("/"):
+            raise ApplicationError(
+                f"invalid hosted runner job storage key: {input.job_storage_key}",
+                type="hosted_run_invalid_job_storage_key",
+                non_retryable=True,
+            )
+        from simulate.services.harness_storage import read_private
+
+        raw_bytes = await asyncio.to_thread(read_private, input.job_storage_key)
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    else:
+        parsed = json.loads(input.job_json)
+    if not isinstance(parsed, dict):
+        raise ApplicationError(
+            "hosted runner job payload must be a JSON object",
+            type="hosted_run_invalid_job_payload",
+            non_retryable=True,
+        )
+    return parsed
 
 
 _T = TypeVar("_T")
@@ -140,12 +233,18 @@ async def build_runner_job(input: BuildRunnerJobInput) -> BuildRunnerJobOutput:
         if job["mode"] == HOSTED_RUNNER_CHAT_MODE
         else child_run_seconds(voice_params)
     )
+    job_json, job_storage_key = await _encode_runner_job_payload(
+        test_execution_id=input.test_execution_id,
+        job_id=job["job_id"],
+        job=job,
+    )
     return BuildRunnerJobOutput(
         job_id=job["job_id"],
         run_id=job["metadata"]["run_id"],
         mode=job["mode"],
-        job_json=json.dumps(job),
+        job_json=job_json,
         run_seconds=run_seconds,
+        job_storage_key=job_storage_key,
     )
 
 
@@ -166,7 +265,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             type="hosted_run_budget_missing",
             non_retryable=True,
         )
-    job = json.loads(input.job_json)
+    job = await _load_runner_job_payload(input)
     # Refuse a secret_env ref that names a denied value before any child slot,
     # scratch dir or DID lease is taken. _child_environment and
     # _resolve_voice_secret_env repeat the check for their own callers.
@@ -195,6 +294,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     proc: asyncio.subprocess.Process | None = None
     return_code: int | None = None
     last_slot_renew = time.monotonic()
+    cleanup_offloaded = False
     _active_job_ids.add(input.job_id)
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
@@ -212,20 +312,47 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         job_path = os.path.join(work_dir, "job.json")
         status_path = os.path.join(work_dir, "status.jsonl")
 
-        if input.mode == "voice_sip":
-            did_slot = await _acquire_did_slot(input.job_id, input.run_seconds)
-            if did_slot:
-                _inject_did_slot(job, did_slot)
-
-        # An originator job with no leased DID has nothing to dial — fail before
-        # spawning the child instead of a hung readiness wait for a call that
-        # never arrives; keyed on the injected DID, not the lease result, since
-        # a lease can succeed with a slot carrying no phone number.
+        # Read originator up front so transient DID pool exhaustion on an
+        # outbound originator run waits/retries cleanly before falling through
+        # to the non-retryable configuration guard below.
         voice = job.get("voice") or {}
         # "or {}" throughout, incl. transport — an explicit "transport": null must
         # not raise AttributeError instead of falling through the guard.
         transport = (voice.get("agent_definition") or {}).get("transport") or {}
         originator = transport.get("inbound_call_originator")
+
+        if input.mode == "voice_sip":
+            telephony_provider = _job_telephony_provider(job)
+            run_seconds = input.run_seconds if input.run_seconds is not None else 0
+            # A non-default carrier's inbound run cannot fall back to the
+            # SDK's own rule (see below), so it waits out a full pool like an
+            # originator run instead of failing on the first busy check.
+            carrier_inbound = (
+                telephony_provider != _DEFAULT_TELEPHONY_PROVIDER
+                and transport.get("kind") == "sip_inbound"
+            )
+            did_slot = await _acquire_did_slot_with_wait(
+                input.job_id,
+                run_seconds,
+                originator=originator,
+                provider=telephony_provider,
+                wait=carrier_inbound,
+            )
+            if did_slot:
+                _inject_did_slot(job, did_slot)
+            elif carrier_inbound:
+                # Without a slot the SDK provisions its own rule on the
+                # worker's default inbound trunk, which belongs to the default
+                # carrier. Refuse rather than run this carrier's call there.
+                raise ApplicationError(
+                    "Phone simulation on the "
+                    f"{telephony_provider} carrier needs a leased number from "
+                    "that carrier's pool but none was leased; check that "
+                    "ALK_SIM_SLOT_LEASE_SCRIPT is configured on the runner "
+                    "worker and that the carrier's pool has slots",
+                    type="did_lease_required",
+                    non_retryable=True,
+                )
         # leased_did lives in metadata, not voice.params — the SDK splats
         # voice.params into a closed-kwarg function and a stray key raises TypeError.
         inbound_did = (job.get("metadata") or {}).get("leased_did")
@@ -309,7 +436,9 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     # merged into stdout). These were previously dropped, hiding
                     # why a run produced no turns / failed. Truncate for sanity.
                     activity.logger.info(
-                        "alk_child[%s] %s", input.job_id[:8], line[:2000]
+                        "alk_child[%s] %s",
+                        input.job_id[:8],
+                        _without_url_secrets(job, line)[:2000],
                     )
             return_code = await proc.wait()
         except asyncio.CancelledError:
@@ -329,6 +458,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     f"hosted job {input.job_id} exited {return_code}; "
                     f"artifacts preserved at {run_root}"
                 )
+        cleanup_offloaded = True
     finally:
         # A typed raise above (the DID guard, or credential resolution) exits
         # before the child is ever spawned, so the inner try/finally's rmtree
@@ -353,6 +483,11 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
+        if cleanup_offloaded and input.job_storage_key:
+            from simulate.services.harness_storage import remove_private
+
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(remove_private, input.job_storage_key)
         _child_semaphore.release()
 
     return RunHostedJobOutput(
@@ -360,13 +495,14 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         return_code=return_code,
         report_hash=last.get("report_hash"),
         submission_status=last.get("submission_status"),
-        detail=last.get("detail"),
+        detail=_without_url_secrets(job, last.get("detail")),
     )
 
 
 async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
     try:
-        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        async with asyncio.timeout(timeout):
+            await _child_semaphore.acquire()
         return True
     except TimeoutError:
         return False
@@ -375,10 +511,8 @@ async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
 async def _acquire_child_slot() -> None:
     while True:
         try:
-            await asyncio.wait_for(
-                _child_semaphore.acquire(),
-                timeout=_CHILD_SLOT_HEARTBEAT_SECONDS,
-            )
+            async with asyncio.timeout(_CHILD_SLOT_HEARTBEAT_SECONDS):
+                await _child_semaphore.acquire()
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
@@ -440,9 +574,15 @@ def _record_status_reason(execution_id: Any, reason: str | None) -> None:
             arg_joiner=" - ",
             output_field=JSONField(),
         )
-    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+    updated = TestExecution.no_workspace_objects.filter(id=execution_id).update(
         execution_metadata=value
     )
+    if updated:
+        from simulate.utils.websocket_notifications import (
+            schedule_test_execution_update,
+        )
+
+        schedule_test_execution_update(execution_id)
 
 
 @activity.defn(name="finalize_hosted_execution")
@@ -454,6 +594,34 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     which we trigger here so it settles even if the last PATCH already fired.
     """
     from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.alk_simulate_ingestion import (
+        PLATFORM_RESULT_SINKS,
+        RESULT_SINK_KEY,
+        SDK_RESULT_SINK,
+    )
+
+    def _is_sdk_sink_execution(execution: TestExecution | None) -> bool:
+        if execution is None:
+            return False
+        metadata = execution.execution_metadata
+        return isinstance(metadata, dict) and metadata.get(RESULT_SINK_KEY) == (
+            SDK_RESULT_SINK
+        )
+
+    def _runner_owned_calls(execution_id, *, statuses, sdk_sink: bool):
+        qs = CallExecution.objects.filter(
+            test_execution_id=execution_id,
+            status__in=statuses,
+            deleted=False,
+        )
+        if sdk_sink:
+            # On an SDK-started execution, a hosted-runner job only owns calls
+            # explicitly handed over to the platform; never sweep the SDK's own
+            # in-flight calls.
+            qs = qs.filter(
+                **{f"call_metadata__{RESULT_SINK_KEY}__in": PLATFORM_RESULT_SINKS}
+            )
+        return qs
 
     if input.job_phase == "completed":
         from simulate.tasks.chat_sim import monitor_test_execution_for_chat
@@ -464,10 +632,15 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # result PATCH) — fail it so it can't display "ongoing" forever.
             # PENDING rows (never started — e.g. an over-provisioned batch) are
             # left untouched, unchanged from before this transition existed.
-            CallExecution.objects.filter(
-                test_execution_id=input.test_execution_id,
-                status=CallExecution.CallStatus.ONGOING,
-                deleted=False,
+            execution = (
+                TestExecution.no_workspace_objects.filter(id=input.test_execution_id)
+                .only("execution_metadata")
+                .first()
+            )
+            _runner_owned_calls(
+                input.test_execution_id,
+                statuses=[CallExecution.CallStatus.ONGOING],
+                sdk_sink=_is_sdk_sink_execution(execution),
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
@@ -480,33 +653,36 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
 
     def _mark_terminal() -> str:
         execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
+        sdk_sink = _is_sdk_sink_execution(execution)
+        open_statuses = [
+            CallExecution.CallStatus.PENDING,
+            CallExecution.CallStatus.ONGOING,
+        ]
         if input.job_phase == "cancelled":
-            execution.status = TestExecution.ExecutionStatus.CANCELLED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason or "stopped")
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.CANCELLED,
                 completed_at=timezone.now(),
             )
+            if (
+                sdk_sink
+                and CallExecution.objects.filter(
+                    test_execution=execution,
+                    status__in=open_statuses,
+                    deleted=False,
+                ).exists()
+            ):
+                return "cancelled"
+            execution.status = TestExecution.ExecutionStatus.CANCELLED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason or "stopped")
             return "cancelled"
         # A run already scoring is not turned failed by a failed runner
         # child: its finished calls are being graded, and the settle ends it.
         scoring = execution.status == TestExecution.ExecutionStatus.EVALUATING
-        if execution.status not in (
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.CANCELLED,
-            TestExecution.ExecutionStatus.EVALUATING,
-        ):
-            execution.status = TestExecution.ExecutionStatus.FAILED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason)
         if execution.status not in (
             TestExecution.ExecutionStatus.COMPLETED,
             TestExecution.ExecutionStatus.CANCELLED,
@@ -515,17 +691,30 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # open. A scoring run can hold such calls too (an eval rerun of a
             # finished call moves a run still in transport into scoring), and
             # nothing would ever end the run while they stay open.
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
             )
+        has_sdk_in_flight = (
+            sdk_sink
+            and CallExecution.objects.filter(
+                test_execution=execution,
+                status__in=open_statuses,
+                deleted=False,
+            ).exists()
+        )
+        if not has_sdk_in_flight and execution.status not in (
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            TestExecution.ExecutionStatus.EVALUATING,
+        ):
+            execution.status = TestExecution.ExecutionStatus.FAILED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason)
         if scoring:
             from simulate.services.scoring_status import settle_run
 
@@ -770,6 +959,9 @@ _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
         "SIM_SLOT_LEASE_STORE",
+        # Lease store of the Telnyx pool. The helper reads carrier API keys
+        # from its own configuration, never from this environment.
+        "SIM_SLOT_LEASE_STORE_TELNYX",
     }
 )
 
@@ -1007,6 +1199,8 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     # runtime values reach the child only through the job's secret_env refs.
     for name in _customer_provider_env_keys():
         env.pop(name, None)
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        env.pop("VAPI_PUBLIC_API_KEY", None)
     # A job-declared secret ref (provider key, sink/target secret) must never
     # be satisfied by simply inheriting the worker's own value for that name —
     # pop it here so only a successful resolution (below, or the metadata
@@ -1036,8 +1230,19 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
 
     for source, dest in sink_bindings:
         value = worker_env.get(source)
-        if value:
-            env[dest] = value
+        if not value:
+            continue
+        if source == "INTERNAL_API_SECRET" and dest == "FI_INTERNAL_SUBMIT_SECRET":
+            exec_id = sink.get("test_execution_id")
+            org_id = job.get("organization_id") or (job.get("metadata") or {}).get(
+                "organization_id"
+            )
+            if not exec_id or not org_id:
+                continue
+            from simulate.authentication import mint_execution_submit_token
+
+            value = mint_execution_submit_token(exec_id, org_id, secret=value)
+        env[dest] = value
 
     # Target refs are checked here, before any child is spawned, but resolved
     # only by _resolve_target_secret_env (it reads the database, so it runs off
@@ -1133,7 +1338,7 @@ def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
     A ref for a customer provider key is left to the customer-key rule in
     _resolve_voice_secret_env, which refuses it before any setting is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("setting")
     if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
@@ -1154,7 +1359,7 @@ def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
     given. A ref for a customer provider key is left to the customer-key rule
     there, which refuses it before any worker env var is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("source") or ref.get("key")
     if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
@@ -1262,7 +1467,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
             # vars, which are the platform's key by design, so raise
             # unconditionally rather than only when unset.
             if (
-                str(key) in _customer_provider_env_keys()
+                _is_customer_provider_env_key(str(key))
                 and manager != "provider_credentials"
             ):
                 source = str(ref.get("source") or ref.get("setting") or key)
@@ -1295,9 +1500,55 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 value = os.environ.get(source)
             if value:
                 resolved[str(key)] = str(value)
+        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
+
+
+def _refuse_missing_vapi_public_control_key(
+    job: dict[str, Any], resolved: dict[str, str], cache: dict[str, Any]
+) -> None:
+    """Cloud runs of an authenticated Vapi assistant require its saved public
+    control key before spawn, even if an old payload omits its ref."""
+    if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        return
+    refs = (job.get("metadata") or {}).get("secret_env") or []
+    credential_ids = {
+        ref.get("credential_id")
+        for ref in refs
+        if ref.get("key") == "VAPI_API_KEY"
+        and ref.get("manager") == "provider_credentials"
+    }
+    requires_key = False
+    for credential_id in credential_ids:
+        credential = cache.get(credential_id)
+        if credential is not None and credential.provider_type == "vapi":
+            config = credential.config_json or {}
+            plan = config.get("monitorPlan") if isinstance(config, dict) else None
+            requires_key = requires_key or (
+                isinstance(plan, dict)
+                and plan.get("controlAuthenticationEnabled") is True
+            )
+            if (
+                len(credential_ids) == 1
+                and resolved.get("VAPI_PUBLIC_API_KEY")
+                and any(
+                    ref.get("key") == "VAPI_PUBLIC_API_KEY"
+                    and ref.get("manager") == "provider_credentials"
+                    and ref.get("credential_id") == credential_id
+                    for ref in refs
+                )
+            ):
+                return
+    if not requires_key:
+        return
+    raise ApplicationError(
+        "This Vapi assistant has authentication on. Save its Vapi public key on "
+        "the agent's Vapi connection to test it here. No call was started.",
+        type="vapi_public_control_key_required",
+        non_retryable=True,
+    )
 
 
 def _resolve_provider_credential(
@@ -1334,11 +1585,54 @@ def _resolve_provider_credential(
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
     field = ref.get("field")
-    value = (
-        credentials.get_api_secret()
-        if field == "api_secret"
-        else credentials.get_api_key()
-    )
+    if env_key == "VAPI_PUBLIC_API_KEY" or field == "public_api_key":
+        # The public control key is saved in this customer's target config,
+        # not the worker environment, private API key or LiveKit api_secret.
+        if (
+            env_key != "VAPI_PUBLIC_API_KEY"
+            or field != "public_api_key"
+            or credentials.provider_type != "vapi"
+        ):
+            raise ApplicationError(
+                "Invalid Vapi public control credential reference",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        config = credentials.config_json or {}
+        plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+        authenticated = (
+            plan.get("controlAuthenticationEnabled", False)
+            if isinstance(plan, dict)
+            else None
+        )
+        if type(authenticated) is not bool:
+            raise ApplicationError(
+                "Invalid Vapi control authentication configuration",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        if not authenticated:
+            return None
+        # The key saved on the agent's Vapi connection is the row's encrypted
+        # api_secret; a plaintext config_json key is a read fallback only.
+        saved_key = credentials.get_api_secret()
+        value = saved_key.strip() if isinstance(saved_key, str) else None
+        if not value:
+            public_key = config.get("public_api_key")
+            value = public_key.strip() if isinstance(public_key, str) else None
+        if not value:
+            raise ApplicationError(
+                "This Vapi assistant has authentication on. Save its Vapi public key "
+                "on the agent's Vapi connection to test it here. No call was started.",
+                type="vapi_public_control_key_required",
+                non_retryable=True,
+            )
+    else:
+        value = (
+            credentials.get_api_secret()
+            if field == "api_secret"
+            else credentials.get_api_key()
+        )
     if not value:
         raise ApplicationError(
             f"provider credential {credential_id} has no {field or 'api_key'} "
@@ -1374,12 +1668,175 @@ def _require_credential_organization(
         )
 
 
-async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | None:
+class _DidPoolExhaustedError(RuntimeError):
+    """Raised when the DID lease pool has no free slot available right now."""
+
+
+_DID_POOL_EXHAUSTED_CODES = frozenset(
+    {
+        "pool_exhausted",
+        "did_pool_exhausted",
+        "no_free_slot",
+        "no_available_slot",
+        "slots_exhausted",
+        "capacity_exhausted",
+    }
+)
+_DID_POOL_EXHAUSTED_PHRASES = (
+    "pool exhausted",
+    "pool_exhausted",
+    "no free slot",
+    "no available slot",
+    "no free did",
+    "no available did",
+    "all slots",
+    "capacity exhausted",
+)
+
+
+def _is_did_pool_exhausted(out: bytes) -> bool:
+    """Whether a non-zero DID lease script exit indicates transient pool exhaustion."""
+    text = out.decode("utf-8", "replace").strip()
+    if not text:
+        return False
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("code", "error"):
+            val = str(parsed.get(key) or "").strip().lower()
+            if val in _DID_POOL_EXHAUSTED_CODES or any(
+                p in val for p in _DID_POOL_EXHAUSTED_PHRASES
+            ):
+                return True
+    lowered = text.lower()
+    return any(phrase in lowered for phrase in _DID_POOL_EXHAUSTED_PHRASES)
+
+
+def _env_nonneg_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw)
+        return val if val >= 0 else default
+    except ValueError:
+        return default
+
+
+_DEFAULT_TELEPHONY_PROVIDER = "twilio"
+_TELEPHONY_PROVIDERS = frozenset({_DEFAULT_TELEPHONY_PROVIDER, "telnyx"})
+
+
+def _job_telephony_provider(job: dict[str, Any]) -> str:
+    """Carrier the job was built for (``metadata.telephony_provider``).
+
+    Jobs built before carriers existed carry no value and keep ``twilio``. The
+    builder validates the value; an unknown one here is refused, not guessed,
+    because it selects the lease pool.
+    """
+    raw = (job.get("metadata") or {}).get("telephony_provider")
+    value = str(raw).strip().lower() if raw is not None else ""
+    if not value:
+        return _DEFAULT_TELEPHONY_PROVIDER
+    if value not in _TELEPHONY_PROVIDERS:
+        raise ApplicationError(
+            f"unsupported telephony provider: {value}",
+            type="unsupported_telephony_provider",
+            non_retryable=True,
+        )
+    return value
+
+
+def _lease_provider_args(provider: Any) -> list[str]:
+    """``--provider`` for the lease CLI (it goes before the subcommand). The
+    default carrier omits it, so the default invocation is unchanged."""
+    if provider and provider != _DEFAULT_TELEPHONY_PROVIDER:
+        return ["--provider", str(provider)]
+    return []
+
+
+async def _acquire_did_slot_with_wait(
+    job_id: str,
+    run_seconds: int,
+    *,
+    originator: str | None,
+    provider: str = _DEFAULT_TELEPHONY_PROVIDER,
+    wait: bool = False,
+) -> dict[str, Any] | None:
+    """Acquire a DID slot, waiting with jittered backoff when an originator run
+    (or a caller passing ``wait``) hits pool exhaustion."""
+    # Pass the carrier only when it is not the default, so callers (and test
+    # stubs) of the default path see the same call as before.
+    carrier_kwargs: dict[str, Any] = (
+        {"provider": provider}
+        if provider and provider != _DEFAULT_TELEPHONY_PROVIDER
+        else {}
+    )
+    if not originator and not wait:
+        return await _acquire_did_slot(job_id, run_seconds, **carrier_kwargs)
+    waiting_for = f"{originator} originator" if originator else f"{provider} carrier"
+
+    max_wait = _env_nonneg_float("ALK_DID_POOL_WAIT_MAX_SECONDS", 120.0)
+    poll_base = max(0.05, _env_nonneg_float("ALK_DID_POOL_POLL_BASE_SECONDS", 2.0))
+    poll_max = max(poll_base, _env_nonneg_float("ALK_DID_POOL_POLL_MAX_SECONDS", 10.0))
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max_wait
+    delay = poll_base
+    attempt = 0
+
+    while True:
+        attempt += 1
+        try:
+            try:
+                return await _acquire_did_slot(
+                    job_id, run_seconds, raise_on_exhausted=True, **carrier_kwargs
+                )
+            except TypeError:
+                # Compatibility for unit tests monkeypatching _acquire_did_slot with 2 args.
+                # The carrier is kept: a stub that cannot take it must fail,
+                # not lease from the default pool.
+                return await _acquire_did_slot(job_id, run_seconds, **carrier_kwargs)
+        except _DidPoolExhaustedError as exc:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise ApplicationError(
+                    "Outbound simulation could not lease a phone number (DID) for the "
+                    f"{waiting_for} because all pool slots remained in use "
+                    f"for {int(max_wait)}s; retry once an active call finishes",
+                    type="did_pool_exhausted",
+                    non_retryable=False,
+                ) from exc
+            activity.heartbeat(
+                {
+                    "phase": "waiting_for_did_slot",
+                    "originator": str(originator),
+                    "telephony_provider": provider,
+                    "attempt": attempt,
+                }
+            )
+            jitter = random.uniform(0.0, min(1.0, delay * 0.25))
+            await asyncio.sleep(min(remaining, delay + jitter))
+            delay = min(poll_max, delay * 2.0)
+
+
+async def _acquire_did_slot(
+    job_id: str,
+    run_seconds: int,
+    *,
+    raise_on_exhausted: bool = False,
+    provider: str = _DEFAULT_TELEPHONY_PROVIDER,
+) -> dict[str, Any] | None:
     """Lease one DID slot from the livekit-infra inbound-simulator pool
     (tasks #115-119). Returns a normalized slot dict (``did``,
     ``dispatch_rule_name``, ``slot_id``) or None when no lease script is
     configured — the SDK then
     provisions a per-run dispatch rule itself (sip_inbound default).
+
+    ``provider`` picks the carrier pool; the default carrier omits
+    ``--provider`` so its invocation is unchanged.
 
     The lease helper is a separate repo/script; we shell out to it so the
     backend keeps no LiveKit-infra import. Failures degrade to None rather than
@@ -1397,6 +1854,7 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         proc = await asyncio.create_subprocess_exec(
             python,
             script,
+            *_lease_provider_args(provider),
             "acquire",
             "--run-id",
             job_id,
@@ -1408,6 +1866,8 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:
+            if raise_on_exhausted and _is_did_pool_exhausted(out):
+                raise _DidPoolExhaustedError(f"DID pool exhausted for {job_id}")
             activity.logger.warning(f"DID lease acquire failed for {job_id}: {out!r}")
             return None
         # The livekit-infra CLI emits indented JSON, not JSONL. Parsing only
@@ -1424,7 +1884,13 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         # Ownership tag so the release call can arm the script's guard against
         # freeing a slot another run now holds.
         slot["run_id"] = job_id
+        # Release must reach the same carrier pool; the default carrier is
+        # left untagged so its slot dict is unchanged.
+        if provider and provider != _DEFAULT_TELEPHONY_PROVIDER:
+            slot["provider"] = provider
         return slot
+    except _DidPoolExhaustedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         activity.logger.warning(f"DID lease acquire error for {job_id}: {exc}")
         return None
@@ -1436,7 +1902,14 @@ async def _release_did_slot(slot: dict[str, Any]) -> None:
     if not script or not slot_id:
         return
     python = os.getenv("ALK_RUNNER_PYTHON", "python")
-    argv = [python, script, "release", "--slot", str(slot_id)]
+    argv = [
+        python,
+        script,
+        *_lease_provider_args(slot.get("provider")),
+        "release",
+        "--slot",
+        str(slot_id),
+    ]
     run_id = slot.get("run_id")
     if run_id:
         argv.extend(["--run-id", str(run_id)])
@@ -1481,6 +1954,18 @@ def _inject_did_slot(job: dict[str, Any], slot: dict[str, Any]) -> None:
     rule = slot.get("dispatch_rule_name")
     if rule:
         transport["dispatch_rule_name"] = rule
+    # A non-default carrier pins its pool trunk so the SDK checks the leased
+    # rule belongs to it, instead of the worker's default inbound trunk. The
+    # default carrier's job stays as it was.
+    pool_trunk_id = slot.get("pool_trunk_id")
+    if isinstance(pool_trunk_id, str):
+        pool_trunk_id = pool_trunk_id.strip() or None
+    if (
+        pool_trunk_id
+        and slot.get("provider")
+        and slot.get("provider") != _DEFAULT_TELEPHONY_PROVIDER
+    ):
+        transport["sip_inbound_trunk_id"] = str(pool_trunk_id)
     did = slot.get("did")
     # Store the STRIPPED value, not just check it for blankness — an
     # unstripped DID (e.g. " +15557654321 ") would reach LIVEKIT_INBOUND_DID
@@ -1522,6 +2007,19 @@ def _parse_status_line(line: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) and "phase" in parsed else None
+
+
+def _without_url_secrets(job: dict[str, Any], text: Any) -> Any:
+    """``text`` the child reported, without what the target's endpoint URL holds beyond
+    its address. Unchanged when the URL holds nothing else."""
+    from simulate.services.agent_definition import websocket_url_secrets
+    from simulate.services.hosted_harness_diagnostics import redact_log_text
+
+    target = (job.get("spec") or {}).get("target") or {}
+    secrets = websocket_url_secrets((target.get("config") or {}).get("url"))
+    if not secrets or not isinstance(text, str):
+        return text
+    return redact_log_text(text, secrets)
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:

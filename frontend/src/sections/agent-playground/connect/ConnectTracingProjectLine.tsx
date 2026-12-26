@@ -402,7 +402,7 @@ export default function ConnectTracingProjectLine({
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -454,6 +454,8 @@ export default function ConnectTracingProjectLine({
 export interface HostedObservabilityRowProps {
   agentName?: string;
   observabilityEnabled: boolean;
+  /** This deployment does not let call import be turned on. */
+  importUnavailable?: boolean;
   onObservabilityChange: (enabled: boolean) => void;
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
@@ -473,6 +475,7 @@ export interface HostedObservabilityRowProps {
 export function HostedObservabilityRow({
   agentName = "",
   observabilityEnabled,
+  importUnavailable = false,
   onObservabilityChange,
   value,
   onChange,
@@ -594,6 +597,15 @@ export function HostedObservabilityRow({
               "Off. A new tracing project named after this agent is still created when you connect. Turn observability on later to pull calls in."
             )}
           </Typography>
+          {importUnavailable && (
+            <Typography
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
+            >
+              Provider-import observability is unavailable on this deployment.
+              Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend
+              environment to pull calls into Observe.
+            </Typography>
+          )}
         </Box>
         <Button
           size="small"
@@ -608,7 +620,7 @@ export function HostedObservabilityRow({
         <Switch
           size="small"
           checked={observabilityEnabled}
-          disabled={disabled}
+          disabled={disabled || importUnavailable}
           onChange={(e) => changeObservability(e.target.checked)}
           inputProps={{ "aria-label": "Enable observability" }}
         />

@@ -18,7 +18,7 @@ import {
 // The create wizard's preview chart spans the selected time window. The
 // preview returns only the buckets that hold data; with one bucket the chart
 // fitted its axis around that point and ran it days past today with 7D
-// selected (OME-146 alerts-wizard step 2).
+// selected (alerts-wizard step 2).
 
 // The graph was read at 12:00:20 UTC on 29 Nov, so the read minute ends at
 // 12:01.

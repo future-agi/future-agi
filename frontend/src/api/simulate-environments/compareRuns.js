@@ -1,8 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { compareRunsKeyPrefix } from "./runEvals";
 import { buildTraceColumns, mapCallRow, mapGroupAggregates } from "./runCalls";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * Two to eight finished runs of one environment, scenario by scenario. The
@@ -245,6 +254,21 @@ const retryServerFailures = (failureCount, error) => {
 };
 
 /**
+ * The one refusal that passes by itself: a run is still going, or its finished
+ * calls are being graded again. Every other refusal answers the same way.
+ */
+export const isWaitingForRun = (error) =>
+  error?.error === "comparison_run_unfinished";
+
+// Whether asking again will bring something new. A completed run can still
+// have calls scoring (an eval added later, a re-grade). Any other failure ends
+// it: the last data would keep it pending.
+const isMoving = ({ status, error, data }) =>
+  status === "error"
+    ? isWaitingForRun(error)
+    : (data?.runs ?? []).some((run) => run?.summary?.scoring?.pending > 0);
+
+/**
  * @param {string} envId
  * @param {string[]} runIds  First = baseline.
  * @param {{ page?: number, pageSize?: number, search?: string, filters?: Object, groupBy?: string, ordering?: string }} [opts]
@@ -258,20 +282,42 @@ export function compareRunsQueryOptions(envId, runIds, opts) {
     placeholderData: keepPreviousData,
     retry: retryServerFailures,
     staleTime: 1000 * 60 * 5,
-    // A completed run can still have calls scoring (an eval added later, a
-    // re-grade), so poll until none has any pending. A failed refetch stops
-    // it: the last data would keep it pending.
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      query.state.status !== "error" &&
-      (query.state.data?.runs ?? []).some(
-        (run) => run?.summary?.scoring?.pending > 0,
-      )
-        ? 3000
-        : false,
+      isMoving(query.state) ? MIN_FALLBACK_POLL_MS : false,
     meta: { errorHandled: true },
   };
 }
 
 export function useCompareRuns(envId, runIds, opts) {
-  return useQuery(compareRunsQueryOptions(envId, runIds, opts));
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && runIds.length >= 2;
+  const runIdSet = new Set(runIds.map(String));
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+      Boolean(event.test_execution_id) &&
+      runIdSet.has(String(event.test_execution_id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: [...compareRunsKeyPrefix, envId],
+      });
+    },
+  });
+
+  return useQuery({
+    ...compareRunsQueryOptions(envId, runIds, opts),
+    refetchInterval: (queryState) => {
+      const active = isMoving(queryState.state);
+      // With the socket up too: scoring that the server's sweep closes on a
+      // finished run sends no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
+    },
+  });
 }

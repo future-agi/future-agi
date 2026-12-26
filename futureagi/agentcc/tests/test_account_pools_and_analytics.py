@@ -12,10 +12,12 @@ from agentcc.services import account_pool_persistence as persistence
 from agentcc.services.account_pool_persistence import _decrypt_payload, _encrypt_payload
 from agentcc.views.account_pool_analytics import AccountPoolsAnalyticsView
 from agentcc.views.account_pools import (
+    OAUTH_COOKIE_NAME,
     AccountPoolOAuthExchangeView,
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
     AccountPoolsHealthView,
+    AccountPoolsOAuthCallbackView,
     AccountPoolsOAuthRefreshView,
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
@@ -270,7 +272,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "errors": 1,
                         "sample_provider": "openai-codex",
                         "sample_label": "Team Codex",
-                        "sample_scope": "workspace",
+                        "sample_scope": "workspace_pool",
                     }
                 ]
             elif fields == ("_acc_id", "_eff_model"):
@@ -427,6 +429,8 @@ def test_analytics_sql_queries_compile_with_group_by_distinct_and_limits():
         base_sql = str(qs.query)
         assert "user_id" in base_sql
         assert "account_pool_id" in base_sql
+        # The gateway's recorded scope of a shared account is "workspace_pool".
+        assert ("workspace_pool" in base_sql) == (scope_key == "workspace")
 
         empty_text = Value("", output_field=TextField())
         acc_sql = str(
@@ -626,6 +630,7 @@ def test_list_hides_api_key_accounts_and_shows_owner_names():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
@@ -656,6 +661,7 @@ def test_list_rehydrates_only_accounts_missing_from_gateway():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=persisted),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway") as rehydrate,
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway") as rehydrate_cfg,
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway") as rehydrate_pol,
@@ -686,7 +692,7 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     gw = MagicMock()
     gw.account_pools_request.side_effect = [
         (200, {"strategy": "round_robin", "fallback_to_byok": True}),  # GET
-        (200, {}),  # replayed PUT
+        (200, {}),  # the replay
     ]
     stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
     req = factory.get("/agentcc/account-pools/policy")
@@ -695,10 +701,48 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     assert resp.status_code == 200
     assert resp.data["fallback_to_byok"] is False
     assert resp.data["allow_shared_codex_subscriptions"] is True
-    put_call = gw.account_pools_request.call_args_list[1]
-    assert put_call.args[0] == "PUT"
+    replay = gw.account_pools_request.call_args_list[1]
+    # The gateway routes GET and POST here, no PUT (routes_account_pools.go).
+    assert replay.args == ("POST", "/-/account-pools/policy")
     # The Django-owned flag is never sent to the gateway.
-    assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
+    assert replay.kwargs["json_body"] == {"fallback_to_byok": False}
+
+
+def test_policy_get_replays_nothing_for_a_row_with_only_the_codex_flag():
+    # What a row saved up to v1.68.0 holds: the gateway refused the forwarded
+    # PUT, so only the flag Django keeps itself was ever stored.
+    gw = MagicMock()
+    gateway_policy = {
+        "strategy": "cache_sticky_balanced",
+        "managed_prompt_caching": True,
+        "soft_balance_cap_pct": 80,
+        "sticky_affinity_ttl_sec": 600,
+        "fallback_to_byok": True,
+    }
+    gw.account_pools_request.return_value = (200, gateway_policy)
+    stored = {"allow_shared_codex_subscriptions": True}
+    req = factory.get("/agentcc/account-pools/policy")
+    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+        resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
+    assert resp.data == {**gateway_policy, **stored}
+    assert gw.account_pools_request.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "choice", [{"strategy": "least_utilized"}, {"fallback_to_byok": False}]
+)
+def test_policy_put_from_the_console_reaches_the_gateway_and_is_saved(choice):
+    gw = MagicMock()
+    answer = {"strategy": "cache_sticky_balanced", "fallback_to_byok": True, **choice}
+    gw.account_pools_request.return_value = (200, answer)
+    req = factory.put("/p", choice, format="json")
+    resp, persist_policy, _ = _call(AccountPoolsPolicyView, req, gw, role="admin")
+    assert resp.status_code == 200
+    assert resp.data == answer
+    call = gw.account_pools_request.call_args
+    assert call.args == ("POST", "/-/account-pools/policy")
+    assert call.kwargs["json_body"] == choice
+    persist_policy.assert_called_once_with("org-1", choice)
 
 
 def test_policy_get_skips_replay_when_gateway_already_matches():
@@ -811,6 +855,27 @@ def test_oauth_start_reports_missing_client_so_ui_can_open_client_form():
     with patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=0):
         resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
     assert resp.data["error"]["code"] == "oauth_client_not_configured"
+
+
+def test_oauth_start_passes_on_what_the_gateway_store_needs():
+    """The 503 of a gateway that cannot write its account store, word for word
+    (accountpool/handlers.go): no rule for sign-in errors may reword it."""
+    error = {
+        "code": "pool_store_unavailable",
+        "message": "This gateway has no writable place to keep connected accounts. "
+        "Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, "
+        "then restart it.",
+        "type": "account_pool_error",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (503, {"error": error})
+    req = factory.post(
+        "/s", {"provider": "anthropic-oauth", "scope": "personal"}, format="json"
+    )
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+
+    assert resp.status_code == 503
+    assert resp.data == {"error": error}
 
 
 def test_oauth_start_replays_persisted_client_config_and_retries_once():
@@ -1253,3 +1318,859 @@ def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
     assert legacy_empty_auth.deleted is True
     assert valid_oauth.deleted is False
     assert gw_client.account_pools_request.call_count == 2
+
+
+def test_migrate_legacy_account_pool_api_keys_cli_defaults_dry_run_and_keeps_failed_rows():
+    import json
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    def _make_legacy_row(gw_id: str = "acc_legacy_key"):
+        return SimpleNamespace(
+            gateway_account_id=gw_id,
+            organization_id="org-1",
+            owner_user_id="user-1",
+            provider="openai",
+            label="Legacy Key",
+            auth_type="api_key",
+            encrypted_credentials=_encrypt_payload({"api_key": "sk-old"}),
+            deleted=False,
+            save=MagicMock(),
+        )
+
+    # 1. Default CLI (no --apply) must be report-only dry-run.
+    row_default = _make_legacy_row()
+    buf_default = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_default],
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", stdout=buf_default)
+    summary_default = json.loads(buf_default.getvalue())
+    assert summary_default["dry_run"] is True
+    assert summary_default["flagged_count"] == 1
+    assert summary_default["removed_from_mirror"] == 0
+    assert row_default.deleted is False
+    row_default.save.assert_not_called()
+
+    # 2. --dry-run overrides --apply.
+    row_override = _make_legacy_row()
+    buf_override = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_override],
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys",
+            "--apply",
+            "--dry-run",
+            stdout=buf_override,
+        )
+    assert json.loads(buf_override.getvalue())["dry_run"] is True
+    assert row_override.deleted is False
+
+    # 3. Gateway failure (500) must leave mirror row active and raise CommandError.
+    row_fail = _make_legacy_row("acc_fail")
+    failing_client = MagicMock()
+    failing_client.account_pools_request.return_value = (500, {"error": "boom"})
+    buf_fail = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_fail],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=failing_client,
+        ),
+        pytest.raises(CommandError, match="mirror rows were left active"),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_fail)
+    fail_summary = json.loads(buf_fail.getvalue())
+    assert fail_summary["removed_from_gateway"] == 0
+    assert fail_summary["removed_from_mirror"] == 0
+    assert len(fail_summary["gateway_errors"]) == 1
+    assert row_fail.deleted is False
+    row_fail.save.assert_not_called()
+
+    # 4. Missing gateway client must leave mirror row active and raise CommandError.
+    row_missing_client = _make_legacy_row("acc_no_client")
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_missing_client],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=None,
+        ),
+        pytest.raises(CommandError, match="gateway account pool"),
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys", "--apply", stdout=StringIO()
+        )
+    assert row_missing_client.deleted is False
+
+    # 5. --apply with gateway 200 soft-deletes mirror row cleanly.
+    row_ok = _make_legacy_row("acc_ok")
+    ok_client = MagicMock()
+    ok_client.account_pools_request.return_value = (200, {"status": "deleted"})
+    buf_ok = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_ok],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=ok_client,
+        ),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_ok)
+    ok_summary = json.loads(buf_ok.getvalue())
+    assert ok_summary["dry_run"] is False
+    assert ok_summary["removed_from_gateway"] == 1
+    assert ok_summary["removed_from_mirror"] == 1
+    assert row_ok.deleted is True
+
+
+@pytest.mark.parametrize(
+    "role, level, pool_role",
+    [
+        ("Owner", 15, "owner"),
+        ("Admin", 8, "admin"),
+        ("Member", 3, "member"),
+        ("Viewer", 1, "member"),
+        # Stored by an older migration: a workspace admin is an org Member.
+        ("workspace_admin", 8, "member"),
+        ("workspace_admin", None, "member"),
+        ("Admin", None, "admin"),
+        ("Owner", None, "owner"),
+    ],
+)
+def test_pool_role_follows_the_organization_level(role, level, pool_role):
+    from accounts.models.organization_membership import OrganizationMembership
+    from agentcc.views.account_pools import _pool_role
+
+    membership = OrganizationMembership(role=role, level=level)
+
+    assert _pool_role(membership.level_or_legacy) == pool_role
+
+
+def test_pool_role_without_a_level_is_member():
+    from agentcc.views.account_pools import _pool_role
+
+    assert _pool_role(0) == "member"
+
+
+def _caller_role(membership, *, organization_role="", legacy_org=False, rows=False):
+    """The role _verified_caller_context sends for a real User whose active
+    membership in the organization is ``membership`` (or none)."""
+    import uuid
+
+    from accounts.models.user import User
+    from agentcc.views.account_pools import _proxy_headers, _verified_caller_context
+
+    org = SimpleNamespace(id=uuid.uuid4())
+    user = User(organization_role=organization_role)
+    if legacy_org:
+        user.organization_id = org.id
+    request = SimpleNamespace(user=user)
+    with (
+        patch(f"{_VIEWS}.get_request_organization", return_value=org),
+        patch.object(User, "get_membership", return_value=membership),
+        patch(
+            "accounts.models.user.OrganizationMembership._base_manager.filter"
+        ) as any_rows,
+    ):
+        any_rows.return_value.exists.return_value = rows
+        caller, err = _verified_caller_context(request)
+
+    assert err is None
+    headers = _proxy_headers(*caller)
+    assert headers["X-User-Role"] == caller[2]
+    assert headers["X-Account-Pool-Role"] == caller[2]
+    return caller[2]
+
+
+def test_caller_context_sends_member_for_an_org_level_workspace_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="workspace_admin", level=8)
+
+    assert _caller_role(membership) == "member"
+
+
+def test_caller_context_sends_admin_for_an_organization_admin():
+    from accounts.models.organization_membership import OrganizationMembership
+
+    membership = OrganizationMembership(role="Admin", level=8)
+
+    assert _caller_role(membership) == "admin"
+
+
+@pytest.mark.parametrize(
+    "organization_role, pool_role",
+    [("Owner", "owner"), ("Admin", "admin"), ("workspace_admin", "member")],
+)
+def test_caller_context_reads_a_legacy_account_role(organization_role, pool_role):
+    """An account from before organization memberships (no membership row,
+    its organization set on the user) keeps its organization role."""
+    role = _caller_role(None, organization_role=organization_role, legacy_org=True)
+
+    assert role == pool_role
+
+
+def test_caller_context_gives_no_legacy_role_with_an_inactive_membership():
+    role = _caller_role(None, organization_role="Owner", legacy_org=True, rows=True)
+
+    assert role == "member"
+
+
+@pytest.mark.parametrize("scope", [None, "", "  "])
+def test_a_blank_scope_reaches_the_gateway_as_personal(scope):
+    body = {
+        "provider": "openai-codex",
+        "auth_type": "oauth",
+        "credentials": {"access_token": "tok"},
+    }
+    if scope is not None:
+        body["scope"] = scope
+
+    resp, gw, _ = _create(body, role="admin")
+
+    assert resp.status_code == 201
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_oauth_start_with_a_blank_scope_reaches_the_gateway_as_personal():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"authorize_url": "https://a"})
+    start = factory.post("/s", {"provider": "codex", "scope": ""}, format="json")
+
+    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw, role="admin")
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == "personal"
+
+
+def test_patch_with_a_blank_scope_keeps_the_stored_scope():
+    """A blank scope on update is not a scope change: it reaches the gateway
+    and the persisted record as sent, and both keep the stored scope."""
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (200, {"account": {"id": "acc_1"}})
+    req = factory.patch("/agentcc/account-pools/acc_1", {"scope": ""}, format="json")
+
+    with patch(f"{_VIEWS}.update_persisted_account") as update_record:
+        resp, _, _ = _call(
+            AccountPoolsDetailView, req, gw, role="admin", account_id="acc_1"
+        )
+
+    assert resp.status_code == 200
+    sent = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["scope"] == ""
+    update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})
+
+
+def test_list_merges_persisted_and_gateway_oauth_client_configs_without_secrets():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "accounts": [],
+            "oauth_client_configs": [
+                {
+                    "provider": "github-models",
+                    "client_id": "gh-cid-1",
+                    "has_secret": True,
+                }
+            ],
+        },
+    )
+    req = factory.get("/agentcc/account-pools")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(
+            f"{_VIEWS}.list_persisted_oauth_client_configs",
+            return_value=[
+                {
+                    "provider": "google-oauth",
+                    "client_id": "g-cid-1",
+                    "redirect_uri": "",
+                    "configured": True,
+                    "has_secret": True,
+                }
+            ],
+        ),
+        patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.status_code == 200
+    configs = {c["provider"]: c for c in resp.data["oauth_client_configs"]}
+    assert configs["google-oauth"]["client_id"] == "g-cid-1"
+    assert configs["github-models"]["client_id"] == "gh-cid-1"
+    assert "client_secret" not in configs["google-oauth"]
+
+
+def test_oauth_start_strips_raw_invalid_input_prefix():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {"error": {"message": "invalid input: unsupported scope requested"}},
+    )
+    req = factory.post("/s", {"provider": "google-oauth"}, format="json")
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+    assert resp.status_code == 400
+    assert "invalid input:" not in resp.data["error"]["message"].lower()
+    assert resp.data["error"]["message"] == "Unsupported scope requested"
+
+
+def test_oauth_exchange_maps_expired_state_and_strips_raw_invalid_input():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {
+            "error": {
+                "code": "invalid_oauth_state",
+                "message": "invalid input: state expired",
+            }
+        },
+    )
+    req = factory.post(
+        "/e",
+        {"provider": "google-oauth", "code": "c1", "state": "s1"},
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolOAuthExchangeView, req, gw)
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "invalid_oauth_state"
+    assert "invalid input:" not in resp.data["error"]["message"].lower()
+    assert "Connect OAuth Account" in resp.data["error"]["message"]
+
+
+@pytest.mark.django_db
+def test_list_persisted_oauth_client_configs_reads_db_secret_free(organization):
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="GitHub",
+        client_id=" gh-client ",
+        encrypted_client_secret=b"ciphertext",
+        redirect_uri="http://localhost:3031/dashboard/gateway/accounts",
+    )
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="xai",
+        client_id="xai-client",
+        deleted=True,
+    )
+
+    configs = persistence.list_persisted_oauth_client_configs(organization.id)
+
+    assert configs == [
+        {
+            "provider": "github",
+            "client_id": "gh-client",
+            "redirect_uri": "http://localhost:3031/dashboard/gateway/accounts",
+            "configured": True,
+            "has_secret": True,
+        }
+    ]
+
+
+def test_claude_oauth_start_allows_workspace_pool_without_codex_policy_and_omits_redirect_uri():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "authorization_url": "https://claude.ai/oauth/authorize?state=st-claude-1",
+            "state": "st-claude-1",
+            "needs_manual_callback": True,
+            "redirect_uri": "https://platform.claude.com/oauth/code/callback",
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/start",
+        {"provider": "anthropic-oauth", "scope": "workspace_pool"},
+        format="json",
+    )
+    resp, _, _ = _call(
+        AccountPoolsOAuthStartView,
+        req,
+        gw,
+        policy={"allow_shared_codex_subscriptions": False},
+    )
+    assert resp.status_code == 200
+    sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent_body["provider"] == "anthropic-oauth"
+    assert sent_body["scope"] == "workspace_pool"
+    assert "redirect_uri" not in sent_body
+    assert (
+        resp.data["authorization_url"]
+        == "https://claude.ai/oauth/authorize?state=st-claude-1"
+    )
+    assert resp.data["state"] == "st-claude-1"
+    assert resp.data["needs_manual_callback"] is True
+    assert (
+        resp.data["redirect_uri"] == "https://platform.claude.com/oauth/code/callback"
+    )
+    assert OAUTH_COOKIE_NAME in resp.cookies
+
+
+@pytest.mark.django_db
+def test_claude_oauth_exchange_persists_provider_scope_encrypted_creds_and_strips_response(
+    organization,
+):
+    from agentcc.models.account_pool import AgentccAccountPoolRecord
+
+    claude_creds = {
+        "access_token": "sk-ant-oat01-secret",
+        "refresh_token": "sk-ant-ort01-secret",
+        "token_url": "https://platform.claude.com/v1/oauth/token",
+        "client_id": "claude-public-client-id",
+        "expires_at": "2026-12-22T00:00:00Z",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "anthropic-oauth",
+            "state": "st-claude-2",
+            "account": {
+                "id": "acc_claude_ws_1",
+                "provider": "anthropic",
+                "oauth_provider": "anthropic-oauth",
+                "label": "Team Claude",
+                "auth_type": "oauth",
+                "scope": "workspace_pool",
+            },
+            "credentials": dict(claude_creds),
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {"code": "auth-code-1", "state": "st-claude-2"},
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=((str(organization.id), "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.get_persisted_pool_policy", return_value={}),
+    ):
+        resp = AccountPoolOAuthExchangeView.as_view()(req)
+
+    assert resp.status_code == 200
+    assert "credentials" not in resp.data
+    assert "credentials" not in (resp.data.get("account") or {})
+    assert gw.account_pools_request.call_args.kwargs["json_body"] == {
+        "code": "auth-code-1",
+        "state": "st-claude-2",
+    }
+
+    rec = AgentccAccountPoolRecord.objects.get(
+        organization_id=organization.id, gateway_account_id="acc_claude_ws_1"
+    )
+    assert rec.provider == "anthropic"
+    assert rec.oauth_provider == "anthropic-oauth"
+    assert rec.scope == "workspace_pool"
+    assert _decrypt_payload(rec.encrypted_credentials) == claude_creds
+
+
+def test_claude_oauth_exchange_fallback_uses_body_provider_not_codex():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "anthropic-oauth",
+            "account": {
+                "id": "acc_claude_fallback_1",
+                "provider": "anthropic",
+                "scope": "workspace_pool",
+            },
+            "credentials": {"access_token": "sk-ant-oat01-fb"},
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {
+            "callback_url": "https://platform.claude.com/oauth/code/callback?code=c1&state=s1",
+            "state": "s1",
+        },
+        format="json",
+    )
+    resp, _, persist_record = _call(AccountPoolOAuthExchangeView, req, gw)
+
+    assert resp.status_code == 200
+    assert gw.account_pools_request.call_args.kwargs["json_body"] == {
+        "callback_url": "https://platform.claude.com/oauth/code/callback?code=c1&state=s1",
+        "state": "s1",
+    }
+    persist_record.assert_called_once()
+    assert persist_record.call_args.kwargs["provider"] == "anthropic"
+    assert persist_record.call_args.kwargs["oauth_provider"] == "anthropic-oauth"
+    assert persist_record.call_args.kwargs["oauth_provider"] != "openai-codex"
+
+
+def test_claude_oauth_refresh_persists_refreshed_credentials_and_strips_response():
+    refreshed_creds = {
+        "access_token": "sk-ant-oat01-refreshed",
+        "refresh_token": "sk-ant-ort01-refreshed",
+        "token_url": "https://platform.claude.com/v1/oauth/token",
+        "client_id": "claude-public-client-id",
+        "expires_at": "2026-12-23T00:00:00Z",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "account": {
+                "id": "acc_claude_1",
+                "provider": "anthropic",
+                "oauth_provider": "anthropic-oauth",
+                "credentials": dict(refreshed_creds),
+            },
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/acc_claude_1/oauth/refresh", {}, format="json"
+    )
+    with patch(f"{_VIEWS}.update_persisted_account") as upd:
+        resp, _, _ = _call(
+            AccountPoolsOAuthRefreshView, req, gw, account_id="acc_claude_1"
+        )
+
+    assert resp.status_code == 200
+    assert "credentials" not in resp.data
+    assert "credentials" not in (resp.data.get("account") or {})
+    upd.assert_called_once_with(
+        "org-1",
+        "acc_claude_1",
+        {"credentials": refreshed_creds},
+    )
+
+
+def test_device_flow_oauth_start_passes_flow_and_base_url_and_returns_device_payload():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "flow": "device_code",
+            "provider": "github-models",
+            "state": "st-dev-1",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://github.com/login/device",
+            "verification_uri_complete": "https://github.com/login/device?user_code=ABCD-1234",
+            "interval": 5,
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/start",
+        {
+            "provider": "github-models",
+            "flow": "device_code",
+            "scope": "workspace_pool",
+            "base_url": "https://models.inference.ai.azure.com",
+        },
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+
+    assert resp.status_code == 200
+    sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
+    assert sent_body["flow"] == "device_code"
+    assert sent_body["base_url"] == "https://models.inference.ai.azure.com"
+    assert sent_body["scope"] == "workspace_pool"
+    assert resp.data["flow"] == "device_code"
+    assert resp.data["user_code"] == "ABCD-1234"
+    assert resp.data["verification_uri"] == "https://github.com/login/device"
+    assert (
+        resp.data["verification_uri_complete"]
+        == "https://github.com/login/device?user_code=ABCD-1234"
+    )
+    assert resp.data["interval"] == 5
+    assert resp.data["state"] == "st-dev-1"
+    assert OAUTH_COOKIE_NAME in resp.cookies
+
+
+@pytest.mark.parametrize("pending_status", ["authorization_pending", "slow_down"])
+def test_device_flow_oauth_exchange_202_does_not_persist_account(pending_status):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        202,
+        {
+            "status": pending_status,
+            "pending": True,
+            "state": "st-dev-2",
+            "interval": 10 if pending_status == "slow_down" else 5,
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {"state": "st-dev-2", "provider": "github-models"},
+        format="json",
+    )
+    resp, _, persist_record = _call(AccountPoolOAuthExchangeView, req, gw)
+
+    assert resp.status_code == 202
+    assert resp.data["status"] == pending_status
+    assert resp.data["pending"] is True
+    assert resp.data["state"] == "st-dev-2"
+    persist_record.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_device_flow_oauth_exchange_200_persists_base_url_and_strips_credentials(
+    organization,
+):
+    from agentcc.models.account_pool import AgentccAccountPoolRecord
+
+    creds = {
+        "access_token": "ghu_device_secret",
+        "refresh_token": "ghr_device_secret",
+        "resource_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    }
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "github-models",
+            "state": "st-dev-3",
+            "account": {
+                "id": "acc_dev_gh_1",
+                "provider": "github",
+                "oauth_provider": "github-models",
+                "label": "Team GitHub Models",
+                "auth_type": "oauth",
+                "scope": "workspace_pool",
+                "base_url": "https://models.inference.ai.azure.com",
+            },
+            "credentials": dict(creds),
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {"state": "st-dev-3", "provider": "github-models"},
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=((str(organization.id), "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.get_persisted_pool_policy", return_value={}),
+    ):
+        resp = AccountPoolOAuthExchangeView.as_view()(req)
+
+    assert resp.status_code == 200
+    assert "credentials" not in resp.data
+    assert "credentials" not in (resp.data.get("account") or {})
+    rec = AgentccAccountPoolRecord.objects.get(
+        organization_id=organization.id, gateway_account_id="acc_dev_gh_1"
+    )
+    assert rec.provider == "github"
+    assert rec.oauth_provider == "github-models"
+    assert rec.base_url == "https://models.inference.ai.azure.com"
+    assert _decrypt_payload(rec.encrypted_credentials) == creds
+
+
+@pytest.mark.parametrize(
+    "error_code, expected_fragment",
+    [
+        ("oauth_expired_token", "device sign-in code expired"),
+        ("oauth_access_denied", "Authorization was cancelled"),
+    ],
+)
+def test_oauth_exchange_translates_device_flow_errors(error_code, expected_fragment):
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {"error": {"code": error_code, "message": "raw provider error"}},
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {"provider": "github-models", "state": "st-err-1"},
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolOAuthExchangeView, req, gw)
+
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == error_code
+    assert expected_fragment in resp.data["error"]["message"]
+
+
+def test_rehydrate_preserves_base_url_and_credentials_resource_url():
+    creds = {
+        "access_token": "tok-qwen",
+        "refresh_token": "rt-qwen",
+        "resource_url": "https://portal.qwen.ai/v1",
+    }
+    rec = SimpleNamespace(
+        gateway_account_id="acc_qwen_1",
+        provider="qwen",
+        label="Team Qwen",
+        auth_type="oauth",
+        scope="workspace_pool",
+        owner_user_id="user-1",
+        base_url="https://custom.azure.example/openai/v1",
+        models_list=[],
+        user_models=[],
+        discovered_models=[],
+        models_verified=False,
+        paused=False,
+        oauth_provider="qwen-oauth",
+        priority=1,
+        weight=1,
+        daily_token_cap=0,
+        monthly_usd_cap=0.0,
+        encrypted_credentials=_encrypt_payload(creds),
+    )
+    client = MagicMock()
+    client.account_pools_request.return_value = (201, {})
+    with patch.object(
+        persistence.AgentccAccountPoolRecord.objects, "filter", return_value=[rec]
+    ):
+        count = persistence.rehydrate_org_accounts_to_gateway(
+            client, "org-1", {"X-Org-ID": "org-1"}, existing_ids=[]
+        )
+
+    assert count == 1
+    sent = client.account_pools_request.call_args.kwargs["json_body"]
+    assert sent["base_url"] == "https://custom.azure.example/openai/v1"
+    assert sent["credentials"]["resource_url"] == "https://portal.qwen.ai/v1"
+
+
+@pytest.mark.django_db
+def test_oauth_exchange_persists_oauth_scopes_and_rehydrates_and_exports_them(
+    organization,
+):
+    from agentcc.models.account_pool import AgentccAccountPoolRecord
+
+    scopes = ["read:user", "models:read"]
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "github-models",
+            "state": "st-scopes-ex",
+            "account": {
+                "id": "acc_scopes_exchange_1",
+                "provider": "github",
+                "oauth_provider": "github-models",
+                "label": "GitHub Scopes",
+                "auth_type": "oauth",
+                "scope": "workspace_pool",
+                "oauth_scopes": scopes,
+            },
+            "credentials": {
+                "access_token": "ghu_scope_tok",
+                "refresh_token": "ghr_scope_tok",
+            },
+        },
+    )
+    req = factory.post(
+        "/agentcc/account-pools/oauth/exchange",
+        {"state": "st-scopes-ex", "code": "code-scopes", "provider": "github-models"},
+        format="json",
+    )
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=((str(organization.id), "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.get_persisted_pool_policy", return_value={}),
+    ):
+        resp = AccountPoolOAuthExchangeView.as_view()(req)
+
+    assert resp.status_code == 200
+    rec = AgentccAccountPoolRecord.objects.get(
+        organization_id=organization.id,
+        gateway_account_id="acc_scopes_exchange_1",
+    )
+    assert rec.oauth_scopes == scopes
+
+    rehydrate_client = MagicMock()
+    rehydrate_client.account_pools_request.return_value = (201, {})
+    count = persistence.rehydrate_org_accounts_to_gateway(
+        rehydrate_client, organization.id, {"X-Org-ID": str(organization.id)}
+    )
+    assert count == 1
+    rehydrate_body = rehydrate_client.account_pools_request.call_args.kwargs[
+        "json_body"
+    ]
+    assert rehydrate_body["oauth_scopes"] == scopes
+
+    exported = persistence.export_internal_rehydration_state()
+    exported_rows = [
+        row
+        for row in exported["accounts"]
+        if row["workspace_id"] == str(organization.id)
+        and row["account"]["id"] == "acc_scopes_exchange_1"
+    ]
+    assert len(exported_rows) == 1
+    assert exported_rows[0]["account"]["oauth_scopes"] == scopes
+
+
+@pytest.mark.django_db
+def test_oauth_callback_persists_oauth_scopes(organization):
+    from agentcc.models.account_pool import AgentccAccountPoolRecord
+
+    scopes = ["read:user", "models:read"]
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "provider": "github-models",
+            "account": {
+                "id": "acc_scopes_callback_1",
+                "provider": "github",
+                "oauth_provider": "github-models",
+                "label": "GitHub Callback Scopes",
+                "auth_type": "oauth",
+                "scope": "personal",
+                "oauth_scopes": scopes,
+            },
+            "credentials": {
+                "access_token": "ghu_cb_tok",
+                "refresh_token": "ghr_cb_tok",
+            },
+        },
+    )
+    req = factory.get(
+        "/agentcc/account-pools/oauth/callback?code=cb-code&state=cb-state"
+    )
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=((str(organization.id), "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+    ):
+        resp = AccountPoolsOAuthCallbackView.as_view()(req)
+
+    assert resp.status_code == 200
+    rec = AgentccAccountPoolRecord.objects.get(
+        organization_id=organization.id,
+        gateway_account_id="acc_scopes_callback_1",
+    )
+    assert rec.oauth_scopes == scopes

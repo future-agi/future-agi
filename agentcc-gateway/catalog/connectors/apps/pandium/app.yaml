@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pandium"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pandium"
 description: "Code-first embedded integration hub orchestrating multi-tenant sync schedules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.pandium.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.pandium.com"

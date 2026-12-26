@@ -246,7 +246,7 @@ const BudgetEnforcementCard = ({ gatewayId, budgets, sectionsEnforced }) => {
               >
                 <Typography
                   component="h3"
-                  sx={{ fontSize: 14, fontWeight: 600, lineHeight: "20px" }}
+                  sx={{ fontSize: 13, fontWeight: 600, lineHeight: "18px" }}
                 >
                   Daily admission caps
                 </Typography>

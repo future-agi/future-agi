@@ -1,7 +1,8 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, renderHook, screen } from "@testing-library/react";
+import { render, renderHook, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 const mockAuth = {
   user: {
@@ -34,6 +35,11 @@ vi.mock("src/api/workspaces/list", () => ({
   useWorkspaceFromList: () => ({ workspace: null }),
 }));
 
+vi.mock("src/sections/omega/shell/useEarlyAccess", () => ({
+  hasRequestable: () => false,
+  useEarlyAccess: () => ({ data: undefined }),
+}));
+
 vi.mock("src/api/hostUpdates/host-update-status", () => ({
   useHostUpdateAccess: () => ({ allowed: false }),
 }));
@@ -64,10 +70,12 @@ vi.mock("src/sections/insights-hub/insightsHubFlag", () => ({
 import {
   AI_GATEWAY_CUE,
   OPENS_AI_GATEWAY_TEXT,
+  SETTINGS_PATHS_OPENING_AI_GATEWAY,
   annotateGatewaySettingsItem,
   isGatewaySettingsPath,
   useNavSettingsData,
 } from "../config-navigation";
+import { NavSectionVertical } from "src/components/nav-section";
 import SettingsLayout, {
   SettingsTabLabel,
   buildSettingsLayoutTabs,
@@ -91,9 +99,22 @@ describe("Settings nav gateway cue & label alignment", () => {
       isCloud: true,
     });
 
+    const gatewayBound = [...navItems, ...layoutTabs].filter((item) =>
+      isGatewaySettingsPath(item.path),
+    );
+    // Settings → Connectors redirects into AI Gateway, so the check is never
+    // empty while that route stays a redirect.
+    expect(gatewayBound.map((item) => item.path)).toContain(
+      "/dashboard/settings/connectors",
+    );
+
     for (const item of [...navItems, ...layoutTabs]) {
       if (isGatewaySettingsPath(item.path)) {
-        expect(item.info, `Gateway Settings item ${item.title} (${item.path}) is missing cue`).toBeTruthy();
+        expect(
+          item.info,
+          `Gateway Settings item ${item.title} (${item.path}) is missing cue`,
+        ).toBeTruthy();
+        expect(item.infoDescription).toBe(OPENS_AI_GATEWAY_TEXT);
         const { unmount } = render(<>{item.info}</>);
         const cue = screen.getByTestId("opens-ai-gateway-cue");
         expect(cue).toHaveTextContent(AI_GATEWAY_CUE);
@@ -103,6 +124,60 @@ describe("Settings nav gateway cue & label alignment", () => {
         expect(item.info).toBeUndefined();
       }
     }
+  });
+
+  it("treats Settings paths that redirect into AI Gateway as gateway paths", () => {
+    for (const path of SETTINGS_PATHS_OPENING_AI_GATEWAY) {
+      expect(isGatewaySettingsPath(path)).toBe(true);
+      expect(isGatewaySettingsPath(`${path}/`)).toBe(true);
+      expect(isGatewaySettingsPath(`${path}?tab=mcp`)).toBe(true);
+    }
+    expect(isGatewaySettingsPath("/dashboard/settings/connectorsx")).toBe(
+      false,
+    );
+    expect(isGatewaySettingsPath("/dashboard/settings/integrations")).toBe(
+      false,
+    );
+    expect(isGatewaySettingsPath("/dashboard/settings/ai-providers")).toBe(
+      false,
+    );
+    expect(isGatewaySettingsPath("/dashboard/settings/sandboxes")).toBe(false);
+  });
+
+  it("shows the cue and an accessible description on gateway-bound links in the Settings menu", () => {
+    const { result } = renderHook(() => useNavSettingsData());
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <MemoryRouter initialEntries={["/dashboard/settings/profile-settings"]}>
+          <NavSectionVertical data={result.current} label="Settings" />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const connectors = screen.getByRole("link", { name: "Connectors" });
+    expect(connectors).toHaveAttribute(
+      "href",
+      "/dashboard/settings/connectors",
+    );
+    expect(connectors).toHaveAccessibleName("Connectors");
+    expect(connectors).toHaveAccessibleDescription(OPENS_AI_GATEWAY_TEXT);
+    const cue = within(connectors).getByTestId("opens-ai-gateway-cue");
+    expect(cue).toHaveTextContent(AI_GATEWAY_CUE);
+    expect(cue).toBeVisible();
+
+    // Settings pages that stay in Settings carry neither.
+    for (const name of ["Integrations", "AI Providers", "Usage & Billing"]) {
+      const link = screen.getByRole("link", { name });
+      expect(link).not.toHaveAccessibleDescription(OPENS_AI_GATEWAY_TEXT);
+      expect(
+        within(link).queryByTestId("opens-ai-gateway-cue"),
+      ).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByTestId("opens-ai-gateway-cue")).toHaveLength(
+      [...result.current.flatMap((s) => s.items || [])].filter((item) =>
+        isGatewaySettingsPath(item.path),
+      ).length,
+    );
   });
 
   it("attaches and renders the In AI Gateway cue on gateway-bound Settings tabs in SettingsLayout", () => {

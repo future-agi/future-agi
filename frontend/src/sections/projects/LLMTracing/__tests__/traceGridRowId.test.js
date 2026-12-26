@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getTraceGridRowId, traceIdsFromGridRowIds } from "../traceGridRowId";
+import {
+  getTraceGridRowId,
+  traceIdsFromGridRowIds,
+  traceRefsFromGridRowIds,
+} from "../traceGridRowId";
 
 const TRACE = "c3c582b0-627a-427d-832d-1f49655803fd";
 
@@ -50,5 +54,34 @@ describe("trace grid row ids", () => {
       "trace-2",
     ]);
     expect(traceIdsFromGridRowIds(undefined)).toEqual([]);
+  });
+
+  it("preserves per-row (projectId, traceId) pairs without collapsing cross-project copies", () => {
+    const rowId = (projectId, traceId) =>
+      getTraceGridRowId(
+        { trace_id: traceId, project_id: projectId },
+        { crossProject: true },
+      );
+
+    expect(
+      traceRefsFromGridRowIds(
+        [
+          rowId("project-a", TRACE),
+          rowId("project-b", TRACE),
+          rowId("project-a", TRACE),
+        ],
+        null,
+      ),
+    ).toEqual([
+      { traceId: TRACE, projectId: "project-a" },
+      { traceId: TRACE, projectId: "project-b" },
+    ]);
+
+    expect(
+      traceRefsFromGridRowIds(["trace-1", "", null, "trace-2"], "project-pin"),
+    ).toEqual([
+      { traceId: "trace-1", projectId: "project-pin" },
+      { traceId: "trace-2", projectId: "project-pin" },
+    ]);
   });
 });

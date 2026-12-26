@@ -6,11 +6,13 @@ import requests as http_requests
 import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.request_log_scope import limit_webhook_deliveries
 from agentcc.serializers.webhook import (
     AgentccWebhookEventSerializer,
     AgentccWebhookSerializer,
@@ -19,6 +21,13 @@ from agentcc.services.url_safety import (
     WEBHOOK_PRIVATE_URL_ERROR,
     build_ssrf_safe_session,
     ensure_public_http_url,
+)
+from agentcc.services.webhook_credential_access import (
+    WEBHOOK_CREDENTIALS_UNAVAILABLE,
+    read_delivery_material,
+)
+from agentcc.services.webhook_credential_storage import (
+    WebhookCredentialStorageError,
 )
 from agentcc.services.webhook_delivery import fixed_webhook_error
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -36,6 +45,13 @@ class AgentccWebhookViewSet(
     serializer_class = AgentccWebhookSerializer
     queryset = AgentccWebhook.no_workspace_objects.all()
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def list(self, request, *args, **kwargs):
         try:
@@ -122,12 +138,33 @@ class AgentccWebhookViewSet(
             }
             body = json.dumps(test_payload)
 
-            headers = {"Content-Type": "application/json"}
-            headers.update(instance.headers or {})
+            try:
+                material = read_delivery_material(instance)
+            except WebhookCredentialStorageError:
+                AgentccWebhookEvent.objects.create(
+                    organization=instance.organization,
+                    webhook=instance,
+                    event_type="test",
+                    payload=test_payload,
+                    status=AgentccWebhookEvent.FAILED,
+                    attempts=1,
+                    last_attempt_at=timezone.now(),
+                    last_error=WEBHOOK_CREDENTIALS_UNAVAILABLE,
+                )
+                return self._gm.success_response(
+                    {
+                        "status_code": None,
+                        "success": False,
+                        "error": WEBHOOK_CREDENTIALS_UNAVAILABLE,
+                    }
+                )
 
-            if instance.secret:
+            headers = {"Content-Type": "application/json"}
+            headers.update(material.headers or {})
+
+            if material.secret:
                 sig = hmac.new(
-                    instance.secret.encode(),
+                    material.secret.encode(),
                     body.encode(),
                     hashlib.sha256,
                 ).hexdigest()
@@ -203,8 +240,16 @@ class AgentccWebhookEventViewSet(
     queryset = AgentccWebhookEvent.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def get_queryset(self):
-        qs = super().get_queryset()
+        # Read by those who read the request's log (request_log_scope.py).
+        qs = limit_webhook_deliveries(super().get_queryset(), self.request)
         webhook_id = self.request.query_params.get("webhook_id")
         if webhook_id:
             qs = qs.filter(webhook_id=webhook_id)

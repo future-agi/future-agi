@@ -13,6 +13,7 @@ from django.core.management import call_command
 from rest_framework import status
 
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.why import RESCORE_CONFIG_KEY
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -24,6 +25,26 @@ def get_result(response):
     """Extract result from API response wrapper."""
     data = response.json()
     return data.get("result", data)
+
+
+# Instant eval settings without a question written as text.
+UNWRITTEN_QUESTIONS = (
+    {"question": ["Was it", "resolved?"]},
+    {"question": "   "},
+    {"reads": "transcript"},
+    "Was it resolved?",
+)
+
+
+@pytest.fixture
+def insights_hub(settings):
+    """Switches the Insights hub on or off for a self-hosted install."""
+
+    def switch(on):
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.INSIGHTS_HUB = on
+
+    return switch
 
 
 @pytest.mark.integration
@@ -142,6 +163,99 @@ class TestCustomEvalConfigCreateAPI:
         saved = CustomEvalConfig.objects.get(name="Path Mapping Config")
         assert saved.mapping == {"input": "input.value", "output": "output"}
 
+    def _create_instant(self, auth_client, project, eval_template, name, value):
+        return auth_client.post(
+            "/tracer/custom-eval-config/",
+            {
+                "project": str(project.id),
+                "eval_template": str(eval_template.id),
+                "name": name,
+                "mapping": {"input": "input.value", "output": "output"},
+                "config": {"instant_eval": value},
+            },
+            format="json",
+        )
+
+    def test_create_config_saves_instant_eval_only_with_a_text_question(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """With the Insights hub on, Instant eval settings are an object whose
+        question is text; a bare true or false still marks a config as
+        Instant eval's."""
+        insights_hub(True)
+
+        def create(name, instant_eval):
+            return self._create_instant(
+                auth_client, project, eval_template, name, instant_eval
+            )
+
+        for n, instant_eval in enumerate(UNWRITTEN_QUESTIONS):
+            rejected = create(f"Instant Config {n}", instant_eval)
+            assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+            assert "question written as text" in json.dumps(rejected.json())
+            assert not CustomEvalConfig.objects.filter(
+                name=f"Instant Config {n}"
+            ).exists()
+
+        asked = create("Instant Question", {"question": "Was it resolved?"})
+        assert asked.status_code == status.HTTP_200_OK
+        saved = CustomEvalConfig.objects.get(name="Instant Question")
+        assert saved.config["instant_eval"] == {"question": "Was it resolved?"}
+        marked = create("Instant Marker", True)
+        assert marked.status_code == status.HTTP_200_OK
+
+    def test_create_config_refuses_a_client_sent_rescore_marker_while_the_hub_is_on(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """The re-score marker is written by the service only: one sent by a
+        client is refused, even beside an Instant eval question that passes
+        on its own, and the same question without it is saved."""
+        insights_hub(True)
+        question = {"question": "Was it resolved?"}
+
+        def create(name, config):
+            return auth_client.post(
+                "/tracer/custom-eval-config/",
+                {
+                    "project": str(project.id),
+                    "eval_template": str(eval_template.id),
+                    "name": name,
+                    "mapping": {"input": "input.value", "output": "output"},
+                    "config": config,
+                },
+                format="json",
+            )
+
+        rejected = create(
+            "Rescore Marker",
+            {"instant_eval": question, RESCORE_CONFIG_KEY: {"side": "old"}},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "managed by the service" in json.dumps(rejected.json())
+        assert not CustomEvalConfig.objects.filter(name="Rescore Marker").exists()
+
+        accepted = create("Plain Question", {"instant_eval": question})
+        assert accepted.status_code == status.HTTP_200_OK
+        saved = CustomEvalConfig.objects.get(name="Plain Question")
+        assert RESCORE_CONFIG_KEY not in saved.config
+        assert saved.config["instant_eval"] == question
+
+    def test_create_config_saves_instant_eval_as_before_while_the_hub_is_off(
+        self, auth_client, project, eval_template, insights_hub
+    ):
+        """With the Insights hub off, the same settings are saved as they
+        always were."""
+        insights_hub(False)
+
+        for n, instant_eval in enumerate(UNWRITTEN_QUESTIONS):
+            name = f"Instant Config {n}"
+            created = self._create_instant(
+                auth_client, project, eval_template, name, instant_eval
+            )
+            assert created.status_code == status.HTTP_200_OK, created.content
+            saved = CustomEvalConfig.objects.get(name=name)
+            assert saved.config["instant_eval"] == instant_eval
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -187,6 +301,311 @@ class TestCustomEvalConfigPartialUpdateAPI:
             "input": "input.value",
             "output": "output",
         }
+
+    def test_partial_update_saves_instant_eval_only_with_a_text_question(
+        self, auth_client, custom_eval_config, insights_hub
+    ):
+        """With the Insights hub on, Instant eval settings are an object whose
+        question is text."""
+        insights_hub(True)
+        existing_config = dict(custom_eval_config.config or {})
+
+        rejected = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"config": {"instant_eval": {"question": 42}}},
+            format="json",
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "question written as text" in json.dumps(rejected.json())
+        custom_eval_config.refresh_from_db()
+        assert (custom_eval_config.config or {}) == existing_config
+
+        accepted = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"config": {"instant_eval": {"question": "Was it resolved?"}}},
+            format="json",
+        )
+        assert accepted.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.config["instant_eval"] == {
+            "question": "Was it resolved?"
+        }
+
+        # Settings saved before this check are kept by an edit that sends
+        # them back unchanged.
+        CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
+            config={"instant_eval": "Was it resolved?"}
+        )
+        kept = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {
+                "mapping": {"input": "input.value", "output": "output"},
+                "config": {"instant_eval": "Was it resolved?"},
+            },
+            format="json",
+        )
+        assert kept.status_code == status.HTTP_200_OK
+
+    def test_partial_update_saves_instant_eval_as_before_while_the_hub_is_off(
+        self, auth_client, custom_eval_config, insights_hub
+    ):
+        """With the Insights hub off, the same edits are saved as they always
+        were."""
+        insights_hub(False)
+
+        for instant_eval in ({"question": 42}, *UNWRITTEN_QUESTIONS):
+            saved = auth_client.patch(
+                f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+                {"config": {"instant_eval": instant_eval}},
+                format="json",
+            )
+            assert saved.status_code == status.HTTP_200_OK, saved.content
+            custom_eval_config.refresh_from_db()
+            assert custom_eval_config.config["instant_eval"] == instant_eval
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCustomEvalConfigRequiredMappingKeys:
+    """A config must map every required input of its template: runtime
+    resolves only the keys a config maps, so an unmapped required input
+    would never reach the evaluator."""
+
+    URL = "/tracer/custom-eval-config/"
+
+    @pytest.fixture
+    def required_template(self, db, organization, workspace):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        return EvalTemplate.objects.create(
+            name="required-keys-template",
+            organization=organization,
+            workspace=workspace,
+            config={
+                "type": "pass_fail",
+                "required_keys": ["input", "output", "context"],
+                "optional_keys": ["context"],
+            },
+        )
+
+    def _create(self, auth_client, project, template, name, mapping):
+        return auth_client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "eval_template": str(template.id),
+                "name": name,
+                "mapping": mapping,
+            },
+            format="json",
+        )
+
+    def test_create_rejects_a_mapping_missing_a_required_key(
+        self, auth_client, project, required_template
+    ):
+        rejected = self._create(
+            auth_client,
+            project,
+            required_template,
+            "Missing Output",
+            {"input": "input.value"},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(rejected.json())
+        assert "missing required key" in body
+        assert "'output'" in body
+        assert "'context'" not in body
+        assert not CustomEvalConfig.objects.filter(name="Missing Output").exists()
+
+        empty = self._create(auth_client, project, required_template, "No Mapping", {})
+        assert empty.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(empty.json())
+        assert "'input'" in body and "'output'" in body
+        assert not CustomEvalConfig.objects.filter(name="No Mapping").exists()
+
+    def test_create_accepts_every_required_key_with_optional_left_unmapped(
+        self, auth_client, project, required_template
+    ):
+        accepted = self._create(
+            auth_client,
+            project,
+            required_template,
+            "Fully Mapped",
+            {"input": "input.value", "output": "output.value", "context": ""},
+        )
+        assert accepted.status_code == status.HTTP_200_OK, accepted.content
+        saved = CustomEvalConfig.objects.get(name="Fully Mapped")
+        assert saved.mapping == {"input": "input.value", "output": "output.value"}
+
+    def test_create_keeps_user_built_custom_evals_exempt(
+        self, auth_client, project, required_template
+    ):
+        required_template.config = {**required_template.config, "custom_eval": True}
+        required_template.save(update_fields=["config"])
+
+        accepted = self._create(
+            auth_client, project, required_template, "Custom Unmapped", {}
+        )
+        assert accepted.status_code == status.HTTP_200_OK, accepted.content
+        assert CustomEvalConfig.objects.filter(name="Custom Unmapped").exists()
+
+    def test_partial_update_checks_a_changed_mapping_only(
+        self, auth_client, project, required_template
+    ):
+        config = CustomEvalConfig.objects.create(
+            name="Saved Before The Check",
+            project=project,
+            eval_template=required_template,
+            config={},
+            mapping={"input": "input.value"},
+            filters={},
+        )
+        url = f"{self.URL}{config.id}/"
+
+        # An edit that leaves the mapping alone keeps working on a config
+        # saved before this check.
+        renamed = auth_client.patch(url, {"name": "Renamed"}, format="json")
+        assert renamed.status_code == status.HTTP_200_OK, renamed.content
+
+        rejected = auth_client.patch(
+            url, {"mapping": {"output": "output.value"}}, format="json"
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(rejected.json())
+        config.refresh_from_db()
+        assert config.mapping == {"input": "input.value"}
+
+        fixed = auth_client.patch(
+            url,
+            {"mapping": {"input": "input.value", "output": "output.value"}},
+            format="json",
+        )
+        assert fixed.status_code == status.HTTP_200_OK, fixed.content
+        config.refresh_from_db()
+        assert config.mapping == {"input": "input.value", "output": "output.value"}
+
+    @pytest.fixture
+    def agent_template(self, required_template):
+        """A built-in agent evaluator as it is seeded: inputs required, no
+        custom_eval mark (seed_system_evals)."""
+        required_template.eval_type = "agent"
+        required_template.config = {
+            **required_template.config,
+            "eval_type_id": "AgentEvaluator",
+        }
+        required_template.save(update_fields=["eval_type", "config"])
+        return required_template
+
+    def _create_with_context(
+        self,
+        auth_client,
+        project,
+        template,
+        name,
+        injection,
+        model="turing_large",
+    ):
+        """The task page's create request (TaskConfigPanel.handleEvalAdded)."""
+        return auth_client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "eval_template": str(template.id),
+                "name": name,
+                "model": model,
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {"model": model, "data_injection": injection},
+                },
+                "error_localizer": False,
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize(
+        "context", ["span_context", "trace_context", "session_context"]
+    )
+    def test_an_agent_that_reads_the_task_row_needs_no_mapping(
+        self, auth_client, project, agent_template, context
+    ):
+        created = self._create_with_context(
+            auth_client, project, agent_template, f"Agent {context}", {context: True}
+        )
+        assert created.status_code == status.HTTP_200_OK, created.content
+        saved = CustomEvalConfig.objects.get(name=f"Agent {context}")
+        assert saved.mapping == {}
+        assert saved.config["run_config"]["data_injection"] == {context: True}
+
+        # The edit form sends the empty mapping back with the changed model.
+        edited = auth_client.patch(
+            f"{self.URL}{saved.id}/",
+            {
+                "eval_template": str(agent_template.id),
+                "model": "turing_small",
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {
+                        "model": "turing_small",
+                        "data_injection": {context: True},
+                    },
+                },
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.content
+        saved.refresh_from_db()
+        assert saved.model == "turing_small"
+
+    @pytest.mark.parametrize(
+        "injection", [{"call_context": True}, {"variables_only": True}]
+    )
+    def test_an_agent_without_the_task_row_still_needs_its_mapping(
+        self, auth_client, project, agent_template, injection
+    ):
+        # The evaluator's own default does not count once the config sets one:
+        # the judge runs with the config's.
+        agent_template.config = {
+            **agent_template.config,
+            "data_injection": {"span_context": True},
+        }
+        agent_template.save(update_fields=["config"])
+
+        rejected = self._create_with_context(
+            auth_client, project, agent_template, "Agent Unmapped", injection
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(rejected.json())
+        assert "'input'" in body and "'output'" in body
+        assert not CustomEvalConfig.objects.filter(name="Agent Unmapped").exists()
+
+    def test_an_agent_on_a_decision_model_still_needs_its_mapping(
+        self, auth_client, project, agent_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            agent_template,
+            "Agent On A Decision Model",
+            {"trace_context": True},
+            model="decision/openrouter/morph/reflex",
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(rejected.json())
+
+    def test_a_context_does_not_exempt_an_evaluator_that_reads_only_its_mapping(
+        self, auth_client, project, required_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            required_template,
+            "Not An Agent",
+            {"trace_context": True},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert not CustomEvalConfig.objects.filter(name="Not An Agent").exists()
 
 
 @pytest.mark.integration
@@ -296,6 +715,49 @@ class TestCustomEvalConfigCheckExistsAPI:
             status.HTTP_400_BAD_REQUEST,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
+
+    def test_check_exists_counts_a_rescore_copy_with_another_mapping(
+        self, auth_client, project, eval_template
+    ):
+        """Ingestion finds a config by project and name, a re-score's own copy
+        included, so a tag whose mapping differs from a copy of that name is a
+        conflict, though the copy is hidden from the config list."""
+        name = f"Rescore copy {uuid.uuid4().hex[:8]}"
+        CustomEvalConfig.objects.create(
+            name=name,
+            project=project,
+            eval_template=eval_template,
+            config={RESCORE_CONFIG_KEY: {"side": "old"}},
+            mapping={"input": "input.value"},
+            filters={},
+        )
+
+        def check(mapping):
+            response = auth_client.post(
+                "/tracer/custom-eval-config/check_exists/",
+                {
+                    "project_name": project.name,
+                    "project_type": project.trace_type,
+                    "eval_tags": [
+                        {
+                            "custom_eval_name": name,
+                            "eval_name": eval_template.name,
+                            "mapping": mapping,
+                        }
+                    ],
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_200_OK, response.content
+            return get_result(response)
+
+        conflict = check({"input": "output.value"})
+        assert conflict["exists"] is True
+        assert name in conflict["message"]
+        assert check({"input": "input.value"}) == {
+            "exists": False,
+            "message": "All custom eval configurations are valid",
+        }
 
 
 @pytest.mark.integration

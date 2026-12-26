@@ -95,6 +95,7 @@ export default function WaitlistView() {
     data: status,
     error: statusError,
     isPending,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: WAITLIST_STATUS_KEY,
@@ -241,18 +242,30 @@ export default function WaitlistView() {
     }
   }, [logout]);
 
+  const [retrying, setRetrying] = useState(false);
+  const handleRetry = useCallback(async () => {
+    setRetrying(true);
+    try {
+      await refetch();
+    } finally {
+      setRetrying(false);
+    }
+  }, [refetch]);
+
   const renderBody = () => {
-    if (!user || !onWaitlistStep || (isPending && !statusError)) {
+    if (!user || !onWaitlistStep || (isPending && !statusError && !retrying)) {
       return <Wait title="Loading" />;
     }
-    if (statusError && !notFound) {
+    if ((statusError || retrying) && !notFound) {
       return (
         <>
           <SgAlert>We couldn&apos;t load your spot on the list.</SgAlert>
           <SgButton
             variant="secondary"
             className="sg-touch"
-            onClick={() => refetch()}
+            busy={retrying || isFetching}
+            busyLabel="Retrying…"
+            onClick={handleRetry}
           >
             Retry
           </SgButton>
@@ -401,8 +414,16 @@ export default function WaitlistView() {
                 <div className="sg-post" data-testid="waitlist-post-preview">
                   {preview}
                 </div>
-                <div className="sg-foot">You can edit it before posting.</div>
+                <div className="sg-foot">
+                  You can edit it on X before posting.
+                </div>
                 {postOnX}
+                <div className="sg-row">
+                  <span className="sg-muted">
+                    Already posted?{" "}
+                    <LinkBtn onClick={openPaste}>Paste your link</LinkBtn>
+                  </span>
+                </div>
                 <div className="sg-foot">{LOVE_LINE}</div>
               </>
             )}

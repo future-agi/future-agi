@@ -12,7 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -42,6 +42,7 @@ from simulate.selectors.agent_fix_outside import (
     cases_readable,
     coding_agent_brief,
     epoch_cases,
+    fix_runs_for_verdict,
     hidden_launch_options,
     run_held_back,
 )
@@ -117,6 +118,7 @@ from simulate.services.harness_provider import (
 )
 from simulate.services.harness_usage import usage_limit_error
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.services.sandbox_logs import build_epoch_sandbox_logs
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -131,6 +133,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.async_views import AsyncAPIView
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -290,12 +293,31 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         that cannot read every case, only an attempt sent by its own kind of caller.
         Another caller's attempt holds back other cases, or none, so its verdict can
         name a case this one may not read."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         fix_runs = AgentFixRun.no_workspace_objects.filter(
-            id=pk, environment__in=self._jobs(request)
+            id=run_id, environment__in=self._jobs(request)
         )
         if same_reader and (reader := coding_agent_reader(request)) is not None:
             fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
         return fix_runs_for_read(fix_runs).select_related("environment").first()
+
+    def _fix_run_for_verdict(self, request, pk):
+        """Slim lookup for the verdict poll: enforces the same environment and reader
+        scope as ``_fix_run(..., same_reader=True)`` without loading spend, check runs,
+        or full Epoch annotations."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
+        fix_runs = AgentFixRun.no_workspace_objects.filter(
+            id=run_id, environment__in=self._jobs(request)
+        )
+        if (reader := coding_agent_reader(request)) is not None:
+            fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
+        return fix_runs_for_verdict(fix_runs).first()
 
     def _hiding(self, request) -> dict:
         """How an Epoch read hides held-back cases for this caller. A person's session
@@ -611,7 +633,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def verdict(self, request, pk=None):
         """An outside attempt's verdict: each tier's status, the static and target tiers'
         detail, and its must-pass regressions, none on a held-back case."""
-        fix_run = self._fix_run(request, pk, same_reader=True)
+        fix_run = self._fix_run_for_verdict(request, pk)
         if fix_run is None:
             return _not_found()
         return Response(AgentFixAttemptVerdictSerializer(attempt_verdict(fix_run)).data)
@@ -626,6 +648,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         source_run = self._source_run(request, data["source_run_id"])
         if source_run is None:
             return _not_found()
+        refuse_budget_from_outdated_page(request, data["budget_credits"])
         # A coding-agent reader can launch only against scenarios it may read.
         readable = cases_readable(request, source_run.environment)
         target_scenario_keys = data["target_scenario_keys"]
@@ -641,7 +664,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             protected_scenario_keys=data["protected_scenario_keys"],
             surfaces=data["surfaces"],
             locked_paths=data["locked_paths"],
-            budget_usd=data["budget_credits"] / 100,
+            budget_usd=float(data["budget_credits"]),
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
@@ -723,6 +746,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if fix_run is None:
             return _not_found()
         data = request.validated_data
+        refuse_budget_from_outdated_page(request, data.get("budget_credits"))
         continued = continue_fix_run(
             fix_run,
             budget_credits=data.get("budget_credits"),
@@ -778,6 +802,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return None
+        try:
+            candidate_uuid = UUID(str(candidate_id))
+        except (TypeError, ValueError):
+            return None
         chain_ids = (
             [run.id for run in verify_chain(fix_run)]
             if is_verify_mode(fix_run)
@@ -785,7 +813,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         )
         return (
             AgentFixCandidate.no_workspace_objects.filter(
-                fix_run_id__in=chain_ids, id=candidate_id
+                fix_run_id__in=chain_ids, id=candidate_uuid
             )
             .select_related(
                 "fix_run__environment", "fix_run__base_agent_version", "agent_version"
@@ -926,11 +954,30 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
     def brief(self, request, pk=None):
         return Response(engine_brief(self._fix_run).model_dump(mode="json"))
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the fix run's base source tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            )
+        },
+    )
     @action(detail=True, methods=["get"])
     def source(self, request, pk=None):
         body = agent_fix_engine.source_archive(self._fix_run)
         return HttpResponse(body, content_type="application/gzip")
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the submitted candidate tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            ),
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=["get"])
     def submitted(self, request, pk=None):
         """The tree an outside attempt verifies, `source/`-rooted like ``source``."""
@@ -976,10 +1023,14 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})",
     )
     def check_run(self, request, pk=None, run_id=None):
+        try:
+            check_run_id = UUID(str(run_id))
+        except (TypeError, ValueError):
+            return _not_found()
         # A retry reads the check runs the fixes it retries finished, as its own.
         run = (
             HostedHarnessJob.no_workspace_objects.filter(
-                id=run_id, fix_run_id__in=fix_lineage(self._fix_run)
+                id=check_run_id, fix_run_id__in=fix_lineage(self._fix_run)
             )
             .select_related("fix_run")
             .first()

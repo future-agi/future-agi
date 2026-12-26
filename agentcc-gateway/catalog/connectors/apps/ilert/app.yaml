@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ilert"
-version: "1.0.0"
+version: "1.0.1"
 name: "ilert"
 description: "Coordinate ilert alert sources, on-call schedules, escalation policies, heartbeats, and incidents."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.ilert.com/api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.ilert.com/api-docs/"

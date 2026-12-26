@@ -32,12 +32,10 @@ missing or deleted one, answers 404 with one body.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any as _Any
 
 import structlog
 from django.db import transaction
-from model_hub.services.automation_destinations import project_actor
-from model_hub.views.project_automation import ProjectAutomationRuleSerializer
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -59,6 +57,7 @@ from tracer.services.public_query.automation_rules import (
     list_rules,
     project_rules,
     rule_record,
+    safe_rule_select_related,
 )
 from tracer.views.public_query import (
     _LIST_ERRORS,
@@ -68,6 +67,35 @@ from tracer.views.public_query import (
     _project_before_validation,
     _PublicQueryView,
 )
+
+try:
+    from model_hub.services.automation_destinations import project_actor
+except ImportError:
+    from django.contrib.auth import get_user_model as _get_user_model
+
+    def project_actor(project, user):
+        if user is None or not getattr(user, "pk", None):
+            return None
+        actor = _get_user_model().objects.filter(pk=user.pk, is_active=True).first()
+        workspace = getattr(project, "workspace", None)
+        if actor and workspace and actor.can_write_to_workspace(workspace):
+            return actor
+        return None
+
+
+ProjectAutomationRuleSerializer: _Any
+try:
+    from model_hub.views.project_automation import (
+        ProjectAutomationRuleSerializer as _ProjectAutomationRuleSerializer,
+    )
+
+    ProjectAutomationRuleSerializer = _ProjectAutomationRuleSerializer
+except ImportError:
+    from model_hub.serializers.annotation_queues import (
+        AutomationRuleSerializer as _FallbackAutomationRuleSerializer,
+    )
+
+    ProjectAutomationRuleSerializer = _FallbackAutomationRuleSerializer
 
 logger = structlog.get_logger(__name__)
 
@@ -100,14 +128,43 @@ class PublicAutomationRuleWriteThrottle(PublicQueryThrottle):
     key_rate = (SWITCH_KEY_RATE_SETTING, DEFAULT_SWITCH_KEY_RATE)
 
 
+_DEFAULT_AUTOMATION_RULE_SCOPE_ERROR = (
+    "Automation rule queue is deleted or outside its organization workspace."
+)
+
+
+def _is_queue_rule_actor(queue, user) -> bool:
+    actor_fn = getattr(queue_helpers, "_automation_rule_actor", None)
+    if actor_fn is not None:
+        return bool(actor_fn(queue, user))
+    from model_hub.models.annotation_queues import annotation_queue_effective_roles
+    from model_hub.models.choices import AnnotatorRole
+
+    return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
+
+
+def _is_queue_workspace_live(queue) -> bool:
+    checker = getattr(queue_helpers, "_queue_workspace_is_live", None)
+    if checker is not None:
+        return bool(checker(queue))
+    if not getattr(queue, "workspace_id", None):
+        return True
+    workspace = getattr(queue, "workspace", None)
+    if workspace is None:
+        return False
+    return not getattr(workspace, "deleted", False) and getattr(
+        workspace, "is_active", True
+    )
+
+
 def _role_refusal(request, project, rule) -> str | None:
     """The app's rule for changing a project rule, or None when it holds.
 
     ``ProjectAutomationRuleViewSet.get_project`` needs a workspace writer and
     its ``get_object`` a queue manager for a rule attached to a queue.
 
-    The queue manager check needs a live queue: for a deleted queue nobody
-    passes it, so the app answers 403 to every change. Here a workspace writer
+    The queue manager check needs a live queue: for a deleted queue the app only
+    lets its managers switch the rule off or delete it. Here a workspace writer
     may still disable such a rule, and enable answers the app's run-time scope
     refusal (400) instead.
     """
@@ -116,9 +173,7 @@ def _role_refusal(request, project, rule) -> str | None:
     if (
         rule.queue_id
         and _queue_refusal(rule) is None
-        and not cast(Any, queue_helpers)._automation_rule_actor(
-            rule.queue, request.user
-        )
+        and not _is_queue_rule_actor(rule.queue, request.user)
     ):
         return QUEUE_MANAGER_MESSAGE
     return None
@@ -136,9 +191,14 @@ def _queue_refusal(rule) -> str | None:
     if (
         queue.deleted
         or queue.organization_id != rule.organization_id
-        or not cast(Any, queue_helpers)._queue_workspace_is_live(queue)
+        or not _is_queue_workspace_live(queue)
     ):
-        return str(cast(Any, queue_helpers).AUTOMATION_RULE_SCOPE_ERROR)
+        scope_error = getattr(
+            queue_helpers,
+            "AUTOMATION_RULE_SCOPE_ERROR",
+            _DEFAULT_AUTOMATION_RULE_SCOPE_ERROR,
+        )
+        return str(scope_error)
     return None
 
 
@@ -243,27 +303,36 @@ class _RuleSwitchView(_RuleView):
         if not check.is_valid():
             msg = _first_message(check.errors)
             return str(msg) if msg is not None else None
-        entitlement = cast(Any, queue_helpers).automation_rule_entitlement_check(rule)
-        if entitlement is not None and not entitlement.allowed:
-            return str(entitlement.reason) if entitlement.reason is not None else None
+        entitlement_check = getattr(
+            queue_helpers, "automation_rule_entitlement_check", None
+        )
+        # As in the app, the limit applies only when a rule is switched on.
+        if entitlement_check is not None and not rule.enabled:
+            entitlement = entitlement_check(rule)
+            if entitlement is not None and not entitlement.allowed:
+                return (
+                    str(entitlement.reason) if entitlement.reason is not None else None
+                )
         return None
 
     def _switch(self, request, project_id, rule_id):
         project = request.public_project
-        rule = project_rules(project).select_related("queue").filter(pk=rule_id).first()
+        read_qs = project_rules(project)
+        read_rels = safe_rule_select_related("queue")
+        if read_rels:
+            read_qs = read_qs.select_related(*read_rels)
+        rule = read_qs.filter(pk=rule_id).first()
         if rule is None:
             return self._not_found(_WHAT)
         refusal = _role_refusal(request, project, rule)
         if refusal:
             raise PermissionDenied(refusal)
         with transaction.atomic():
-            rule = (
-                project_rules(project)
-                .select_for_update(of=("self",))
-                .select_related("queue", "project")
-                .filter(pk=rule_id)
-                .first()
-            )
+            locked_qs = project_rules(project).select_for_update(of=("self",))
+            locked_rels = safe_rule_select_related("queue", "project")
+            if locked_rels:
+                locked_qs = locked_qs.select_related(*locked_rels)
+            rule = locked_qs.filter(pk=rule_id).first()
             if rule is None:
                 return self._not_found(_WHAT)
             # Again on the locked row: its queue may have changed meanwhile.

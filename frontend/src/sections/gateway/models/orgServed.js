@@ -109,6 +109,7 @@ export function extractGatewayModelPricing(gatewayModel) {
   const input =
     nonNegativeNumber(gatewayModel.input_per_mtok) ??
     nonNegativeNumber(gatewayModel.billed_input_per_mtok) ??
+    nonNegativeNumber(pricing?.input_per_m_tokens) ??
     nonNegativeNumber(pricing?.input_per_million) ??
     nonNegativeNumber(pricing?.input) ??
     perTokenToPerMillion(gatewayModel.input_cost_per_token) ??
@@ -116,6 +117,7 @@ export function extractGatewayModelPricing(gatewayModel) {
   const output =
     nonNegativeNumber(gatewayModel.output_per_mtok) ??
     nonNegativeNumber(gatewayModel.billed_output_per_mtok) ??
+    nonNegativeNumber(pricing?.output_per_m_tokens) ??
     nonNegativeNumber(pricing?.output_per_million) ??
     nonNegativeNumber(pricing?.output) ??
     perTokenToPerMillion(gatewayModel.output_cost_per_token) ??
@@ -167,4 +169,80 @@ export function orgServedRow(id, providers, gatewayModel = null) {
     capabilities: [],
     uncatalogued: true,
   };
+}
+
+/**
+ * Find the gateway `/v1/models` entry matching page `id`, considering any
+ * provider-local listing id (`route.listedAs`) and `owned_by`.
+ */
+export function findGatewayModel(gatewayModels, id, providers = []) {
+  const entries = listOf(gatewayModels).filter((m) => m && typeof m === "object" && m.id);
+  if (!entries.length || typeof id !== "string" || !id) return null;
+
+  const routes = orgServedRoutes(providers, id);
+  for (const route of routes) {
+    const provider = route.providerId.toLowerCase();
+    const byOwnerAndListed = entries.find(
+      (m) =>
+        (m.id === id || m.id === route.listedAs) &&
+        m.owned_by &&
+        String(m.owned_by).toLowerCase() === provider,
+    );
+    if (byOwnerAndListed) return byOwnerAndListed;
+  }
+
+  for (const route of routes) {
+    const byUnownedListed = entries.find(
+      (m) => (m.id === id || m.id === route.listedAs) && !m.owned_by,
+    );
+    if (byUnownedListed) return byUnownedListed;
+  }
+
+  const routeProviders = new Set(routes.map((r) => r.providerId.toLowerCase()));
+  const ownerMatchesRoutes = (entry) => {
+    if (!routeProviders.size || !entry.owned_by) return true;
+    return routeProviders.has(String(entry.owned_by).toLowerCase());
+  };
+
+  const exact = entries.find((m) => m.id === id && ownerMatchesRoutes(m));
+  if (exact) return exact;
+
+  const lowerId = id.toLowerCase();
+  const at = id.indexOf("/");
+  const bare = at > 0 ? id.slice(at + 1) : "";
+  const owner = at > 0 ? id.slice(0, at).toLowerCase() : "";
+  return (
+    entries.find((m) => {
+      if (!ownerMatchesRoutes(m)) return false;
+      const mid = String(m.id);
+      if (mid.toLowerCase() === lowerId) return true;
+      return Boolean(
+        bare &&
+          mid === bare &&
+          m.owned_by &&
+          String(m.owned_by).toLowerCase() === owner,
+      );
+    }) || null
+  );
+}
+
+/**
+ * Unique org-served model rows across `providers`, enriched with gateway pricing.
+ */
+export function orgServedRows(providers, gatewayModels = []) {
+  const seen = new Set();
+  const rows = [];
+  for (const provider of listOf(providers)) {
+    const providerId = String(provider?.id || provider?.name || "");
+    if (!providerId) continue;
+    for (const model of listOf(provider.models)) {
+      const pageId = orgModelPageId(providers, providerId, model);
+      if (!pageId || seen.has(pageId)) continue;
+      seen.add(pageId);
+      const gm = findGatewayModel(gatewayModels, pageId, providers);
+      const built = orgServedRow(pageId, providers, gm);
+      if (built) rows.push(built);
+    }
+  }
+  return rows;
 }

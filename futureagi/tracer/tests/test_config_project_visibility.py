@@ -195,6 +195,21 @@ def test_default_workspace_reads_projects_without_a_workspace(
     legacy_config,
 ):
     assert workspace.is_default
+    # Another organization's default workspace never sees this org's legacy project.
+    other_org = Organization.objects.create(name="Other legacy org")
+    other_default_ws = Workspace.no_workspace_objects.create(
+        organization=other_org,
+        name="Other default",
+        is_default=True,
+        created_by=user,
+    )
+    _assert_config_access(
+        user,
+        other_org,
+        other_default_ws,
+        legacy_config,
+        visible=False,
+    )
     # Another workspace of the organization holds only its own projects.
     _assert_config_access(
         user,
@@ -204,3 +219,43 @@ def test_default_workspace_reads_projects_without_a_workspace(
         visible=False,
     )
     _assert_config_access(user, organization, workspace, legacy_config, visible=True)
+
+
+def test_default_workspace_eval_conflict_prefers_exact_workspace_over_legacy_project(
+    user,
+    organization,
+    workspace,
+    project,
+    eval_template,
+    legacy_config,
+):
+    """When both a default-workspace project and a same-named no-workspace legacy
+    project exist, check_exists prefers the exact workspace match so the legacy
+    project does not cause a false eval conflict."""
+    assert workspace.is_default
+    same_name_default_project = Project.no_workspace_objects.create(
+        name=legacy_config.project.name,
+        trace_type=legacy_config.project.trace_type,
+        model_type=legacy_config.project.model_type,
+        organization=organization,
+        workspace=workspace,
+    )
+    scope = {
+        "user": user,
+        "organization": organization,
+        "workspace": workspace,
+        "is_owner_or_admin": True,
+    }
+    # Only the legacy project has a conflicting mapping; the default-workspace
+    # project has none, so check_exists must not report a false conflict.
+    assert _check_conflict(scope, legacy_config)["exists"] is False
+
+    # Once the default-workspace project itself has the conflicting config,
+    # check_exists reports the conflict.
+    default_config = CustomEvalConfig.objects.create(
+        project=same_name_default_project,
+        eval_template=eval_template,
+        name=legacy_config.name,
+        mapping={"input": "saved"},
+    )
+    assert _check_conflict(scope, default_config)["exists"] is True

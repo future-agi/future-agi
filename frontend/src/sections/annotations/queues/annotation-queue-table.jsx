@@ -21,7 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { statusColors } from "src/utils/runStatus";
@@ -32,7 +32,12 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { paths } from "src/routes/paths";
 import "src/styles/clean-data-table.css";
-import { QUEUE_ROLES, hasQueueRole, queueRoleList } from "./constants";
+import {
+  QUEUE_ROLES,
+  hasQueueRole,
+  isPairwiseQueue,
+  queueRoleList,
+} from "./constants";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 // Skeleton cell renderer shown during loading
@@ -163,7 +168,9 @@ function LabelsCellRenderer({ data }) {
   const count = data.label_count ?? data.labels?.length ?? 0;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-      <Typography variant="body2">{count} labels</Typography>
+      <Typography variant="body2">
+        {isPairwiseQueue(data) ? "Pairwise votes" : `${count} labels`}
+      </Typography>
     </Box>
   );
 }
@@ -242,7 +249,7 @@ function memberRoleChipSx(role) {
     const tone = statusColors(theme, rolePaletteKey(role));
     return {
       height: 20,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       borderRadius: "4px",
       color: tone.fg,
@@ -414,7 +421,7 @@ function MembersCellRenderer({ data }) {
             "& .MuiAvatar-root": {
               width: 28,
               height: 28,
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
             },
           }}
@@ -743,7 +750,7 @@ export default function AnnotationQueueTable({
         <Box sx={{ py: 0.5 }}>
           {archivedView ? (
             <MenuItem onClick={() => handleAction("restore")}>
-              <Iconify icon="solar:archive-up-bold" width={16} sx={{ mr: 1 }} />
+              <Iconify icon="solar:archive-up-bold" width={14} sx={{ mr: 1 }} />
               Restore
             </MenuItem>
           ) : (
@@ -751,14 +758,14 @@ export default function AnnotationQueueTable({
               <MenuItem onClick={() => handleAction("edit")}>
                 <SvgColor
                   src="/assets/icons/ic_edit.svg"
-                  sx={{ width: 18, height: 18, mr: 1 }}
+                  sx={{ width: 16, height: 16, mr: 1 }}
                 />
                 Edit
               </MenuItem>
               <MenuItem onClick={() => handleAction("duplicate")}>
                 <SvgColor
                   src="/assets/icons/ic_duplicate.svg"
-                  sx={{ width: 18, height: 18, mr: 1 }}
+                  sx={{ width: 16, height: 16, mr: 1 }}
                 />
                 Duplicate
               </MenuItem>
@@ -772,7 +779,7 @@ export default function AnnotationQueueTable({
                     onStatusChange?.(queue, sa.value);
                   }}
                 >
-                  <Iconify icon={sa.icon} width={16} sx={{ mr: 1 }} />
+                  <Iconify icon={sa.icon} width={14} sx={{ mr: 1 }} />
                   {sa.label}
                 </MenuItem>
               ))}
@@ -780,7 +787,7 @@ export default function AnnotationQueueTable({
               <MenuItem onClick={() => handleAction("archive")}>
                 <Iconify
                   icon="solar:archive-down-bold"
-                  width={16}
+                  width={14}
                   sx={{ mr: 1 }}
                 />
                 Archive

@@ -14,6 +14,7 @@ import {
   RAN_AFTER_LOADING_COLUMN_ID,
   SKILL_AGENT_COLUMN_ID,
 } from "../defaultColumns";
+import BookmarkCell from "../Renderers/BookmarkCell";
 import { SKILL_FILTER_PAUSED } from "../SkillFilterPausedState";
 import SpanGrid, { RanAfterLoadingCell, SkillLoadNameCell } from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
@@ -21,6 +22,7 @@ import TraceGrid from "../TraceGrid";
 // AG Grid is replaced by a spy, so each test reads the props the grid was
 // last rendered with (column defs, datasource, context) and drives the
 // datasource itself. The real flag module is switched with its override.
+const auth = vi.hoisted(() => ({ role: "viewer" }));
 const mocks = vi.hoisted(() => ({
   projectId: "p1",
   grid: vi.fn(() => null),
@@ -28,7 +30,7 @@ const mocks = vi.hoisted(() => ({
   authModule: {
     useAuthContext: () => ({
       authenticated: true,
-      role: "viewer",
+      role: auth.role,
       user: { id: "user-1" },
     }),
   },
@@ -138,6 +140,38 @@ const skillLinkFilters = () => {
   const url = new URL(link, window.location.origin);
   return JSON.parse(url.searchParams.get(OBSERVE_LINK_FILTER_PARAM));
 };
+
+describe("the trace list's bookmark star by role", () => {
+  afterEach(() => {
+    auth.role = "viewer";
+    mocks.grid.mockClear();
+  });
+
+  // The server answers a Viewer's bookmark with 403, as it does a tag edit.
+  it.each([
+    ["Viewer", false],
+    ["workspace_viewer", false],
+    ["Member", true],
+    ["Owner", true],
+  ])("offers the star to %s: %s", (role, offered) => {
+    auth.role = role;
+    render(<TraceGrid {...listProps([])} />);
+    expect(lastGridProps().context.canBookmark).toBe(offered);
+
+    render(
+      <BookmarkCell
+        data={LIST_ROW}
+        node={{ data: LIST_ROW, setData: vi.fn() }}
+        context={lastGridProps().context}
+      />,
+    );
+    const star = screen.getByRole("button", { name: "Bookmark trace" });
+    expect(star.disabled).toBe(!offered);
+    expect(
+      Boolean(screen.queryByLabelText("Viewers can't bookmark traces.")),
+    ).toBe(!offered);
+  });
+});
 
 describe("Observe grids while skill traces are off", () => {
   // Set only by the test that spies on the agent read.

@@ -28,6 +28,8 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionRedact replaces matched spans in the request before continuing.
+	ActionRedact
 	// ActionMask is an organization's check that rewrote the request it read
 	// (its type's Masked variant) and lets it through, as ActionLog does.
 	// Only the action "mask" on a check whose type can rewrite (Masker)
@@ -117,9 +119,14 @@ type CheckInput struct {
 	// parts, generationConfig, safetySettings, and non-standard roles) scanned
 	// alongside Request by secret detection without replacing pass-through
 	// remediation or tool views.
-	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
+	InspectionRequest *models.ChatCompletionRequest  `json:"inspection_request,omitempty"`
 	Response          *models.ChatCompletionResponse // nil for pre-stage
 	Metadata          map[string]string
+
+	// Action is the effective rule action for this invocation. Remediating
+	// guardrails (InputRemediator) redact matched request spans when Action is
+	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
+	Action Action `json:"-"`
 
 	// CallerMetadataKeys names the Metadata entries the caller sent as its own
 	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
@@ -147,6 +154,10 @@ type CheckResult struct {
 	// FailureAdmitted records an unavailable check admitted by explicit policy.
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
+	// Unwritten says that a check which rewrites the request matched in a part
+	// of it that it reads but cannot rewrite. The action redact refuses such a
+	// request; under any other action it is a match like the others.
+	Unwritten bool `json:"-"`
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`

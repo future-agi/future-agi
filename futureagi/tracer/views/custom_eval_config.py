@@ -1,13 +1,20 @@
 import json
 import traceback
+from types import SimpleNamespace
+from typing import Any, cast
 
 import structlog
+from django.conf import settings
 from django.db import close_old_connections
 from django.db.models import Q
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.data_injection import effective_data_injection
+from common.utils.data_injection import normalize as normalize_data_injection
+from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
@@ -18,8 +25,10 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
+from tracer.models.project import ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
+from tracer.selectors.eval_tasks.scope import public_eval_config_scope
 from tracer.serializers.custom_eval_config import (
     CustomEvalConfigCheckExistsRequestSerializer,
     CustomEvalConfigCheckExistsResponseSerializer,
@@ -28,12 +37,56 @@ from tracer.serializers.custom_eval_config import (
     CustomEvalConfigSerializer,
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
+    template_as_run,
+)
+from tracer.services.clickhouse.read_budget import (
+    is_clickhouse_query_error,
+    is_read_budget_error,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
 from tracer.utils.eval_tags import span_type_eval_tags
 
 logger = structlog.get_logger(__name__)
+
+# run_evaluation lists, soft-deletes and dispatches inside the HTTP request,
+# one blocking Temporal start per span, so a version with millions of spans
+# would time out mid-run. Above the cap the re-run is refused before anything
+# is deleted; settings can override both numbers (the cap from the
+# RUN_EVALUATION_MAX_SPANS environment variable). The default keeps re-runs of
+# experiment-sized versions (thousands of spans) working, as they did before
+# the cap; it is not derived from a measured start latency. This value is the
+# fallback when settings define no cap and must match the settings default.
+RUN_EVALUATION_MAX_SPANS = 10_000
+RUN_EVALUATION_BATCH_SIZE = 500
+# Each Temporal start waits at most this long; outside an activity a start
+# otherwise has no deadline and could hold the request for ever.
+RUN_EVALUATION_DISPATCH_TIMEOUT_SECONDS = 10
+
+RUN_EVALUATION_READ_TIMED_OUT = (
+    "Listing the spans of this project version took too long. "
+    "No evaluation was started."
+)
+RUN_EVALUATION_READ_UNAVAILABLE = (
+    "The spans of this project version could not be read right now. "
+    "No evaluation was started; please retry."
+)
+
+
+def _run_evaluation_limits() -> tuple[int, int]:
+    """(max spans, batch size), read at call time so settings and tests apply."""
+    max_spans = int(
+        getattr(settings, "RUN_EVALUATION_MAX_SPANS", RUN_EVALUATION_MAX_SPANS)
+    )
+    batch_size = int(
+        getattr(settings, "RUN_EVALUATION_BATCH_SIZE", RUN_EVALUATION_BATCH_SIZE)
+    )
+    return max(max_spans, 1), max(batch_size, 1)
+
+
+def _run_evaluation_read_cap_ms() -> int:
+    """The server cap of the span id read: the interactive analytics wall."""
+    return int(cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
 
 
 def _scoped_eval_template(request, eval_template_id):
@@ -50,14 +103,71 @@ def _scoped_eval_template(request, eval_template_id):
     return templates.get(id=eval_template_id)
 
 
+# The task contexts with which the agent judge runs without its inputs mapped
+# (AgentEvaluator's own required-input check).
+_AGENT_CONTEXT_FLAGS = ("span_context", "trace_context", "session_context")
+
+
+def _agent_reads_task_context(eval_template, config, project) -> bool:
+    """Whether the config runs a single agent evaluator with a span, trace or
+    session context on: its judge then takes an unmapped input. A decision
+    model reads only the mapped inputs, so it does not count.
+
+    Call context counts in a voice project only: there a task's row is a call,
+    whose transcript the run hands the judge (``build_call_context``)."""
+    from simulate.services.harness_call_context import runs_on_decision_model
+
+    template_config = eval_template.config or {}
+    if (
+        eval_template.template_type == "composite"
+        or template_config.get("eval_type_id") != AGENT_EVALUATOR_TYPE_ID
+        or runs_on_decision_model(eval_template, config)
+    ):
+        return False
+    flags = normalize_data_injection(effective_data_injection(template_config, config))
+    if flags["call_context"] and (
+        getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value
+    ):
+        return True
+    return any(flags[flag] for flag in _AGENT_CONTEXT_FLAGS)
+
+
+def _missing_required_mapping_error(eval_template, mapping, config, project):
+    """The error naming the template's required inputs that ``mapping`` leaves
+    unmapped, or None when every required input is mapped.
+
+    Runtime resolves only the keys a config maps, so an unmapped required
+    input would never reach the evaluator. Same rule as dataset evals: a
+    user-built custom eval (unless composite) and a full-row data injection
+    are exempt, and optional keys may stay unmapped. An agent evaluator that
+    reads the span, trace, session or voice call itself is exempt too.
+    """
+    from model_hub.utils.eval_validators import validate_metric_required_mapping
+
+    config = config if isinstance(config, dict) else {}
+    if _agent_reads_task_context(eval_template, config, project):
+        return None
+    binding = SimpleNamespace(
+        template=eval_template,
+        config={
+            "mapping": mapping if isinstance(mapping, dict) else {},
+            "config": config,
+            "run_config": config.get("run_config") or {},
+        },
+    )
+    try:
+        validate_metric_required_mapping(binding)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = CustomEvalConfigSerializer
 
     def get_queryset(self):
-        from tracer.views.observation_span import _project_workspace_scope_q
-
         if getattr(self, "swagger_fake_view", False):
             return CustomEvalConfig.objects.none()
 
@@ -67,7 +177,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
         # CustomEvalConfig has no organization or workspace of its own, so the
         # mixin adds nothing when the request has no workspace. Always keep
         # the caller's organization, and workspace when there is one.
-        queryset = queryset.filter(_project_workspace_scope_q(self.request))
+        queryset = queryset.filter(public_eval_config_scope(self.request))
 
         if custom_eval_config_id:
             # Primary: a config is opened, changed or deleted right after it
@@ -110,11 +220,24 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
             mapping = serializer.validated_data.get("mapping", {})
 
-            optional_keys = eval_template.config.get("optional_keys", [])
+            # A pinned version is mapped and checked by its own inputs.
+            run_template = template_as_run(
+                eval_template, serializer.validated_data.get("pinned_version")
+            )
+            optional_keys = run_template.config.get("optional_keys", [])
             if len(optional_keys) > 0:
                 for key in optional_keys:
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
+
+            missing_error = _missing_required_mapping_error(
+                run_template,
+                mapping,
+                serializer.validated_data.get("config"),
+                serializer.validated_data["project"],
+            )
+            if missing_error:
+                return self._gm.bad_request(missing_error)
 
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()
@@ -129,8 +252,6 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             )
 
     def partial_update(self, request, *args, **kwargs):
-        from tracer.views.observation_span import _project_workspace_scope_q
-
         try:
             custom_eval_config_id = kwargs.get("pk")
             try:
@@ -138,7 +259,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 # it, and the whole row loaded here is saved back, so a stale
                 # copy would 400 or undo the previous edit.
                 custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                    _project_workspace_scope_q(request),
+                    public_eval_config_scope(request),
                     id=custom_eval_config_id,
                     deleted=False,
                 )
@@ -168,18 +289,43 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
+            # The evaluator as the saved config will run it: the version this
+            # edit pins, else the one already pinned (the serializer drops a
+            # pin that belongs to another evaluator).
+            pinned_version = (
+                serializer.validated_data["pinned_version"]
+                if "pinned_version" in serializer.validated_data
+                else custom_eval_config.live_pinned_version()
+            )
+            run_template = template_as_run(
+                eval_template if eval_template_id else custom_eval_config.eval_template,
+                pinned_version,
+            )
             if "mapping" in serializer.validated_data:
                 mapping = serializer.validated_data["mapping"]
-                resolved_template = (
-                    eval_template
-                    if eval_template_id
-                    else custom_eval_config.eval_template
-                )
-                optional_keys = resolved_template.config.get("optional_keys", [])
+                optional_keys = run_template.config.get("optional_keys", [])
                 for key in optional_keys:
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
                 serializer.validated_data["mapping"] = mapping
+
+            # Check the mapping the config will run with when this edit
+            # changes the mapping, the template or the version. Edits to other
+            # fields leave an older config's mapping as it was saved.
+            if eval_template_id or serializer.validated_data.keys() & {
+                "mapping",
+                "pinned_version",
+            }:
+                missing_error = _missing_required_mapping_error(
+                    run_template,
+                    serializer.validated_data.get(
+                        "mapping", custom_eval_config.mapping
+                    ),
+                    serializer.validated_data.get("config", custom_eval_config.config),
+                    custom_eval_config.project,
+                )
+                if missing_error:
+                    return self._gm.bad_request(missing_error)
 
             serializer.save()
 
@@ -213,11 +359,18 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("eval_tags must be a list")
 
             # Project names are unique per type and workspace, not per org.
-            # Use the same set for both existence and conflict checks.
+            # In the default workspace, prefer the exact workspace match and
+            # fall back to a visible legacy no-workspace project only when none
+            # exists, so a legacy project cannot trigger a false eval conflict.
             projects = projects_for_config_request(request).filter(
                 name=project_name,
                 trace_type=project_type,
             )
+            workspace = getattr(request, "workspace", None)
+            if workspace is not None:
+                exact_workspace_projects = projects.filter(workspace=workspace)
+                if exact_workspace_projects.exists():
+                    projects = exact_workspace_projects
             if not projects.exists():
                 return self._gm.success_response(
                     {
@@ -248,7 +401,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     )
 
             # Primary: a config created moments ago must count as a conflict,
-            # or ingestion would quietly reuse it with the old mapping.
+            # or ingestion would quietly reuse it with the old mapping. Only
+            # configs of the named project in the request's scope count. A
+            # re-score copy counts too: ingestion finds a config by project
+            # and name, so a tag must not bind to a copy with another mapping.
             conflicting_config = (
                 CustomEvalConfig.objects.using("default")
                 .filter(query, project__in=projects, deleted=False)
@@ -308,17 +464,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
                 )
             )
-            from tracer.views.observation_span import _project_workspace_scope_q
-
-            # Only the request's workspace, fresh or not. CustomEvalConfig has
-            # no workspace of its own, so its manager adds no workspace
-            # filter and the organization alone spans sibling workspaces.
-            # A join on the project's workspace works on either alias, and,
-            # unlike Project's manager, keeps configs on simulation and
-            # soft-deleted projects.
-            queryset = manager.filter(
-                _project_workspace_scope_q(request), deleted=False
-            ).all()
+            queryset = manager.filter(public_eval_config_scope(request), deleted=False)
             project_id = query_data.get("project_id")
             if project_id:
                 queryset = queryset.filter(project_id=project_id)
@@ -350,7 +496,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 # Primary: a re-run can follow the config's creation within the
                 # replica's lag.
                 custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                    _project_workspace_scope_q(request),
+                    public_eval_config_scope(request),
                     id=serializer.validated_data.get("custom_eval_config_id"),
                 )
             except CustomEvalConfig.DoesNotExist:
@@ -402,42 +548,96 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # fetched above within the request's organization and workspace,
             # so its ``project_id`` is in the caller's org. CHSpanReader's
             # ``list_by_project`` ANDs ``is_deleted=0`` already.
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.clickhouse.v2 import (
+                get_reader,
+                reader_with_server_cap,
+            )
 
-            with get_reader() as reader:
-                ch_spans = reader.list_by_project(
-                    str(project_version.project_id),
+            max_spans, batch_size = _run_evaluation_limits()
+
+            # Only the span ids are needed (the worker reads each span
+            # itself): an id-only read, with no content and no hydration.
+            # One id past the cap is read so an oversized version is detected
+            # without holding all of its ids. The LIMIT bounds the rows, not
+            # the scan (project_version_id is not in the sort key), so the
+            # read also carries a server execution cap; a read it stops is
+            # answered before anything is deleted or queued.
+            try:
+                with reader_with_server_cap(
+                    _run_evaluation_read_cap_ms(), get_reader
+                ) as reader:
+                    span_ids = reader.ids_by_project(
+                        str(project_version.project_id),
+                        project_version_id=str(project_version.id),
+                        observation_type=req_eval_tag.get("value").lower(),
+                        limit=max_spans + 1,
+                    )
+            except Exception as exc:
+                timed_out = is_read_budget_error(exc)
+                if not (timed_out or is_clickhouse_query_error(exc)):
+                    raise
+                # The type only: a ClickHouse message can carry the SQL.
+                logger.warning(
+                    "run_evaluation_span_read_unavailable",
                     project_version_id=str(project_version.id),
-                    observation_type=req_eval_tag.get("value").lower(),
+                    error_type=type(exc).__name__,
+                    over_budget=timed_out,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    (
+                        RUN_EVALUATION_READ_TIMED_OUT
+                        if timed_out
+                        else RUN_EVALUATION_READ_UNAVAILABLE
+                    ),
+                    code="service_unavailable",
                 )
 
-            if not ch_spans:
+            if not span_ids:
                 return self._gm.bad_request(
                     f"No observation spans found for the custom eval config with id {custom_eval_config.id}"
                 )
 
-            span_ids = [span.id for span in ch_spans]
-
-            # Mark all previous eval_logger as deleted. Was
-            # ``EvalLogger.objects.filter(observation_span__in=<qs>)`` which
-            # joined on the FK; substitute the PK ``__in`` form using the
-            # collected CH span ids (EvalLogger.observation_span_id is the
-            # underlying column the FK resolves to).
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(
-                    observation_span_id__in=span_ids,
-                    custom_eval_config=custom_eval_config,
+            # Refuse rather than run a subset: a truncated run would report
+            # success while leaving most spans unevaluated. Returned before
+            # any delete, so the old results stay intact.
+            if len(span_ids) > max_spans:
+                return self._gm.bad_request(
+                    f"This project version has more than {max_spans} "
+                    f"{req_eval_tag.get('value')} spans, the most a single "
+                    "re-run can evaluate. No evaluation was started."
                 )
-            )
 
-            # The spans were listed in the version's project; the worker reads
-            # each one there (a span id can exist in another project).
-            for span_id in span_ids:
-                evaluate_observation_span.delay(
-                    span_id,
-                    custom_eval_config.id,
-                    project_id=str(project_version.project_id),
+            # Per batch: soft-delete the previous results, then dispatch the
+            # batch. The delete must precede the dispatch for the same ids, or
+            # a fast worker's new result could be deleted here after it lands.
+            # Batching keeps each row lock to one batch (unless ATOMIC_REQUESTS
+            # wraps the whole request), and a failure part-way
+            # leaves at most one batch deleted without a re-run queued.
+            # Was ``EvalLogger.objects.filter(observation_span__in=<qs>)``
+            # which joined on the FK; the PK ``__in`` form uses the CH span
+            # ids (EvalLogger.observation_span_id is the FK's column).
+            for start in range(0, len(span_ids), batch_size):
+                batch = span_ids[start : start + batch_size]
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(
+                        observation_span_id__in=batch,
+                        custom_eval_config=custom_eval_config,
+                    )
                 )
+
+                # The spans were listed in the version's project; the worker
+                # reads each one there (a span id can exist in another
+                # project). Each start has a deadline, so one stuck start
+                # fails the request instead of holding it open.
+                for span_id in batch:
+                    evaluate_observation_span.apply_async(
+                        args=(span_id, custom_eval_config.id),
+                        kwargs={"project_id": str(project_version.project_id)},
+                        dispatch_timeout_seconds=(
+                            RUN_EVALUATION_DISPATCH_TIMEOUT_SECONDS
+                        ),
+                    )
 
             return self._gm.success_response({"message": "Evaluation Ran Successfully"})
         except Exception as e:

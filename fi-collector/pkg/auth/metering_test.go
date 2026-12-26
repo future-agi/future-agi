@@ -343,9 +343,9 @@ func TestCheckUsageLoadsTheScriptWhenStartedWithoutRedis(t *testing.T) {
 	}
 }
 
-// The quota Redis does not answer: every check is refused as unavailable,
-// whatever the org's plan, and allowed again once Redis answers.
-func TestCheckUsageRefusesWhileRedisIsDown(t *testing.T) {
+// The quota Redis does not answer: every check is admitted unchecked (fail
+// open), whatever the org's plan, and checked again once Redis answers.
+func TestCheckUsageFailsOpenWhileRedisIsDown(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { rdb.Close() })
@@ -359,8 +359,8 @@ func TestCheckUsageRefusesWhileRedisIsDown(t *testing.T) {
 	mr.SetError("ERR test outage")
 	for _, orgID := range orgs {
 		r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
-		if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
-			t.Fatalf("%s with Redis down: got %+v, want QUOTA_UNAVAILABLE", orgID, r)
+		if !r.Allowed || !r.Unchecked || r.Unavailable || r.ErrorCode != "" {
+			t.Fatalf("%s with Redis down: got %+v, want allowed unchecked", orgID, r)
 		}
 		if r.Dimension != "tracing_events" {
 			t.Errorf("dimension = %q, want tracing_events", r.Dimension)
@@ -369,15 +369,15 @@ func TestCheckUsageRefusesWhileRedisIsDown(t *testing.T) {
 
 	mr.SetError("")
 	for _, orgID := range orgs {
-		if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
-			t.Fatalf("%s once Redis answers: got %+v, want allowed", orgID, r)
+		if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable || r.Unchecked {
+			t.Fatalf("%s once Redis answers: got %+v, want allowed and checked", orgID, r)
 		}
 	}
 }
 
-// The quota script fails (here: the usage key holds a hash). The free-tier
-// check has no answer, so the action is refused, not allowed unchecked.
-func TestCheckUsageRefusesWhenTheQuotaScriptFails(t *testing.T) {
+// The quota script fails (here: the usage key holds a hash). The counter
+// cannot be read, so the action is admitted unchecked (fail open).
+func TestCheckUsageFailsOpenWhenTheQuotaScriptFails(t *testing.T) {
 	m := newTestMetering(t)
 	ctx := context.Background()
 
@@ -387,20 +387,20 @@ func TestCheckUsageRefusesWhenTheQuotaScriptFails(t *testing.T) {
 	m.rdb.HSet(ctx, usageKey, "count", "1")
 
 	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
-	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("quota script error: got %+v, want QUOTA_UNAVAILABLE", r)
+	if !r.Allowed || !r.Unchecked || r.Unavailable {
+		t.Fatalf("quota script error: got %+v, want allowed unchecked", r)
 	}
 
 	m.rdb.Del(ctx, usageKey)
-	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable || r.Unchecked {
 		t.Fatalf("quota script answers again: got %+v, want allowed", r)
 	}
 }
 
 // The budget pause flag cannot be read (here: the key holds a hash). A paid
 // plan skips the free-tier script, so this read alone decides: the action is
-// refused, not allowed unchecked.
-func TestCheckUsageRefusesWhenThePauseFlagCannotBeRead(t *testing.T) {
+// admitted unchecked (fail open).
+func TestCheckUsageFailsOpenWhenThePauseFlagCannotBeRead(t *testing.T) {
 	m := newTestMetering(t)
 	ctx := context.Background()
 
@@ -410,19 +410,20 @@ func TestCheckUsageRefusesWhenThePauseFlagCannotBeRead(t *testing.T) {
 	m.rdb.HSet(ctx, pauseKey, "paused", "1")
 
 	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
-	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("pause flag read error: got %+v, want QUOTA_UNAVAILABLE", r)
+	if !r.Allowed || !r.Unchecked || r.Unavailable {
+		t.Fatalf("pause flag read error: got %+v, want allowed unchecked", r)
 	}
 
 	m.rdb.Del(ctx, pauseKey)
-	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable || r.Unchecked {
 		t.Fatalf("no pause flag: got %+v, want allowed", r)
 	}
 }
 
 // The cached plan cannot be read (here: the plan key holds a hash). The plan
-// is unknown, so the action is refused as unavailable, not checked as free.
-func TestCheckUsageRefusesWhenThePlanCannotBeRead(t *testing.T) {
+// is unknown, so the action is admitted unchecked (fail open), not checked as
+// free.
+func TestCheckUsageFailsOpenWhenThePlanCannotBeRead(t *testing.T) {
 	m := newTestMetering(t)
 	ctx := context.Background()
 
@@ -431,8 +432,8 @@ func TestCheckUsageRefusesWhenThePlanCannotBeRead(t *testing.T) {
 	m.rdb.HSet(ctx, planKey, "plan", "enterprise")
 
 	r := m.CheckUsage(ctx, orgID, "tracing_event", 1)
-	if r.Allowed || !r.Unavailable || r.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("plan cache read error: got %+v, want QUOTA_UNAVAILABLE", r)
+	if !r.Allowed || !r.Unchecked || r.Unavailable {
+		t.Fatalf("plan cache read error: got %+v, want allowed unchecked", r)
 	}
 	if r.Dimension != "tracing_events" {
 		t.Errorf("dimension = %q, want tracing_events", r.Dimension)
@@ -440,7 +441,7 @@ func TestCheckUsageRefusesWhenThePlanCannotBeRead(t *testing.T) {
 
 	m.rdb.Del(ctx, planKey)
 	m.rdb.Set(ctx, planKey, "enterprise", time.Minute)
-	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable {
+	if r := m.CheckUsage(ctx, orgID, "tracing_event", 1); !r.Allowed || r.Unavailable || r.Unchecked {
 		t.Fatalf("plan readable again: got %+v, want allowed", r)
 	}
 }

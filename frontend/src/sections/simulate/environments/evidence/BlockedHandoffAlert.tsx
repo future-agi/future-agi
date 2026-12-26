@@ -1,4 +1,11 @@
-import { Alert, AlertTitle, Button, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  AlertTitle,
+  Button,
+  Link,
+  Stack,
+  Typography,
+} from "@mui/material";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { BUILD_PARAM } from "../buildDrawer/buildDraft";
@@ -70,7 +77,13 @@ export default function BlockedHandoffAlert({
         <Typography sx={{ typography: "s2", color: "inherit" }}>
           {body}
         </Typography>
-        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Stack
+          direction="row"
+          spacing={1.5}
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+        >
           {onOpenOverview ? (
             <Button
               size="small"
@@ -83,15 +96,15 @@ export default function BlockedHandoffAlert({
           ) : null}
           {buildStatus === BUILD_STATUS.FAILED ||
           buildStatus === BUILD_STATUS.BUILDING ? (
-            <Button
-              size="small"
-              variant="text"
-              color="inherit"
+            <Link
               component={RouterLink}
               href={buildNewHref}
+              color="inherit"
+              underline="always"
+              typography="s2"
             >
               {HANDOFF_COPY.buildNewEnvironment}
-            </Button>
+            </Link>
           ) : null}
         </Stack>
       </Stack>

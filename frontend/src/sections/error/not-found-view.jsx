@@ -450,7 +450,6 @@ const NotFoundView = () => {
           fontSize={{ xs: "72px", sm: "96px" }}
           fontWeight={400}
           lineHeight={1}
-          fontFamily="IBM Plex Sans"
           letterSpacing="-0.04em"
           sx={{ userSelect: "none" }}
         >
@@ -463,7 +462,6 @@ const NotFoundView = () => {
           fontSize={{ xs: "20px", sm: "24px" }}
           fontWeight={600}
           lineHeight={1.3}
-          fontFamily="IBM Plex Sans"
           textAlign="center"
         >
           Lost in deep space
@@ -473,9 +471,8 @@ const NotFoundView = () => {
         <Typography
           color="text.secondary"
           fontWeight={400}
-          fontFamily="IBM Plex Sans"
           textAlign="center"
-          fontSize="12px"
+          fontSize="11px"
           fontStyle="italic"
           lineHeight={1.6}
           maxWidth="450px"
@@ -494,12 +491,12 @@ const NotFoundView = () => {
             width: "100%",
             maxWidth: "340px",
             fontFamily: "monospace",
-            fontSize: "12px",
+            fontSize: "11px",
           }}
         >
           <Typography
             fontFamily="monospace"
-            fontSize="12px"
+            fontSize="11px"
             color="text.disabled"
             mb={1}
           >
@@ -507,7 +504,7 @@ const NotFoundView = () => {
           </Typography>
           <Typography
             fontFamily="monospace"
-            fontSize="12px"
+            fontSize="11px"
             color="text.secondary"
             component="div"
           >
@@ -541,15 +538,10 @@ const NotFoundView = () => {
         >
           <Iconify
             icon="solar:alt-arrow-left-linear"
-            width="15px"
-            height="15px"
+            width="14px"
+            height="14px"
           />
-          <Typography
-            fontSize="12px"
-            fontFamily="IBM Plex Sans"
-            fontWeight={600}
-            ml="5px"
-          >
+          <Typography fontSize="11px" fontWeight={600} ml="5px">
             Back to home
           </Typography>
         </Button>

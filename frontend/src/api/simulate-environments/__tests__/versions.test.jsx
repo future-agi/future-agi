@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -1008,14 +1009,20 @@ describe("agent version checks", () => {
       ...overrides,
     });
   const intervalFor = async (agent) => {
+    client.clear();
     axios.get.mockResolvedValue({
       data: { ...RESPONSE, agent: [...agent, ...RESPONSE.agent] },
     });
-    const { result } = renderHook(() => useEnvironmentVersions("env-1"), {
-      wrapper,
-    });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    return intervalOf();
+    const { result, unmount } = renderHook(
+      () => useEnvironmentVersions("env-1"),
+      { wrapper },
+    );
+    try {
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      return intervalOf();
+    } finally {
+      unmount();
+    }
   };
 
   it("polls the versions while a check this environment asked for runs", async () => {
@@ -1489,6 +1496,44 @@ describe("nudges", () => {
     expect(intervalOf()).toBe(5000);
     client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "queued" }]);
     expect(intervalOf()).toBe(5000);
+  });
+
+  it("polls an open card with the live socket connected, and leaves closed ones to updates", async () => {
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      // HarnessNudgeReuseSerializer (simulate/serializers/harness_environment.py):
+      // the check of a newer version ends in the card's facts alone.
+      const checking = {
+        ...NUDGE,
+        facts: {
+          ...NUDGE.facts,
+          first_build: true,
+          reuse: {
+            status: "checking",
+            runs_again_from: null,
+            steps_again: [],
+            reason: "reading_version",
+          },
+        },
+      };
+      axios.get.mockResolvedValue({ data: [checking] });
+      const { result, unmount } = renderHook(() => useNudges("env-1"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(intervalOf()).toBe(30000);
+      // A question asked in the chat meanwhile turns queued_behind_input true.
+      client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "queued" }]);
+      expect(intervalOf()).toBe(5000);
+      client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "applied" }]);
+      expect(intervalOf()).toBe(false);
+      unmount();
+    } finally {
+      socket.mockRestore();
+    }
   });
 
   it("stops polling once the list is gone", async () => {

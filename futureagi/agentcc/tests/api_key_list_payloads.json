@@ -1,0 +1,69 @@
+{
+  "organization": {
+    "status": true,
+    "result": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "project": null,
+        "user": null,
+        "user_name": "",
+        "gateway_key_id": "gw-list",
+        "key_prefix": "",
+        "name": "gateway-key",
+        "owner": "",
+        "status": "active",
+        "allowed_models": [],
+        "allowed_providers": [],
+        "metadata": {},
+        "metadata_enforcement": "off",
+        "last_used_at": null,
+        "expires_at": null,
+        "previous_key_prefix": "",
+        "previous_key_expires_at": null,
+        "previous_secret_active": false,
+        "secret_rotated_at": null,
+        "organization": "00000000-0000-4000-8000-000000000002",
+        "workspace": null,
+        "created_at": "2026-12-19T19:20:45.247703Z",
+        "updated_at": "2026-12-19T19:20:45.247712Z"
+      }
+    ]
+  },
+  "workspace": {
+    "status": true,
+    "result": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "project": "00000000-0000-4000-8000-000000000005",
+        "user": "00000000-0000-4000-8000-000000000004",
+        "user_name": "Test User",
+        "gateway_key_id": "gw-list",
+        "key_prefix": "gw-test",
+        "name": "gateway-key",
+        "owner": "test",
+        "status": "active",
+        "allowed_models": [
+          "model-a",
+          "model-b"
+        ],
+        "allowed_providers": [
+          "provider-a"
+        ],
+        "metadata": {
+          "team": "test"
+        },
+        "metadata_enforcement": "off",
+        "last_used_at": "2025-01-01T00:00:00Z",
+        "expires_at": "2099-01-01T00:00:00Z",
+        "previous_key_prefix": "",
+        "previous_key_expires_at": null,
+        "previous_secret_active": false,
+        "secret_rotated_at": null,
+        "organization": "00000000-0000-4000-8000-000000000002",
+        "workspace": "00000000-0000-4000-8000-000000000003",
+        "created_at": "2026-12-19T19:20:52.184804Z",
+        "updated_at": "2026-12-19T19:20:52.184816Z"
+      }
+    ]
+  }
+}

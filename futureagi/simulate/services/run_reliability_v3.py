@@ -5,15 +5,17 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, overload
 
 from django.db.models import (
     BooleanField,
+    Case,
     ExpressionWrapper,
     Q,
     QuerySet,
     TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
@@ -21,8 +23,13 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS, truncate_reason
+from simulate.services.run_results_v3 import (
+    _FIXED_FAILURE_REASONS,
+    OUTCOME_LABELS,
+    truncate_reason,
+)
 from simulate.services.run_results_v3_expressions import _json_text
+from simulate.services.run_results_v3_scoring import HARNESS_INCONCLUSIVE
 
 if TYPE_CHECKING:
     from simulate.services.run_results_v3_scoring import LiveEvals
@@ -53,6 +60,81 @@ RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 def run_ended(execution: Any) -> bool:
     return getattr(execution, "status", None) in RUN_ENDED_STATUSES
+
+
+# A run in one of these was stopped or cancelled before all its trials ran.
+RUN_STOPPED_STATUSES = frozenset({"cancelled", "cancelling"})
+
+
+def stopped_skip(outcome: str | None, harness_status: Any, run_status: Any) -> bool:
+    """A trial the harness skipped (or left inconclusive) in a run that was
+    stopped or cancelled: the stop cut it off, so nothing about it failed."""
+    return (
+        outcome == "error"
+        and run_status in RUN_STOPPED_STATUSES
+        and harness_status in HARNESS_INCONCLUSIVE
+    )
+
+
+def stopped_skip_expression() -> Case:
+    """``stopped_skip`` over a call queryset annotated with ``result_outcome``.
+
+    Twin: ``stopped_skip`` above and its callers in run_results_v3_scan.
+    """
+    return Case(
+        When(_stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+def _stopped_skip_q() -> Q:
+    return (
+        Q(result_outcome="error")
+        & Q(call_metadata__harness_outcome_status__in=HARNESS_INCONCLUSIVE)
+        & Q(test_execution__status__in=RUN_STOPPED_STATUSES)
+    )
+
+
+def unscored_error_expression() -> Case:
+    """True for an error trial the rollup keeps ``not_scored``: a hosted-environment
+    error (``result_environment_error``) or a skip in a stopped run."""
+    return Case(
+        When(Q(result_environment_error=True) | _stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: str, *, environment_error: bool = False, stopped_skip: bool = False
+) -> str: ...
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: None, *, environment_error: bool = False, stopped_skip: bool = False
+) -> None: ...
+
+
+def rollup_trial_outcome(
+    outcome: str | None,
+    *,
+    environment_error: bool = False,
+    stopped_skip: bool = False,
+) -> str | None:
+    """Normalise a trial outcome for scenario rollup: an errored call without a
+    proven hosted-environment cause counts as ``failed`` (matching the Analytics
+    pass rate), while hosted-environment errors stay ``error`` (``not_scored``).
+
+    A trial skipped because its run was stopped or cancelled (``stopped_skip``)
+    also stays ``error`` (``not_scored``): the user's stop cut it off, so its
+    scenario must not read as failed. A skip in a run that was not stopped keeps
+    the failed rule above."""
+    if outcome == "error" and not environment_error and not stopped_skip:
+        return "failed"
+    return outcome
 
 
 def scenario_result(
@@ -298,14 +380,23 @@ def scenario_trials(calls: Iterable[tuple[Any, Any, str]]) -> list[Trial]:
     )
 
 
-def scenario_rollup(trials: list[Trial], *, ended: bool = False) -> ScenarioRollup:
-    outcomes = [trial["outcome"] for trial in trials]
+def scenario_rollup(
+    trials: list[Trial],
+    *,
+    ended: bool = False,
+    rollup_outcomes: Sequence[str | None] | None = None,
+) -> ScenarioRollup:
+    outcomes = (
+        list(rollup_outcomes)
+        if rollup_outcomes is not None
+        else [trial["outcome"] for trial in trials]
+    )
     passed = outcomes.count("passed")
     return {
         "result": scenario_result(outcomes, ended=ended),
         "trials_passed": passed,
         "trials_scored": passed + outcomes.count("failed"),
-        "trials_total": len(outcomes),
+        "trials_total": len(trials),
         "trials": trials,
     }
 
@@ -334,9 +425,15 @@ def run_scenario_totals(
 ) -> RunScenarioTotals:
     """A run's scenarios by result from its call value rows (``result_scenario_ref``
     and ``result_outcome``), as its runs list row counts them."""
-    by_scenario: dict[str, list[str]] = defaultdict(list)
+    by_scenario: dict[str, list[str | None]] = defaultdict(list)
     for row in rows:
-        by_scenario[row["result_scenario_ref"]].append(row["result_outcome"])
+        by_scenario[row["result_scenario_ref"]].append(
+            rollup_trial_outcome(
+                row["result_outcome"],
+                environment_error=bool(row.get("result_environment_error")),
+                stopped_skip=bool(row.get("result_stopped_skip")),
+            )
+        )
     return {
         "scenarios_total": len(by_scenario),
         **scenario_counts(
@@ -363,20 +460,36 @@ def call_rollups(
 ) -> dict[str, ScenarioRollup]:
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
-    calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
-    for call_id, ref, trial_index, outcome in (
+    calls: dict[str, list[tuple[Any, Any, str, bool]]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome, env_error in (
         queryset.order_by("started_at", "id")
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            rollup_env_error=unscored_error_expression(),
         )
-        .values_list("id", "rollup_ref", "rollup_trial", "result_outcome")
+        .values_list(
+            "id",
+            "rollup_ref",
+            "rollup_trial",
+            "result_outcome",
+            "rollup_env_error",
+        )
         .iterator(chunk_size=2000)
     ):
-        calls[str(ref)].append((call_id, trial_index, outcome))
+        calls[str(ref)].append((call_id, trial_index, outcome, bool(env_error)))
     by_call: dict[str, ScenarioRollup] = {}
-    for trials in calls.values():
-        rollup = scenario_rollup(scenario_trials(trials), ended=ended)
+    for entries in calls.values():
+        ordered = sorted(entries, key=lambda entry: trial_number(entry[1]))
+        rollup = scenario_rollup(
+            scenario_trials((cid, idx, out) for cid, idx, out, _ in ordered),
+            ended=ended,
+            rollup_outcomes=[
+                rollup_trial_outcome(out, environment_error=env_err)
+                for _, _, out, env_err in ordered
+            ],
+        )
         for trial in rollup["trials"]:
             by_call[trial["call_execution_id"]] = rollup
     return by_call
@@ -510,8 +623,10 @@ def build_reliability(
     )
     labels: dict[str, str] = {}
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
+    rollup_outcomes_by_key: dict[str, list[str | None]] = defaultdict(list)
     excluded_not_comparable = 0
-    for call_id, scenario_key, scenario_label, outcome, trial_index, comparable in (
+    failure_codes: set[str | None] = set()
+    for row in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
@@ -519,6 +634,11 @@ def build_reliability(
             reliability_comparable=ExpressionWrapper(
                 ~NOT_COMPARABLE, output_field=BooleanField()
             ),
+            reliability_failure_code=KT(
+                "call_metadata__hosted_harness_receipt__failure__code"
+            ),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            reliability_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",
@@ -527,12 +647,29 @@ def build_reliability(
             "result_outcome",
             "reliability_trial",
             "reliability_comparable",
+            "reliability_failure_code",
+            "reliability_env_error",
         )
         .iterator(chunk_size=2000)
     ):
+        (
+            call_id,
+            scenario_key,
+            scenario_label,
+            outcome,
+            trial_index,
+            comparable,
+            failure_code,
+            env_error,
+        ) = row
+        code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
+        rollup_outcomes_by_key[key].append(
+            rollup_trial_outcome(outcome, environment_error=bool(env_error))
+        )
+        failure_codes.add(code)
         if comparable:
             counts[key][outcome] += 1
         else:
@@ -554,7 +691,7 @@ def build_reliability(
                 "evaluated": evaluated,
                 "pass_rate": round(passed * 100 / evaluated, 2) if evaluated else None,
                 "verdict": scenario_result(
-                    (trial["outcome"] for trial in scenario_trial_list), ended=ended
+                    rollup_outcomes_by_key[scenario_key], ended=ended
                 ),
                 "trials": scenario_trial_list,
             }
@@ -565,11 +702,17 @@ def build_reliability(
     results = scenario_counts(row["verdict"] for row in rows)
     flaky = results["scenarios_flaky"]
     conclusive = [row for row in rows if row["evaluated"]]
-    # pass^k needs one k shared by every scenario; at k = 1 it is pass^1 again.
-    run_counts = {row["runs"] for row in rows if row["runs"]}
-    k = run_counts.pop() if len(run_counts) == 1 else None
+    # pass^k reads the run's configured k, so one scenario that lost a trial
+    # does not hide it for the rest; at k = 1 it is pass^1 again.
+    k: int | None
+    if trials:
+        k = trials
+    else:
+        run_counts = {row["runs"] for row in rows if row["runs"]}
+        k = run_counts.pop() if len(run_counts) == 1 else None
     pass_hat_k_shown = bool(k and k > 1)
-    # A scenario with an inconclusive trial cannot show k of k passing.
+    # A scenario with an inconclusive or not-comparable trial cannot show k of k
+    # passing.
     complete = [row for row in rows if pass_hat_k_shown and row["evaluated"] == k]
     all_passed = sum(row["passed"] == k for row in complete)
     pooled = trial_pass_from(
@@ -579,6 +722,17 @@ def build_reliability(
         },
         excluded_not_comparable,
     )
+    only_failure_code = next(iter(failure_codes)) if len(failure_codes) == 1 else None
+    not_scored_cause = (
+        _FIXED_FAILURE_REASONS.get(only_failure_code)
+        if (
+            results["scenario_pass_rate"] is None
+            and results["scenarios_not_scored"] > 0
+            and results["scenarios_running"] == 0
+            and isinstance(only_failure_code, str)
+        )
+        else None
+    )
     return {
         "trials": trials,
         "scenarios": len(rows),
@@ -587,6 +741,7 @@ def build_reliability(
         "scenarios_failed": results["scenarios_failed"],
         "scenarios_running": results["scenarios_running"],
         "not_scored": results["scenarios_not_scored"],
+        "not_scored_cause": not_scored_cause,
         "scenario_pass_rate": results["scenario_pass_rate"],
         "passed_at_least_once": sum(1 for row in rows if row["passed"]),
         "repeated": len(repeated),
@@ -643,6 +798,20 @@ def scenario_outcomes(
         return {}
     return {
         run_id: rollup["scenario_outcomes"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
+    }
+
+
+def scenario_rollup_outcomes(
+    executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
+) -> dict[Any, dict[str, list[str]]]:
+    """Each run's rollup-normalised trial outcomes by scenario, from one scan."""
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return {
+        run_id: rollup["scenario_rollup_outcomes"]
         for run_id, rollup in scan_run_verdicts(executions, specs).items()
     }
 

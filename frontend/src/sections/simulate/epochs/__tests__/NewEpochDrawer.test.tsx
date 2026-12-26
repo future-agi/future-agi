@@ -110,6 +110,14 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
     return Promise.resolve({ count: all.length, next, results });
   },
 }));
+const fallbackExecutions = vi.hoisted(() => ({
+  byRunTest: {} as Record<string, Array<{ id: string; status: string; run_number?: number }>>,
+}));
+vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listRunTestExecutions: (runTestId: string) =>
+    Promise.resolve({ results: fallbackExecutions.byRunTest[runTestId] ?? [] }),
+}));
 vi.mock("src/sections/agent-playground/useConnectAgentPath", () => ({
   default: () => "/dashboard/agents/connect",
 }));
@@ -207,6 +215,7 @@ const optionsAskedFor = () =>
 describe("NewEpochDrawer", () => {
   beforeEach(() => {
     resetFixRunFixtures();
+  fallbackExecutions.byRunTest = {};
     navigate.mockReset();
     axios.post.mockClear();
     axios.get.mockClear();
@@ -735,4 +744,111 @@ describe("NewEpochDrawer", () => {
       screen.getByRole("option", { name: new RegExp(BOOKING.name) }),
     ).not.toHaveAttribute("aria-disabled", "true");
   });
+
+  it("falls back to the newest finished run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-2",
+          run_test_id: "rt-returns-1",
+          run_number: 2,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-2", status: "running", run_number: 2 },
+      { id: "exec-finished-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-finished-1");
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(optionsAskedFor()).toContain("exec-finished-1");
+    expect(optionsAskedFor()).not.toContain("exec-running-2");
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it("falls back to the newest failed run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-3",
+          run_test_id: "rt-returns-1",
+          run_number: 3,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-3", status: "running", run_number: 3 },
+      { id: "exec-failed-2", status: "failed", run_number: 2 },
+      { id: "exec-completed-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-failed-2");
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(optionsAskedFor()).toContain("exec-failed-2");
+    expect(optionsAskedFor()).not.toContain("exec-running-3");
+    expect(optionsAskedFor()).not.toContain("exec-completed-1");
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it.each(["failed", "cancelled"] as const)(
+    "uses last_run directly without falling back when last_run status is %s",
+    async (status) => {
+      const user = userEvent.setup();
+      environments[RETURNS.id] = [
+        {
+          id: "env-returns-1",
+          name: "Returns line",
+          status: "completed",
+          epoch_pickable: true,
+          created_at: "2026-11-01T10:00:00Z",
+          last_run: {
+            test_execution_id: `exec-${status}-2`,
+            run_test_id: "rt-returns-1",
+            run_number: 2,
+            status,
+          } as unknown as ReturnType<typeof run>,
+        },
+      ];
+      fallbackExecutions.byRunTest["rt-returns-1"] = [
+        { id: `exec-${status}-2`, status, run_number: 2 },
+        { id: "exec-older-1", status: "completed", run_number: 1 },
+      ];
+      fixtureLaunchOptions(`exec-${status}-2`);
+
+      show(RETURNS);
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+      );
+      expect(optionsAskedFor()).toContain(`exec-${status}-2`);
+      expect(optionsAskedFor()).not.toContain("exec-older-1");
+      await user.click(screen.getByRole("button", { name: /run epoch/i }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+    },
+  );
 });

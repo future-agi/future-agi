@@ -266,7 +266,9 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       await expect(page.getByText(UNAVAILABLE, { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(viewTrace).toHaveCount(0);
       await expect(drawer).toHaveCount(0);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
+      // The evaluation itself is a SideDrawer (role dialog); no other dialog opens over it.
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+      await expect(page.getByRole('dialog')).toHaveAttribute('data-testid', 'evaluation-detail-drawer');
       await expect(page.locator(`a[href*="${projectId}"]`)).toHaveCount(0);
       // The evaluation itself stays on screen.
       await expect(openLog(logs.grandchild)).toBeVisible();

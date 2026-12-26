@@ -22,16 +22,18 @@ on:
         type: boolean
         default: false
   schedule:
-    # 10:00 IST (UTC+5:30) → 04:30 UTC — same morning slot as pr-digest.
-    - cron: "30 4 * * *"
-    - cron: "*/10 * * * *"
+    # 10:06 IST (UTC+5:30) → 04:36 UTC, just after pr-digest's 04:32. Both
+    # crons stay off :00/:30, where scheduled runs pile up and start late.
+    # The job ifs below compare these exact strings: change them together.
+    - cron: "36 4 * * *"
+    - cron: "4-59/10 * * * *"
 
 jobs:
   sweep:
     if: >-
       github.repository == 'future-agi/future-agi' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-       github.event.schedule == '*/10 * * * *')
+       github.event.schedule == '4-59/10 * * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The approver App key; the environment admits only main and dev.
@@ -83,9 +85,10 @@ jobs:
   ping:
     if: >-
       github.repository == 'future-agi/future-agi' &&
-      (github.event.schedule == '30 4 * * *' ||
+      (github.event.schedule == '36 4 * * *' ||
        (github.event_name == 'workflow_dispatch' && inputs.run_pings))
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pull-requests: read
     steps:
@@ -108,9 +111,10 @@ jobs:
   summary:
     if: >-
       github.repository == 'future-agi/future-agi' &&
-      (github.event.schedule == '30 4 * * *' ||
+      (github.event.schedule == '36 4 * * *' ||
        (github.event_name == 'workflow_dispatch' && inputs.run_pings))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:

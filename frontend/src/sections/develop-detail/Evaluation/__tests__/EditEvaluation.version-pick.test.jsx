@@ -61,7 +61,7 @@ const storedBinding = (fields = {}) => ({
   ...fields,
 });
 
-const mount = (stored) => {
+const mount = (stored, module) => {
   axios.get.mockResolvedValue({
     data: { status: true, result: { eval: stored } },
   });
@@ -71,7 +71,7 @@ const mount = (stored) => {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <EditEvaluation />
+      <EditEvaluation {...(module ? { module } : {})} />
     </QueryClientProvider>,
   );
 };
@@ -123,5 +123,33 @@ describe("Edit evaluation on the dataset page and the version a binding runs", (
     mount(storedBinding());
     const payload = await save({ versionId: "ver-2" });
     expect(payload).not.toHaveProperty("pinned_version_id");
+  });
+
+  it("prefills and saves a dataset instance description, including a cleared note", async () => {
+    mount(storedBinding({ instance_description: "Checks this dataset" }));
+    await waitFor(() => expect(h.picker?.initialEval).toBeTruthy());
+    expect(h.picker.initialEval.instance_description).toBe("Checks this dataset");
+
+    const kept = await save({ description: "Checks this dataset" });
+    expect(kept.config.description).toBe("Checks this dataset");
+
+    axios.post.mockClear();
+    const cleared = await save({ description: "" });
+    expect(cleared.config.description).toBe("");
+  });
+
+  it("does not invent a blank description when the picker omits one", async () => {
+    mount(storedBinding());
+    const payload = await save({});
+    expect(payload.config).not.toHaveProperty("description");
+  });
+});
+
+describe("Edit evaluation outside a dataset", () => {
+  it("does not write a description key onto an experiment eval", async () => {
+    mount(storedBinding({ instance_description: "Dataset only" }), "update-experiment");
+    const payload = await save({ description: "" });
+    expect(payload.config).not.toHaveProperty("description");
+    expect(payload).not.toHaveProperty("description");
   });
 });

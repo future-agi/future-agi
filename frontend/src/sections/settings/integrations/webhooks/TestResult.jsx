@@ -23,7 +23,7 @@ function TestAnswer({ result }) {
             m: 0,
             mt: 0.5,
             fontFamily: "monospace",
-            fontSize: 11,
+            fontSize: 10,
             whiteSpace: "pre-wrap",
             wordBreak: "break-all",
           }}

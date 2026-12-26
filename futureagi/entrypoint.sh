@@ -671,7 +671,7 @@ case "$SERVICE_TYPE" in
             echo "Starting development Celery beat scheduler..."
             # Development: use watchfiles (Rust-based, works better in Docker)
             watchfiles --filter python \
-                "celery -A tfc beat --loglevel=INFO" \
+                "celery -A tfc beat --loglevel=INFO --schedule=logs/celerybeat-schedule" \
                 ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
         fi
         ;;

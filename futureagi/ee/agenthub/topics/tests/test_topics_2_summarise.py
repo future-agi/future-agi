@@ -1,0 +1,194 @@
+"""Topics' reading additions (CONTRACT C4, §2.2.14): the map-only lens
+``did``, the user's feeling and the turn where it broke, and the reading
+model's tier and reply room. The model is stubbed; nothing leaves the
+process."""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from ee.agenthub.insights import llm
+from ee.agenthub.topics import summarise
+
+pytestmark = pytest.mark.unit
+
+CONTENT = (
+    "[Turn 1] User: Where is my refund for order 4417?\n"
+    'Tool lookup_refund {"id": "4417"} -> {"status": "pending"}\n'
+    "Assistant: Your refund is done.\n\n"
+    "[Turn 2] User: It is not in my account.\n"
+    "Assistant: Let me check again."
+)
+
+REPLY = {
+    "summary": "The user asked about a refund that was still pending.",
+    "lenses": {
+        "want": {"answer": "Know where their refund is", "label": "Refund status"},
+        "did": {"answer": "looked up the refund and answered", "label": "Looked it up"},
+    },
+    "outcome": "unresolved",
+    "sentiment": 2,
+    "failure_present": False,
+    "failure_basis": "none",
+    "failure_mode": "none",
+    "language": "English",
+    "evidence": [],
+    "signals": {"reasked": 1},
+    "no_tool": False,
+    "silent_failure": False,
+    "feeling": " Frustrated ",
+    "broke_turn": "1",
+}
+
+
+def _stub(monkeypatch, reply):
+    calls = []
+
+    def fake_chat_json(system, user, **kwargs):
+        calls.append({"system": system, "user": user, **kwargs})
+        return copy.deepcopy(reply)
+
+    monkeypatch.setattr(summarise, "chat_json", fake_chat_json)
+    return calls
+
+
+class TestMapOnlyLens:
+    def test_did_resolves_like_a_built_in_lens_with_its_own_instruction(self):
+        resolved = summarise.resolve_lenses(["want", "did"])
+        assert [lens["id"] for lens in resolved] == ["want", "did"]
+        assert resolved[1] == {
+            "id": "did",
+            "key": "did",
+            "mode": "auto",
+            "instruction": summarise.MAP_ONLY["did"],
+            "question": "",
+            "labels": [],
+        }
+
+    def test_did_ignores_a_question_and_does_not_shift_custom_keys(self):
+        resolved = summarise.resolve_lenses(
+            [
+                {"id": "did", "question": "ignored"},
+                {"id": "c1", "question": "Which plan?"},
+            ]
+        )
+        assert resolved[0]["question"] == ""
+        assert resolved[1]["key"] == "q1"
+
+    def test_did_is_listed_once(self):
+        assert [lens["id"] for lens in summarise.resolve_lenses(["did", "did"])] == [
+            "did"
+        ]
+
+    def test_the_prompt_asks_what_the_agent_did(self):
+        prompt = summarise.build_prompt(CONTENT, summarise.resolve_lenses(["did"]))
+        assert (
+            '"did": "answer": "What the agent did, as its own steps, in 3-8 words'
+            in prompt
+        )
+
+    def test_the_reading_carries_the_did_answer(self, monkeypatch):
+        _stub(monkeypatch, REPLY)
+        reading = summarise.summarise(CONTENT, ["want", "did"], key="s1")
+        assert reading["lenses"]["did"] == {
+            "answer": "looked up the refund and answered",
+            "label": "Looked it up",
+        }
+
+
+class TestFeelingAndBrokeTurn:
+    def test_the_prompt_asks_for_both(self):
+        prompt = summarise.build_prompt(CONTENT, summarise.resolve_lenses(["want"]))
+        assert '"feeling": how the user felt at the end' in prompt
+        assert '"broke_turn": the [Turn N] number where it first went wrong' in prompt
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            ("satisfied", "satisfied"),
+            (" Frustrated ", "frustrated"),
+            ("CONFUSED", "confused"),
+            ("neutral", "neutral"),
+            ("angry", ""),
+            ("", ""),
+            (None, ""),
+            (3, ""),
+        ],
+    )
+    def test_feeling_is_one_of_four_or_empty(self, raw, expected):
+        lenses = summarise.resolve_lenses(["want"])
+        assert summarise.normalise({"feeling": raw}, lenses)["feeling"] == expected
+
+    @pytest.mark.parametrize(
+        "raw, expected",
+        [
+            (3, 3),
+            (1, 1),
+            ("2", 2),
+            (" 4 ", 4),
+            (2.0, 2),
+            (2.5, None),
+            (0, None),
+            (-1, None),
+            (True, None),
+            ("two", None),
+            (None, None),
+        ],
+    )
+    def test_broke_turn_is_a_turn_number_or_none(self, raw, expected):
+        lenses = summarise.resolve_lenses(["want"])
+        assert (
+            summarise.normalise({"broke_turn": raw}, lenses)["broke_turn"] == expected
+        )
+
+    def test_a_reply_without_them_reads_empty(self):
+        reading = summarise.normalise({}, summarise.resolve_lenses(["want"]))
+        assert reading["feeling"] == "" and reading["broke_turn"] is None
+
+    def test_the_reading_returns_both(self, monkeypatch):
+        reply = {
+            **REPLY,
+            "failure_present": True,
+            "failure_basis": "shown",
+            "failure_mode": "said done while pending",
+            "evidence": [
+                {"quote": "Your refund is done.", "supports": "failure"},
+                {"quote": "It is not in my account.", "supports": "failure"},
+            ],
+        }
+        _stub(monkeypatch, reply)
+        reading = summarise.summarise(CONTENT, ["want"], key="s1")
+        assert reading["feeling"] == "frustrated"
+        assert reading["broke_turn"] == 1
+        # Nothing broke where no failure stands.
+        _stub(monkeypatch, REPLY)
+        reading = summarise.summarise(CONTENT, ["want"], key="s1")
+        assert reading["broke_turn"] is None
+
+
+class TestReadingModel:
+    def test_defaults_are_the_fast_model_and_the_usual_room(self, monkeypatch):
+        calls = _stub(monkeypatch, REPLY)
+        summarise.summarise(CONTENT, ["want"], key="s1")
+        assert calls[0]["tier"] == llm.FAST
+        assert calls[0]["max_tokens"] == summarise.max_tokens_for(1)
+
+    def test_tier_and_token_scale_reach_the_model_call(self, monkeypatch):
+        calls = _stub(monkeypatch, REPLY)
+        summarise.summarise(
+            CONTENT, ["want", "did"], key="s1", tier=llm.THINKING, token_scale=1.5
+        )
+        assert calls[0]["tier"] == llm.THINKING
+        assert calls[0]["max_tokens"] == int(summarise.max_tokens_for(2) * 1.5)
+
+    def test_the_reply_room_is_at_most_twice_the_cap(self, monkeypatch):
+        calls = _stub(monkeypatch, REPLY)
+        summarise.summarise(CONTENT, ["want"], key="s1", token_scale=100)
+        assert calls[0]["max_tokens"] == summarise.MAX_TOKENS * 2
+
+    def test_a_bad_scale_reads_as_one(self, monkeypatch):
+        calls = _stub(monkeypatch, REPLY)
+        summarise.summarise(CONTENT, ["want"], key="s1", token_scale="lots")
+        assert calls[0]["max_tokens"] == summarise.max_tokens_for(1)

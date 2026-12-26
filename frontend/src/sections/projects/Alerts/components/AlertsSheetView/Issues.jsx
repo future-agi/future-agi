@@ -7,7 +7,7 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
@@ -198,13 +198,13 @@ const TableAction = () => {
             >
               <SvgColor
                 src="/assets/icons/components/ic_filter.svg"
-                sx={{ height: 16, width: 16 }}
+                sx={{ height: 14, width: 14 }}
               />
             </Badge>
           ) : (
             <SvgColor
               src="/assets/icons/components/ic_filter.svg"
-              sx={{ height: 16, width: 16 }}
+              sx={{ height: 14, width: 14 }}
             />
           )}
         </IconButton>
@@ -218,8 +218,8 @@ const TableAction = () => {
         >
           <SvgColor
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
             }}
             src="/assets/icons/action_buttons/ic_column.svg"
           />

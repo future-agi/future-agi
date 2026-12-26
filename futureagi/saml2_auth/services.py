@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from xml.etree import ElementTree
 
+import structlog
 from django.conf import settings
 from django.db import connection, models, transaction
 from django.utils import timezone
@@ -21,11 +22,18 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.token_service import record_last_login
 from tfc.settings.settings import get_assertion_url, get_entity_id, get_name_id_format
 
 if TYPE_CHECKING:
     from accounts.models.organization import Organization
     from saml2_auth.models import SAMLMetadataModel
+
+security_logger = structlog.get_logger("saml2_auth.security")
+
+# Starts the relay key of an attempt whose page redeems a one-time code. "." is
+# never in secrets.token_urlsafe output, so no other relay key can start this way.
+CODE_RELAY_PREFIX = "c."
 
 
 class SamlDenied(Exception):
@@ -282,12 +290,14 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     """
 
     from saml2_auth.models import SamlLoginAttempt
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
 
     now = timezone.now()
-    names = [name for name in cookies if name.startswith("fai_saml_b_")]
+    cookie_prefix = saml_binder_cookie_prefix()
+    names = [name for name in cookies if name.startswith(cookie_prefix)]
     stale = []
     for name in names[: settings.SAML_MAX_PENDING_COOKIES_PER_BROWSER]:
-        prefix = name.removeprefix("fai_saml_b_")
+        prefix = name.removeprefix(cookie_prefix)
         if len(prefix) != 16 or any(char not in "0123456789abcdef" for char in prefix):
             stale.append(name)
             continue
@@ -317,8 +327,23 @@ def stale_binder_cookies(cookies: Mapping[str, str]) -> list[str]:
     return stale
 
 
+def attempt_redeems_code(attempt: Any) -> bool:
+    """Whether the page that started ``attempt`` redeems a one-time code.
+
+    Read from the stored attempt. A RelayState changed on the way names no
+    attempt, so it is refused before this is asked.
+    """
+
+    return bool(attempt.relay_key.startswith(CODE_RELAY_PREFIX))
+
+
 def admit_attempt(
-    *, user: User, idp: SAMLMetadataModel, binder: str, next_path: str
+    *,
+    user: User,
+    idp: SAMLMetadataModel,
+    binder: str,
+    next_path: str,
+    redeems_code: bool = False,
 ) -> Any:
     """TX-I: bound, per-user admission for a new login attempt."""
 
@@ -349,7 +374,8 @@ def admit_attempt(
                 id__in=list(window.values_list("id", flat=True)[:excess])
             ).delete()
         return SamlLoginAttempt.objects.create(
-            relay_key=secrets.token_urlsafe(32),
+            relay_key=(CODE_RELAY_PREFIX if redeems_code else "")
+            + secrets.token_urlsafe(32),
             request_id=f"pending-{secrets.token_urlsafe(32)}",
             idp=idp,
             organization_id=idp.organization_id,
@@ -486,9 +512,14 @@ def issue_token(
     from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
 
     with transaction.atomic():
-        idp_id = SamlLoginAttempt.objects.only("idp_id").get(id=attempt_id).idp_id
-        idp = SAMLMetadataModel.objects.select_for_update().get(id=idp_id)
-        attempt = SamlLoginAttempt.objects.select_for_update().get(id=attempt_id)
+        try:
+            idp_id = SamlLoginAttempt.objects.only("idp_id").get(id=attempt_id).idp_id
+            idp = SAMLMetadataModel.objects.select_for_update().get(id=idp_id)
+            attempt = SamlLoginAttempt.objects.select_for_update().get(id=attempt_id)
+        except SamlLoginAttempt.DoesNotExist:
+            raise SamlDenied("attempt_unavailable") from None
+        except SAMLMetadataModel.DoesNotExist:
+            raise SamlDenied("idp_changed") from None
         now = timezone.now()
         if (
             attempt.state != SamlLoginAttempt.State.CLAIMED
@@ -543,10 +574,17 @@ def issue_token(
             origin_idp=idp,
             origin_idp_generation=idp.security_generation,
         )
+        record_last_login(user, at=now)
         SamlLoginAttempt.objects.filter(id=attempt.id).update(
             state=SamlLoginAttempt.State.CONSUMED,
             finished_at=now,
         )
+        organization_id = attempt.organization_id
+    security_logger.info(
+        "saml_login_succeeded",
+        org_id=str(organization_id),
+        user_id=str(user.id),
+    )
     return generate_encrypted_message({"user_id": str(user.id), "id": str(token.id)})
 
 

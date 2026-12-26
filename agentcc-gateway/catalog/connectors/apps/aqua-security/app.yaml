@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aqua-security"
-version: "1.0.0"
+version: "1.0.1"
 name: "Aqua Security"
 description: "Cloud-native security platform protecting container images, Kubernetes clusters, and supply chains."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aquasec.com/reference/getting-started-with-aqua-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aquasec.com/reference/getting-started-with-aqua-api"

@@ -20,7 +20,7 @@ const SIMULATE = '/dashboard/simulate';
 
 // The Simulate menu of an org created before the cutoff, in order
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const SIMULATE_MENU = ['Environments', 'Epochs', 'Scenarios', 'Run Simulation'];
+const SIMULATE_MENU = ['Environments', 'Epochs', 'RL training', 'Scenarios', 'Run Simulation'];
 
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
@@ -83,19 +83,16 @@ async function checkAgentTypeFilters(
 const MIN_CONNECTED_CALLS = 15;
 const BLOCKED_REASON = `You need at least ${MIN_CONNECTED_CALLS} connected calls to debug failures.`;
 
-// get_latest_optimiser_result's answer for a run with no analysis yet
-// (simulate/utils/agent_optimiser.py), in the success_response envelope.
-const NO_ANALYSIS_YET = {
-  status: true,
-  result: { response: null, status: 'completed', message: 'No optimiser runs found. Trigger a refresh to start analysis.' },
-};
-
-// The Debug failures drawer's header subtitle (FixMyAgentHeader.jsx) and its text for a run
-// with no analysis yet (FixMyAgentSections.jsx).
+// The Debug failures drawer's header subtitle (FixMyAgentHeader.jsx).
 const DRAWER_SUBTITLE = 'The top issues in this run, and how to fix them.';
-const DRAWER_NO_ANALYSIS = 'There are no suggestions yet, click the refresh button to get suggestions';
 
-async function openFinishedRun(page: Page, executionId: string, connected: number, open: () => Promise<void>) {
+async function openFinishedRun(
+  page: Page,
+  executionId: string,
+  connected: number,
+  hasAnalysis: boolean,
+  open: () => Promise<void>,
+) {
   const path = `/simulate/test-executions/${executionId}/`;
   const read = (suffix: string) => page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith(suffix), { timeout: UI_READY },
@@ -105,7 +102,10 @@ async function openFinishedRun(page: Page, executionId: string, connected: numbe
   expect((await execution.json()).status).toBe('completed');
   expect(kpis.ok()).toBe(true);
   expect(await kpis.json()).toMatchObject({
-    debug_failures_connected_calls: connected, completed_calls: MIN_CONNECTED_CALLS - 1, failing_calls: 1,
+    debug_failures_connected_calls: connected,
+    completed_calls: MIN_CONNECTED_CALLS - 1,
+    failing_calls: 1,
+    has_debug_failures_analysis: hasAnalysis,
   });
 }
 
@@ -118,24 +118,24 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
     steps: ['sign in and read the Simulate menu', 'open Scenarios and Run Simulation from the menu',
             'on each page choose Voice, then Chat; search the shared name prefix and choose All agent types',
             'open a finished Run Simulation run with 14 connected calls and point at Debug failures',
-            'open a finished Run Simulation run with 15 connected calls, 14 completed calls and a failing call',
-            'click Debug failures'],
+            'open a finished Run Simulation run with 15 connected calls, 14 completed calls, a failing call and no prior analysis',
+            'open a third finished Run Simulation run that has a completed analysis and click Debug failures'],
     backendChecks: ["user-info for the actor's org reports restrict_simulate_to_environments: false",
                     'the scenarios and run-tests list GETs return only the voice row for agent_type=voice, '
                       + 'only the chat row for agent_type=text, and both when agent_type is absent',
-                    'the finished voice executions have 14 and 15 connected calls, each with 14 completions and one failing call',
-                    'the analysis read for the eligible execution reports no analysis yet'],
-    browserChecks: ['the Simulate menu is exactly Environment, Epochs, Scenarios, Run Simulation',
+                    'the 14-call and 15-call runs without prior analysis report has_debug_failures_analysis: false',
+                    'the analysis read for the analysed execution returns the run-specific completed analysis'],
+    browserChecks: ['the Simulate menu is exactly Environment, Epochs, RL training, Scenarios, Run Simulation',
                     'each of those two items opens its page by URL and title, never /404',
                     'on both lists Voice shows only the voice name, Chat only the chat name, and All agent types both names',
                     'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly '
                       + '"You need at least 15 connected calls to debug failures."',
-                    'at 15 connected calls, 14 completed calls and a failing call Debug failures is enabled',
-                    'clicking it opens the Debug failures drawer, with its subtitle and its no-analysis-yet text'],
+                    'at 15 connected calls with no prior analysis Debug failures is enabled',
+                    'clicking Debug failures on the analysed run opens the drawer with its subtitle, summary, suggestion heading and recommendation text'],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // Sign-in, seven menu/detail steps, five list updates per page, opening the voice simulation, and setup.
-  test.setTimeout((1 + 7 + 2 * 5 + 1 + 1) * UI_READY);
+  // Sign-in, eight menu/detail steps, five list updates per page, opening the voice simulation, and setup.
+  test.setTimeout((1 + 8 + 2 * 5 + 1 + 1) * UI_READY);
   await testInfo.attach('existing-customer', { contentType: 'application/json', body: JSON.stringify({ email: actor.email, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
 
   await test.step('api: the actor org is not restricted to Environments', async () => {
@@ -166,16 +166,17 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
     await checkAgentTypeFilters(page, legacy, lists);
   }
 
-  const { belowMinimum, atMinimum } = lists.executions;
+  const { belowMinimum, atMinimum, analysed } = lists.executions;
+  const runsUrl = exactPath(`${SIMULATE}/test/${lists.run.voice.id}/runs`);
   await test.step('ui: open the voice simulation from the list', async () => {
     await page.getByRole('grid').getByText(lists.run.voice.name, { exact: true }).click({ timeout: UI_READY });
-    await expect(page).toHaveURL(exactPath(`${SIMULATE}/test/${lists.run.voice.id}/runs`), { timeout: UI_READY });
+    await expect(page).toHaveURL(runsUrl, { timeout: UI_READY });
   }, { timeout: UI_READY });
 
   const debugFailures = page.getByRole('button', { name: 'Debug failures', exact: true });
   await test.step('ui: a finished run with 14 connected calls blocks Debug failures', async () => {
     const row = page.getByRole('grid').locator(`[data-id="${belowMinimum}"] [data-field="status"]`);
-    await openFinishedRun(page, belowMinimum, MIN_CONNECTED_CALLS - 1, () => row.click({ timeout: UI_READY }));
+    await openFinishedRun(page, belowMinimum, MIN_CONNECTED_CALLS - 1, false, () => row.click({ timeout: UI_READY }));
     await expect(debugFailures).toBeDisabled({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
@@ -187,23 +188,49 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
     await expect(page.getByRole('tooltip')).toHaveText(BLOCKED_REASON, { timeout: UI_READY });
   }, { timeout: UI_READY });
 
-  await test.step('ui: a finished run with 15 connected calls opens Debug failures', async () => {
-    const rerun = page.getByRole('button', { name: 'Open rerun', exact: true });
-    await openFinishedRun(page, atMinimum, MIN_CONNECTED_CALLS, () => rerun.click({ timeout: UI_READY }));
+  await test.step('ui: a finished run with 15 connected calls and no prior analysis enables Debug failures', async () => {
+    await page.getByRole('link', { name: 'Simulated runs', exact: true }).click({ timeout: UI_READY });
+    await expect(page).toHaveURL(runsUrl, { timeout: UI_READY });
+    const row = page.getByRole('grid').locator(`[data-id="${atMinimum}"] [data-field="status"]`);
+    await openFinishedRun(page, atMinimum, MIN_CONNECTED_CALLS, false, () => row.click({ timeout: UI_READY }));
     await expect(debugFailures).toBeEnabled({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
-  await test.step('ui: clicking the enabled Debug failures opens its drawer', async () => {
+  await test.step('ui: clicking Debug failures on an analysed run opens its drawer with the run-specific analysis', async () => {
+    const rerun = page.getByRole('button', { name: 'Open rerun', exact: true });
+    await openFinishedRun(page, analysed, MIN_CONNECTED_CALLS, true, () => rerun.click({ timeout: UI_READY }));
+    await expect(debugFailures).toBeEnabled({ timeout: UI_READY });
     const analysisRead = page.waitForResponse(
-      (r) => new URL(r.url()).pathname.endsWith(`/simulate/test-executions/${atMinimum}/optimiser-analysis/`),
+      (r) => new URL(r.url()).pathname.endsWith(`/simulate/test-executions/${analysed}/optimiser-analysis/`),
       { timeout: UI_READY },
     );
     await debugFailures.click();
-    // Check the read as well as the drawer: the empty text alone does not prove the read succeeded.
     const analysis = await analysisRead;
     expect(analysis.ok()).toBe(true);
-    expect(await analysis.json()).toEqual(NO_ANALYSIS_YET);
+    expect(await analysis.json()).toMatchObject({
+      status: true,
+      result: {
+        status: 'completed',
+        response: {
+          insights: lists.analysis.summary,
+          agent_level: {
+            actionable_recommendations: [
+              expect.objectContaining({
+                heading: lists.analysis.heading,
+                recommendation: lists.analysis.recommendation,
+              }),
+            ],
+          },
+        },
+      },
+    });
     await expect(page.getByText(DRAWER_SUBTITLE, { exact: true })).toBeVisible({ timeout: UI_READY });
-    await expect(page.getByText(DRAWER_NO_ANALYSIS, { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByText(lists.analysis.summary, { exact: true })).toBeVisible({ timeout: UI_READY });
+    const suggestionHeading = page.getByText(lists.analysis.heading, { exact: true });
+    await expect(suggestionHeading).toBeVisible({ timeout: UI_READY });
+    await expect(suggestionHeading.locator('../..')).toContainText(
+      lists.analysis.recommendation,
+      { timeout: UI_READY },
+    );
   }, { timeout: UI_READY });
 });

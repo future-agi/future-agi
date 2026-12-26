@@ -14,6 +14,7 @@ Run with: pytest model_hub/tests/test_experiment_api.py -v
 """
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -55,10 +56,14 @@ from model_hub.models.experiments import (
     PendingRowTask,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
+from model_hub.services import experiment_target_admission as target_admission
 from model_hub.services.experiment_agent_versions import (
     AgentVersionUnavailable,
     resolve_agent_version,
 )
+from model_hub.services.experiment_schedules import start_scheduled_run
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -1408,6 +1413,125 @@ class TestDatasetExperimentsView:
         assert cell_obj["metadata"]["response_time_ms"] == 123
         assert cell_obj["metadata"]["token_count"] == 7
 
+    def test_errored_experiment_eval_column_status_and_error_counts(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        experiment,
+        experiment_dataset,
+    ):
+        """OME-2650 item 4: DatasetExperimentsView surfaces column Failed /
+        PartialCompleted status plus error/total cell counts once an experiment
+        eval finishes, while keeping Running during active re-runs."""
+        tpl = EvalTemplate.objects.create(
+            name="exp-errored-eval-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={"required_keys": ["output"]},
+        )
+        run_metric = UserEvalMetric.objects.create(
+            name="Judge Run Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.COMPLETED.value,
+        )
+        base_metric = UserEvalMetric.objects.create(
+            name="Base Judge Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.COMPLETED.value,
+        )
+        experiment.user_eval_template_ids.add(run_metric, base_metric)
+        experiment.experiments_datasets.add(experiment_dataset)
+
+        row1 = Row.objects.create(dataset=dataset, order=0)
+        run_eval_col = Column.objects.create(
+            name="Judge Run Eval",
+            dataset=dataset,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{experiment_dataset.id}-sourceid-{run_metric.id}",
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        run_eval_col.experiments_dataset_column.add(experiment_dataset)
+        Cell.objects.create(
+            dataset=dataset,
+            row=row1,
+            column=run_eval_col,
+            status=CellStatus.ERROR.value,
+        )
+
+        base_eval_col = Column.objects.create(
+            name="Base Judge Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(base_metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        Cell.objects.create(
+            dataset=dataset,
+            row=row1,
+            column=base_eval_col,
+            status=CellStatus.ERROR.value,
+        )
+
+        def get_cols():
+            resp = auth_client.get(f"/model-hub/experiments/{experiment.id}/")
+            assert resp.status_code == status.HTTP_200_OK
+            by_id = {c["id"]: c for c in resp.json()["result"]["column_config"]}
+            return by_id[str(run_eval_col.id)], by_id[str(base_eval_col.id)]
+
+        run_cfg, base_cfg = get_cols()
+        assert run_cfg["status"] == StatusType.FAILED.value
+        assert run_cfg["metadata"] == {"error_count": 1, "cell_count": 1}
+        assert base_cfg["status"] == StatusType.FAILED.value
+        assert base_cfg["metadata"] == {"error_count": 1, "cell_count": 1}
+
+        # ExperimentEvaluation metric status (e.g. finalized directly by EDT
+        # column completion) still surfaces Failed rather than ExperimentEvaluation.
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.EXPERIMENT_EVALUATION.value
+        )
+        run_cfg_exp_state, _ = get_cols()
+        assert run_cfg_exp_state["status"] == StatusType.FAILED.value
+
+        # Mixed pass + error cells -> PartialCompleted with accurate counts.
+        row2 = Row.objects.create(dataset=dataset, order=1)
+        Cell.objects.create(
+            dataset=dataset,
+            row=row2,
+            column=run_eval_col,
+            status=CellStatus.PASS.value,
+            value="0.9",
+        )
+        Column.objects.filter(id=run_eval_col.id).update(
+            status=StatusType.PARTIAL_COMPLETED.value
+        )
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.COMPLETED.value
+        )
+        partial_cfg, _ = get_cols()
+        assert partial_cfg["status"] == StatusType.PARTIAL_COMPLETED.value
+        assert partial_cfg["metadata"] == {"error_count": 1, "cell_count": 2}
+
+        # Active re-run keeps showing Running without stale failure counts.
+        UserEvalMetric.objects.filter(id=run_metric.id).update(
+            status=StatusType.RUNNING.value
+        )
+        rerun_cfg, _ = get_cols()
+        assert rerun_cfg["status"] == StatusType.RUNNING.value
+        assert "metadata" not in rerun_cfg
+
 
 # ==================== ExperimentStatsView Tests ====================
 
@@ -1482,6 +1606,33 @@ class TestAddExperimentEvalView:
             source_id=str(experiment.id),
         )
         assert metric.config["reason_column"] is True
+        assert "description" not in metric.config
+
+    def test_add_experiment_eval_does_not_store_a_blank_description(
+        self, auth_client, experiment, experiment_dataset, eval_template
+    ):
+        """Non-dataset saves that omit the note must not gain a description key."""
+        payload = {
+            "name": "experiment-eval-no-note",
+            "template_id": str(eval_template.id),
+            "config": {"mapping": {"output": "output_column"}},
+        }
+
+        with patch("model_hub.views.experiments.ExperimentRunner") as mock_runner:
+            mock_runner.return_value = MagicMock()
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(
+            name="experiment-eval-no-note",
+            template=eval_template,
+            source_id=str(experiment.id),
+        )
+        assert "description" not in metric.config
 
     def test_add_experiment_eval_missing_name(
         self, auth_client, experiment, experiment_dataset, eval_template
@@ -1701,6 +1852,75 @@ class TestAddExperimentEvalView:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert bad_id in str(resp.data)
 
+    def test_add_experiment_eval_maps_source_column_to_its_snapshot_copy(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """A source dataset column the snapshot copied is stored as that copy."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 3",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_copy = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 3",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        unknown_uuid = str(uuid.uuid4())
+        bad_payload = {
+            "name": "source-col-unknown-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {"output": str(output_column.id), "context": unknown_uuid}
+            },
+        }
+
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/", bad_payload, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert unknown_uuid in str(resp.data)
+        assert str(output_column.id) not in str(resp.data)
+
+        payload = {
+            "name": "source-col-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {
+                    "output": str(output_column.id),
+                    "context": "prompt_chain",
+                }
+            },
+        }
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/", payload, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="source-col-eval", source_id=str(exp.id)
+        )
+        assert metric.dataset_id == snapshot.id
+        assert metric.config["mapping"]["output"] == str(snapshot_copy.id)
+        assert metric.config["mapping"]["context"] == "prompt_chain"
+
     def test_add_experiment_eval_save_as_template_bad_column_saves_no_template(
         self,
         auth_client,
@@ -1742,6 +1962,46 @@ class TestAddExperimentEvalView:
         ).exists()
         assert not UserEvalMetric.objects.filter(
             name="saved-tmpl-bad-col-eval", source_id=str(exp.id)
+        ).exists()
+
+    def test_add_experiment_eval_save_as_template_missing_required_key_saves_no_template(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+    ):
+        """Missing required mapping keys must fail before save_as_template
+        persists a new EvalTemplate so retries do not hit EVAL_NAME_EXISTS."""
+        tpl = EvalTemplate.objects.create(
+            name="requires-context-tpl",
+            organization=organization,
+            workspace=workspace,
+            config={"required_keys": ["context"], "output": "score"},
+        )
+        exp = ExperimentsTable.objects.create(
+            name="Missing Key Save Template Exp",
+            dataset=dataset,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/",
+            {
+                "name": "saved-tmpl-missing-key-eval",
+                "template_id": str(tpl.id),
+                "save_as_template": True,
+                "config": {"mapping": {"output": str(output_column.id)}},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not EvalTemplate.no_workspace_objects.filter(
+            name="saved-tmpl-missing-key-eval", deleted=False
+        ).exists()
+        assert not UserEvalMetric.objects.filter(
+            name="saved-tmpl-missing-key-eval", source_id=str(exp.id)
         ).exists()
 
     def test_add_experiment_eval_translates_source_column_to_snapshot_column(
@@ -1791,6 +2051,139 @@ class TestAddExperimentEvalView:
             name="translated-col-eval", source_id=str(exp.id)
         )
         assert metric.config["mapping"]["output"] == str(snapshot_col.id)
+
+    @staticmethod
+    def _snapshot_experiment(organization, workspace, dataset, output_column, state):
+        snapshot = Dataset.objects.create(
+            name=f"Snapshot Dataset {state}",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_col = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        return ExperimentsTable.objects.create(
+            name=f"Add Eval While {state}",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=snapshot_col,
+            status=state,
+        )
+
+    @pytest.mark.parametrize(
+        "state", [StatusType.RUNNING.value, StatusType.QUEUED.value]
+    )
+    def test_add_and_run_eval_is_refused_while_a_run_is_going(
+        self,
+        state,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """Running the new evaluation would restart the experiment's workflow
+        and stop the run that is going, so nothing is saved or started."""
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, state
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner") as runner,
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-added-while-running",
+                    "template_id": str(eval_template.id),
+                    "run": True,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "still running" in str(resp.data)
+        start.assert_not_called()
+        runner.assert_not_called()
+        assert not UserEvalMetric.objects.filter(
+            name="eval-added-while-running", source_id=str(exp.id)
+        ).exists()
+        exp.refresh_from_db()
+        assert exp.status == state
+
+    def test_add_eval_without_run_is_saved_while_a_run_is_going(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, StatusType.RUNNING.value
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-saved-while-running",
+                    "template_id": str(eval_template.id),
+                    "run": False,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        start.assert_not_called()
+        assert UserEvalMetric.objects.filter(
+            name="eval-saved-while-running", source_id=str(exp.id)
+        ).exists()
+
+    def test_add_and_run_eval_starts_the_run_when_none_is_going(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, StatusType.COMPLETED.value
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-run-when-idle",
+                    "template_id": str(eval_template.id),
+                    "run": True,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="eval-run-when-idle", source_id=str(exp.id)
+        )
+        start.assert_called_once()
+        assert start.call_args.kwargs["rerun_eval_template_ids"] == [str(metric.id)]
 
 
 @pytest.fixture
@@ -2283,6 +2676,58 @@ class TestExperimentComparisonWeights:
         assert comparison.total_tokens_weight == 1
         assert comparison.response_time_weight == 1
 
+    def test_a_cost_that_was_not_measured_does_not_win(self, experiment):
+        """The reference column and a variant without an answer have no tokens."""
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        def row(name, tokens, seconds, score):
+            return {
+                "dataset_id": name,
+                "avg_completion_tokens": tokens,
+                "avg_total_tokens": tokens * 3,
+                "avg_response_time": seconds,
+                "avg_score": score,
+            }
+
+        metrics = [
+            row("cheap", 10, 1.0, 9),
+            row("dear", 40, 4.0, 8),
+            row("reference", 0, 0, None),
+            row("failed", 0, 0, 1),
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        by_name = {m["dataset_id"]: m for m in metrics}
+        costs = ("completion_tokens", "total_tokens", "response_time")
+        for name, points in {
+            "cheap": 10,
+            "dear": 0,
+            "reference": 0,
+            "failed": 0,
+        }.items():
+            scores = by_name[name]["normalized_scores"]
+            assert [scores[key] for key in costs] == [points] * 3, name
+        assert by_name["cheap"]["rank"] == 1
+        assert by_name["dear"]["rank"] == 2
+
+    def test_costs_nobody_measured_change_no_rank(self, experiment):
+        from model_hub.views.experiments import rank_and_persist_comparisons
+
+        metrics = [
+            {
+                "dataset_id": name,
+                "avg_completion_tokens": 0,
+                "avg_total_tokens": 0,
+                "avg_response_time": None,
+                "avg_score": score,
+            }
+            for name, score in (("low", 2), ("high", 9))
+        ]
+        rank_and_persist_comparisons(str(experiment.id), metrics, {}, persist=False)
+
+        assert {m["dataset_id"]: m["rank"] for m in metrics} == {"high": 1, "low": 2}
+        assert {m["normalized_scores"]["response_time"] for m in metrics} == {5.0}
+
 
 # ==================== RunAdditionalEvaluationsView Tests ====================
 
@@ -2327,7 +2772,7 @@ class TestRunAdditionalEvaluationsView:
 
         with (
             patch("tfc.temporal.experiments.start_experiment_workflow"),
-            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start_v2,
         ):
             response = auth_client.post(
                 f"/model-hub/experiments/{experiment.id}/run-evaluations/",
@@ -2336,6 +2781,10 @@ class TestRunAdditionalEvaluationsView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        start_v2.assert_called_once_with(
+            experiment_id=str(experiment.id),
+            rerun_eval_template_ids=[str(eval_metric.id)],
+        )
 
     def test_run_additional_evaluations_missing_eval_ids(
         self, auth_client, experiment, experiment_dataset
@@ -3852,6 +4301,115 @@ class TestExperimentReferencedObjectsOrganizationScope:
         with pytest.raises(AgentVersionUnavailable):
             resolve_agent_version(dataset.id, *pair)
 
+    # ---- agent re-runs after the experiment's creator left ----
+
+    @pytest.fixture
+    def departed_creator_experiment(
+        self, snapshot_experiment, organization, user, own_graph_version
+    ):
+        """An owner re-runs an experiment whose creator's membership is off."""
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.OWNER, level=Level.OWNER)
+        creator = User.objects.create_user(
+            email="departed-creator@example.com",
+            password="testpassword123",
+            name="Departed Creator",
+            organization=organization,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=creator, organization=organization, defaults={"is_active": False}
+        )
+        snapshot_experiment.user = creator
+        snapshot_experiment.save(update_fields=["user"])
+        return snapshot_experiment
+
+    @staticmethod
+    def _rerun_v2(auth_client, experiment):
+        with patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-test",
+        ) as start:
+            response = auth_client.post(
+                "/model-hub/experiments/v2/re-run/",
+                {"experiment_ids": [str(experiment.id)]},
+                format="json",
+            )
+        return response, start
+
+    def test_v2_agent_rerun_checks_the_person_who_asks(
+        self, auth_client, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        config = self._stored_agent_config(experiment, own_graph_version)
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        start.assert_called_once()
+        assert start.call_args.kwargs["experiment_id"] == str(experiment.id)
+
+        # Neither the workflow start nor the worker has a request to check.
+        target_admission.ensure_v2_run_admitted(str(experiment.id))
+        admitted = target_admission.ensure_agent_worker_admitted(
+            experiment_id=str(experiment.id),
+            dataset_id=str(experiment.snapshot_dataset_id),
+            experiment_agent_config_id=str(config.id),
+            graph_version_id=str(own_graph_version.id),
+        )
+        assert admitted.pk == config.pk
+
+    def test_v2_agent_rerun_refuses_an_agent_of_another_workspace(
+        self,
+        auth_client,
+        departed_creator_experiment,
+        organization,
+        user,
+        sibling_workspace,
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(
+            experiment,
+            self._graph_version(organization, sibling_workspace, user, "Sibling Agent"),
+        )
+
+        response, start = self._rerun_v2(auth_client, experiment)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        start.assert_not_called()
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_agent_run_needs_a_live_workspace_and_a_person_with_access(
+        self, departed_creator_experiment, organization, workspace, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        request = SimpleNamespace(
+            user=experiment.user, organization=organization, workspace=workspace
+        )
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.experiments_admitted([str(experiment.id)], request=request)
+
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
+        with pytest.raises(target_admission.AgentTargetNotQualified):
+            target_admission.ensure_v2_run_admitted(str(experiment.id))
+
+    def test_scheduled_agent_run_still_needs_its_creator(
+        self, departed_creator_experiment, own_graph_version
+    ):
+        experiment = departed_creator_experiment
+        self._stored_agent_config(experiment, own_graph_version)
+        with (
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+            pytest.raises(target_admission.AgentTargetNotQualified),
+        ):
+            start_scheduled_run(experiment, "sched-test")
+
+        start.assert_not_called()
+        experiment.refresh_from_db()
+        assert experiment.status == StatusType.COMPLETED.value
+
 
 @pytest.mark.django_db
 class TestExperimentDatasetStatusCascade:
@@ -4163,3 +4721,23 @@ class TestExperimentDatasetStatusCascade:
         assert check_and_update_experiment_dataset_status(experiment_dataset.id) is True
         col.refresh_from_db()
         assert col.status == StatusType.PARTIAL_COMPLETED.value
+
+    def test_check_experiment_status_preserves_errored_eval_column_status(
+        self, experiment_dataset, eval_cells
+    ):
+        from model_hub.views.experiment_runner import (
+            check_and_update_experiment_status,
+        )
+
+        col = eval_cells[0].column
+        col.status = StatusType.RUNNING.value
+        col.save(update_fields=["status"])
+        Cell.objects.filter(column=col, deleted=False).update(
+            status=CellStatus.ERROR.value
+        )
+
+        assert (
+            check_and_update_experiment_status(experiment_dataset.experiment_id) is True
+        )
+        col.refresh_from_db()
+        assert col.status == StatusType.FAILED.value

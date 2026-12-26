@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "golioth"
-version: "1.0.0"
+version: "1.0.1"
 name: "Golioth"
 description: "Operate Zephyr RTOS microcontroller fleets, LightDB State, firmware blueprints, and logs in Golioth."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.golioth.io/reference/cloud-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.golioth.io/reference/cloud-api/"

@@ -2,6 +2,8 @@
 traces to a running epoch, and each issue's newest job. The issue page and the `fi` CLI
 read the same routes."""
 
+from uuid import UUID
+
 from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -24,8 +26,8 @@ from simulate.selectors.agent_fix_issue import (
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
+    issue_status_page,
     issue_view,
-    jobs_of_issues,
     launch_defaults,
     linked_agent_for_project,
     open_job,
@@ -57,6 +59,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_verify import preview_required_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
+from simulate.services.run_limit_unit import refuse_budget_from_outdated_page
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
@@ -113,9 +116,13 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         return environment
 
     def _job(self, request, pk) -> AgentFixIssueJob | None:
+        try:
+            job_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         return (
             AgentFixIssueJob.no_workspace_objects.filter(
-                id=pk, environment__in=self._environments(request)
+                id=job_id, environment__in=self._environments(request)
             )
             .select_related(
                 "environment",
@@ -263,12 +270,12 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 target_type="error_feed",
             )
         )
-        jobs = jobs_of_issues(issues, environments=self._environments(request))
+        jobs = issue_status_page(issues, self._environments(request))
         results = [
             {
                 "cluster_id": issue.cluster_id,
                 "project_id": issue.project_id,
-                "job": issue_job_view(jobs[issue.id][0]),
+                "job": jobs[issue.id],
             }
             for issue in issues
             if jobs.get(issue.id)
@@ -340,6 +347,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if job is None:
             return _not_found()
         data = request.validated_data
+        refuse_budget_from_outdated_page(request, data["budget_credits"])
         case_ids = [str(one) for one in data["case_ids"]]
         launch = IssueLaunch(
             surfaces=data["surfaces"],

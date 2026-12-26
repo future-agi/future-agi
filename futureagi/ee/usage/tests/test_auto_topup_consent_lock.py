@@ -7,6 +7,7 @@ import pytest
 from django.db import OperationalError, connection, connections, transaction
 
 from accounts.models.organization import Organization
+from agentcc.services import auto_reload_consent
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services import auto_topup
 from ee.usage.tests.ledger_support import migrate_usage_to_latest
@@ -14,7 +15,6 @@ from ee.usage.tests.ledger_support import migrate_usage_to_latest
 
 @pytest.mark.django_db(transaction=True)
 def test_claim_refuses_missing_consent_while_holding_the_account_lock():
-    auto_reload_consent = pytest.importorskip("agentcc.services.auto_reload_consent")
     migrate_usage_to_latest()
     org = Organization.objects.create(name="Automatic top-up consent lock")
     account = ManagedCreditAccount.objects.create(

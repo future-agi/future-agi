@@ -80,7 +80,7 @@ const ConfigSection = ({
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Iconify
               icon={icon}
-              width={20}
+              width={18}
               sx={{ color: "primary.main", flexShrink: 0 }}
             />
             <Stack minWidth={0}>
@@ -96,7 +96,7 @@ const ConfigSection = ({
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         </Stack>
@@ -392,14 +392,14 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         <Typography
           variant="subtitle1"
           component="h3"
-          sx={{ fontSize: 14, fontWeight: 600 }}
+          sx={{ fontSize: 13, fontWeight: 600 }}
         >
           Model fallback chains
         </Typography>
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={handleAddChain}
           disabled={!unusedPrimary}
         >
@@ -443,7 +443,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <Typography
         variant="subtitle1"
         component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
+        sx={{ fontSize: 13, fontWeight: 600 }}
       >
         Advanced routing
       </Typography>
@@ -523,9 +523,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   Tiers
                 </Typography>
                 <Button
+                  variant="outlined"
                   size="small"
                   onClick={handleAddComplexityTier}
-                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 >
                   Add tier
                 </Button>
@@ -604,7 +605,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
-                        width={18}
+                        width={16}
                         color="error.main"
                       />
                     </IconButton>
@@ -894,7 +895,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <Typography
         variant="subtitle1"
         component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
+        sx={{ fontSize: 13, fontWeight: 600 }}
       >
         Reliability and advanced
       </Typography>
@@ -903,7 +904,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <ConfigSection
         title="Circuit breaker"
         subtitle="Automatically stop sending requests to failing providers"
-        icon="mdi:electric-switch"
+        icon="solar:bolt-linear"
       >
         <Stack spacing={2}>
           <FormControlLabel
@@ -957,7 +958,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     circuitBreaker.success_threshold ??
                     circuitBreaker.successThreshold ??
-                    3
+                    2
                   }
                   onChange={(e) =>
                     handleNestedChange(
@@ -1220,7 +1221,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               >
                 <Iconify
                   icon="solar:trash-bin-trash-linear"
-                  width={18}
+                  width={16}
                   color="error.main"
                 />
               </IconButton>

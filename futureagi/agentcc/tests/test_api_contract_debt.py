@@ -90,6 +90,12 @@ def test_agentcc_gateway_actions_have_request_contracts():
         ("POST", "/agentcc/gateways/{id}/remove-budget/"): (
             "GatewayBudgetRemoveRequest"
         ),
+        ("POST", "/agentcc/gateways/{id}/update-alert-channel/"): (
+            "GatewayAlertChannelUpdateRequest"
+        ),
+        ("POST", "/agentcc/gateways/{id}/test-alert-channel/"): (
+            "GatewayAlertChannelTestRequest"
+        ),
         ("POST", "/agentcc/gateways/{id}/submit-batch/"): ("GatewayBatchSubmitRequest"),
         ("POST", "/agentcc/gateways/{id}/cancel-batch/"): "GatewayBatchRequest",
         ("POST", "/agentcc/gateways/{id}/update-mcp-server/"): (
@@ -110,6 +116,37 @@ def test_agentcc_gateway_actions_have_request_contracts():
         assert _body_ref(_operation(path, method)) == definition_name
 
 
+def test_api_key_list_response_is_an_unpaginated_success_envelope():
+    spec = _swagger()
+    operation = spec["paths"]["/agentcc/api-keys/"]["get"]
+    schema = spec["definitions"][_response_ref(operation)]
+    assert set(schema["required"]) == {"status", "result"}
+    assert set(schema["properties"]) == {"status", "result"}
+    assert schema["properties"]["status"]["type"] == "boolean"
+    assert schema["properties"]["result"] == {
+        "type": "array",
+        "items": {"$ref": "#/definitions/AgentccAPIKeyListItem"},
+    }
+    item = spec["definitions"]["AgentccAPIKeyListItem"]
+    properties = item["properties"]
+    assert set(item["required"]) == set(properties)
+    assert {k for k, v in properties.items() if v.get("x-nullable")} == {
+        "project",
+        "user",
+        "workspace",
+        "last_used_at",
+        "expires_at",
+        "previous_key_expires_at",
+        "secret_rotated_at",
+    }
+    assert properties["key_prefix"].get("minLength", 0) == 0
+    assert properties["previous_key_prefix"].get("minLength", 0) == 0
+    assert properties["previous_secret_active"]["type"] == "boolean"
+    for name in ("allowed_models", "allowed_providers"):
+        assert properties[name]["type"] == "array"
+        assert properties[name]["items"]["type"] == "string"
+
+
 def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
     expected = {
         ("GET", "/agentcc/gateways/"): "GatewayListResponse",
@@ -122,6 +159,12 @@ def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
         ("GET", "/agentcc/gateways/{id}/mcp-status/"): ("GatewayMCPStatusResponse"),
         ("POST", "/agentcc/gateways/{id}/update-mcp-server/"): (
             "GatewayMCPServerUpdateResponse"
+        ),
+        ("POST", "/agentcc/gateways/{id}/update-alert-channel/"): (
+            "GatewayMutationResponse"
+        ),
+        ("POST", "/agentcc/gateways/{id}/test-alert-channel/"): (
+            "GatewayAlertChannelTestResponse"
         ),
         ("GET", "/agentcc/guardrail-configs/pii-entities/"): ("PIIEntitiesResponse"),
         ("GET", "/agentcc/guardrail-configs/topics/"): "TopicCategoriesResponse",

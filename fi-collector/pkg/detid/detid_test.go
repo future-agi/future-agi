@@ -26,10 +26,11 @@ import (
 //     to the ALREADY-COMMITTED Python output. (A recompute-with-Go assertion
 //     would tautologically pass a Go bug; literals are the real guard.)
 //
-//  2. DIFFERENTIAL (TestParityAgainstPython) — shells out to the futureagi
-//     venv Python over random inputs and asserts Go == Python across the input
-//     space, including the None-vs-"" sentinel boundary. This catches any
-//     drift the fixed anchors miss.
+//  2. DIFFERENTIAL (TestParityAgainstPython) — shells out to Python (preferring
+//     the futureagi venv when present, otherwise system python3 since
+//     deterministic_id.py is pure stdlib) over random inputs and asserts
+//     Go == Python across the input space, including the None-vs-"" sentinel
+//     boundary. This catches any drift the fixed anchors miss.
 //
 // ANY mismatch is a STOP-and-report: do NOT edit a golden to make Go pass.
 
@@ -149,18 +150,26 @@ func TestSentinelCollapse(t *testing.T) {
 
 // ─── DIFFERENTIAL PARITY (Go == Python over random inputs) ──────────────────
 
-// pyParityScript is run by the futureagi venv Python. It reads TAB-separated
-// rows on stdin and prints the corresponding deterministic id per line. The
-// FIRST field selects the function ("E" enduser / "S" session). For enduser,
-// the user_id_type field uses the literal token "\x00NONE\x00" to mean Python
-// None (NOT the string "None") — this exercises the exact sentinel the
-// contract guards. NEVER run without CH25_DATABASE=ch_rehearsal (read-only,
-// but the env guards schema leakage to the default DB).
+// pyParityScript loads futureagi/tracer/services/clickhouse/v2/deterministic_id.py
+// directly by path (argv[1]) via importlib so it needs only the Python stdlib
+// (deterministic_id.py has no Django or third-party imports). It reads
+// TAB-separated rows on stdin and prints the corresponding deterministic id per
+// line. The FIRST field selects the function ("E" enduser / "S" session). For
+// enduser, the user_id_type field uses the literal token "\x00NONE\x00" to mean
+// Python None (NOT the string "None") — this exercises the exact sentinel the
+// contract guards.
 const pyParityScript = `
+import importlib.util
 import sys
-from tracer.services.clickhouse.v2.deterministic_id import (
-    deterministic_end_user_id, deterministic_trace_session_id,
-)
+
+spec = importlib.util.spec_from_file_location("deterministic_id", sys.argv[1])
+if spec is None or spec.loader is None:
+    raise SystemExit("cannot load " + sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+deterministic_end_user_id = mod.deterministic_end_user_id
+deterministic_trace_session_id = mod.deterministic_trace_session_id
+
 NONE = "\x00NONE\x00"
 for line in sys.stdin:
     line = line.rstrip("\n")
@@ -183,14 +192,25 @@ for line in sys.stdin:
 const noneToken = "\x00NONE\x00"
 
 // TestParityAgainstPython generates random (project, org, user, type) and
-// (project, name) tuples, computes each id in BOTH Go and the futureagi venv
-// Python, and asserts they are EQUAL. Skips (does not fail) when the venv
-// Python isn't reachable so `go test ./...` stays green in environments
-// without the Django checkout; the fixed-golden tests above still pin Go.
+// (project, name) tuples, computes each id in BOTH Go and the committed
+// platform deterministic_id.py module, and asserts they are EQUAL. Prefers the
+// futureagi venv Python when installed and falls back to system python3 so the
+// differential check runs in CI without installing Django dependencies.
 func TestParityAgainstPython(t *testing.T) {
-	py := findVenvPython(t)
+	parityRequired := os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("FI_DETID_PARITY_REQUIRED") == "1"
+	modulePath := findDeterministicIDModule(t)
+	if modulePath == "" {
+		if parityRequired {
+			t.Fatalf("futureagi deterministic_id.py not found in CI/required mode; differential Go==Python parity cannot be skipped")
+		}
+		t.Skip("futureagi deterministic_id.py not found — skipping differential parity (golden anchors still enforce the contract)")
+	}
+	py := findPython(t)
 	if py == "" {
-		t.Skip("futureagi venv python not found — skipping differential parity (golden anchors still enforce the contract)")
+		if parityRequired {
+			t.Fatalf("python3 interpreter not found in CI/required mode; differential Go==Python parity cannot be skipped")
+		}
+		t.Skip("python3 interpreter not found — skipping differential parity (golden anchors still enforce the contract)")
 	}
 
 	// Build the input rows + the expected Go output for each.
@@ -248,7 +268,7 @@ func TestParityAgainstPython(t *testing.T) {
 		stdin.WriteString(r.line)
 		stdin.WriteByte('\n')
 	}
-	out := runPython(t, py, stdin.String())
+	out := runPython(t, py, modulePath, stdin.String())
 	pyLines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if len(pyLines) != len(rows) {
 		t.Fatalf("python returned %d lines, want %d\n--- output ---\n%s", len(pyLines), len(rows), out)
@@ -264,18 +284,18 @@ func TestParityAgainstPython(t *testing.T) {
 	t.Logf("differential parity OK: %d Go==Python id comparisons (enduser+session, incl. None/empty sentinel)", len(rows))
 }
 
-// findVenvPython locates the futureagi venv interpreter relative to this
-// repo. Both repos live under .../future-agi/ — fi-collector and futureagi are
-// siblings. Returns "" if not found.
-func findVenvPython(t *testing.T) string {
+// findDeterministicIDModule locates the committed Python deterministic_id.py
+// module relative to fi-collector/pkg/detid. Returns "" if not found.
+func findDeterministicIDModule(t *testing.T) string {
 	t.Helper()
 	wd, err := os.Getwd() // .../fi-collector/pkg/detid
 	if err != nil {
 		return ""
 	}
+	rel := filepath.Join("futureagi", "tracer", "services", "clickhouse", "v2", "deterministic_id.py")
 	candidates := []string{
-		filepath.Join(wd, "..", "..", "..", "futureagi", ".venv", "bin", "python"),
-		filepath.Join(wd, "..", "..", "..", "..", "futureagi", ".venv", "bin", "python"),
+		filepath.Join(wd, "..", "..", "..", rel),
+		filepath.Join(wd, "..", "..", "..", "..", rel),
 	}
 	for _, c := range candidates {
 		if abs, err := filepath.Abs(c); err == nil {
@@ -287,17 +307,36 @@ func findVenvPython(t *testing.T) string {
 	return ""
 }
 
-// runPython executes pyParityScript with the futureagi venv interpreter,
-// feeding `stdin` and returning stdout. The working directory is the futureagi
-// repo so the `tracer` package imports resolve; CH25_DATABASE=ch_rehearsal is
-// set per the guardrail (read-only here, but never leak schema to default).
-func runPython(t *testing.T, py, stdin string) string {
+// findPython locates a Python 3 interpreter, preferring the futureagi venv
+// when installed and falling back to python3 on PATH since deterministic_id.py
+// uses only the Python standard library. Returns "" if not found.
+func findPython(t *testing.T) string {
 	t.Helper()
-	repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(py))) // .../futureagi
-	cmd := exec.Command(py, "-c", pyParityScript)
-	cmd.Dir = repoRoot
+	if wd, err := os.Getwd(); err == nil {
+		candidates := []string{
+			filepath.Join(wd, "..", "..", "..", "futureagi", ".venv", "bin", "python"),
+			filepath.Join(wd, "..", "..", "..", "..", "futureagi", ".venv", "bin", "python"),
+		}
+		for _, c := range candidates {
+			if abs, err := filepath.Abs(c); err == nil {
+				if _, err := os.Stat(abs); err == nil {
+					return abs
+				}
+			}
+		}
+	}
+	if py3, err := exec.LookPath("python3"); err == nil {
+		return py3
+	}
+	return ""
+}
+
+// runPython executes pyParityScript with the given Python interpreter and
+// deterministic_id.py path, feeding `stdin` and returning stdout.
+func runPython(t *testing.T, py, modulePath, stdin string) string {
+	t.Helper()
+	cmd := exec.Command(py, "-c", pyParityScript, modulePath)
 	cmd.Stdin = strings.NewReader(stdin)
-	cmd.Env = append(os.Environ(), "CH25_DATABASE=ch_rehearsal")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python parity helper failed: %v\n--- output ---\n%s", err, string(out))

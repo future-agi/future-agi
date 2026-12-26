@@ -399,7 +399,11 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
     patch.setattr(collector_ingest, "resolve_system_emit_credentials", _system_key)
     patch.setattr(collector_ingest, "resolve_workspace_emit_credentials", _system_key)
     patch.setattr(sim_emit, "export_sim_spans", _keep_dict)
-    patch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+    patch.setattr(
+        sim_emit,
+        "span_exporter",
+        lambda protocol, **kwargs: _KeepingExporter(**kwargs),
+    )
     patch.setattr(
         op, "emit_span_ingestion_usage", lambda **kw: seen["usage"].append(kw)
     )
@@ -740,11 +744,20 @@ def baseline():
         detail = _run_detail(
             patch, copy.deepcopy(row), start_us=readable.start_time // 1000
         )
-        list_row = _run_list_row(
-            patch,
-            copy.deepcopy(row),
-            service_name=readable.resource.attributes["service.name"],
+        # The recording is the dev (pre-040) list row: pin that read state, so
+        # the content replay never depends on a schema probe (an unknown
+        # state is refused with a 503, not read as dev).
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
         )
+
+        with pinned_read_state(TrajectoryReadState.NOT_READY):
+            list_row = _run_list_row(
+                patch,
+                copy.deepcopy(row),
+                service_name=readable.resource.attributes["service.name"],
+            )
     assert opened == [], f"database connections attempted: {opened}"
     return SimpleNamespace(
         call=call, top_span=top_span, row=row, detail=detail, list_row=list_row
@@ -761,6 +774,96 @@ def test_call_detail_matches_recording(baseline):
 
 def test_voice_list_row_matches_recording(baseline):
     _check_against_file("vapi_list_row.json", baseline.list_row)
+
+
+def test_voice_list_row_does_not_carry_skill_file_evidence(baseline, monkeypatch):
+    # The list copies the root span's scalar attributes into the row (and so
+    # into the CSV): the file-read evidence stays out of it, as of the detail.
+    private = "/Users/example/private/notes.md"
+    row = copy.deepcopy(baseline.row)
+    row["span_attributes"] = json.dumps(
+        {
+            **json.loads(row["span_attributes"]),
+            "fi.skill.files_read.sha256": private,
+            "fi.skill.files_read.unmanaged_count": 2,
+        }
+    )
+    row["attrs_string"] = {**row["attrs_string"], "fi.skill.files_read.name": private}
+    row["attrs_number"] = {
+        **row["attrs_number"],
+        "fi.skill.files_read.dropped_count": 1.0,
+        "fi.skill.files_read.size": 12.0,
+    }
+
+    entry = _run_list_row(monkeypatch, row, service_name="fi-provider")
+
+    assert private not in json.dumps(entry, default=str)
+    for key in (
+        "fi.skill.files_read.sha256",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.size",
+    ):
+        assert key not in entry
+    # The bounded counts are the only evidence a span attribute map keeps.
+    assert entry["fi.skill.files_read.unmanaged_count"] == 2
+    assert entry["fi.skill.files_read.dropped_count"] == 1
+    # Every other attribute of the list row is unchanged.
+    for key, value in baseline.list_row.items():
+        assert entry[key] == value, key
+
+
+def test_voice_list_maps_a_refused_filter_key_to_400(monkeypatch):
+    # The shared filter compiler refuses a skill file-read evidence key with
+    # UnsupportedFilterShapeError; the voice list must answer that as a bad
+    # request, as the trace and span lists do, not as a server error. The
+    # compile itself is covered where the compiler is tested.
+    import inspect
+
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+    from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+    from tracer.views import trace as trace_views
+
+    analytics = mock.MagicMock()
+
+    def _refuse(self, *args, **kwargs):
+        raise UnsupportedFilterShapeError(RESERVED_KEY_MESSAGE)
+
+    monkeypatch.setattr(trace_views, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(
+        trace_views, "_project_queryset_for_request", lambda _request: mock.MagicMock()
+    )
+    monkeypatch.setattr(trace_views.TraceView, "_list_voice_calls_clickhouse", _refuse)
+    organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
+    request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(pk="baseline-user", organization=organization),
+        query_params={},
+        validated_query_data={
+            "project_id": str(PROJECT_ID),
+            "page": 1,
+            "page_size": 30,
+            "filters": [
+                {
+                    "column_id": "fi.skill.files_read.name",
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "starts_with",
+                        "filter_value": "/Users/a",
+                    },
+                }
+            ],
+        },
+    )
+    view = trace_views.TraceView()
+    view.request = request
+
+    response = inspect.unwrap(trace_views.TraceView.list_voice_calls)(view, request)
+
+    assert response.status_code == 400
+    analytics.execute_ch_query.assert_not_called()
 
 
 def test_the_facts_the_readers_rely_on(baseline):

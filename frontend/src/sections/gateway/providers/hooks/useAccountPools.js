@@ -2,11 +2,30 @@ import { useCallback, useEffect, useState } from "react";
 import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+} from "../accountPoolOAuthUtils";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
+// GET /account-pools/models is served by Django (agentcc/urls_account_pools.py)
+// and the gateway (routes_account_pools.go). Every read of it switches here.
+export const POOL_MODELS_ROUTES_AVAILABLE = true;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
-export const ACCOUNT_POOL_MODELS_QUERY_KEY = ["gateway", "account-pools", "models"];
-export const ACCOUNT_POOL_HEALTH_QUERY_KEY = ["gateway", "account-pools", "health"];
+export const ACCOUNT_POOL_MODELS_QUERY_KEY = [
+  "gateway",
+  "account-pools",
+  "models",
+];
+export const ACCOUNT_POOL_HEALTH_QUERY_KEY = [
+  "gateway",
+  "account-pools",
+  "health",
+];
 
 const POOL_REQUEST_CONFIG = {
   timeout: 20000,
@@ -21,18 +40,22 @@ const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
 
-export function extractPoolError(err, fallback = "Account pool request failed") {
-  return (
-    err?.error?.message ||
-    err?.response?.data?.error?.message ||
-    err?.message ||
-    fallback
-  );
-}
+export {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+};
 
 // `queryClient` lets callers outside a QueryClientProvider pass an inert
 // client (react-query v5's optional second argument).
-export function useAccountPools({ enabled = true, silent = false, queryClient } = {}) {
+export function useAccountPools({
+  enabled = true,
+  silent = false,
+  queryClient,
+} = {}) {
   return useQuery(
     {
       queryKey: ACCOUNT_POOLS_QUERY_KEY,
@@ -52,7 +75,11 @@ export function useAccountPools({ enabled = true, silent = false, queryClient } 
   );
 }
 
-export function useAccountPoolModels({ enabled = true, silent = false, queryClient } = {}) {
+export function useAccountPoolModels({
+  enabled = POOL_MODELS_ROUTES_AVAILABLE,
+  silent = false,
+  queryClient,
+} = {}) {
   return useQuery(
     {
       queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
@@ -63,7 +90,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
         );
         return res?.data ?? res;
       },
-      enabled,
+      enabled: POOL_MODELS_ROUTES_AVAILABLE && Boolean(enabled),
       staleTime: 15000,
       retry: 1,
       meta: { errorHandled: true },
@@ -74,10 +101,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
 
 /** One real Connected Account test run (see testConnectedModel). */
 export async function postPoolTestRun(body, { signal } = {}) {
-  return axios.post(
-    uncontractedApiPath("/agentcc/account-pools/test"),
-    body,
-    {
+  return axios.post(uncontractedApiPath("/agentcc/account-pools/test"), body, {
     ...SILENT_POOL_REQUEST_CONFIG,
     signal,
   });
@@ -96,8 +120,12 @@ export function useCreatePoolAccount() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -117,8 +145,12 @@ export function useUpdatePoolAccount() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -137,8 +169,12 @@ export function useDeletePoolAccount() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -149,12 +185,21 @@ export function useStartPoolOAuth() {
       const res = await axios.post(
         apiPath("/agentcc/account-pools/oauth/start/").replace(/\/$/, ""),
         payload,
-        POOL_REQUEST_CONFIG,
+        { ...POOL_REQUEST_CONFIG, withCredentials: true },
       );
       return res?.data ?? res;
     },
   });
 }
+
+const BUILTIN_NO_REDIRECT_OAUTH_PROVIDERS = new Set([
+  "openai-codex",
+  "anthropic-oauth",
+  "github-models",
+  "xai-oauth",
+  "kimi-oauth",
+  "qwen-oauth",
+]);
 
 export function useExchangePoolOAuth() {
   const queryClient = useQueryClient();
@@ -167,10 +212,15 @@ export function useExchangePoolOAuth() {
       );
       return res?.data ?? res;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (data?.pending) return;
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -190,7 +240,9 @@ export function useRefreshPoolOAuth() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -199,8 +251,11 @@ export function useSaveOAuthClientConfig() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
-        apiPath("/agentcc/account-pools/oauth/client-config/").replace(/\/$/, ""),
+      const res = await axios.put(
+        apiPath("/agentcc/account-pools/oauth/client-config/").replace(
+          /\/$/,
+          "",
+        ),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -216,7 +271,7 @@ export function useUpdatePoolPolicy() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
+      const res = await axios.put(
         apiPath("/agentcc/account-pools/policy/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
@@ -225,7 +280,9 @@ export function useUpdatePoolPolicy() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
@@ -243,15 +300,19 @@ export function useRefreshPoolModels() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
     },
   });
 }
 
-
 export default function useAccountPoolsState() {
   const [accounts, setAccounts] = useState([]);
+  const [oauthClientConfigs, setOauthClientConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -261,8 +322,13 @@ export default function useAccountPoolsState() {
     try {
       const { data } = await axios.get(apiPath("/agentcc/account-pools/"));
       setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
+      setOauthClientConfigs(
+        Array.isArray(data?.oauth_client_configs)
+          ? data.oauth_client_configs
+          : [],
+      );
     } catch (err) {
-      setError(err?.error?.message || err?.message || "Failed to load connected accounts.");
+      setError(extractPoolError(err, "Failed to load connected accounts."));
     } finally {
       setLoading(false);
     }
@@ -272,20 +338,70 @@ export default function useAccountPoolsState() {
     fetchAccounts();
   }, [fetchAccounts]);
 
-  const startOAuth = useCallback(async ({ provider, label, scope = "personal", redirectUri }) => {
-    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), {
+  const startOAuth = useCallback(
+    async ({ provider, label, scope = "personal", redirectUri, clientId }) => {
+      const normalized = normalizeOAuthProviderId(provider);
+      const payload = {
+        provider,
+        label,
+        scope,
+      };
+      if (clientId) {
+        payload.client_id = clientId;
+      }
+      if (redirectUri) {
+        payload.redirect_uri = redirectUri;
+      } else if (
+        clientId ||
+        !BUILTIN_NO_REDIRECT_OAUTH_PROVIDERS.has(normalized)
+      ) {
+        payload.redirect_uri = `${window.location.origin}/dashboard/gateway/accounts`;
+      }
+      const { data } = await axios.post(
+        apiPath("/agentcc/account-pools/oauth/start/"),
+        payload,
+        { withCredentials: true },
+      );
+      return data;
+    },
+    [],
+  );
+
+  const exchangeOAuth = useCallback(
+    async ({
+      code,
+      state,
       provider,
       label,
-      scope,
-      redirect_uri: redirectUri || `${window.location.origin}/dashboard/gateway/accounts`,
-    });
-    return data;
-  }, []);
+      scope = "personal",
+      redirectUri,
+    }) => {
+      const payload = {
+        code,
+        state,
+        ...(provider ? { provider } : {}),
+        ...(label ? { label } : {}),
+        ...(scope ? { scope } : {}),
+        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+      };
+      const { data } = await axios.post(
+        apiPath("/agentcc/account-pools/oauth/exchange/"),
+        payload,
+      );
+      if (!data?.pending) {
+        await fetchAccounts();
+      }
+      return data;
+    },
+    [fetchAccounts],
+  );
 
   const togglePaused = useCallback(
     async (accountId, paused) => {
       await axios.patch(
-        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: accountId,
+        }),
         { paused },
       );
       await fetchAccounts();
@@ -296,7 +412,9 @@ export default function useAccountPoolsState() {
   const refreshOAuth = useCallback(
     async (accountId) => {
       await axios.post(
-        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", { account_id: accountId }),
+        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", {
+          account_id: accountId,
+        }),
       );
       await fetchAccounts();
     },
@@ -306,7 +424,9 @@ export default function useAccountPoolsState() {
   const updateAccount = useCallback(
     async (accountId, patch) => {
       await axios.patch(
-        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: accountId,
+        }),
         patch,
       );
       await fetchAccounts();
@@ -315,14 +435,41 @@ export default function useAccountPoolsState() {
   );
 
   const saveOAuthClient = useCallback(async (config) => {
-    const { data } = await axios.put(apiPath("/agentcc/account-pools/oauth/client-config/"), config);
+    const { data } = await axios.put(
+      apiPath("/agentcc/account-pools/oauth/client-config/"),
+      config,
+    );
+    const savedProvider = normalizeOAuthProviderId(
+      data?.provider || config?.provider,
+    );
+    const savedClientId = String(
+      data?.client_id || config?.client_id || "",
+    ).trim();
+    if (savedProvider && savedClientId) {
+      setOauthClientConfigs((prev) => {
+        const rest = prev.filter(
+          (item) => normalizeOAuthProviderId(item?.provider) !== savedProvider,
+        );
+        return [
+          ...rest,
+          {
+            provider: savedProvider,
+            client_id: savedClientId,
+            configured: true,
+            has_secret: Boolean(config?.client_secret),
+          },
+        ];
+      });
+    }
     return data;
   }, []);
 
   const removeAccount = useCallback(
     async (accountId) => {
       await axios.delete(
-        apiPath("/agentcc/account-pools/{account_id}/", { account_id: accountId }),
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: accountId,
+        }),
       );
       await fetchAccounts();
     },
@@ -331,10 +478,12 @@ export default function useAccountPoolsState() {
 
   return {
     accounts,
+    oauthClientConfigs,
     loading,
     error,
     refetch: fetchAccounts,
     startOAuth,
+    exchangeOAuth,
     togglePaused,
     updateAccount,
     saveOAuthClient,

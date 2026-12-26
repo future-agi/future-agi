@@ -62,7 +62,7 @@ func TestAPlatformFundedEntryIsSpooledWithoutASpendLine(t *testing.T) {
 func TestASpooledPlatformFundedEntrySeedsNoSpend(t *testing.T) {
 	ctx := context.Background()
 	s, _ := testStore(t, "monthly", 0)
-	if _, err := s.Put(ctx, batch(t, platformFundedEntry("org-a", "req-platform", 4, time.Now()),
+	if _, _, err := s.Put(ctx, batch(t, platformFundedEntry("org-a", "req-platform", 4, time.Now()),
 		entry("org-a", "req-1", 1.5, time.Now()))); err != nil {
 		t.Fatal(err)
 	}
@@ -85,12 +85,12 @@ func TestAnEvictedPlatformFundedEntryLeavesNoTombstone(t *testing.T) {
 	first := batch(t, platformFundedEntry("org-a", "req-platform", 4, time.Now()), entry("org-a", "req-1", 1.5, time.Now()))
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if n, err := s.Put(ctx, first); err != nil || n != 0 {
-		t.Fatalf("first Put = %d, %v", n, err)
+	if nb, nr, err := s.Put(ctx, first); err != nil || nb != 0 || nr != 0 {
+		t.Fatalf("first Put = (%d, %d), %v", nb, nr, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, time.Now()))
-	if n, err := s.Put(ctx, second); err != nil || n != 1 {
-		t.Fatalf("second Put evicted %d (%v), want 1", n, err)
+	if nb, nr, err := s.Put(ctx, second); err != nil || nb != 1 || nr != 2 {
+		t.Fatalf("second Put evicted (%d batches, %d records, %v), want (1, 2)", nb, nr, err)
 	}
 	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
 		t.Fatalf("spool spend = %v, want 3.5 (the evicted 1.5 as a tombstone, and 2.0)", got)

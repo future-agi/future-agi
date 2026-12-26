@@ -1,5 +1,6 @@
 import csv
 import io
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -7,6 +8,12 @@ from unittest.mock import ANY, MagicMock, patch
 import pytest
 from rest_framework import status
 
+from tracer.utils.helper import (
+    FieldConfig,
+    get_default_span_config,
+    get_default_trace_config,
+    update_column_config_based_on_eval_config,
+)
 from tracer.views.observation_span import ObservationSpanView
 from tracer.views.trace import TraceView, _voice_call_export_projection
 from tracer.views.trace_session import TraceSessionView
@@ -106,6 +113,153 @@ def test_trace_export_keeps_requested_attribute_header_when_page_has_no_value():
         response = view.get_trace_export_data.__wrapped__(view, request)
 
     assert _rows(response) == [["trace_id", "prompt_slug"], ["trace-1", ""]]
+
+
+EVAL_ID = "42789fb6-e1a8-4a61-b030-00ea1a412dfc"
+OTHER_EVAL_ID = "7a1d0f7a-93a5-4f0e-8a5e-3a7e2d1c9b10"
+LABEL_ID = "f701b069-6224-46e8-9c8f-5d2b8c1a7e33"
+
+
+def _eval_columns(default_columns, *evals):
+    """The list's columns with its evals, built as the trace and span lists do."""
+    return update_column_config_based_on_eval_config(
+        default_columns,
+        [
+            SimpleNamespace(
+                id=eval_id,
+                name=name,
+                eval_template=SimpleNamespace(
+                    id="template-1", choices=None, config={"output": output}
+                ),
+            )
+            for eval_id, name, output in evals
+        ],
+        skip_choices=True,
+        count_mode=True,
+    )
+
+
+def _export_traces(table, config):
+    request = _request({})
+    request.validated_query_data = {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "filters": [],
+        "attribute_keys": [],
+    }
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": table,
+                "config": config,
+                "metadata": {"has_more": False, "query_complete": True},
+            }
+        },
+    )
+    with (
+        patch("tracer.views.trace._project_queryset_for_request") as projects,
+        patch("tracer.views.trace._has_voice_conversation_roots", return_value=False),
+        patch.object(TraceView, "list_traces_of_session", return_value=page),
+    ):
+        projects.return_value.filter.return_value.first.return_value = SimpleNamespace(
+            name="Observe"
+        )
+        view = TraceView()
+        return view.get_trace_export_data.__wrapped__(view, request)
+
+
+def test_trace_export_heads_eval_columns_with_the_names_the_table_shows():
+    config = _eval_columns(
+        get_default_trace_config(),
+        (EVAL_ID, "clk_words", "Pass/Fail"),
+        (OTHER_EVAL_ID, "Tone", "score"),
+    )
+
+    response = _export_traces(
+        [{"trace_id": "trace-1", EVAL_ID: 88, OTHER_EVAL_ID: 0.5}], config
+    )
+
+    # Only the eval ids are replaced; the standard columns keep their keys.
+    assert _rows(response) == [
+        ["trace_id", "clk_words", "Avg. Tone"],
+        ["trace-1", "88", "0.5"],
+    ]
+
+
+def test_trace_export_keeps_the_id_beside_a_name_two_columns_share():
+    config = _eval_columns(
+        get_default_trace_config(),
+        (EVAL_ID, "status", "Pass/Fail"),
+        (OTHER_EVAL_ID, "Tone", "Pass/Fail"),
+        (LABEL_ID, "Tone", "Pass/Fail"),
+    )
+
+    response = _export_traces(
+        [{"status": "OK", EVAL_ID: 1, OTHER_EVAL_ID: 2, LABEL_ID: 3}], config
+    )
+
+    assert _rows(response) == [
+        [
+            "status",
+            f"status ({EVAL_ID})",
+            f"Tone ({OTHER_EVAL_ID})",
+            f"Tone ({LABEL_ID})",
+        ],
+        ["OK", "1", "2", "3"],
+    ]
+
+
+def test_span_export_heads_eval_columns_with_the_names_the_table_shows():
+    first = _span_page([{"span_id": "span-1"}], next_cursor="c1")
+    last = _span_page([{"span_id": "span-2", EVAL_ID: 88}])
+    for page in (first, last):
+        page.data["result"]["config"] = _eval_columns(
+            get_default_span_config(include_user_fields=True),
+            (EVAL_ID, "clk_words", "Pass/Fail"),
+        )
+
+    response, _listing = _export_spans([first, last])
+
+    assert _rows(response) == [
+        ["span_id", "clk_words"],
+        ["span-1", ""],
+        ["span-2", "88"],
+    ]
+
+
+def test_session_export_heads_label_columns_with_their_names():
+    # A project saved before labels had columns, plus the label the list adds.
+    config = [
+        {"id": "session_id", "name": "Session Id", "is_visible": True},
+        asdict(
+            FieldConfig(
+                id=LABEL_ID,
+                name="Helpful?",
+                group_by="Annotation Metrics",
+                is_visible=True,
+            )
+        ),
+    ]
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": [{"session_id": "session-1", LABEL_ID: None}],
+                "config": config,
+                "metadata": {"has_more": False, "query_complete": True},
+            }
+        },
+    )
+    with (
+        patch.object(TraceSessionView, "list_sessions", return_value=page),
+        patch("tracer.views.trace_session._project_queryset_for_request") as projects,
+    ):
+        projects.return_value.get.return_value = SimpleNamespace(name="Observe")
+        response = TraceSessionView().get_trace_session_export_data(
+            _request({"project_id": "00000000-0000-0000-0000-000000000001"})
+        )
+
+    assert _rows(response) == [["session_id", "Helpful?"], ["session-1", ""]]
 
 
 def test_voice_trace_export_preserves_legacy_schema_on_one_bounded_page():
@@ -820,6 +974,64 @@ def test_session_export_marks_inexact_cursor_partial_page_in_band():
     assert listing.call_args.kwargs == {"bounded_export": True}
 
 
+def test_session_export_marks_an_unavailable_message_cell():
+    """A first/last message whose full content could not be read holds its
+    stored preview: the CSV cell carries the fixed marker, the other cells
+    are unchanged, and the bounded page read keeps its paging (no
+    ``export=True``, which would refuse a truncated page)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+    )
+
+    request = _request({"project_id": "00000000-0000-0000-0000-000000000001"})
+    project = SimpleNamespace(name="Observe")
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": [
+                    {
+                        "session_id": "session-1",
+                        "first_message": "stored preview",
+                        "last_message": "hydrated",
+                        "content_unavailable": ["first_message"],
+                    },
+                    {
+                        "session_id": "session-2",
+                        "first_message": "inline",
+                        "last_message": "inline answer",
+                    },
+                ],
+                "metadata": {"has_more": True, "query_complete": True},
+            }
+        },
+    )
+
+    with (
+        patch.object(TraceSessionView, "list_sessions", return_value=page) as listing,
+        patch("tracer.views.trace_session._project_queryset_for_request") as projects,
+    ):
+        projects.return_value.get.return_value = project
+        response = TraceSessionView().get_trace_session_export_data(request)
+
+    assert response.status_code == status.HTTP_200_OK
+    rows = _rows(response)
+    assert rows[0] == [
+        "session_id",
+        "first_message",
+        "last_message",
+        "content_unavailable",
+    ]
+    assert rows[1][:3] == [
+        "session-1",
+        CSV_UNAVAILABLE_PREFIX + "stored preview",
+        "hydrated",
+    ]
+    assert rows[2][:3] == ["session-2", "inline", "inline answer"]
+    assert rows[-1][0].startswith("# export truncated after 2 rows")
+    assert listing.call_args.kwargs == {"bounded_export": True}
+
+
 def test_bounded_csv_marks_inexact_candidate_order_without_truncation():
     from tracer.utils.bounded_csv import bounded_page_csv_response
 
@@ -987,6 +1199,55 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
             "# export truncated after 1 rows; refine filters to export a complete bounded page"
         ],
     ]
+
+
+def test_span_export_keeps_earlier_pages_when_a_later_page_content_is_refused():
+    """The span list leaves trajectory refusals to the global handler; on a
+    later page the export keeps the rows already read, as for any later
+    failure, instead of turning the walk into a 500."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    response, _listing = _export_spans(
+        [
+            _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+            TrajectoryHydrationUnavailable("items_not_yet_visible"),
+        ]
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        [
+            "# export truncated after 1 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "retry_after"),
+    [("items_not_yet_visible", "5"), ("logical_content_unavailable", None)],
+)
+def test_span_export_leaves_a_first_page_content_refusal_to_the_global_handler(
+    code, retry_after
+):
+    """No row has been read, so the export answers what the list answers: the
+    global handler's 503, with Retry-After only when retrying can help."""
+    from accounts.authentication import custom_exception_handler
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    error = TrajectoryHydrationUnavailable(code)
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        _export_spans([error])
+    assert caught.value is error
+
+    response = custom_exception_handler(caught.value, context={})
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.headers.get("Retry-After") == retry_after
 
 
 @pytest.mark.parametrize(

@@ -16,9 +16,8 @@ inputs:
   release-pointer:
     description: >-
       For a release-please pull request into main only, the release train's
-      release/dev-<sha9> pointer or release/vX.Y release line
-      (.github/scripts/release-pointer.py); empty otherwise. EE is then paired
-      with that pointer and nothing else.
+      release/dev-<sha9> pointer (.github/scripts/release-pointer.py); empty
+      otherwise. EE is then paired with that pointer and nothing else.
     required: false
     default: ""
   sha:
@@ -85,6 +84,7 @@ runs:
         # every repository, so EE may have its own branch of that name.
         is_release_head() { [[ $1 == release-please--* ]]; }
         is_release_branch() { [[ $1 == release/* ]]; }
+        is_release_line() { [[ $1 =~ ^release/v[0-9]+\.[0-9]+$ ]]; }
         release_into_main=false
         if is_release_head "${EE_REPO_BRANCH}" && [ "${EE_BASE_REF}" = main ]; then
           release_into_main=true
@@ -117,7 +117,7 @@ runs:
         fi
 
         if [ -n "${EE_RELEASE_POINTER}" ]; then
-          if ! [[ ${EE_RELEASE_POINTER} =~ ^(release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+)$ ]]; then
+          if ! [[ ${EE_RELEASE_POINTER} =~ ^release/dev-[0-9a-f]{9}$ ]]; then
             echo "::error::Invalid release pointer"
             exit 1
           fi
@@ -160,11 +160,17 @@ runs:
           exit 1
         fi
 
+        if is_release_line "${EE_REPO_BRANCH}"; then
+          echo "::error::Release line ${EE_REPO_BRANCH} cannot pair EE by branch name"
+          exit 1
+        fi
+
         # EE's default branch trails its own dev, so never settle for whatever
-        # the checkout landed on. Release/* branches (head or base) and
+        # the checkout landed on. Release/* branches (head or base, except when
+        # base is a release/vX.Y release line omitted from the chain) and
         # allow-fallback=false runs never fall back to dev or main: they only
         # accept an explicit SHA pin (handled above) or an exact matching EE branch.
-        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}" || is_release_branch "${EE_BASE_REF}"; then
+        if [ "${EE_ALLOW_FALLBACK:-true}" != "true" ] || is_release_branch "${EE_REPO_BRANCH}" || { is_release_branch "${EE_BASE_REF}" && ! is_release_line "${EE_BASE_REF}"; }; then
           if [ -n "${EE_REPO_BRANCH}" ] && ! is_release_head "${EE_REPO_BRANCH}"; then
             if git ls-remote --exit-code --heads origin "${EE_REPO_BRANCH}" >/dev/null 2>&1; then
               use "refs/heads/${EE_REPO_BRANCH}" "branch ${EE_REPO_BRANCH}"
@@ -179,9 +185,9 @@ runs:
           exit 1
         fi
         # Walk the candidate chain the SDK compatibility workflow uses and take
-        # the first branch that exists.
+        # the first branch that exists (leaving release/vX.Y bases out).
         for candidate in "${EE_REPO_BRANCH}" "${EE_BASE_REF}" dev main; do
-          if [ -z "${candidate}" ] || is_release_head "${candidate}"; then
+          if [ -z "${candidate}" ] || is_release_head "${candidate}" || is_release_line "${candidate}"; then
             continue
           fi
           if git ls-remote --exit-code --heads origin "${candidate}" >/dev/null 2>&1; then

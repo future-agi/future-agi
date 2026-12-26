@@ -505,6 +505,7 @@ def read_bounded_filter_page(
     exact_population_time_discovery: bool = False,
     carry_continuation_slice_width: bool = False,
     carried_slice_width_cap: timedelta | None = None,
+    widen_to_request_window: bool = False,
     root_time_discovery: bool = False,
     read_settings: dict[str, Any] | None = None,
     classify_read_settings: dict[str, Any] | None = None,
@@ -548,6 +549,12 @@ def read_bounded_filter_page(
     declares no seed width policy. A policy already clamps the carried hint;
     without one, a carried slice could otherwise replay up to the maximum
     slice as the first, unmeasured statement of the next response.
+    ``widen_to_request_window`` lets slices go on doubling up to the request
+    window instead of stopping at two days. A caller that has to exhaust its
+    window needs it: a selection without a time range covers all history, and
+    the empty decades before a project's first row are then crossed in some
+    twenty statements rather than ten thousand. Only an exhausted slice widens
+    the next one, and a row-budgeted lane still proves each wide slice first.
     ``root_time_discovery`` opts exact trace cursors into up to three optional
     raw-root max-time probes, each over at most 24 remaining hours, sharing the
     original one-second optional wall budget. Completed absence skips only
@@ -1569,6 +1576,13 @@ def read_bounded_filter_page(
         seed_width_policy, FilterSeedWidthPolicy
     ):
         raise ValueError("filter seed width policy must be a FilterSeedWidthPolicy")
+    slice_width_ceiling = _MAX_SLICE
+    # A numbered page without a row budget schedules its whole window by itself.
+    if widen_to_request_window and (
+        bounded_continuation or seed_width_policy is not None
+    ):
+        slice_width_ceiling = max(_MAX_SLICE, request_width)
+        max_slice_width = slice_width_ceiling
     # A width above the policy's unprobed cap is a width no measurement in this
     # read justifies: reactive doubling sizes the next slice from the PREVIOUS
     # one's rows and is blind to what the next slice contains. A lane that
@@ -2089,7 +2103,7 @@ def read_bounded_filter_page(
         seed_page_builder = ordered_seed_builder
         optional_candidate_seed = False
         slice_width = _INITIAL_SLICE
-        max_slice_width = _MAX_SLICE
+        max_slice_width = slice_width_ceiling
         # A deep signed keyset already consumed the newer prefix, including
         # same-time IDs above its tie-breaker. Retain that exact key and include
         # its timestamp in the first small half-open fallback slice. Failure
@@ -4187,6 +4201,10 @@ def read_bounded_filter_page(
             if (
                 population_resume_below is not None
                 and slice_end <= population_resume_below
+                # A proof covers a day and puts the next slice back to an hour.
+                # While slices may still double up to the window they cross
+                # thin history in fewer statements than one proof per hit.
+                and not (widen_to_request_window and slice_width > active_width)
             ):
                 # This whole hit hour has crossed seed + classification, with
                 # no unfinished keyset or pending identities. Older gaps are

@@ -643,6 +643,87 @@ class ResourceEnvelopeTests(unittest.TestCase):
                 self.assertEqual(popen.call_count, len(codes))
                 self.assertEqual(sampler._reader_fallback_used, codes == (3, 0))
 
+    def test_reader_asks_for_privilege_once_then_goes_straight_to_sudo(self):
+        # A reader that needs sudo pays for the failed unprivileged try (a second interpreter start) on
+        # every read, which stretches each read and so each gap between samples.
+        counters = {key: SAMPLES[0][key] for key in ("disk_bytes", "wal_bytes", "temp_bytes", "memory_bytes")}
+
+        class ReaderProcess:
+            def __init__(self, code):
+                self.code, self.returncode = code, None
+                self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
+
+            def communicate(self, payload, timeout):
+                self.returncode = self.code
+                return resources.canonical_json(counters), b""
+
+            def poll(self):
+                return self.returncode
+
+        sampler = FixedSampler()
+        processes = [ReaderProcess(code) for code in (3, 0, 0, 0)]
+        with patch.object(resources.subprocess, "Popen", side_effect=processes) as popen, \
+                patch.object(resources.Path, "is_file", return_value=True), \
+                patch.object(resources.os, "access", return_value=True):
+            for _ in range(3):
+                self.assertEqual(sampler._fixed_reader({}), counters)
+                self.assertTrue(sampler._reader_fallback_used)
+        first_words = [call.args[0][0] for call in popen.call_args_list]
+        self.assertEqual(len(first_words), 4)  # one failed try and one sudo, then sudo twice: not six
+        self.assertEqual(first_words[0], resources.sys.executable)
+        self.assertEqual(first_words[1:], ["/usr/bin/sudo"] * 3)
+
+    def test_a_fresh_sampler_tries_unprivileged_first_again(self):
+        counters = {key: SAMPLES[0][key] for key in ("disk_bytes", "wal_bytes", "temp_bytes", "memory_bytes")}
+
+        class ReaderProcess:
+            def __init__(self, code):
+                self.code, self.returncode = code, None
+                self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
+
+            def communicate(self, payload, timeout):
+                self.returncode = self.code
+                return resources.canonical_json(counters), b""
+
+            def poll(self):
+                return self.returncode
+
+        # The first sampler needs sudo; a second, fresh one must not inherit that.
+        first, second = FixedSampler(), FixedSampler()
+        processes = [ReaderProcess(code) for code in (3, 0, 0)]
+        with patch.object(resources.subprocess, "Popen", side_effect=processes) as popen, \
+                patch.object(resources.Path, "is_file", return_value=True), \
+                patch.object(resources.os, "access", return_value=True):
+            first._fixed_reader({})
+            second._fixed_reader({})
+        self.assertEqual([call.args[0][0] for call in popen.call_args_list],
+                         [resources.sys.executable, "/usr/bin/sudo", resources.sys.executable])
+        self.assertTrue(first._reader_fallback_used)
+        self.assertFalse(second._reader_fallback_used)
+
+    def test_a_reader_that_never_needed_sudo_does_not_use_it(self):
+        counters = {key: SAMPLES[0][key] for key in ("disk_bytes", "wal_bytes", "temp_bytes", "memory_bytes")}
+
+        class ReaderProcess:
+            def __init__(self):
+                self.returncode = None
+                self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(), io.BytesIO()
+
+            def communicate(self, payload, timeout):
+                self.returncode = 0
+                return resources.canonical_json(counters), b""
+
+            def poll(self):
+                return self.returncode
+
+        sampler = FixedSampler()
+        with patch.object(resources.subprocess, "Popen", side_effect=lambda *a, **k: ReaderProcess()) as popen:
+            for _ in range(3):
+                sampler._fixed_reader({})
+                self.assertFalse(sampler._reader_fallback_used)
+        self.assertEqual({call.args[0][0] for call in popen.call_args_list}, {resources.sys.executable})
+        self.assertEqual(popen.call_count, 3)
+
     def test_reader_names_a_vanished_entry_at_its_own_check(self):
         def failing_line(returncode, stderr=b""):
             class NativeReader:

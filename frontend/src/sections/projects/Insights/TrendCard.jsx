@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { OTHER_ID, buildAreaSeries } from "./insightsDistribution";
 import { formatCount, formatPercent, formatWhen } from "./insightsFormat";
 import { nearestIndex, tickLabels, trendGeometry } from "./insightsTrend";
@@ -393,7 +394,7 @@ function RunPager({ runs, runId, onSelectRun }) {
         color="inherit"
         disabled={!older}
         onClick={() => onSelectRun(older.id)}
-        startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Older
@@ -413,7 +414,7 @@ function RunPager({ runs, runId, onSelectRun }) {
         color="inherit"
         disabled={!newer}
         onClick={() => onSelectRun(newer.id)}
-        endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Newer
@@ -451,11 +452,14 @@ export default function TrendCard({
 }) {
   const theme = useTheme();
   const mode = theme.palette.mode;
+  const { inHub } = useInsightsHub();
   // The report's colour order and saved categories decide which categories
-  // the chart names, so each keeps its name and colour from the report.
+  // the chart names, so each keeps its name and colour from the report. In
+  // the hub the ones it doesn't name are a series of their own, as the bar's
+  // "N more" is, so Other is only what matched no category.
   const { series, rows } = useMemo(
-    () => buildAreaSeries(runs, { order, mode, taxonomy }),
-    [runs, order, mode, taxonomy],
+    () => buildAreaSeries(runs, { order, mode, taxonomy, foldRest: inHub }),
+    [runs, order, mode, taxonomy, inHub],
   );
   const current = rows.find((row) => row.runId === runId);
   const chart = rows.length >= 2;
@@ -568,12 +572,14 @@ export default function TrendCard({
                           : undefined,
                     };
                   })
-                  // Largest first in the run on screen; Other after them, and
-                  // other runs' categories last.
+                  // Largest first in the run on screen; the categories it
+                  // doesn't name and Other after them, Other last, and other
+                  // runs' categories at the end.
                   .sort(
                     (a, b) =>
                       Number(a.absent) - Number(b.absent) ||
                       Number(Boolean(a.muted)) - Number(Boolean(b.muted)) ||
+                      Number(a.id === OTHER_ID) - Number(b.id === OTHER_ID) ||
                       (b.share || 0) - (a.share || 0),
                   )
               : currentSegments

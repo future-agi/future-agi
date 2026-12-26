@@ -165,6 +165,28 @@ test('recorded GitHub responses preserve bytes and isolate mutable refs from imm
   }
 });
 
+test('an assistance request is matched by the skill name it carries, and its kind by the system prompt', async t => {
+  const send = await fixture(t);
+  // assist.py sends the canonical payload as the whole user message, without a request field.
+  const payload = { failures: [{ id: 'case-1', prompt: 'eligible' }], files: [{ path: 'SKILL.md', content: 'Synthetic.' }], name: 'synthetic' };
+  const assist = (system, content = JSON.stringify(payload)) => ({ model: 'gpt-4o-mini',
+    messages: [{ role: 'system', content: system }, { role: 'user', content }] });
+  const output = JSON.stringify({ files: [{ path: 'SKILL.md', content: 'Revised.' }], reason: 'Fixture', missing_information: [] });
+  await send('/scenarios', { namespace, rules: [{ match: { request: 'synthetic', turn: 0, system_text: 'Propose a minimal revision' },
+    response: { message: { role: 'assistant', content: output }, finish_reason: 'stop' } }], github: [] });
+  const revised = await send('/v1/chat/completions', assist('Propose a minimal revision of this bundle.'), 'POST', namespace);
+  assert.equal(revised.status, 200);
+  assert.equal(revised.body.choices[0].message.content, output);
+  // Another kind for the same skill matches no rule; a wrapped task input without a request is not assistance.
+  assert.equal((await send('/v1/chat/completions', assist('Write a concise version note.'), 'POST', namespace)).status, 409);
+  const wrapped = assist('Propose a minimal revision of this bundle.', `User request and supplied input\n${JSON.stringify(payload)}`);
+  assert.equal((await send('/v1/chat/completions', wrapped, 'POST', namespace)).status, 409);
+  const { body: { ledger } } = await send('/scenarios/' + namespace, undefined, 'GET');
+  assert.deepEqual(ledger.map(row => [row.request, row.turn, row.status]), [
+    ['synthetic', 0, 200], ['synthetic', 0, 409], [undefined, 0, 409],
+  ]);
+});
+
 test('a rule can name the one skill to load among many whose opaque ids differ per run', async t => {
   const send = await fixture(t);
   const many = (ids) => ({ model: 'gpt-4o-mini', messages: [

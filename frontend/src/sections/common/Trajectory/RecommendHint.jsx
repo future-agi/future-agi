@@ -80,7 +80,7 @@ export default function RecommendHint({ text, onOpen, sx }) {
         onClick={dismiss}
         sx={{ p: 0.25, flexShrink: 0 }}
       >
-        <Iconify icon="mingcute:close-line" width={14} />
+        <Iconify icon="solar:close-linear" width={13} />
       </IconButton>
     </Stack>
   );

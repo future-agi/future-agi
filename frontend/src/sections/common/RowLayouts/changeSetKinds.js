@@ -4,6 +4,7 @@
 // then those kinds stay absent. A namespace import, because the labels are
 // not exported before W3 A.
 import * as changeSet from "src/sections/develop-detail/DataTab/Versions/changeSetStore";
+import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import { controlKinds } from "./controlOps";
 
 /** The row status labels (`{approved: "Approved", …}`), or null. */
@@ -16,11 +17,16 @@ export function rowStatusLabels(mod = changeSet) {
 
 /**
  * The kinds the change-set applies and the Customize panel can edit: a
- * status button picks from the row status labels, so it needs them.
+ * status button picks from the row status labels, so it needs them. Status
+ * and tag buttons follow the switch of the grid's own status and tag actions:
+ * where it is off, the saved change would show nowhere.
  */
-export function availableControlKinds(mod = changeSet) {
+export function availableControlKinds(mod = changeSet, caps = datasetCaps()) {
+  if (!caps.pendingChanges) return [];
   const statuses = rowStatusLabels(mod);
   return controlKinds(mod.OP_TYPES ?? []).filter(
-    (k) => k !== "set_status" || Boolean(statuses),
+    (k) =>
+      (k === "set_field" || caps.selectionStatusTags) &&
+      (k !== "set_status" || Boolean(statuses)),
   );
 }

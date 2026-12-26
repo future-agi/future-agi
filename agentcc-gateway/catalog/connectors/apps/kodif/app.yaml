@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kodif"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kodif"
 description: "Low-code CX automation platform resolving customer refund, delivery, and billing workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.kodif.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.kodif.io/"

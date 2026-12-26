@@ -1,0 +1,267 @@
+"""Unit tests for OpenRouter BYOK credential testing against /api/v1/key."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests as http_requests
+from rest_framework.test import APIRequestFactory
+from structlog.testing import capture_logs
+
+from agentcc.views.provider_credential import (
+    AgentccProviderCredentialViewSet,
+    _openrouter_key_url,
+)
+from integrations.services.credentials import CredentialManager
+
+TEST_KEY = "sk-or-v1-" + "AbCdEf1234567890" + "XyZaBc"
+
+
+def _make_stub_cred(
+    *,
+    provider_name: str = "openrouter",
+    base_url: str = "https://openrouter.ai/api",
+    api_format: str = "openai",
+    api_key: str = TEST_KEY,
+    extra_config: dict[str, str] | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        pk=42,
+        provider_name=provider_name,
+        base_url=base_url,
+        api_format=api_format,
+        encrypted_credentials=CredentialManager.encrypt({"api_key": api_key}),
+        extra_config=extra_config
+        if extra_config is not None
+        else {"api_path_prefix": "/v1"},
+    )
+
+
+def _call_test_action(cred: SimpleNamespace):
+    factory = APIRequestFactory()
+    raw_request = factory.post(
+        f"/agentcc/provider-credentials/{cred.pk}/test/",
+        {},
+        format="json",
+    )
+    view = AgentccProviderCredentialViewSet()
+    view.action = "test"
+    view.action_map = {"post": "test"}
+    view.format_kwarg = None
+    request = view.initialize_request(raw_request)
+    view.request = request
+    with patch.object(view, "get_object", return_value=cred):
+        return view.test(request, pk=cred.pk)
+
+
+def test_openrouter_test_connected_on_200_key_probe():
+    cred = _make_stub_cred()
+    session = MagicMock()
+    ok_response = MagicMock(status_code=200)
+    ok_response.raise_for_status.return_value = None
+    session.get.return_value = ok_response
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+        capture_logs() as logs,
+    ):
+        response = _call_test_action(cred)
+
+    assert response.status_code == 200
+    assert response.data["result"] == {
+        "outcome": "connected",
+        "message": "Connected.",
+        "code": None,
+    }
+    session.get.assert_called_once_with(
+        "https://openrouter.ai/api/v1/key",
+        headers={"Authorization": f"Bearer {TEST_KEY}"},
+        timeout=(3.05, 15),
+        allow_redirects=False,
+    )
+    assert TEST_KEY not in json.dumps(response.data)
+    assert TEST_KEY not in json.dumps(logs)
+
+
+def test_openrouter_test_refused_on_401_without_logging_key():
+    cred = _make_stub_cred()
+    session = MagicMock()
+    bad_response = http_requests.Response()
+    bad_response.status_code = 401
+    session.get.return_value = MagicMock(status_code=401)
+    session.get.return_value.raise_for_status.side_effect = http_requests.HTTPError(
+        f"401 Unauthorized for {TEST_KEY}", response=bad_response
+    )
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+        capture_logs() as logs,
+    ):
+        response = _call_test_action(cred)
+
+    assert response.status_code == 200
+    assert response.data["result"]["outcome"] == "refused"
+    assert response.data["result"]["code"] == "provider_authentication_failed"
+    session.get.assert_called_once_with(
+        "https://openrouter.ai/api/v1/key",
+        headers={"Authorization": f"Bearer {TEST_KEY}"},
+        timeout=(3.05, 15),
+        allow_redirects=False,
+    )
+    assert TEST_KEY not in json.dumps(response.data)
+    assert TEST_KEY not in json.dumps(logs)
+
+
+def test_openrouter_test_refuses_redirects():
+    cred = _make_stub_cred()
+    session = MagicMock()
+    session.get.return_value = MagicMock(status_code=302)
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = _call_test_action(cred)
+
+    assert response.status_code == 400
+    assert response.data["code"] == "PROVIDER_REDIRECT_REFUSED"
+
+
+@pytest.mark.parametrize(
+    "base_url,api_path_prefix",
+    [
+        ("", None),
+        ("https://openrouter.ai", None),
+        ("https://openrouter.ai/", "/v1"),
+        ("https://openrouter.ai/api", "/v1"),
+        ("https://openrouter.ai/api", None),
+        ("https://openrouter.ai/api/v1", "/v1"),
+        ("https://openrouter.ai/api/v1/", None),
+        ("https://openrouter.ai/api", "/v2"),
+        ("https://openrouter.ai/api", ""),
+        ("https://openrouter.ai/api/alpha", "/alpha"),
+    ],
+)
+def test_openrouter_key_url_normalizes_base_variants(
+    base_url: str, api_path_prefix: str | None
+):
+    assert (
+        _openrouter_key_url(base_url, api_path_prefix)
+        == "https://openrouter.ai/api/v1/key"
+    )
+
+
+def test_custom_named_openrouter_host_uses_key_probe():
+    cred = _make_stub_cred(
+        provider_name="openrouter-prod",
+        base_url="https://openrouter.ai/api/v1",
+        extra_config={},
+    )
+    session = MagicMock()
+    ok_response = MagicMock(status_code=200)
+    ok_response.raise_for_status.return_value = None
+    session.get.return_value = ok_response
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = _call_test_action(cred)
+
+    assert response.status_code == 200
+    assert response.data["result"]["outcome"] == "connected"
+    assert session.get.call_args.args[0] == "https://openrouter.ai/api/v1/key"
+
+
+def test_non_openrouter_provider_still_uses_model_listing_probe():
+    cred = _make_stub_cred(
+        provider_name="openai",
+        base_url="https://api.openai.com/v1",
+        extra_config={},
+    )
+    with patch.object(
+        AgentccProviderCredentialViewSet,
+        "_fetch_models_from_provider",
+        return_value=["gpt-4o"],
+    ) as fetch_mock:
+        response = _call_test_action(cred)
+
+    assert response.status_code == 200
+    assert response.data["result"]["outcome"] == "connected"
+    fetch_mock.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "base_url,api_path_prefix,expected_url",
+    [
+        (
+            "https://openrouter.ai/api",
+            "/v2",
+            "https://openrouter.ai/api/v1/key",
+        ),
+        (
+            "https://openrouter.ai/api/beta",
+            "/beta",
+            "https://openrouter.ai/api/v1/key",
+        ),
+        (
+            "https://proxy.example.com:8443/custom",
+            "/v2",
+            "https://proxy.example.com:8443/api/v1/key",
+        ),
+    ],
+)
+def test_openrouter_test_probes_fixed_key_path_with_non_default_prefix(
+    base_url: str, api_path_prefix: str, expected_url: str
+):
+    cred = _make_stub_cred(
+        base_url=base_url,
+        extra_config={"api_path_prefix": api_path_prefix},
+    )
+    session = MagicMock()
+    ok_response = MagicMock(status_code=200)
+    ok_response.raise_for_status.return_value = None
+    session.get.return_value = ok_response
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url") as ssrf_check,
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+        capture_logs() as logs,
+    ):
+        response = _call_test_action(cred)
+
+    assert response.status_code == 200
+    assert response.data["result"] == {
+        "outcome": "connected",
+        "message": "Connected.",
+        "code": None,
+    }
+    ssrf_check.assert_called_once()
+    session.get.assert_called_once_with(
+        expected_url,
+        headers={"Authorization": f"Bearer {TEST_KEY}"},
+        timeout=(3.05, 15),
+        allow_redirects=False,
+    )
+    assert TEST_KEY not in json.dumps(response.data)
+    assert TEST_KEY not in json.dumps(logs)

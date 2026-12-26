@@ -23,7 +23,9 @@ function parseColor(raw) {
       a: 1,
     };
   }
-  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  const m = s.match(
+    /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i,
+  );
   if (!m) throw new Error(`Unsupported color: ${s}`);
   return {
     r: Number(m[1]),
@@ -91,20 +93,91 @@ describe("AddCheckDialog badge contrast in light and dark modes", () => {
       for (const badge of firstPartyBadges) {
         const style = window.getComputedStyle(badge);
         expect(style.color).not.toMatch(/^rgba\(/i);
-        const ratio = contrastRatio(style.color, style.backgroundColor, surface);
+        const ratio = contrastRatio(
+          style.color,
+          style.backgroundColor,
+          surface,
+        );
         expect(ratio).toBeGreaterThanOrEqual(4.5);
       }
 
       const groupBadge = screen.getByTestId("group-badge-futureagi");
       const groupStyle = window.getComputedStyle(groupBadge);
       expect(groupStyle.color).not.toMatch(/^rgba\(/i);
-      expect(parseFloat(groupStyle.fontSize)).toBeGreaterThanOrEqual(11);
+      expect(parseFloat(groupStyle.fontSize)).toBeGreaterThanOrEqual(10);
       const groupRatio = contrastRatio(
         groupStyle.color,
         groupStyle.backgroundColor,
         surface,
       );
       expect(groupRatio).toBeGreaterThanOrEqual(4.5);
+
+      const railSurface = mode === "dark" ? "#101012" : "#F7F7F8";
+
+      const activeRailCount = screen.getByTestId("rail-count-active");
+      const activeRailStyle = window.getComputedStyle(activeRailCount);
+      expect(activeRailStyle.color).not.toMatch(/^rgba\(/i);
+      expect(
+        contrastRatio(
+          activeRailStyle.color,
+          activeRailStyle.backgroundColor,
+          railSurface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const inactiveRailCounts = screen.getAllByTestId("rail-count");
+      expect(inactiveRailCounts.length).toBeGreaterThan(0);
+      for (const pill of inactiveRailCounts) {
+        const pillStyle = window.getComputedStyle(pill);
+        expect(pillStyle.color).not.toMatch(/^rgba\(/i);
+        expect(
+          contrastRatio(
+            pillStyle.color,
+            pillStyle.backgroundColor,
+            railSurface,
+          ),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      const partnerHeading = screen.getByText(/Third-Party Partners \(\d+\)/);
+      const partnerStyle = window.getComputedStyle(partnerHeading);
+      expect(
+        contrastRatio(
+          partnerStyle.color,
+          partnerStyle.backgroundColor,
+          railSurface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const categoriesHeading = screen.getByText("Categories");
+      const categoriesStyle = window.getComputedStyle(categoriesHeading);
+      expect(
+        contrastRatio(
+          categoriesStyle.color,
+          categoriesStyle.backgroundColor,
+          railSurface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const availableCount = screen.getByText(/\d+ available/);
+      const availableStyle = window.getComputedStyle(availableCount);
+      expect(
+        contrastRatio(
+          availableStyle.color,
+          availableStyle.backgroundColor,
+          surface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      const groupCount = screen.getByTestId("group-count-futureagi");
+      const groupCountStyle = window.getComputedStyle(groupCount);
+      expect(
+        contrastRatio(
+          groupCountStyle.color,
+          groupCountStyle.backgroundColor,
+          surface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
     },
   );
 });

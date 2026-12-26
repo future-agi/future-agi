@@ -15,6 +15,7 @@ Also tests key helper functions:
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -46,6 +47,7 @@ from model_hub.serializers.eval_runner import (
 )
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -1354,6 +1356,18 @@ class TestTestEvaluationTemplateAPIView(EvalRunnerBaseTestCase):
         """Set up test data for the entire test class."""
         super().setUpTestData()
 
+    def setUp(self):
+        super().setUp()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
+        self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
+
+    def tearDown(self):
+        self.client.stop_workspace_injection()
+        super().tearDown()
+
     def test_function_eval_missing_eval_type_id(self):
         """Function eval without eval_type_id returns error."""
         data = {
@@ -1697,3 +1711,35 @@ class TestTestEvaluationTemplateAPIView(EvalRunnerBaseTestCase):
         assert configuration.get("config", {}).get("keywords") == ["hello", "world"]
         assert configuration.get("config", {}).get("case_sensitive") is True
         assert "params" not in configuration
+
+
+class TestPrepareFutureAGIConfig:
+    def _make_runner(self, template_model):
+        runner = EvaluationRunner.__new__(EvaluationRunner)
+        runner.user_eval_metric = None
+        runner.eval_template = SimpleNamespace(
+            owner=OwnerChoices.USER.value,
+            model=template_model,
+            choices=None,
+            criteria="Check {{input}}",
+            multi_choice=False,
+            config={"eval_type_id": "DeterministicEvaluator"},
+        )
+        runner._get_effective_eval_config = lambda: runner.eval_template.config
+        return runner
+
+    def test_preserves_caller_model_when_template_model_is_empty(self):
+        runner = self._make_runner(template_model="")
+        config = runner._prepare_futureagi_config(
+            {}, model=ModelChoices.TURING_FLASH.value
+        )
+        assert config["model"] == ModelChoices.TURING_FLASH.value
+        assert config["model_type"] == ModelChoices.TURING_FLASH.value
+
+    def test_uses_template_model_when_non_empty(self):
+        runner = self._make_runner(template_model=ModelChoices.TURING_SMALL.value)
+        config = runner._prepare_futureagi_config(
+            {}, model=ModelChoices.TURING_FLASH.value
+        )
+        assert config["model"] == ModelChoices.TURING_SMALL.value
+        assert config["model_type"] == ModelChoices.TURING_SMALL.value

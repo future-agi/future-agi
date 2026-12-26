@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { palette } from "src/theme/palette";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
 import { useSnackbar } from "src/components/snackbar";
@@ -48,7 +48,7 @@ const RADIO_STYLES = {
 };
 
 const CANCEL_BUTTON_STYLES = {
-  fontSize: "12px",
+  fontSize: "11px",
   height: "30px",
   borderColor: palette("light").whiteScale["500"],
   color: "text.primary",
@@ -58,7 +58,7 @@ const CANCEL_BUTTON_STYLES = {
 };
 
 const APPLY_BUTTON_STYLES = {
-  fontSize: "12px",
+  fontSize: "11px",
   bgcolor: "primary.main",
   color: "primary.contrastText",
   "&:hover": {
@@ -83,6 +83,7 @@ const FeedbackSubmissionModal = memo(
       FEEDBACK_OPTIONS.RETUNE,
     );
     const { enqueueSnackbar } = useSnackbar();
+    const queryClient = useQueryClient();
 
     // Memoized callbacks to prevent unnecessary re-renders
     const handleOptionChange = useCallback((event) => {
@@ -100,11 +101,16 @@ const FeedbackSubmissionModal = memo(
         [],
       ),
       onSuccess: useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: ["observationSpan"] });
+        queryClient.invalidateQueries({
+          queryKey: ["observationSpan-loading"],
+        });
+        queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
         onClose();
         enqueueSnackbar("Your feedback has been applied", {
           variant: "success",
         });
-      }, [onClose, enqueueSnackbar]),
+      }, [onClose, enqueueSnackbar, queryClient]),
       onError: useCallback(
         (error) => {
           logger.error("Feedback submission failed:", error);
@@ -208,12 +214,12 @@ const FeedbackSubmissionModal = memo(
           >
             <Iconify
               icon="solar:close-linear"
-              width={24}
+              width={22}
               color="text.primary"
             />
           </IconButton>
 
-          <Typography sx={{ fontWeight: 600, fontSize: "16px", mb: 2, px: 2 }}>
+          <Typography sx={{ fontWeight: 600, fontSize: "14px", mb: 2, px: 2 }}>
             Your feedback is submitted
           </Typography>
 

@@ -228,7 +228,7 @@ def test_post_registration_paths_write_no_seed_intent_for_a_gated_org(
     user = _signup(_email(), self_serve=True)
     org_id = user.organization_id
     with patch("tfc.temporal.drop_in.start_activity") as start:
-        process_post_registration(user.id, "pw", organization_id=org_id)
+        process_post_registration(user.id, organization_id=org_id)
     assert start.call_args.args[0] == "run_post_registration_activity"
     with (
         patch.dict(os.environ, {"ENV_TYPE": "staging"}),
@@ -237,7 +237,7 @@ def test_post_registration_paths_write_no_seed_intent_for_a_gated_org(
         patch("accounts.utils.send_slack_notification") as slack,
         patch("accounts.utils._dispatch_demo_seeding") as seed,
     ):
-        _run_post_registration(user.id, "pw")
+        _run_post_registration(user.id)
     mail.assert_called_once()
     slack.assert_called_once()
     seed.assert_not_called()

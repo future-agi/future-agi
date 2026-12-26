@@ -16,7 +16,9 @@ With it unset a sandbox may still fall back to the internal key; one test pins t
 
 The in-attempt chat, the agent reading and the reviewed scenario writer already
 copied only named AgentCC and ALK values from the shared material; their sweeps are
-regression guards for that.
+regression guards for that. The agent reading and the scenario writer get no harness
+key at all: their model calls go through the platform's endpoint on a token of their
+run's own (test_reading_model_credentials).
 
 Platform telephony goes only to a launch whose steps may place a call. Validation
 launches are driven in their reading-only variant (``certify_only`` with
@@ -28,6 +30,11 @@ Telephony follows the stored connector only. Admission stores Vapi or Retell for
 ``auto`` job only when its source scan found that provider, the job carries its key
 and no LiveKit URL; a job still stored on ``auto`` with such a key is refused at
 launch.
+
+A hosted launch also binds the execution's scoped authoring key (the authoring usage
+meter, whose gateway is stubbed here). It travels only as ALK_AUTHORING_GATEWAY_API_KEY
+in a command environment: never in an uploaded file, where the run phase would read it
+for the simulated customer and the judge, and never under another name.
 
 The Daytona command-string check covers execution and both chat paths. Authoring, the
 agent reading and the scenario writer hand their environment over as ``env=``, not
@@ -158,6 +165,7 @@ _AGENTS: dict[str, dict[str, Any]] = {
         "config": {"agent_name": "support"},
     },
     "retell_chat": {"connector": "retell_chat", "config": {}},
+    "hosted_agent": {"connector": "hosted_agent", "config": {}},
     "auto": {"connector": "auto", "config": {}},
 }
 _LIVEKIT_JOBS = frozenset({"phone", "vapi_phone", "vapi_web", "retell_web"})
@@ -167,6 +175,12 @@ _HARNESS_KEY_NAMES = frozenset({"AGENTCC_API_KEY", "ALK_CLAUDE_GATEWAY_API_KEY"}
 _HARNESS_KEY_EXPORT = re.compile(
     r"(?<![A-Za-z0-9_])(?:AGENTCC_API_KEY|ALK_CLAUDE_GATEWAY_API_KEY)="
     + re.escape(SENTINELS["AGENTCC_HARNESS_API_KEY"])
+)
+# The scoped authoring key every hosted launch binds; see _authoring_meter.
+AUTHORING_KEY = "sk-harness-sentinel-authoring-key"
+_AUTHORING_KEY_NAME = "ALK_AUTHORING_GATEWAY_API_KEY"
+_AUTHORING_KEY_EXPORT = re.compile(
+    rf"(?<![A-Za-z0-9_]){_AUTHORING_KEY_NAME}=" + re.escape(AUTHORING_KEY)
 )
 _CAPACITY = SandboxCapacity("selected", 6, 12_288, 20, 1)
 
@@ -181,8 +195,10 @@ def deployment(request) -> str:
 @pytest.fixture(autouse=True)
 def platform(settings, monkeypatch, deployment):
     """Every platform credential is configured with a sentinel value, as a setting and
-    in the environment, on the test's deployment."""
+    in the environment, on the test's deployment. Per-run gateway keys are configured,
+    so the sweeps cover a Cloud region that uses them."""
     settings.CLOUD_DEPLOYMENT = deployment
+    settings.RL_METERING_PLATFORM_ORG_ID = str(uuid.uuid4())
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
     for name in (
         "ALK_HOSTED_AGENTCC_BASE_URL",
@@ -200,6 +216,27 @@ def platform(settings, monkeypatch, deployment):
     for name, value in SENTINELS.items():
         monkeypatch.setenv(name, value)
         setattr(settings, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _authoring_meter(monkeypatch):
+    """A hosted launch installs its scoped authoring key on the gateway before the guest
+    starts. The gateway admin client is stubbed as installing it, and the key is a
+    sentinel so the sweeps can follow it."""
+    from unittest.mock import Mock
+
+    from simulate.services import harness_authoring_meter as meter
+
+    client = Mock()
+    client.get_key.return_value = {"key_type": "internal", "status": "active"}
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    monkeypatch.setattr(
+        meter,
+        "secrets",
+        SimpleNamespace(
+            token_urlsafe=lambda _n: AUTHORING_KEY.removeprefix("sk-harness-")
+        ),
+    )
 
 
 @pytest.fixture
@@ -481,6 +518,23 @@ def _assert_harness_key_interim(handed: _Handed) -> None:
         assert key not in repr(spec)
 
 
+def _assert_authoring_key_scoped(handed: _Handed) -> None:
+    """The scoped authoring key is only ever a command environment's
+    ALK_AUTHORING_GATEWAY_API_KEY: never in an uploaded file (simulator-secrets.json is
+    the run phase's), never under another name, never in a launch spec."""
+    for path, body in handed.uploads:
+        assert AUTHORING_KEY.encode() not in body, path
+    for env in handed.envs:
+        named = {name for name, value in env.items() if value == AUTHORING_KEY}
+        assert named <= {_AUTHORING_KEY_NAME}, named
+        rest = {name: value for name, value in env.items() if name not in named}
+        assert AUTHORING_KEY not in json.dumps(rest, sort_keys=True, default=str)
+    for command in handed.commands:
+        assert AUTHORING_KEY not in _AUTHORING_KEY_EXPORT.sub("", command), command
+    for spec in handed.specs:
+        assert AUTHORING_KEY not in repr(spec)
+
+
 def _assert_daytona_command_strings(handed: _Handed) -> None:
     """No credential sentinel is written into a Daytona session command string."""
     key = SENTINELS["AGENTCC_HARNESS_API_KEY"]
@@ -505,6 +559,7 @@ def test_the_shared_material_holds_only_what_every_sandbox_may_receive():
 
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
     assert values["AGENTCC_API_KEY"] == SENTINELS["AGENTCC_HARNESS_API_KEY"]
     # Self-tracing would need the Observe keys, so it stays off.
     assert values["HARNESS_OBSERVABILITY"] == "off"
@@ -674,6 +729,10 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
     # A run whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
+    # The authoring steps do receive it, in the command's environment.
+    assert any(env.get(_AUTHORING_KEY_NAME) == AUTHORING_KEY for env in handed.envs)
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 _STAGED = object()
@@ -823,6 +882,7 @@ def test_a_vapi_or_retell_launch_gets_its_telephony_egress_and_media_ranges(
     assert LIVEKIT_HOST in spec.allowed_domains
     assert spec.allowed_cidrs == tuple(sorted(_WEBRTC_CIDRS))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
 
 
 @pytest.mark.parametrize("connector", sorted(_PROVIDERS))
@@ -912,6 +972,7 @@ def test_a_phone_launch_gets_the_fallback_dialer_names(
     _assert_absent(handed, set(TELEPHONY) - expected)
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
 
 
 @pytest.mark.django_db
@@ -939,6 +1000,7 @@ def test_a_launch_through_each_provider_adapter_sends_only_what_its_job_needs(
     _assert_absent(handed, set(TELEPHONY) - expected)
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
     if provider == "daytona":
         _assert_daytona_command_strings(handed)
 
@@ -949,7 +1011,8 @@ def test_a_launch_through_each_provider_adapter_sends_only_what_its_job_needs(
 
 
 @pytest.mark.django_db
-def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
+def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch, settings):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed, stop_at="authoring_entrypoint"))
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -974,8 +1037,9 @@ def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
 
     # The authoring command was handed its environment before the stop.
     assert handed.envs
-    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY, "AGENTCC_HARNESS_API_KEY"))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1010,6 +1074,7 @@ def test_chat_beside_a_phone_run_gets_no_platform_telephony(
     assert handed.envs or handed.daytona_commands
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
     if provider == "daytona":
         _assert_daytona_command_strings(handed)
 
@@ -1047,12 +1112,16 @@ def test_a_chat_sandbox_of_its_own_gets_no_telephony(
     assert handed.specs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
     if provider == "daytona":
         _assert_daytona_command_strings(handed)
 
 
 @pytest.mark.django_db
-def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
+def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(
+    monkeypatch, settings
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed))
     monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: client)
@@ -1064,16 +1133,23 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
         args=agent_reading_sandbox.READ_ARGS,
         labels={},
         collect=lambda run: run,
+        organization_id=str(uuid.uuid4()),
     )
 
     assert run.exit_code == 0
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 @pytest.mark.django_db
-def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
+def test_the_reviewed_scenario_writer_gets_no_telephony(
+    monkeypatch, settings, organization
+):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
 
@@ -1092,6 +1168,7 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     monkeypatch.setattr(hosted_harness_gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="owner-1",
+        organization_id=organization.id,
         payload={
             "runtime": {"cpu_units": 2, "memory_mb": 2048},
             "agent": _AGENTS["phone"],
@@ -1103,3 +1180,6 @@ def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     assert handed.envs
     _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
+    _assert_authoring_key_scoped(handed)
+    # Its model calls go through the platform's endpoint on its run's own token.
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))

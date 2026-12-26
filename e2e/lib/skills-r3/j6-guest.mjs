@@ -1,4 +1,5 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { runDockerAsync } from '../docker-command.ts';
 import { randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -74,6 +75,8 @@ export function attachGuest({ names, control, token, build = null }) {
     requireValue(response.ok, `Guest control ${path} failed`);
     return response.json();
   };
+  const probe = (operation, command, flags = [], options = {}) => runDockerAsync(`${operation} in ${names.guest}`,
+    ['exec', ...flags, names.guest, ...command], { maxBuffer: 8 * 1024 * 1024, ...options });
   const guest = {
     names, evidenceClass: GUEST_EVIDENCE_CLASS,
     // Environment for a command: written to a private env-file, never to argv.
@@ -83,24 +86,15 @@ export function attachGuest({ names, control, token, build = null }) {
       await writeFile(path, Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o600 });
       return path;
     },
-    execArgs(envFile, command) { return ['exec', '--env-file', envFile, names.guest, ...command]; },
     async put(path, content) {
       requireValue(path.startsWith('/state/'), 'Guest files live under /state');
-      await new Promise((done, reject) => {
-        const child = spawn('docker', ['exec', '-i', names.guest, 'sh', '-c', `cat > ${path} && chmod 600 ${path}`], { stdio: ['pipe', 'ignore', 'pipe'] });
-        let diagnostics = '';
-        child.stderr.on('data', (chunk) => { diagnostics = (diagnostics + String(chunk)).slice(-2048); });
-        child.once('error', reject);
-        child.once('exit', (code) => (code === 0 ? done() : reject(new Error(`guest write failed: ${diagnostics}`))));
-        child.stdin.end(content);
-      });
+      await probe('Write guest file', ['sh', '-c', 'cat > "$1" && chmod 600 "$1"', 'sh', path], ['-i'], { input: content });
     },
-    async read(path) { requireValue(path.startsWith('/state/'), 'Guest files live under /state'); return docker(['exec', names.guest, 'cat', path]); },
-    async exists(path) { try { await docker(['exec', names.guest, 'test', '-e', path]); return true; } catch { return false; } },
-    async remove(path) { requireValue(path.startsWith('/state/'), 'Guest files live under /state'); await docker(['exec', names.guest, 'rm', '-f', path]); },
-    async execute(envFile, command) {
-      try { const { stdout, stderr } = await run('docker', guest.execArgs(envFile, command), { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }); return { code: 0, stdout, stderr }; }
-      catch (error) { return { code: error.code, stdout: error.stdout ?? '', stderr: error.stderr ?? '' }; }
+    async read(path) { requireValue(path.startsWith('/state/'), 'Guest files live under /state'); return (await probe('Read guest file', ['cat', path])).stdout; },
+    async exists(path) { return (await probe('Check guest file', ['test', '-e', path], [], { acceptExit: code => code === 1 })).code === 0; },
+    async remove(path) { requireValue(path.startsWith('/state/'), 'Guest files live under /state'); await probe('Remove guest file', ['rm', '-f', path]); },
+    execute(envFile, command, operation = 'Run guest application') {
+      return probe(operation, command, ['--env-file', envFile], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024, acceptExit: () => true });
     },
     // Independent controls and ledgers (control token, not an application credential).
     seedOrder: (orderId, age = 30, amount = 25) => call('POST', '/control/orders', { order_id: orderId, age, amount }),
@@ -109,9 +103,9 @@ export function attachGuest({ names, control, token, build = null }) {
     business: () => call('GET', '/control/business'),
     // Egress attestation: only the sidecar answers; the public internet does not.
     async egress() {
-      const probe = `import socket,sys\nfor host,port in (('skills-fakes',8081),('1.1.1.1',443),('8.8.8.8',53)):\n    s=socket.socket(); s.settimeout(3)\n    try: s.connect((host,port)); print(host,'open')\n    except Exception as e: print(host,'closed')\n    finally: s.close()\n`;
-      const out = await docker(['exec', names.guest, 'python', '-c', probe]);
-      return Object.fromEntries(out.trim().split('\n').map((line) => line.split(' ')));
+      const script = `import socket,sys\nfor host,port in (('skills-fakes',8081),('1.1.1.1',443),('8.8.8.8',53)):\n    s=socket.socket(); s.settimeout(3)\n    try: s.connect((host,port)); print(host,'open')\n    except Exception as e: print(host,'closed')\n    finally: s.close()\n`;
+      const { stdout } = await probe('Check guest egress', ['python', '-c', script]);
+      return Object.fromEntries(stdout.trim().split('\n').map((line) => line.split(' ')));
     },
     describe: () => ({ names, control, token }),
     async stop() { await stopGuestResources(names); if (envDir) await rm(envDir, { recursive: true, force: true }); return verifyGone(names); },

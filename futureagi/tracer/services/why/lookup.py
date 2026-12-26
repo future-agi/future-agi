@@ -1,0 +1,945 @@
+"""Why entry points: whether a number that moved has an explanation to open
+(``lookup``, E46), the week's changes and how many moved a number
+(``changes_summary``, E47), and the newest definition change of each eval
+(``eval_changes``, for the Explore evals card).
+
+Nothing here calls a model. The reads are bounded: the project's saved
+explanations of the last 30 days, at most MAX_SERIES analytics series per
+lookup, Topics' own Postgres facts, and the change events of the window.
+
+A lookup never fails on a read that ran out of budget, or on a deployment
+with no analytics cluster: the ref is then not clickable. Callers import this
+module lazily and make one batched call per request, never one per row.
+
+A ref (``WhyRef``) is ``{explanation_id, cause, confidence, direction,
+clickable, create, fits}``:
+
+- a saved explanation that covers the number: its id, its cause in a few
+  words and how sure it is;
+- else a change that fits the number's move by timing: no id and no cause,
+  ``confidence`` ``timing_only``, ``fits`` changes, and ``create``, the body
+  that starts an explanation of it (E51);
+- else nothing to open: ``clickable`` false.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import structlog
+from django.core.cache import cache
+
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.why import COMPLETED, RESCORE_CONFIG_KEY, WhyExplanation
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    CHOICES,
+    normalize_eval_output_type,
+)
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
+    is_clickhouse_api_read_unavailable_error,
+)
+from tracer.services.why import change_points, events, explain, lanes, series
+from tracer.utils.helper import eval_output_type_for_config
+
+logger = structlog.get_logger(__name__)
+
+MAX_QUERIES = 50
+# Distinct analytics series one lookup reads; queries past them are not
+# clickable.
+MAX_SERIES = 6
+LOOKUP_CACHE_S = 600
+SUMMARY_CACHE_S = 300
+# Saved explanations a lookup reads: the newest of the last 30 days.
+SAVED_SINCE = timedelta(days=30)
+SAVED_LIMIT = 200
+# The longest window the explainer reads.
+MAX_WINDOW = timedelta(days=42)
+# A move is looked for in at least the two weeks before the window's end.
+FIT_SPAN = timedelta(days=14)
+# Onsets this close together share one events read.
+EVENTS_GROUP = timedelta(days=31)
+# Fewer points than this hold no change worth naming.
+MIN_POINTS = 6
+# A rate measure moves at least two points before it counts.
+MIN_RATE_EFFECT = 0.02
+# A saved change may sit this far outside the window and still be its move.
+ONSET_SLACK = timedelta(days=1)
+MAX_EVENTS_LISTED = 50
+CAUSE_WORDS = 6
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+
+TOPIC_MEASURE = "topic_measure"
+SYSTEM_METRIC = series.SYSTEM_METRIC
+EVAL_METRIC = series.EVAL_METRIC
+METRIC_TYPES = (TOPIC_MEASURE, SYSTEM_METRIC, EVAL_METRIC)
+# The measure the change summary reads Topics' overall move with.
+SUMMARY_MEASURE = "resolution_rate"
+
+CONFIDENCES = (
+    explain.VERY_LIKELY,
+    explain.LIKELY,
+    explain.TIMING_ONLY,
+    explain.CANT_SEPARATE,
+)
+DIRECTIONS = ("up", "down")
+NAMING_STATES = (explain.CAUSE, explain.PARTLY)
+
+# A verdict's cause in a few words, as the entry points say it.
+NOISE_WORD = "Normal ups and downs"
+OVERLAP_WORD = "Two changes at once"
+NEW_REQUEST = "New kind of request"
+USERS_WORD = "Different requests came in"
+
+
+# ─── Small readers ───────────────────────────────────────────────────────────
+def _utc(value) -> datetime | None:
+    """Aware UTC from a datetime, a date or an ISO string; else None."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        aware: datetime = lanes.utc(value)
+        return aware
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=UTC)
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        try:
+            parsed: datetime = lanes.utc(datetime.fromisoformat(text))
+        except ValueError:
+            return None
+        return parsed
+    return None
+
+
+def _iso(value: datetime) -> str:
+    text: str = lanes.utc(value).isoformat()
+    return text
+
+
+def _hour_floor(at: datetime) -> datetime:
+    return at.replace(minute=0, second=0, microsecond=0)
+
+
+def _hour_ceil(at: datetime) -> datetime:
+    floor = _hour_floor(at)
+    return floor if floor == at else floor + HOUR
+
+
+def _bucket_floor(at: datetime, bucket: str) -> datetime:
+    floor = _hour_floor(at)
+    return floor.replace(hour=0) if bucket == "day" else floor
+
+
+def _uuid(value) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
+def _rows(result: dict, name: str) -> list[dict]:
+    found = (result or {}).get(name)
+    return (
+        [row for row in found if isinstance(row, dict)]
+        if isinstance(found, list)
+        else []
+    )
+
+
+def _ref(
+    *,
+    explanation_id: str | None = None,
+    cause: str | None = None,
+    confidence: str | None = None,
+    direction: str | None = None,
+    clickable: bool = False,
+    create: dict | None = None,
+    fits: int = 0,
+) -> dict:
+    return {
+        "explanation_id": explanation_id,
+        "cause": cause,
+        "confidence": confidence,
+        "direction": direction if direction in DIRECTIONS else None,
+        "clickable": clickable,
+        "create": create,
+        "fits": fits,
+    }
+
+
+def _clip(text: str, words: int = CAUSE_WORDS) -> str:
+    kept = str(text or "").split()
+    return " ".join(kept[:words])
+
+
+# ─── What a saved explanation says ───────────────────────────────────────────
+def _event_label(result: dict, event_id) -> str:
+    if not event_id:
+        return ""
+    for event in _rows(result, "events"):
+        if str(event.get("id")) == str(event_id):
+            return str(event.get("label") or "").strip()
+    return ""
+
+
+def cause_word(result: dict) -> str | None:
+    """A saved verdict's cause in at most six words: "Prompt v2.4", "New kind
+    of request", "Eval changed: Tone v4"; None when it names none (timing
+    only, not sure yet)."""
+    result = result or {}
+    verdict = result.get("verdict") or {}
+    kind = verdict.get("kind")
+    family = result.get("family")
+    headline = str(verdict.get("headline") or "").strip()
+    if kind == explain.NOISE or family == explain.NOISE:
+        return NOISE_WORD
+    if kind == explain.OVERLAP:
+        return OVERLAP_WORD
+    if kind == explain.EVAL_CHANGED:
+        return _clip(headline) or None
+    if family == explain.USERS:
+        return NEW_REQUEST if NEW_REQUEST.lower() in headline.lower() else USERS_WORD
+    if kind in (explain.CAUSE, explain.PARTIAL):
+        word = _event_label(result, result.get("cause_event_id"))
+        if not word:
+            word = headline.split(" · ")[0].strip()
+        return _clip(word) or None
+    return None
+
+
+def shown_confidence(result: dict) -> str | None:
+    """How sure, as the page shows it: "Very likely" is held at "Likely"
+    while a lane was not checked (whyApi.shownConfidence)."""
+    result = result or {}
+    confidence = result.get("confidence")
+    if confidence not in CONFIDENCES:
+        return None
+    capped = bool(result.get("confidence_capped_by")) or any(
+        row.get("state") == lanes.NOT_CONNECTED
+        for row in _rows(result, "sources") + _rows(result, "lanes")
+    )
+    if confidence == explain.VERY_LIKELY and capped:
+        return explain.LIKELY
+    return str(confidence)
+
+
+def _onset_at(result: dict) -> datetime | None:
+    onset = ((result or {}).get("change") or {}).get("onset") or {}
+    return _utc(onset.get("t"))
+
+
+def _direction_of(result: dict) -> str | None:
+    onset = ((result or {}).get("change") or {}).get("onset") or {}
+    direction = onset.get("direction")
+    return str(direction) if direction in DIRECTIONS else None
+
+
+def _saved(project, now: datetime) -> list:
+    """The project's completed explanations of the last 30 days, newest
+    first (one read per call)."""
+    rows = WhyExplanation.no_workspace_objects.filter(
+        project=project, status=COMPLETED, created_at__gte=now - SAVED_SINCE
+    ).order_by("-created_at")[:SAVED_LIMIT]
+    return list(rows)
+
+
+def _window_of(explanation) -> tuple[datetime | None, datetime | None]:
+    window = (explanation.request or {}).get("window") or {}
+    return _utc(window.get("start")), _utc(window.get("end"))
+
+
+def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
+    """Whether a saved explanation answers the query: the same metric and
+    topic, a window that overlaps, and its change (if any) inside the
+    window give or take a day. Filtered explanations answer no query."""
+    asked = explanation.request or {}
+    metric = asked.get("metric") or {}
+    if metric.get("type") != query["metric"]["type"]:
+        return False
+    if str(metric.get("id") or "") != query["metric"]["id"]:
+        return False
+    scope = asked.get("scope") or {}
+    if scope.get("filters") or scope.get("topic_filters") or scope.get("run_id"):
+        return False
+    scoped = _uuid(scope.get("topic_id")) or str(scope.get("topic_id") or "")
+    if topic_ids:
+        if scoped not in topic_ids:
+            return False
+    elif scoped:
+        return False
+    start, end = _window_of(explanation)
+    if start is None or end is None:
+        return False
+    if end <= query["start"] or start >= query["end"]:
+        return False
+    onset = _onset_at(explanation.result)
+    if onset is not None and not (
+        query["start"] - ONSET_SLACK <= onset < query["end"] + ONSET_SLACK
+    ):
+        return False
+    return True
+
+
+def _saved_ref(explanation, cause: str | None = None) -> dict:
+    result = explanation.result or {}
+    return _ref(
+        explanation_id=str(explanation.pk),
+        cause=cause if cause is not None else cause_word(result),
+        confidence=shown_confidence(result),
+        direction=_direction_of(result),
+        clickable=True,
+    )
+
+
+def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
+    for explanation in saved:
+        if _matches(explanation, query, topic_ids):
+            return _saved_ref(explanation)
+    if query["new_topic"]:
+        # A new topic with no explanation of its own: the overall one of new
+        # kinds of requests coming in names it.
+        for explanation in saved:
+            family = (explanation.result or {}).get("family")
+            if family == explain.USERS and _matches(explanation, query, set()):
+                return _saved_ref(explanation, cause=NEW_REQUEST)
+    return None
+
+
+# ─── Topics ──────────────────────────────────────────────────────────────────
+def _topics(project, ids: list[str]) -> dict[str, Any]:
+    """{asked topic id: the live topic it is now}, for the project's own
+    topics only (a merged topic follows into its target). A report's
+    category id, or another project's topic, is left out."""
+    wanted = {topic_id for topic_id in (_uuid(i) for i in ids) if topic_id}
+    if not wanted:
+        return {}
+    try:
+        from tracer.models.topics import Topic
+        from tracer.services.topics import store
+    except ImportError:
+        return {}
+    rows = Topic.no_workspace_objects.filter(project=project, id__in=wanted)
+    return {str(row.pk): store.resolve_topic(row) for row in rows}
+
+
+def _topics_live(project) -> bool:
+    try:
+        from tracer.models.topics import TopicConfig, TopicConfigStatus
+    except ImportError:
+        return False
+    return TopicConfig.no_workspace_objects.filter(
+        project=project, status=TopicConfigStatus.LIVE
+    ).exists()
+
+
+def _measure_unit(measure_id: str) -> str:
+    try:
+        from tracer.services.topics import measures
+    except ImportError:
+        return ""
+    try:
+        return str(measures.unit_of(measure_id))
+    except (KeyError, ValueError):
+        return ""
+
+
+# ─── Series ──────────────────────────────────────────────────────────────────
+def _plan(query: dict) -> dict:
+    """The span a query's move is looked for in: at least the two weeks
+    before the window's end hour, at most six weeks, by the day for a topic
+    measure or a long span, else by the hour."""
+    end = _hour_ceil(query["end"])
+    start = min(query["start"], end - FIT_SPAN)
+    start = _hour_floor(max(start, end - MAX_WINDOW))
+    long_span = end - start > FIT_SPAN
+    bucket = "day" if query["metric"]["type"] == TOPIC_MEASURE or long_span else "hour"
+    return {"start": start, "end": end, "bucket": bucket}
+
+
+def _point(at, value, n) -> dict | None:
+    at = _utc(at)
+    if at is None or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return {"t": at, "value": number, "n": int(n or 0)}
+
+
+def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str):
+    """{topic id: points} from Topics' daily rows; {} where Topics can't say."""
+    try:
+        from tracer.services.topics import analytics
+    except ImportError:
+        return {}
+    try:
+        found = analytics.daily(
+            project,
+            lens,
+            topic_ids,
+            window=(plan["start"], plan["end"]),
+            measure_id=measure_id,
+            unit_ids=None,
+        )
+    except ValueError:
+        return {}
+    out: dict[str, list[dict]] = {}
+    for topic_id, rows in (found or {}).items():
+        points = [
+            point
+            for row in rows or []
+            if (
+                point := _point(
+                    row.get("date"), row.get("measure"), row.get("sessions")
+                )
+            )
+        ]
+        out[str(topic_id)] = sorted(points, key=lambda point: point["t"])
+    return out
+
+
+def _overall(project, measure_id: str, plan: dict) -> list[dict] | None:
+    """The measure over all of the project's read units, per UTC day."""
+    try:
+        from tracer.services.topics import measures, store
+    except ImportError:
+        return None
+    from django.db.models import Count
+    from django.db.models.functions import TruncDay
+
+    start = plan["start"].replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        aggregates = measures.aggregates(measure_id)
+    except ValueError:
+        return None
+    facts = store.facts(project, window=(start, plan["end"]))
+    rows = (
+        facts.order_by()
+        .values(day=TruncDay("started_at", tzinfo=UTC))
+        .annotate(rows=Count("id"), **aggregates)
+        .order_by("day")
+    )
+    points = []
+    for row in rows:
+        value = measures.from_aggregates(measure_id, row)
+        point = _point(row["day"], value, row.get("m_n", row["rows"]))
+        if point is not None:
+            points.append(point)
+    return points
+
+
+def _eval_metric(project, config_id: str) -> dict | None:
+    """The eval as a series metric, with its output type; None for an eval
+    that isn't the project's, or one that returns choices."""
+    config = (
+        CustomEvalConfig.no_workspace_objects.filter(id=config_id, project=project)
+        .exclude(config__has_key=RESCORE_CONFIG_KEY)
+        .select_related("eval_template")
+        .first()
+    )
+    if config is None:
+        return None
+    output = normalize_eval_output_type(eval_output_type_for_config(config))
+    if output == CHOICES:
+        return None
+    return {"type": EVAL_METRIC, "id": str(config.pk), "output": output}
+
+
+def _metric_points(project, kind: str, metric_id: str, plan: dict) -> list[dict] | None:
+    """A system or eval metric's points from the analytics cluster; None
+    when it can't be read (no cluster, out of budget, not the project's)."""
+    metric: dict | None = {"type": kind, "id": metric_id}
+    if kind == EVAL_METRIC:
+        metric = _eval_metric(project, metric_id)
+    if metric is None:
+        return None
+    try:
+        found = series.build(
+            project, metric, plan["start"], plan["end"], plan["bucket"]
+        )
+    except (events.NotConnected, ValueError, KeyError):
+        return None
+    except Exception as exc:
+        if not is_clickhouse_api_read_unavailable_error(exc):
+            raise
+        logger.info("why_lookup_series_unavailable", project_id=str(project.pk))
+        return None
+    points = [
+        point
+        for row in found.get("points") or []
+        if (point := _point(row.get("t"), row.get("value"), row.get("n")))
+    ]
+    return sorted(points, key=lambda point: point["t"])
+
+
+def _series(project, queries: list[dict], plans: list[dict], topics: dict) -> list:
+    """Each query's points, or None where there are none to read. Topic
+    measures read Topics (one read per lens, measure and span); other
+    metrics read at most MAX_SERIES distinct series."""
+    out: list = [None] * len(queries)
+    live: bool | None = None
+    batches: dict[tuple, list[int]] = {}
+    overall: dict[tuple, list[int]] = {}
+    reads: dict[tuple, list[int]] = {}
+    for index, (query, plan) in enumerate(zip(queries, plans, strict=True)):
+        kind, metric_id = query["metric"]["type"], query["metric"]["id"]
+        if kind != TOPIC_MEASURE:
+            key = (kind, metric_id, plan["start"], plan["end"], plan["bucket"])
+            reads.setdefault(key, []).append(index)
+            continue
+        if live is None:
+            live = _topics_live(project)
+        if not live:
+            continue
+        if query["topic_id"] is None:
+            overall.setdefault((metric_id, plan["start"], plan["end"]), []).append(
+                index
+            )
+            continue
+        topic = topics.get(query["topic_id"])
+        if topic is None:
+            continue
+        lens = query["lens"] or getattr(topic, "lens", "") or ""
+        batch_key = (lens, metric_id, plan["start"], plan["end"])
+        batches.setdefault(batch_key, []).append(index)
+    remaining = MAX_SERIES
+    for (metric_id, _, _), indexes in overall.items():
+        if not remaining:
+            break
+        remaining -= 1
+        series_points = _overall(project, metric_id, plans[indexes[0]])
+        for i in indexes:
+            out[i] = series_points
+    for (lens, metric_id, _start, _end), indexes in batches.items():
+        if not remaining:
+            break
+        remaining -= 1
+        ids = sorted({str(topics[queries[i]["topic_id"]].pk) for i in indexes})
+        found = _daily(project, lens, ids, plans[indexes[0]], metric_id)
+        for i in indexes:
+            out[i] = found.get(str(topics[queries[i]["topic_id"]].pk))
+    for count, ((kind, metric_id, *_), indexes) in enumerate(reads.items()):
+        if count >= remaining:
+            break
+        points = _metric_points(project, kind, metric_id, plans[indexes[0]])
+        for i in indexes:
+            out[i] = points
+    return out
+
+
+# ─── Timing ──────────────────────────────────────────────────────────────────
+def _onset(points, query: dict, plan: dict) -> dict | None:
+    """The move inside the query's window: ``{t, direction, bucket}``, or
+    None when nothing moved there."""
+    if not points or len(points) < MIN_POINTS:
+        return None
+    min_effect = 0.0
+    if query["metric"]["type"] == TOPIC_MEASURE:
+        if _measure_unit(query["metric"]["id"]) == "pct":
+            min_effect = MIN_RATE_EFFECT
+    found = change_points.detect(points, min_effect=min_effect)
+    onset = found.get("onset") or {}
+    if found.get("is_noise") or not onset.get("delta"):
+        return None
+    at = _utc(onset.get("t"))
+    if at is None:
+        return None
+    bucket = plan["bucket"]
+    earliest = _bucket_floor(query["start"], bucket) - explain.STEP[bucket]
+    if not earliest <= at < plan["end"]:
+        return None
+    return {"t": at, "direction": onset.get("direction"), "bucket": bucket}
+
+
+def _collect(project, start: datetime, end: datetime) -> list[dict]:
+    """The change events in a window; none when they can't be read."""
+    try:
+        return list(events.collect(project, start, end).get("events") or [])
+    except events.NotConnected:
+        return []
+    except Exception as exc:
+        if not is_clickhouse_api_read_unavailable_error(exc):
+            raise
+        logger.info("why_lookup_events_unavailable", project_id=str(project.pk))
+        return []
+
+
+def _fit_window(onset: dict) -> tuple[datetime, datetime]:
+    """A change fits when it lands at most FIT_BEFORE before the move, or in
+    the move's own bucket (as the explanation itself reads it)."""
+    return onset["t"] - explain.FIT_BEFORE, explain.bucket_end(
+        onset["t"], onset["bucket"]
+    )
+
+
+def _fits(project, onsets: list) -> list[list[dict]]:
+    """For each onset, the changes that fit it, with one events read per
+    group of onsets within EVENTS_GROUP."""
+    out: list[list[dict]] = [[] for _ in onsets]
+    order = sorted((onset["t"], i) for i, onset in enumerate(onsets) if onset)
+    groups: list[list[int]] = []
+    first: datetime | None = None
+    for at, index in order:
+        if groups and first is not None and at - first <= EVENTS_GROUP:
+            groups[-1].append(index)
+        else:
+            groups.append([index])
+            first = at
+    for group in groups:
+        start = min(_fit_window(onsets[i])[0] for i in group)
+        end = max(_fit_window(onsets[i])[1] for i in group)
+        found = _collect(project, start, end)
+        for i in group:
+            early, late = _fit_window(onsets[i])
+            out[i] = [
+                event
+                for event in found
+                if event.get("id") and early <= lanes.utc(event["at"]) < late
+            ]
+    return out
+
+
+def _create(project, query: dict, plan: dict, topics: dict) -> dict:
+    """The E51 body that starts an explanation of this move. Optional
+    members the explanation does not need are left out."""
+    body: dict = {
+        "project_id": str(project.pk),
+        "metric": dict(query["metric"]),
+        "start": _iso(plan["start"]),
+        "end": _iso(plan["end"]),
+        "bucket": plan["bucket"],
+        "compare": "auto",
+    }
+    topic = topics.get(query["topic_id"]) if query["topic_id"] else None
+    if topic is not None:
+        body["metric"].update(
+            topic_id=str(topic.pk),
+            lens=query["lens"] or getattr(topic, "lens", "") or "",
+        )
+    return body
+
+
+def _by_timing(
+    project, queries: list[dict], topics: dict
+) -> list[tuple[dict, list[str]]]:
+    """``(ref, ids of the changes that fit)`` per query, from the move in
+    its series and the changes around it."""
+    plans = [_plan(query) for query in queries]
+    points = _series(project, queries, plans, topics)
+    onsets = [
+        _onset(found, query, plan)
+        for found, query, plan in zip(points, queries, plans, strict=True)
+    ]
+    fits = _fits(project, onsets)
+    out: list[tuple[dict, list[str]]] = []
+    for query, plan, onset, fit in zip(queries, plans, onsets, fits, strict=True):
+        if onset is None:
+            out.append((_ref(), []))
+        elif not fit:
+            out.append((_ref(direction=onset["direction"]), []))
+        else:
+            ref = _ref(
+                confidence=explain.TIMING_ONLY,
+                direction=onset["direction"],
+                clickable=True,
+                create=_create(project, query, plan, topics),
+                fits=len(fit),
+            )
+            out.append((ref, [str(event["id"]) for event in fit]))
+    return out
+
+
+# ─── lookup (E46) ────────────────────────────────────────────────────────────
+def _query(raw: object) -> dict | None:
+    """A query with aware times and a canonical topic id, its window clamped
+    to six weeks; None when it can't be read."""
+    if not isinstance(raw, dict):
+        return None
+    metric = raw.get("metric") or {}
+    kind = metric.get("type") if isinstance(metric, dict) else None
+    metric_id = str(metric.get("id") or "") if isinstance(metric, dict) else ""
+    start, end = _utc(raw.get("start")), _utc(raw.get("end"))
+    if kind not in METRIC_TYPES or not metric_id or start is None or end is None:
+        return None
+    if end <= start:
+        return None
+    start = max(start, end - MAX_WINDOW)
+    topic_id = raw.get("topic_id")
+    return {
+        "key": str(raw.get("key")),
+        "metric": {"type": kind, "id": metric_id},
+        "topic_id": (_uuid(topic_id) or str(topic_id)) if topic_id else None,
+        "lens": str(raw.get("lens") or "") or None,
+        "start": start,
+        "end": end,
+        "new_topic": bool(raw.get("new_topic")),
+    }
+
+
+def _cache_key(project, query: dict) -> str:
+    asked = {
+        "metric": query["metric"],
+        "topic_id": query["topic_id"],
+        "lens": query["lens"],
+        "start": _iso(_hour_floor(query["start"])),
+        "end": _iso(_hour_floor(query["end"])),
+        "new_topic": query["new_topic"],
+    }
+    digest = hashlib.sha256(
+        json.dumps(asked, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    return f"why-lookup:v1:{project.pk}:{digest}"
+
+
+def _answer(
+    project, queries: list[dict], now: datetime
+) -> list[tuple[dict, list[str]]]:
+    """Uncached answers, in order: a saved explanation first, else a fit by
+    timing. A topic id that is not one of the project's topics is never
+    clickable."""
+    saved = _saved(project, now)
+    topics = _topics(
+        project, [query["topic_id"] for query in queries if query["topic_id"]]
+    )
+    answers: list[tuple[dict, list[str]] | None] = [None] * len(queries)
+    timed: list[int] = []
+    for index, query in enumerate(queries):
+        topic_ids: set[str] = set()
+        if query["topic_id"]:
+            topic = topics.get(query["topic_id"])
+            if topic is None or (query["lens"] and query["lens"] != topic.lens):
+                answers[index] = (_ref(), [])
+                continue
+            topic_ids = {query["topic_id"], str(topic.pk)}
+        found = _from_saved(query, saved, topic_ids)
+        if found is not None:
+            answers[index] = (found, [])
+        else:
+            timed.append(index)
+    if timed:
+        by_timing = _by_timing(project, [queries[i] for i in timed], topics)
+        for index, answer in zip(timed, by_timing, strict=True):
+            answers[index] = answer
+    return [answer or (_ref(), []) for answer in answers]
+
+
+def lookup(
+    project, queries: list[dict], *, now: datetime | None = None
+) -> dict[str, dict]:
+    """{key: WhyRef} for every query with a key (see the module's doc).
+
+    queries: ``[{"key", "metric": {"type": "topic_measure" | "system_metric" |
+    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic"}]``,
+    times as datetimes or ISO strings. More than MAX_QUERIES raise
+    ValueError. Never calls a model; a read out of budget, or no analytics
+    cluster, leaves a ref not clickable.
+    """
+    queries = list(queries or [])
+    if len(queries) > MAX_QUERIES:
+        raise ValueError(f"At most {MAX_QUERIES} queries.")
+    now = lanes.utc(now) if now is not None else datetime.now(UTC)
+    out: dict[str, dict] = {}
+    pending: list[tuple[dict, str]] = []
+    for raw in queries:
+        key = str((raw or {}).get("key") or "") if isinstance(raw, dict) else ""
+        if not key:
+            continue
+        query = _query(raw)
+        if query is None:
+            out[key] = _ref()
+            continue
+        cache_key = _cache_key(project, query)
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            out[key] = dict(cached)
+            continue
+        pending.append((query, cache_key))
+    if not pending:
+        return out
+    answers = _answer(project, [query for query, _ in pending], now)
+    for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
+        cache.set(cache_key, ref, LOOKUP_CACHE_S)
+        out[query["key"]] = dict(ref)
+    return out
+
+
+# ─── changes_summary (E47) ───────────────────────────────────────────────────
+def _listed(found: list[dict], start: datetime, end: datetime) -> list[dict]:
+    listed = []
+    for event in found:
+        if not event.get("id"):
+            continue
+        at = _utc(event.get("at"))
+        if at is None or not start <= at < end:
+            continue
+        listed.append(
+            {
+                "id": str(event["id"]),
+                "kind": str(event.get("kind") or ""),
+                "label": str(event.get("label") or ""),
+                "at": _iso(at),
+                "origin": str(event.get("origin") or ""),
+            }
+        )
+    return listed
+
+
+def _moved(
+    project, start: datetime, end: datetime, ids: set[str], now: datetime
+) -> dict:
+    """{event id: explanation id or None} for the changes that moved a
+    number: named as a cause or a part by a saved explanation of the window
+    (that explanation's id), or, with Topics live, fitting the move of the
+    project's overall resolution (no id)."""
+    moved: dict[str, str | None] = {}
+    if not ids:
+        return moved
+    for explanation in _saved(project, now):
+        result = explanation.result or {}
+        if result.get("family") == explain.NOISE:
+            continue
+        w_start, w_end = _window_of(explanation)
+        if w_start is None or w_end is None or w_end <= start or w_start >= end:
+            continue
+        named = set()
+        if result.get("cause_event_id"):
+            named.add(str(result["cause_event_id"]))
+        for row in _rows(result, "sources") + _rows(result, "lanes"):
+            if row.get("state") in NAMING_STATES and row.get("event_id"):
+                named.add(str(row["event_id"]))
+        for event_id in sorted(named & ids):
+            # Newest explanation first: it keeps the event.
+            moved.setdefault(event_id, str(explanation.pk))
+    if _topics_live(project):
+        query = _query(
+            {
+                "key": "overall",
+                "metric": {"type": TOPIC_MEASURE, "id": SUMMARY_MEASURE},
+                "start": start,
+                "end": end,
+            }
+        )
+        if query is not None:
+            timed = _by_timing(project, [query], {})
+            fit_ids = timed[0][1] if timed else []
+            for event_id in fit_ids:
+                if event_id in ids:
+                    moved.setdefault(event_id, None)
+    return moved
+
+
+def changes_summary(
+    project,
+    start,
+    end,
+    *,
+    seen_at=None,
+    include_events: bool = False,
+    now: datetime | None = None,
+) -> dict:
+    """``{changes, moved, new_since_last_visit, text, tooltip}`` for the
+    change events in ``[start, end)``, plus ``events`` (newest first, at most
+    MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``) with
+    ``include_events``. Without ``seen_at`` every change is new.
+
+    The events read is cached for SUMMARY_CACHE_S by the window's hours;
+    ``seen_at`` and ``include_events`` apply after. A read out of budget, or
+    no analytics cluster at all, raises as ``events.collect`` does."""
+    start, end = _utc(start), _utc(end)
+    if start is None or end is None:
+        raise ValueError("A window needs a start and an end.")
+    now = lanes.utc(now) if now is not None else datetime.now(UTC)
+    key = f"why-changes:v1:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
+    kept = cache.get(key)
+    if not isinstance(kept, dict):
+        read = events.collect(project, start, end)
+        if any(row.get("state") == lanes.UNAVAILABLE for row in _rows(read, "sources")):
+            # A lane that could not be read would make the count too low: it
+            # answers as a read out of budget, and nothing is cached.
+            raise ReadDeadlineExceeded("A change lane could not be read.")
+        listed = _listed(read.get("events") or [], start, end)
+        moved = _moved(project, start, end, {event["id"] for event in listed}, now)
+        kept = {"events": listed, "moved": moved}
+        cache.set(key, kept, SUMMARY_CACHE_S)
+    listed = kept.get("events") or []
+    moved = kept.get("moved") or {}
+    changes = len(listed)
+    moved_count = sum(1 for event in listed if event["id"] in moved)
+    seen = _utc(seen_at)
+    fresh = changes
+    if seen is not None:
+        fresh = 0
+        for event in listed:
+            at = _utc(event["at"])
+            if at is not None and at > seen:
+                fresh += 1
+    text = f"{changes} change" if changes == 1 else f"{changes} changes"
+    summary: dict = {
+        "changes": changes,
+        "moved": moved_count,
+        "new_since_last_visit": fresh,
+        "text": text,
+        "tooltip": f"{text} detected · {moved_count} moved your numbers",
+    }
+    if include_events:
+        newest = sorted(listed, key=lambda event: event["at"], reverse=True)
+        summary["events"] = [
+            {
+                **event,
+                "moved": event["id"] in moved,
+                "explanation_id": moved.get(event["id"]),
+            }
+            for event in newest[:MAX_EVENTS_LISTED]
+        ]
+    return summary
+
+
+# ─── eval_changes (Explore evals) ────────────────────────────────────────────
+def eval_changes(project, config_ids: list[str], window) -> dict[str, dict]:
+    """{config id: {"label": "Tone v4", "at", "event_id"}}: the newest
+    definition change of each eval in the window, from the eval lane. {}
+    when the lane can't be read. Never calls a model."""
+    wanted = {str(config_id) for config_id in config_ids or [] if config_id}
+    if not wanted:
+        return {}
+    start, end = _utc(window[0]), _utc(window[1])
+    if start is None or end is None or end <= start:
+        return {}
+    try:
+        found = events.collect(project, start, end, kinds={"eval"}).get("events") or []
+    except events.NotConnected:
+        return {}
+    except Exception as exc:
+        if not is_clickhouse_api_read_unavailable_error(exc):
+            raise
+        logger.info("why_eval_changes_unavailable", project_id=str(project.pk))
+        return {}
+    newest: dict[str, dict] = {}
+    for event in found:
+        diff = event.get("diff") if isinstance(event.get("diff"), dict) else {}
+        config_id = str(diff.get("config_id") or "")
+        at = _utc(event.get("at"))
+        if config_id not in wanted or at is None or not event.get("id"):
+            continue
+        held = newest.get(config_id)
+        if held is None or at > held["at"]:
+            newest[config_id] = {
+                "label": str(event.get("label") or ""),
+                "at": at,
+                "event_id": str(event["id"]),
+            }
+    return newest

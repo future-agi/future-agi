@@ -66,7 +66,9 @@ def sample():
     attrs = [dict(project_id=PROJECT, trace_id='independent', attribute_key=k, value_json=v)
              for k, v in [('k', 'false'), ('null', 'null')]]
     tags = [dict(project_id=PROJECT, trace_id='independent', tags='["tag"]')]
-    return case, payload, [[coordinate()], [], roots, attrs, tags]
+    # The last reply is the trajectory-column probe: absent, so every row is
+    # read as stored (the database predates the trajectory store).
+    return case, payload, [[coordinate()], [], roots, attrs, tags, [{'trajectory_columns': 0}]]
 
 
 def verify(sample, *, replies=None, ids=('independent',), status='ID_ORDER_MATCH'):
@@ -84,7 +86,7 @@ def test_complete_typed_fields_and_bound_reference_ids(sample):
     assert evidence['query_layer_fields_verified'] and not evidence['full_public_request']
     assert not evidence['http_e2e'] and not evidence['same_transaction_snapshot']
     assert 'PG_configuration' in evidence['unsupported']
-    assert len(reader.calls) == 5
+    assert len(reader.calls) == 6 and not evidence['trajectory_columns_present']
     assert evidence['coordinate_discovery_complete'] and evidence['coordinates_discovered'] == 1
     for sql, params, settings in reader.calls:
         assert params['ref_ids'] == ('independent',)
@@ -166,14 +168,14 @@ def test_empty_and_no_key_pages_are_explicit(sample):
     del no_keys[1]['table'][0]['replay_requested_attributes']
     no_keys[2].pop(3)
     evidence, reader = verify(no_keys)
-    assert evidence['status'] == 'QUERY_LAYER_FIELDS_MATCH' and len(reader.calls) == 4
+    assert evidence['status'] == 'QUERY_LAYER_FIELDS_MATCH' and len(reader.calls) == 5
     sample[1]['table'] = []
     evidence, reader = verify(sample, ids=())
     assert evidence['status'] == 'EMPTY_PAGE_MATCH' and not evidence['query_layer_fields_verified']
     assert not reader.calls
 
 
-@pytest.mark.parametrize('phase', [0, 1, 2, 3, 4])
+@pytest.mark.parametrize('phase', [0, 1, 2, 3, 4, 5])
 def test_read_failure_cannot_be_a_partial_match_or_expose_values(sample, phase):
     sample[2][phase] = RuntimeError('sensitive SQL/private params')
     evidence, reader = verify(sample)
@@ -217,7 +219,7 @@ def test_actual_replay_hook_opt_in_after_candidate_close_preserves_id_evidence(s
     assert result['queries'] == [] and result['elapsed_ms'] == 2000
     if enabled:
         assert evidence['query_layer_fields']['status'] == ('UNVERIFIED' if field_error else 'QUERY_LAYER_FIELDS_MATCH')
-        assert evidence['elapsed_ms'] == (10000 if field_error else 50000)
+        assert evidence['elapsed_ms'] == (10000 if field_error else 60000)
     else:
         assert 'query_layer_fields' not in evidence and reference_reader.calls == []
 
@@ -265,7 +267,7 @@ def test_real_full_page_contract_not_a_one_row_proxy(sample, surface, count, key
                         for row in replies[2]]
     evidence, reader = verify(sample, ids=ids)
     assert evidence['status'] == 'QUERY_LAYER_FIELDS_MATCH' and evidence['rows_compared'] == count
-    assert len(reader.calls) == 5 and len(reader.calls[3][1]['ref_ids']) == count
+    assert len(reader.calls) == 6 and len(reader.calls[3][1]['ref_ids']) == count
     assert all(settings['max_result_rows'] >= count * key_count for _, _, settings in reader.calls)
     # The final row/key participates; comparing only a 25-row prefix must fail.
     payload['table'][-1]['replay_requested_attributes'][keys[-1]] = [True]
@@ -382,3 +384,94 @@ def test_uncollapsible_prefix_query_failure_is_unverified_not_partial_success(sa
     assert evidence['coordinates_discovered'] == evidence['coordinate_prefixes_discovered'] == 3878
     assert len(reader.calls) == 2
     assert 'private query' not in json.dumps(evidence)
+
+
+# --------------------------------------------------------------------------- #
+# Deduplicated (items_v1) roots: the reference compares rebuilt content.
+# --------------------------------------------------------------------------- #
+ITEM = '{"role":"user","content":"the full question only the store holds"}'
+FULL = '{"messages":[' + ITEM + ']}'
+PREVIEW = '[preview]'
+SCOPE = 'session-scope'
+
+
+def _checksum(text):
+    return __import__('hashlib').sha256(text.encode('utf-8')).digest()[:16].hex()
+
+
+def _compacted(sample, *, item_content=ITEM, keys_promoted='input.value', candidate_input=FULL):
+    """The sample with its root stored as items_v1 and the probe present."""
+    case, payload, replies = sample
+    root = replies[2][0]
+    root['input'] = PREVIEW
+    root['attributes_extra'] = json.dumps({'k': 'v', '__fi_promoted_input_key': keys_promoted})
+    start = FULL.index(ITEM)
+    side = {'g': [FULL[:start], FULL[start + len(ITEM):]], 'r': 'm',
+            'il': len(FULL), 'x': _checksum(FULL)}
+    compacted = dict(project_id=PROJECT, trace_id='independent', id='root',
+                     observation_type=root['_root_observation_type'],
+                     service_name=root['_root_service_name'],
+                     start_hour=root['_root_start_hour'], _version=root['_root_version'],
+                     payload_envelope=json.dumps({'v': 2, 'in': side}),
+                     input_item_hashes=[_checksum(ITEM)], output_item_hashes=[],
+                     tool_def_hashes=[], item_scope_id=SCOPE,
+                     promoted_input_key=keys_promoted, promoted_output_key='')
+    items = [dict(scope_id=SCOPE, item_hash=_checksum(ITEM), content=item_content)]
+    replies[5] = [{'trajectory_columns': 1}]
+    replies += [[compacted], items]
+    actual = payload['table'][0]
+    actual['input'] = candidate_input
+    actual['attributes_extra'] = json.dumps({'k': 'v', keys_promoted: FULL})
+    return sample
+
+
+def test_compacted_root_is_compared_by_its_rebuilt_content(sample):
+    evidence, reader = verify(_compacted(sample))
+    assert evidence['status'] == 'QUERY_LAYER_FIELDS_MATCH', evidence
+    assert evidence['trajectory_columns_present'] and evidence['compacted_roots_rebuilt'] == 1
+    assert len(reader.calls) == 8
+    sql, params, settings = reader.calls[7]
+    assert sql == ref.ITEMS_SQL and settings == ref.SETTINGS
+    assert params['ref_item_pairs'] == ((SCOPE, _checksum(ITEM)),) * 2
+
+
+def test_compacted_reads_pass_the_readonly_validator(sample):
+    import replay_observe_queries_readonly as queries
+    _, reader = verify(_compacted(sample))
+    for sql, params, _ in reader.calls:
+        assert queries.validate_select(sql, params, [PROJECT])
+
+
+def test_candidate_showing_the_preview_is_a_mismatch(sample):
+    evidence, _ = verify(_compacted(sample, candidate_input=PREVIEW))
+    assert evidence['status'] == 'QUERY_LAYER_FIELDS_MISMATCH'
+    assert evidence['differences'] == [{'row': 0, 'field': 'input', 'kind': 'value'}]
+
+
+def test_lost_item_is_unverified_never_a_preview_match(sample):
+    sample = _compacted(sample, candidate_input=PREVIEW)
+    sample[2][7] = []
+    evidence, _ = verify(sample)
+    assert evidence['status'] == 'UNVERIFIED' and not evidence['query_layer_fields_verified']
+    assert evidence['reason'] == 'FULLROW_COMPACTED_CONTENT_UNAVAILABLE'
+
+
+def test_item_that_fails_the_checksum_is_unverified(sample):
+    evidence, _ = verify(_compacted(sample, item_content=ITEM.replace('full', 'fake')))
+    assert evidence['reason'] == 'FULLROW_COMPACTED_CONTENT_UNAVAILABLE'
+
+
+def test_requested_promoted_attribute_on_a_compacted_span_is_unverified(sample):
+    evidence, reader = verify(_compacted(sample, keys_promoted='k'))
+    assert evidence['status'] == 'UNVERIFIED'
+    assert evidence['reason'] == 'FULLROW_COMPACTED_ATTRIBUTE_UNVERIFIED'
+    assert len(reader.calls) == 7
+
+
+def test_inline_rows_read_as_before_when_trajectory_columns_exist(sample):
+    sample[2][5] = [{'trajectory_columns': 1}]
+    sample[2].append([])
+    evidence, reader = verify(sample)
+    assert evidence['status'] == 'QUERY_LAYER_FIELDS_MATCH'
+    assert evidence['trajectory_columns_present'] and evidence['compacted_roots_rebuilt'] == 0
+    assert len(reader.calls) == 7 and reader.calls[6][0] == ref.COMPACTED_SQL

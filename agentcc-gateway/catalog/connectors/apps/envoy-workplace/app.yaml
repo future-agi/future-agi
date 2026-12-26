@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "envoy-workplace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Envoy Workplace"
 description: "Manage office visitor sign-ins, NDA verification, desk reservations, and mailroom packages in Envoy."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.envoy.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.envoy.com/"

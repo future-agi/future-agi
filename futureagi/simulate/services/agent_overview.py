@@ -1,9 +1,11 @@
+import logging
 import operator
 from collections.abc import Sequence
 from functools import reduce
 from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import UUID
 
+from django.core.cache import cache
 from django.db.models import (
     BooleanField,
     Case,
@@ -15,7 +17,6 @@ from django.db.models import (
     Q,
     QuerySet,
     Subquery,
-    UUIDField,
     Value,
     When,
 )
@@ -722,12 +723,38 @@ def observe_project(
     return {"id": str(project.id), "name": project.name}
 
 
+_HAS_TRACES_CACHE_KEY = "simulate:observe_project_has_traces:{project_id}"
+_HAS_TRACES_TRUE_TTL_SECONDS = 60
+_HAS_TRACES_FALSE_TTL_SECONDS = 15
+
+
 def observe_project_detail(agent: AgentDefinition) -> dict[str, Any] | None:
     """Detail-only ``observe_project`` ref enriched with bounded ``has_traces``."""
     ref = observe_project(agent)
     if ref is None:
         return None
-    return {**ref, "has_traces": project_has_traces(ref["id"])}
+    cache_key = _HAS_TRACES_CACHE_KEY.format(project_id=ref["id"])
+    cached: bool | None = None
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - fail open if cache backend is unavailable
+        cached = None
+    if isinstance(cached, bool):
+        return {**ref, "has_traces": cached}
+    has_traces = project_has_traces(ref["id"])
+    if isinstance(has_traces, bool):
+        ttl = (
+            _HAS_TRACES_TRUE_TTL_SECONDS
+            if has_traces
+            else _HAS_TRACES_FALSE_TTL_SECONDS
+        )
+        try:
+            cache.set(cache_key, has_traces, timeout=ttl)
+        except Exception:  # noqa: BLE001 - fail open if cache backend is unavailable
+            logging.getLogger(__name__).debug(
+                "observe_project_has_traces_cache_set_failed", exc_info=True
+            )
+    return {**ref, "has_traces": has_traces}
 
 
 def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
@@ -753,6 +780,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             "environments_count": {},
             "library_skills": {},
             "reading_environments": {},
+            "can_settle_connector": {},
         }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
@@ -773,43 +801,101 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         ).items()
         if version.id in ids
     }
-    held = Q(agent_version_id__in=ids) | Q(
-        agent_version__isnull=True, run_test__agent_version_id__in=ids
-    )
-    runs = Coalesce("agent_version_id", "run_test__agent_version_id")
+    # Pre-resolve matching non-deleted RunTests via narrow indexed lookups so
+    # HostedHarnessJob filtering avoids a 3-way OR LEFT OUTER JOIN across RunTest.
+    rt_filter = Q(agent_version_id__in=ids)
     if following:
-        held |= Q(
-            agent_version__isnull=True,
-            run_test__agent_version__isnull=True,
-            run_test__agent_definition_id__in=following,
+        rt_filter |= Q(
+            agent_version__isnull=True, agent_definition_id__in=list(following)
         )
-        runs = Coalesce(
-            "agent_version_id",
-            "run_test__agent_version_id",
-            Case(
-                *(
-                    When(run_test__agent_definition_id=agent_id, then=Value(version_id))
-                    for agent_id, version_id in following.items()
-                ),
-                output_field=UUIDField(),
-            ),
+    rt_to_version: dict[UUID, UUID] = {}
+    for rt_id, rt_version_id, rt_def_id in RunTest.no_workspace_objects.filter(
+        rt_filter, deleted=False
+    ).values_list("id", "agent_version_id", "agent_definition_id"):
+        target_vid = (
+            rt_version_id if rt_version_id is not None else following.get(rt_def_id)
         )
-    counts = (
+        if target_vid is not None:
+            rt_to_version[rt_id] = target_vid
+
+    direct_counts: dict[UUID, int] = {}
+    for av_id, job_rt_id in (
         HostedHarnessJob.no_workspace_objects.filter(
-            held,
-            Q(run_test__isnull=True) | Q(run_test__deleted=False),
+            agent_version_id__in=ids,
             environment__isnull=True,
             deleted=False,
         )
-        .annotate(_version=runs)
-        .values("_version")
-        .annotate(total=Count("id"))
-    )
+        .filter(Q(run_test_id__isnull=True) | Q(run_test__deleted=False))
+        .values_list("agent_version_id", "run_test_id")
+    ):
+        del job_rt_id
+        if av_id is not None:
+            direct_counts[av_id] = direct_counts.get(av_id, 0) + 1
+
+    if rt_to_version:
+        for linked_rt_id in HostedHarnessJob.no_workspace_objects.filter(
+            agent_version__isnull=True,
+            run_test_id__in=list(rt_to_version),
+            environment__isnull=True,
+            deleted=False,
+        ).values_list("run_test_id", flat=True):
+            linked_vid = rt_to_version.get(linked_rt_id)
+            if linked_vid is not None:
+                direct_counts[linked_vid] = direct_counts.get(linked_vid, 0) + 1
+
+    can_settle: dict[UUID, bool] = {}
+    passed_auto = [
+        (vid, runtime)
+        for vid, runtime in runtimes.items()
+        if runtime.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+        and str((runtime.agent_payload or {}).get("connector") or "auto")
+        .strip()
+        .lower()
+        == "auto"
+    ]
+    if passed_auto:
+        from simulate.models.agent_definition import ProviderCredentials
+        from simulate.services.harness_agent_versions import (
+            settleable_provider_connector,
+        )
+
+        def_ids = {runtime.agent_definition_id for _, runtime in passed_auto}
+        definitions_by_id = {
+            row.id: row
+            for row in AgentDefinition._base_manager.filter(id__in=def_ids).only(
+                "id", "agent_type", "provider", "deleted"
+            )
+        }
+        legacy_vids = [
+            vid
+            for vid, runtime in passed_auto
+            if not (runtime.credential_fingerprints or {})
+        ]
+        provider_row_vids = (
+            set(
+                ProviderCredentials.objects.filter(
+                    agent_version_id__in=legacy_vids
+                ).values_list("agent_version_id", flat=True)
+            )
+            if legacy_vids
+            else set()
+        )
+        for vid, runtime in passed_auto:
+            can_settle[vid] = (
+                settleable_provider_connector(
+                    runtime,
+                    definition=definitions_by_id.get(runtime.agent_definition_id),
+                    has_provider_row=vid in provider_row_vids,
+                )
+                is not None
+            )
+
     return {
         "runtimes": runtimes,
-        "environments_count": {row["_version"]: row["total"] for row in counts},
+        "environments_count": direct_counts,
         "library_skills": resolve_version_skills(versions),
         "reading_environments": reading_environments(versions),
+        "can_settle_connector": can_settle,
     }
 
 

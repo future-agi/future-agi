@@ -184,8 +184,17 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     ctx = ToolContext(
         project.workspace.created_by, project.organization, project.workspace
     )
-    reader = Mock(side_effect=AssertionError("Read spans without the PG trace"))
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
+    reader = Mock()
+    reader.__enter__ = Mock(return_value=reader)
+    reader.__exit__ = Mock(return_value=False)
+    reader.root_ids_by_trace_ids.return_value = {}
+    reader.newest_trace_project.return_value = None
+    reader.list_by_trace.side_effect = reader.get.side_effect = AssertionError(
+        "Read spans for a trace not in the caller's workspace"
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", Mock(return_value=reader)
+    )
     params = {"trace_id": trace_id}
     if tool_name == "read_trace_span":
         params["span_id"] = "shared-span"
@@ -195,7 +204,8 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     assert result.is_error and result.error_code == "NOT_FOUND"
     assert TraceErrorAnalysis.objects.filter(pk=foreign.pk).values().get() == before
     assert not TraceErrorDetail.objects.filter(analysis=foreign).exists()
-    reader.assert_not_called()
+    reader.list_by_trace.assert_not_called()
+    reader.get.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -255,7 +265,18 @@ def test_foreground_span_uses_dev_trace_lookup(
         setattr(ctx, missing_scope, None)
     lookup = Mock(side_effect=Trace.DoesNotExist)
     monkeypatch.setattr(Trace.objects, "get", lookup)
-    reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst = Mock()
+        reader_inst.__enter__ = Mock(return_value=reader_inst)
+        reader_inst.__exit__ = Mock(return_value=False)
+        reader_inst.root_ids_by_trace_ids.return_value = {}
+        reader_inst.newest_trace_project.return_value = None
+        missing = AssertionError("Read spans for a missing trace")
+        reader_inst.list_by_trace.side_effect = missing
+        reader_inst.get.side_effect = missing
+        reader = Mock(return_value=reader_inst)
+    else:
+        reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
     result = registry.get("read_trace_span").run(
         {"trace_id": str(tid), "span_id": "absent"}, ctx
@@ -263,7 +284,11 @@ def test_foreground_span_uses_dev_trace_lookup(
     assert result.is_error and result.error_code == "NOT_FOUND"
     # The lookup goes through the trace's project: organization and workspace.
     lookup.assert_called_once_with(project_scope_q(ctx), id=tid)
-    reader.assert_not_called()
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst.list_by_trace.assert_not_called()
+        reader_inst.get.assert_not_called()
+    else:
+        reader.assert_not_called()
 
 
 @pytest.fixture
@@ -298,7 +323,6 @@ def test_producer_refuses_legacy_project_without_disclosing_scope(
 @pytest.fixture
 def queued_trace_pair(project, settings, outside_workspace):
     """Two real CH roots and an existing competing claim; do not enqueue a job in setup."""
-    from django.core.cache import cache
     from django.utils import timezone
 
     from ee.usage.deployment import _detect_mode
@@ -333,11 +357,13 @@ def queued_trace_pair(project, settings, outside_workspace):
         assert deep_analysis_state.set_running(other)
         yield assigned, other, ctx, outside_workspace
     finally:
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
         _detect_mode.cache_clear()
-        cache.delete(f"deep_analysis:running:{other}")
-        for tid in (assigned, other):
-            deep_analysis_state.clear(tid)
-        delete_ch_spans([row["id"] for row in roots])
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id], trace_ids=(assigned, other)
+        )
+        delete_ch_spans([row["id"] for row in roots], project_ids=[project_id])
 
 
 def assert_queued_pair_refused(project_id, pair):

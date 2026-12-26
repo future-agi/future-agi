@@ -16,8 +16,8 @@ import UploadFileModal from "src/sections/develop/AddDatasetDrawer/UploadFileMod
 // claim the dataset is ready while the job is still queued.
 
 const QUEUED_MESSAGE =
-  "Dataset upload started. Rows will appear as the file is processed.";
-const SUCCESS_MESSAGE = "Dataset uploaded successfully";
+  "Import started. Waiting for all values to be saved.";
+const SUCCESS_MESSAGE = 'Created "dataset" · 0 rows';
 const UPLOAD_URL = endpoints.develop.uploadDatasetLocalFile;
 
 const mockPost = vi.fn();
@@ -126,9 +126,10 @@ describe("local file dataset upload toast", () => {
       processing_status: "queued",
     });
 
-    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(QUEUED_MESSAGE, {
-      variant: "info",
-    });
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      QUEUED_MESSAGE,
+      expect.objectContaining({ variant: "default" }),
+    );
     expect(
       mockEnqueueSnackbar.mock.calls.map(([message]) => message),
     ).not.toContain(SUCCESS_MESSAGE);
@@ -140,9 +141,10 @@ describe("local file dataset upload toast", () => {
       processing_status: "completed",
     });
 
-    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(SUCCESS_MESSAGE, {
-      variant: "success",
-    });
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      SUCCESS_MESSAGE,
+      expect.objectContaining({ variant: "success" }),
+    );
     expect(
       mockEnqueueSnackbar.mock.calls.map(([message]) => message),
     ).not.toContain(QUEUED_MESSAGE);

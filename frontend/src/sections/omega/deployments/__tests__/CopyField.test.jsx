@@ -81,6 +81,29 @@ afterEach(() => {
   }
 });
 
+describe("CopyField in session replay", () => {
+  it("leaves out a secret, not a URL", () => {
+    renderDeployments(
+      <>
+        <CopyField value={token} label="access token" secret testId="secret" />
+        <CopyField value="https://app.example.test" label="URL" testId="url" />
+      </>,
+    );
+    const secret = screen.getByTestId("secret");
+    fireEvent.click(within(secret).getByRole("button", { name: "Show" }));
+    expect(
+      within(secret)
+        .getByText(token)
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+    expect(
+      within(screen.getByTestId("url"))
+        .getByText("https://app.example.test")
+        .closest("[data-sentry-block], .ph-no-capture"),
+    ).toBeNull();
+  });
+});
+
 describe.each(["missing clipboard", "rejected write"])(
   "Copy failure scope with %s (C-FA09.failure)",
   (failure) => {

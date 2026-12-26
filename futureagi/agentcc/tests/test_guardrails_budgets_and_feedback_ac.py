@@ -87,6 +87,21 @@ class TestBudgetKeyValidationAndTimeoutClear:
         assert err is not None
         assert "nonexistent-key" in err
 
+        # The gateway matches key budgets only by gateway key id or key name,
+        # so the Django key UUID and the key prefix must be refused at save.
+        for bad_ident in (str(api_key.id), "sk-agentcc-prod"):
+            form_budgets = {
+                "enabled": True,
+                "keys": {bad_ident: {"limit": 10, "period": "daily"}},
+            }
+            form_err = budget_keys_validation_error(organization, form_budgets)
+            assert form_err is not None
+            assert bad_ident in form_err
+            assert (
+                match_budget_keys(organization, form_budgets)[bad_ident]["matched"]
+                is False
+            )
+
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_update_config_allows_null_timeout_ms_to_clear_timeout(
         self, mock_push, auth_client, organization
@@ -144,6 +159,82 @@ class TestBudgetKeyValidationAndTimeoutClear:
             format="json",
         )
         assert bad_org_cfg.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize("saved_under", ["id", "key_prefix"])
+    @patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    )
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_stored_unmatched_budget_key_does_not_block_other_saves(
+        self, _push, _push_version, auth_client, organization, saved_under
+    ):
+        api_key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            name="real-key",
+            gateway_key_id="gw_real_1",
+            key_prefix="sk-agentcc-real",
+            status="active",
+        )
+        stored_ident = str(getattr(api_key, saved_under))
+        stored_keys = {stored_ident: {"limit": 5, "period": "daily"}}
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "keys": stored_keys},
+        )
+
+        def active_budgets():
+            return AgentccOrgConfig.no_workspace_objects.get(
+                organization=organization, is_active=True, deleted=False
+            ).budgets
+
+        set_budget = auth_client.post(
+            "/agentcc/gateways/default/set-budget/",
+            {"level": "org_limit", "config": {"limit": 100, "on_exceed": "warn"}},
+            format="json",
+        )
+        assert set_budget.status_code == status.HTTP_200_OK, set_budget.json()
+        assert active_budgets()["org_limit"] == {"limit": 100, "on_exceed": "warn"}
+        assert active_budgets()["keys"] == stored_keys
+
+        update_config = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"budgets": {"teams": {"core": {"limit": 7, "period": "daily"}}}},
+            format="json",
+        )
+        assert update_config.status_code == status.HTTP_200_OK, update_config.json()
+        assert active_budgets()["teams"] == {"core": {"limit": 7, "period": "daily"}}
+        assert active_budgets()["keys"] == stored_keys
+
+        # A page that saves another section sends the stored budgets back.
+        new_version = auth_client.post(
+            "/agentcc/org-configs/",
+            {"routing": {"strategy": "round_robin"}, "budgets": active_budgets()},
+            format="json",
+        )
+        assert new_version.status_code == status.HTTP_200_OK, new_version.json()
+        assert active_budgets()["keys"] == stored_keys
+
+        # An identifier the save adds is still refused, and the only one named.
+        with_new_key = {**stored_keys, "ghost-key": {"limit": 5, "period": "daily"}}
+        for url, body in (
+            (
+                "/agentcc/gateways/default/set-budget/",
+                {"level": "keys", "config": with_new_key},
+            ),
+            (
+                "/agentcc/gateways/default/update-config/",
+                {"budgets": {"keys": with_new_key}},
+            ),
+            ("/agentcc/org-configs/", {"budgets": {"keys": with_new_key}}),
+        ):
+            refused = auth_client.post(url, body, format="json")
+            assert refused.status_code == status.HTTP_400_BAD_REQUEST, url
+            assert "ghost-key" in str(refused.json())
+            assert stored_ident not in str(refused.json())
+        assert active_budgets()["keys"] == stored_keys
 
 
 @pytest.mark.django_db

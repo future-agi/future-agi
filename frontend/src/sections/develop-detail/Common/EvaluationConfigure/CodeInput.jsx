@@ -146,7 +146,7 @@ const CodeInput = ({
             },
           }}
           customStyle={{
-            fontSize: "12px",
+            fontSize: "11px",
             borderRadius: "8px",
             textAlign: "left",
             border: "1px solid var(--border-default)",

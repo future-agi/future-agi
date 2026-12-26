@@ -124,6 +124,27 @@ describe("TaskSchedulingSection preset", () => {
     expect(windowText()).toBe("(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)");
   });
 
+  // Showing a saved task must not count as an edit of its window.
+  it("shows the saved window until another one is picked", () => {
+    render(
+      <Harness
+        defaults={{
+          datePreset: "12M",
+          startDate: "2025-08-21 10:05:00",
+          endDate: "2026-08-22 00:00:00",
+          savedHistoricalWindow: [
+            "2025-08-21T10:03:34.252000Z",
+            "2026-08-22T00:00:00Z",
+          ],
+        }}
+      />,
+    );
+    const saved = "(Aug 21, 2025 10:03 – Aug 22, 2026 00:00 UTC)";
+    expect(windowText()).toBe(saved);
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(windowText()).not.toBe(saved);
+  });
+
   it("renders a single date for a Today window", () => {
     render(
       <Harness

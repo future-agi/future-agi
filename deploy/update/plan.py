@@ -4,7 +4,7 @@
 Building a plan never changes anything: it reads the env file, the resolved
 Compose model (and the service model: every profile's services and the
 version key each image follows), container and image metadata, the update
-history and the checkout's files.
+history, the checkout's files and the AppArmor profiles the host has loaded.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 from typing import (
     Any,
@@ -30,6 +31,7 @@ from typing import (
 
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
+from .gateway_order import check_gateway_version_order
 from .install import (
     COMPONENT_VARIABLES,
     PRODUCTION_ENV,
@@ -92,6 +94,15 @@ _GIT_LOCATION_VARIABLES = (
 )
 # How many paths a drift reason names before it points at the git command that lists them all.
 _NAMED_PATHS = 8
+# Where the kernel lists the AppArmor profiles it has loaded, one directory with a name file each, readable by any
+# user (bin/lib/sandbox-host.sh reads the same list). AppArmor is Linux-only: elsewhere Docker runs in a VM.
+APPARMOR_POLICY = Path("/sys/kernel/security/apparmor/policy/profiles")
+APPARMOR_HOST = sys.platform.startswith("linux")
+# The service Compose starts under a named AppArmor profile, and the profile bin/lib/sandbox-profile.sh loads.
+EXECUTOR_SERVICE = "code-executor"
+EXECUTOR_PROFILE = "fa-code-executor"
+# A security_opt entry naming an AppArmor profile: `apparmor:NAME` or `apparmor=NAME`.
+_APPARMOR_OPTION_RE = re.compile(r"^apparmor[:=](.+)$")
 
 
 def unfinished(
@@ -812,6 +823,106 @@ def execution_files(manifest, authorization=None, raw_manifest=None):
     return authorization.execution_deployment["files"]
 
 
+def _layout_default_services(
+    mode: str, *, layout_path: Optional[Path] = None
+) -> Set[str]:
+    """Default (non-profiled) services declared by this release's layout."""
+
+    if mode != "standalone":
+        return set()
+    path = layout_path or Path(__file__).with_name("automatic-layout.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    services = data.get("services")
+    if not isinstance(services, Mapping):
+        return set()
+    return {
+        str(name)
+        for name, spec in services.items()
+        if isinstance(spec, Mapping) and not (spec.get("profiles") or [])
+    }
+
+
+def missing_default_services(
+    mode: str,
+    active_services: Mapping[str, Any],
+    *,
+    layout_path: Optional[Path] = None,
+) -> List[str]:
+    """Default services of this release's layout that `active_services` omits."""
+
+    return sorted(
+        _layout_default_services(mode, layout_path=layout_path) - set(active_services)
+    )
+
+
+def _missing_default_services_reason(
+    missing_services: Sequence[str],
+    target: str,
+) -> str:
+    """Why an install whose compose file omits newly added default service(s) needs a manual update."""
+
+    one = len(missing_services) == 1
+    named = _join(missing_services)
+    return (
+        f"release {target} adds {named} as {'a default service' if one else 'default services'}, "
+        "which this install's compose file does not run: a newly added default service is a layout change "
+        "that needs a manual update (changing only the image version is not supported). "
+        f"Update the checkout's compose files to {target} and update manually ({INSTALL_UPGRADE_DOC})"
+    )
+
+
+def loaded_apparmor_profiles() -> Optional[Set[str]]:
+    """The AppArmor profiles this host has loaded, or None when it cannot tell.
+
+    None off Linux, without AppArmor and when the kernel's list cannot be read:
+    as in bin/lib/sandbox-host.sh, only a profile visibly missing from a readable
+    list counts as not loaded.
+    """
+
+    if not APPARMOR_HOST:
+        return None
+    try:
+        entries = sorted(APPARMOR_POLICY.iterdir())
+    except OSError:
+        return None
+    names: Set[str] = set()
+    for entry in entries:
+        try:
+            names.add((entry / "name").read_text(encoding="utf-8").strip())
+        except (OSError, UnicodeDecodeError):
+            continue
+    return names
+
+
+def unloaded_executor_profile(active_services: Mapping[str, Any]) -> Optional[str]:
+    """The AppArmor profile code-executor starts under, when this host has visibly not loaded it.
+
+    Docker refuses to start a container under a profile the host has not
+    loaded, so a restart would leave code evals without their executor. None
+    when the service is not active, names no profile or `unconfined`, or the
+    host cannot tell.
+    """
+
+    service = active_services.get(EXECUTOR_SERVICE)
+    if not isinstance(service, Mapping):
+        return None
+    options = service.get("security_opt")
+    profile = ""
+    for option in options if isinstance(options, list) else []:
+        match = _APPARMOR_OPTION_RE.match(str(option).strip())
+        if match:
+            profile = match.group(1).strip()
+    if not profile or profile == "unconfined":
+        return None
+    loaded = loaded_apparmor_profiles()
+    if loaded is None or profile in loaded:
+        return None
+    return profile
+
+
 def build_plan(
     manifest: Mapping[str, Any],
     verification: Verification,
@@ -853,46 +964,45 @@ def build_plan(
     # Every printed bin/update command starts with this: it works pasted in the shell that ran bin/update.
     command = install_command(installation)
 
-    def apply_command(*extra: str, release_options: Sequence[str] = options) -> str:
-        return install_command(
-            installation, " ".join(["apply", *extra]), release_options
-        )
+    def apply_command(*extra: str) -> str:
+        return install_command(installation, " ".join(["apply", *extra]), options)
 
     def other_release(record: Mapping[str, Any]) -> Tuple[str, str, str]:
         """How to finish `record`, an update of another release than this manifest's: (checkout, jobs, apply).
 
         Its images run with its own compose files, so the checkout goes back
-        to that release first. A production install runs its initialization
-        jobs next: this manifest does not tell whether that release has any,
-        so they are named anyway. The apply names that release's manifest
-        (GitHub's latest/download URL turned into the release's own) and,
-        when this install follows another channel, the channel its receipt
-        records; none of this run's release options, which name this manifest.
+        to that release first. In production its updater describes the jobs
+        that release needs. Both check and apply name that release's manifest
+        (GitHub's latest/download URL turned into the release's own). They
+        name the receipt's channel if it differs from the current channel or
+        the current channel was selected on the command line.
         """
 
         version = str(record.get("target_version") or "") or "?"
         source = _manifest_of(record, settings)
         channel = str(record.get("channel") or "")
-        own_channel = (
-            ("--channel", shlex.quote(channel))
-            if channel and channel != settings.channel
-            else ()
-        )
-        finish = apply_command(
-            "--manifest",
-            shlex.quote(source) if source else f"<the manifest of {version}>",
-            *own_channel,
-            release_options=(),
-        )
+        manifest_arg = shlex.quote(source) if source else f"<the manifest of {version}>"
+        release_args = f"--manifest {manifest_arg}"
+        if channel and (
+            channel != settings.channel
+            or settings.sources.get("FUTURE_AGI_UPDATE_CHANNEL") == "command line"
+        ):
+            release_args += f" --channel {shlex.quote(channel)}"
+        finish = install_command(installation, f"apply {release_args}")
         checkout = (
-            f"check out {version} with `{cd_prefix(installation)}git checkout {shlex.quote(version)}`, or at "
-            "least its deployment files (your env file stays as it is), "
+            f"check out {version} with "
+            f"`{cd_prefix(installation)}git checkout {shlex.quote(version)}`"
         )
-        jobs = (
-            f"run its initialization jobs with {jobs_text(installation)} if they have not run yet, "
-            if installation.production
-            else ""
-        )
+        if not installation.production:
+            checkout += ", or at least its deployment files"
+        checkout += " (your env file stays as it is), "
+        jobs = ""
+        if installation.production:
+            check = install_command(installation, f"check {release_args}")
+            jobs = (
+                f"run `{check}` and follow that release's initialization instructions "
+                "if the jobs have not run yet, "
+            )
         return checkout, jobs, finish
 
     if history is None:
@@ -1347,6 +1457,23 @@ def build_plan(
                         "",
                     ),
                 )
+            elif not info["configured"]:
+                # The env key is unset or empty, so the version tag came from the compose file's default
+                # (${VAR:-vX.Y.Z}), not from an operator editing the env file without restarting. Use the
+                # running container's version label when present; still refuse mixed running versions.
+                if len(labels) == 1:
+                    current, source = (
+                        labels[0],
+                        f"running image ({info['variable']} unset in {env_name})",
+                    )
+                elif len(labels) > 1:
+                    current, source = None, ""
+                    if info["variable"] not in dropped_keys and not stack_reasons:
+                        reasons.append(
+                            f"{name} containers run different versions ({', '.join(labels)})"
+                        )
+                else:
+                    source = f"compose default ({info['variable']} unset in {env_name})"
             elif labels and info["variable"] not in dropped_keys and not stack_reasons:
                 # (With the stack reasons, the env file may be another stack's: their remedy comes first.)
                 _env_mismatch(
@@ -1589,6 +1716,26 @@ def build_plan(
         if variable in env_changes and len(tags) > 1:
             reasons.append(f"{variable} would need two values ({', '.join(tags)})")
 
+    # Gateway-first upgrade order: refuse moving or running backend ahead of an
+    # older planned gateway release (only when a Compose service uses it).
+    planned_by_component = {item["component"]: item for item in planned}
+    backend_item = planned_by_component.get("backend")
+    gateway_item = planned_by_component.get("agentcc_gateway")
+    if backend_item is not None and gateway_item is not None:
+        backend_tag = (
+            backend_item["current_tags"][0]
+            if backend_item["action"] == "keep" and backend_item["current_tags"]
+            else backend_item["target_tag"]
+        )
+        gateway_tag = (
+            gateway_item["current_tags"][0]
+            if gateway_item["action"] == "keep" and gateway_item["current_tags"]
+            else gateway_item["target_tag"]
+        )
+        gateway_order_error = check_gateway_version_order(backend_tag, gateway_tag)
+        if gateway_order_error:
+            reasons.append(gateway_order_error)
+
     # bin/update writes plain tags only: a key it changes must hold one already, or the update would silently
     # replace whatever the operator wrote there (a ${...} reference Compose expands, a quoted or commented value).
     for variable in sorted(env_changes):
@@ -1619,6 +1766,26 @@ def build_plan(
             drift.append(path)
     if drift and not ahead:
         reasons.append(_drift_reason(installation, drift, target, newer_release))
+
+    target_files = (manifest.get("deployment") or {}).get("files") or {}
+    compose_kept = deployment_authorization is not None and files.get(
+        "docker-compose.yml"
+    ) != target_files.get("docker-compose.yml")
+    if (
+        installation.mode == "standalone"
+        and components
+        and not ahead
+        and not stack_reasons
+    ):
+        missing_default = missing_default_services(installation.mode, active_services)
+        if missing_default and (
+            compose_kept
+            or (
+                "docker-compose.yml" in drift
+                and {"app", "postgres", "clickhouse"} <= set(active_services)
+            )
+        ):
+            reasons.append(_missing_default_services_reason(missing_default, target))
 
     # The example names the release's settings only once the checkout matches the release. With the stack reasons
     # the env file may be another stack's (a production install checked without --production, say): their remedy
@@ -1732,6 +1899,38 @@ def build_plan(
             reasons.append(
                 f"{env_name}: {exc}. bin/update waits for the app with it as bin/install does; fix it, "
                 "then check again"
+            )
+    # Only ./bin/install loads the code-executor's AppArmor profile. Without it Docker would not start the
+    # executor after the restart: refuse before anything changes, so code evals keep running on this release.
+    unloaded_profile = (
+        unloaded_executor_profile(active_services) if something_to_do else None
+    )
+    if unloaded_profile:
+        if unloaded_profile == EXECUTOR_PROFILE:
+            remedy = (
+                f"Load it first with `{cd_prefix(installation)}sudo bash bin/lib/sandbox-profile.sh --no-recreate`, "
+                "or opt out in "
+                f"{env_name} with CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed (after loading "
+                "deploy/apparmor/fa-code-executor-relaxed on the host) or CODE_EXECUTOR_APPARMOR_PROFILE=unconfined"
+            )
+        else:
+            remedy = (
+                f"Load it on the Docker host first, or set CODE_EXECUTOR_APPARMOR_PROFILE in {env_name} to a "
+                "profile the host has loaded or to unconfined"
+            )
+        reasons.append(
+            f"{EXECUTOR_SERVICE} runs under the AppArmor profile {unloaded_profile}, which this host has not "
+            "loaded, so Docker would not start it after the restart and code evals would stop working. "
+            f"{remedy} (INSTALLATION.md › Code evals and the sandbox), then check again"
+        )
+    if something_to_do:
+        # Up to v1.68 this ran code evals inside the backend and workers.
+        fallback = (installation.env.get("CODE_EXECUTOR_LOCAL_FALLBACK") or "").lower()
+        if installation.mode != "standalone" and fallback in ("true", "1", "yes"):
+            notes.append(
+                f"{env_name} turns on CODE_EXECUTOR_LOCAL_FALLBACK, which no longer has any effect: code evals, "
+                f"built-in ones such as Is JSON included, run only in {EXECUTOR_SERVICE} and fail while it is not "
+                "running (INSTALLATION.md › Code evals and the sandbox)"
             )
 
     next_command: Optional[str] = None

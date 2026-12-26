@@ -34,15 +34,49 @@ export function listSpecFiles(dir: string = E2E_DIR): string[] {
   return files.sort();
 }
 
+const ERROR_FEED_FIXTURE_IMPORT = /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/;
+const ERROR_FEED_STACK_GUARD = /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/;
+const LINE_COMMENT = /\/\/[^\n]*/g;
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const FLOW_AREA_ERROR_FEED = /\barea\s*:\s*['"]error-feed['"]/g;
+
+function isEntitledErrorFeedSource(file: string, source: string): boolean {
+  if (ERROR_FEED_FIXTURE_IMPORT.test(source)) return true;
+  if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
+  return ERROR_FEED_STACK_GUARD.test(source);
+}
+
+/**
+ * Spec files that read E2E_STACK and reference the 'error-feed' stack without
+ * using the recognized error-feed-fixtures import (or recognized guard under
+ * flows/error-feed/ or harness/). Such specs would skip silently in ordinary CI
+ * and escape error-feed-cases.json reconciliation.
+ */
+export function findUnrecognizedErrorFeedStackGuards(dir: string = E2E_DIR): string[] {
+  return listSpecFiles(dir).filter(file => {
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    if (isEntitledErrorFeedSource(file, source)) return false;
+    const stripped = source
+      .replace(BLOCK_COMMENT, '')
+      .replace(LINE_COMMENT, '')
+      .replace(FLOW_AREA_ERROR_FEED, '');
+    return /\bE2E_STACK\b/.test(stripped) && /['"]error-feed['"]/.test(stripped);
+  });
+}
+
 // Independently of the case manifest, select specs using the entitled auto-fixture
 // or an explicit stack guard. Importing the profile validator alone needs no stack.
 export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
-  return listSpecFiles(dir).filter(file => {
-    if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
-    const source = readFileSync(path.join(dir, file), 'utf8');
-    return /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/.test(source)
-      || /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/.test(source);
-  });
+  const unrecognized = findUnrecognizedErrorFeedStackGuards(dir);
+  if (unrecognized.length) {
+    throw new Error(
+      `shard: unrecognized E2E_STACK error-feed guard(s) in ${unrecognized.join(', ')}; `
+      + 'import error-feed-fixtures and register the spec in e2e/error-feed-cases.json',
+    );
+  }
+  return listSpecFiles(dir).filter(file =>
+    isEntitledErrorFeedSource(file, readFileSync(path.join(dir, file), 'utf8')),
+  );
 }
 
 const SET_TIMEOUT = /\btest\.setTimeout\(\s*(\d[\d_]*)\s*\)/g;

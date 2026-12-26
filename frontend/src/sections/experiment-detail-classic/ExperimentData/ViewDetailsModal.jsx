@@ -146,17 +146,17 @@ const ViewDetailsModal = ({
               right: theme.spacing(1.5),
             }}
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
 
-          <Typography fontWeight={500} fontSize={16} color="text.primary">
+          <Typography fontWeight={500} fontSize={14} color="text.primary">
             {evalData?.group?.name}
           </Typography>
           <Box>
             <Typography
               sx={{
                 color: "text.primary",
-                fontSize: "14px",
+                fontSize: "13px",
                 fontWeight: 500,
                 marginBottom: 0.5,
               }}
@@ -210,7 +210,7 @@ const ViewDetailsModal = ({
           <Box>
             <Typography
               fontWeight={500}
-              fontSize={14}
+              fontSize={13}
               color="text.primary"
               marginBottom={0.5}
             >
@@ -234,7 +234,7 @@ const ViewDetailsModal = ({
                   }}
                 >
                   <Typography
-                    fontSize="14px"
+                    fontSize="13px"
                     fontWeight={400}
                     color="text.primary"
                   >
@@ -248,7 +248,7 @@ const ViewDetailsModal = ({
             <Box>
               <Typography
                 fontWeight={500}
-                fontSize={14}
+                fontSize={13}
                 color="text.primary"
                 marginBottom={0.5}
               >
@@ -270,7 +270,7 @@ const ViewDetailsModal = ({
             <Box>
               <Typography
                 fontWeight={500}
-                fontSize={14}
+                fontSize={13}
                 color="text.primary"
                 marginBottom={0.5}
               >
@@ -306,13 +306,13 @@ const ViewDetailsModal = ({
                       }}
                     >
                       <Iconify
-                        icon="uil:exclamation-triangle"
+                        icon="solar:danger-triangle-linear"
                         color="status.danger.fg"
-                        width={20}
+                        width={18}
                       />
                       <Typography
                         color="status.danger.fg"
-                        fontSize={14}
+                        fontSize={13}
                         fontWeight={500}
                       >
                         Evaluation Failed
@@ -330,7 +330,7 @@ const ViewDetailsModal = ({
                       <Button
                         aria-label="fetch-error"
                         style={{
-                          fontSize: "14px",
+                          fontSize: "13px",
                           textDecoration: "underline",
                           padding: 0,
                           fontWeight: 500,
@@ -345,7 +345,7 @@ const ViewDetailsModal = ({
                   {evalData?.metadata?.reason && (
                     <Typography
                       color="status.danger.fg"
-                      fontSize={13}
+                      fontSize={12}
                       fontWeight={400}
                       sx={{
                         wordBreak: "break-word",
@@ -377,7 +377,7 @@ const ViewDetailsModal = ({
                   })}
                 </Box>
               ) : (
-                <Typography fontSize="14px" color="text.primary">
+                <Typography fontSize="13px" color="text.primary">
                   No errors found.
                 </Typography>
               )}

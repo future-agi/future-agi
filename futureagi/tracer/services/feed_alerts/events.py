@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from time import monotonic
 from urllib.parse import quote
 
 import structlog
@@ -82,6 +83,23 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
     )
 
 
+_FILTER_FIELDS = {
+    "sources": "source",
+    "severities": "severity",
+    "statuses": "status",
+    "issue_groups": "issue_group",
+    "issue_categories": "issue_category",
+}
+
+
+def _filters_match(rule: ErrorFeedAlertRule, snapshot: dict) -> bool:
+    filters = getattr(rule, "filters", None) or {}
+    return all(
+        not filters.get(key) or snapshot.get(field) in filters[key]
+        for key, field in _FILTER_FIELDS.items()
+    )
+
+
 def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
     before, after = event.before, event.after
     if not after.get("visible"):
@@ -108,17 +126,7 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
         trigger = before.get("occurrences", 0) < value <= after.get("occurrences", 0)
     if not trigger:
         return False
-    filter_fields = {
-        "sources": "source",
-        "severities": "severity",
-        "statuses": "status",
-        "issue_groups": "issue_group",
-        "issue_categories": "issue_category",
-    }
-    return all(
-        not rule.filters.get(key) or after.get(field) in rule.filters[key]
-        for key, field in filter_fields.items()
-    )
+    return _filters_match(rule, after)
 
 
 def _queue_event(event: ErrorFeedIssueEvent) -> None:
@@ -443,15 +451,130 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
     )
 
 
-@temporal_activity(max_retries=0, time_limit=120, queue="tasks_s")
+def _active_slack_connection(
+    rule: ErrorFeedAlertRule,
+) -> IntegrationConnection | None:
+    if not rule.slack_connection_id:
+        return None
+    return IntegrationConnection.no_workspace_objects.filter(
+        pk=rule.slack_connection_id,
+        organization_id=rule.organization_id,
+        workspace_id=rule.workspace_id,
+        platform=IntegrationPlatform.SLACK,
+        status=ConnectionStatus.ACTIVE,
+        deleted=False,
+    ).first()
+
+
+def _escape_slack_url(url: str) -> str:
+    cleaned = " ".join(str(url).split())
+    return _escape_slack(cleaned).replace("|", "%7C")
+
+
+def _epoch_ended_slack_line(
+    *,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> str:
+    label = _escape_slack(" ".join(str(epoch_label or "Epoch").split())[:80])
+    outcome = _escape_slack(" ".join(str(ending or "Finished").split())[:120])
+    parts = [f"{label} ended: {outcome}"]
+    if pr_url:
+        parts.append(f"<{_escape_slack_url(pr_url)}|View PR>")
+    if epoch_url:
+        parts.append(f"<{_escape_slack_url(epoch_url)}|View epoch>")
+    return " · ".join(parts)
+
+
+def notify_issue_epoch_ended(
+    *,
+    cluster,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> bool:
+    """Post a one-line epoch-finished notice as a reply in the issue's Slack alert
+    thread. An issue that never alerted in Slack gets no notice: a rule's channel is
+    chosen for the alerts its trigger lets through. Fails open."""
+    if cluster is None:
+        return False
+    channel_id = ""
+    thread_ts: str | None = None
+    connection: IntegrationConnection | None = None
+
+    deliveries = (
+        ErrorFeedAlertDelivery.no_workspace_objects.select_related("rule")
+        .filter(
+            cluster=cluster,
+            status=FeedAlertDeliveryStatus.SENT,
+            rule__enabled=True,
+            rule__deleted=False,
+            rule__slack_enabled=True,
+            rule__slack_connection_id__isnull=False,
+        )
+        .exclude(channel_id=EMAIL_DELIVERY_CHANNEL_ID)
+        .exclude(slack_ts="")
+        .order_by("-sent_at", "-created_at")[:5]
+    )
+    for delivery in deliveries:
+        conn = _active_slack_connection(delivery.rule)
+        if conn is not None and delivery.channel_id and delivery.slack_ts:
+            connection = conn
+            channel_id = delivery.channel_id
+            thread_ts = delivery.slack_ts
+            break
+
+    if connection is None or not channel_id:
+        return False
+
+    from integrations.services.slack_service import SlackApiError, SlackService
+
+    text = _epoch_ended_slack_line(
+        ending=ending,
+        epoch_url=epoch_url,
+        pr_url=pr_url,
+        epoch_label=epoch_label,
+    )
+    try:
+        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
+        SlackService().post_message(credentials, channel_id, text, thread_ts=thread_ts)
+        return True
+    except SlackApiError as exc:
+        logger.warning(
+            "feed_alert_epoch_ended_slack_api_error",
+            cluster_id=str(getattr(cluster, "id", "")),
+            error_code=str(exc.code)[:100],
+        )
+        return False
+    except Exception:  # noqa: BLE001 - Slack notice never blocks epoch completion
+        logger.exception(
+            "feed_alert_epoch_ended_slack_failed",
+            cluster_id=str(getattr(cluster, "id", "")),
+        )
+        return False
+
+
+DRAIN_BUDGET_SECONDS = 90
+# Budget is checked between items; one Slack call or query may run past it.
+DRAIN_TIME_LIMIT_SECONDS = 180
+
+
+@temporal_activity(max_retries=0, time_limit=DRAIN_TIME_LIMIT_SECONDS, queue="tasks_s")
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
+    started = monotonic()
     event_ids = list(
         ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
         .order_by("created_at", "id")
         .values_list("id", flat=True)[:100]
     )
     for event_id in event_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="events")
+            break
         try:
             _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
         except Exception:
@@ -475,6 +598,9 @@ def drain_feed_alerts() -> None:
         .values_list("id", flat=True)[:100]
     )
     for delivery_id in due_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="deliveries")
+            break
         try:
             _send_delivery(delivery_id)
         except Exception:

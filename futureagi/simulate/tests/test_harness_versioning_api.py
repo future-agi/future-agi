@@ -3,6 +3,7 @@ import re
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models import Organization, Workspace
 from simulate.models import (
@@ -10,6 +11,7 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentVersion,
+    HarnessLockedVersion,
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessJob,
@@ -532,6 +534,107 @@ class TestVersionsList:
             for query in many.captured_queries
             if "simulate_agent_version" in query["sql"]
         )
+
+    def test_locked_version_history_projects_only_shown_columns(
+        self, auth_client, user, workspace, storage
+    ):
+        environment = _versioned(user, workspace, "api-lock-proj", storage)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            agent_version_id=environment.agent_version_id,
+            label="2026.12.1",
+            locked_at=now,
+            locked_by=user,
+            unlocked_at=now,
+            unlocked_by=user,
+            train_count=3,
+            test_count=2,
+            rl_unserved={"digest": ["scenario-a"]},
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            response = _get(auth_client, f"{BASE}/{environment.id}/versions/")
+
+        assert response.status_code == 200
+        locked_items = response.json()["locked_versions"]
+        assert len(locked_items) == 1
+        assert locked_items[0]["label"] == "2026.12.1"
+        expected_actor = {"id": str(user.id), "name": user.name}
+        assert locked_items[0]["locked_by"] == expected_actor
+        assert locked_items[0]["unlocked_by"] == expected_actor
+        assert locked_items[0]["train"] == 3
+        assert locked_items[0]["test"] == 2
+
+        lock_selects = [
+            query["sql"]
+            for query in captured.captured_queries
+            if "simulate_harness_locked_version" in query["sql"]
+        ]
+        assert lock_selects
+        for column in ('"password"', '"email"', '"rl_unserved"'):
+            assert all(column not in sql for sql in lock_selects)
+
+    def test_discardable_agent_versions_stay_flat_with_more_versions(
+        self, auth_client, user, workspace, storage
+    ):
+        definition = _definition(user, workspace)
+        _agent_version(definition)
+        environment = _versioned(
+            user, workspace, "api-discard-flat", storage, definition=definition
+        )
+        sibling = _versioned(
+            user, workspace, "api-discard-sibling", storage, definition=definition
+        )
+        url = f"{BASE}/{environment.id}/versions/"
+        parent = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+
+        def requested_child(index, *, creator_id=None):
+            creator = str(creator_id or environment.id)
+            more = _agent_version(definition, description=f"req {index}")
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                agent_version=more,
+                agent_definition=definition,
+                organization=definition.organization,
+                workspace=workspace,
+                hash=f"sha256:{index:064d}",
+                source_kind="provider",
+                preflight_status="passed",
+                trigger="prompt",
+                parent=parent,
+                agent_payload={
+                    "connector": "vapi",
+                    "created_for_environment": creator,
+                    "requested_by_environments": [str(environment.id)],
+                },
+            )
+            return more
+
+        first = requested_child(99)
+        with CaptureQueriesContext(connection) as few:
+            first_resp = _get(auth_client, url)
+        assert first_resp.status_code == 200
+        first_by_id = {item["id"]: item for item in first_resp.json()["agent"]}
+        assert first_by_id[str(first.id)]["discardable"] is True
+
+        added = [requested_child(index) for index in range(4)]
+        with CaptureQueriesContext(connection) as many:
+            many_resp = _get(auth_client, url)
+        assert many_resp.status_code == 200
+        assert len(many.captured_queries) == len(few.captured_queries)
+        many_by_id = {item["id"]: item for item in many_resp.json()["agent"]}
+        for version in [first, *added]:
+            assert many_by_id[str(version.id)]["discardable"] is True
+
+        shared = requested_child(100, creator_id=sibling.id)
+        shared_resp = _get(auth_client, url)
+        assert shared_resp.status_code == 200
+        shared_by_id = {item["id"]: item for item in shared_resp.json()["agent"]}
+        assert shared_by_id[str(shared.id)]["discardable"] is False
 
 
 class TestVersionDiff:

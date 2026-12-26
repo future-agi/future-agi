@@ -84,8 +84,8 @@ const TestDetailDrawerScenarioTable = ({ data }) => {
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 0.2s ease",
                 transformOrigin: "center",
@@ -115,7 +115,7 @@ const TestDetailDrawerScenarioTable = ({ data }) => {
               </Typography>
               <Typography
                 fontFamily={"Inter"}
-                sx={{ fontSize: 16, fontWeight: 400 }}
+                sx={{ fontSize: 14, fontWeight: 400 }}
               >
                 {rowData[0]?.scenario}
               </Typography>
@@ -248,7 +248,7 @@ const TestDetailDrawerScenarioTable = ({ data }) => {
                 gap: 0.5,
                 height: "18px",
                 mt: 1,
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "primary.main",
               }}
               onClick={() => setShowFullDetails((prev) => !prev)}
@@ -260,12 +260,12 @@ const TestDetailDrawerScenarioTable = ({ data }) => {
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                   sx={{ color: "primary.main" }}
                 />
               </IconButton>
-              <Typography fontSize={12} fontWeight={600}>
+              <Typography fontSize={11} fontWeight={600}>
                 {showFullDetails ? "Minimize details" : "View full details"}
               </Typography>
             </ButtonBase>

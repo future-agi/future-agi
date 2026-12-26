@@ -232,7 +232,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ display: "block", fontSize: "11px" }}
+              sx={{ display: "block", fontSize: "10px" }}
             >
               Pinpointing which parts of the input caused the failure. Usually
               30–90 seconds.
@@ -256,14 +256,18 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
                 : "rgba(255, 86, 48, 0.04)",
           }}
         >
-          <Typography variant="caption" fontWeight={600} color="error.main">
+          <Typography
+            variant="caption"
+            fontWeight={600}
+            color="status.danger.fg"
+          >
             Error localization failed
           </Typography>
           {pollData?.error_message && (
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "11px" }}
+              sx={{ fontSize: "10px" }}
             >
               {pollData.error_message}
             </Typography>
@@ -302,7 +306,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
         >
           <Iconify
             icon="solar:target-bold"
-            width={18}
+            width={16}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -316,7 +320,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ display: "block", fontSize: "11px" }}
+              sx={{ display: "block", fontSize: "10px" }}
             >
               Pinpoint which parts of the input caused this eval to fail.
             </Typography>
@@ -342,8 +346,8 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
       {triggerMutation.isError && (
         <Typography
           variant="caption"
-          color="error.main"
-          sx={{ fontSize: "11px" }}
+          color="status.danger.fg"
+          sx={{ fontSize: "10px" }}
         >
           {triggerMutation.error?.response?.data?.result ||
             triggerMutation.error?.message ||

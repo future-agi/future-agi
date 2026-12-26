@@ -372,18 +372,18 @@ const CreateSimulationPreviewMode = React.forwardRef(
 
     const scenarioSummaries = previewData?.scenario_summaries || [];
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:info-circle-linear" width={20} />}
+          icon={<Iconify icon="solar:info-circle-linear" width={18} />}
         >
           Preview — the simulation hasn&apos;t run yet. Runtime fields
           (transcript, recordings, summary, etc.) are shown with a placeholder;
@@ -428,7 +428,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   <Typography
                     variant="caption"
                     fontWeight={600}
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     {s.name || s.id}
                   </Typography>
@@ -438,7 +438,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   {s.persona?.name && (
                     <Chip
                       icon={
-                        <Iconify icon="solar:user-speak-linear" width={12} />
+                        <Iconify icon="solar:user-speak-linear" width={11} />
                       }
                       label={`Persona: ${s.persona.name}`}
                       size="small"
@@ -448,7 +448,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   {s.prompt_template?.name && (
                     <Chip
                       icon={
-                        <Iconify icon="solar:document-text-linear" width={12} />
+                        <Iconify icon="solar:document-text-linear" width={11} />
                       }
                       label={`Prompt: ${s.prompt_template.name}`}
                       size="small"
@@ -488,12 +488,12 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
                 ),
-                sx: { fontSize: "12px", height: 28 },
+                sx: { fontSize: "11px", height: 28 },
               }}
             />
           </Box>
@@ -556,7 +556,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                       <Typography
                         variant="caption"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: isPlaceholder
                             ? "text.disabled"
                             : "primary.main",
@@ -632,20 +632,20 @@ const CreateSimulationPreviewMode = React.forwardRef(
                   >
                     <Iconify
                       icon="solar:code-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.secondary" }}
                     />
                     <Typography
                       variant="caption"
                       fontWeight={600}
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                     >
                       {variable}
                     </Typography>
                   </Box>
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                   <Autocomplete
@@ -678,7 +678,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                           ...params.InputProps,
                           sx: {
                             ...params.InputProps.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             height: 28,
                             py: 0,
@@ -696,7 +696,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
                           title={col}
                           sx={{
                             ...rest.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             whiteSpace: "nowrap",
                             overflow: "hidden",

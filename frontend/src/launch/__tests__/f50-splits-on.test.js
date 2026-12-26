@@ -11,15 +11,18 @@ import {
 import { MADE_REAL, madeRealSurfaceIds } from "../madeReal";
 import { sanitizeLaunchSearch } from "../launchSearch";
 
-// All-on release flip, family "F50 splits" (owner Q2; walk
-// legs J09.ON.18 and J09.ON.54). Default pins for this family only:
-// dataset.splits and exp.new.splitScope leave the 749 hold layer, so their
-// existing lane claims (GRID DATA-E2E-008, XP EXP-E2E-006) admit them in
-// every launch build. The other family's switches (experimentsBasic) are
-// asserted only through invariants that hold whether or not it has flipped.
+// The dataset grid's splits and system filters, and the experiments that run
+// on a split. The latest table read (get-dataset-table) applies every
+// `system:*` filter the grid sends and returns each row's row_meta, so all of
+// them show in every launch build, hosted and self-hosted.
 
-const F50 = { "dataset.splits": "GRID", "exp.new.splitScope": "XP" };
-const IDS = Object.keys(F50);
+const LANE = {
+  "dataset.splits": "GRID",
+  "dataset.filtersSystem.pills": "GRID",
+  "dataset.filtersSystem.expressions": "GRID",
+  "exp.new.splitScope": "XP",
+};
+const IDS = Object.keys(LANE);
 // main 11-09 lifted the remaining five 749 holds; they now admit through their claims.
 const LIFTED_749 = [
   "list.organize.folders",
@@ -45,12 +48,9 @@ afterEach(() => {
   setLaunchOverrideForTest(null);
   vi.resetModules();
 });
-// The switch ships on, so every surface shows (the last block below). The
-// cases that pin what the launch gates hide turn it off in the override
-// first, so the gates decide as they do with the switch off.
 const switchOff = () => setLaunchOverrideForTest({ showUnreleased: false });
 
-describe("F50 splits: committed default ON", () => {
+describe("splits and system filters show in the release", () => {
   // The registry and gate have no hosted/self-host dimension: both deployment
   // venues use launchState()/surfaceShownIn(). Exercise their captured build
   // env, not a hand-written launch override or a ships literal assertion.
@@ -75,56 +75,48 @@ describe("F50 splits: committed default ON", () => {
     },
   );
 
-  it.each(IDS)("keeps the existing lane claim for %s", (id) => {
-    expect(MADE_REAL[F50[id]]).toContain(id);
-    expect(madeRealSurfaceIds().has(id)).toBe(true);
+  it.each(IDS)("claims %s in its lane, bound to nothing else", (id) => {
+    expect(MADE_REAL[LANE[id]]).toContain(id);
+    expect(SURFACE_BY_ID[id].madeRealBy).toBe(LANE[id]);
     // Independent of the experimentsBasic family: no parent, no flag.
     expect(SURFACE_BY_ID[id].parent).toBeUndefined();
     expect(SURFACE_BY_ID[id].experiments).toBeUndefined();
   });
 
-  it.each(IDS)(
-    "shows %s in a launch build with experimentsBasic off or on",
-    (id) => {
-      for (const basic of [false, true])
-        expect(surfaceShownIn(id, at(basic)), `basic=${basic}`).toBe(true);
-    },
-  );
-
-  // The registry ships both shown, so they show with or without a claim.
-  it.each(IDS)("shows %s through the registry even with no claim", (id) => {
+  it.each(IDS)("shows %s whatever the experiments flag says", (id) => {
     switchOff();
-    expect(SURFACE_BY_ID[id].ships).toBe("shown");
     for (const basic of [false, true])
-      expect(surfaceShownIn(id, at(basic, [])), `basic=${basic}`).toBe(true);
+      for (const claims of [madeRealSurfaceIds(), []])
+        expect(surfaceShownIn(id, at(basic, claims)), `basic=${basic}`).toBe(
+          true,
+        );
   });
 
-  it("shows both through the live gate reader in a launch build", () => {
-    for (const basic of [false, true]) {
-      setLaunchOverrideForTest(at(basic));
-      for (const id of IDS)
-        expect(isSurfaceShown(id), `${id} basic=${basic}`).toBe(true);
-    }
-  });
-
-  it("admits the split entry paths: verb, Row view key and deep links", () => {
+  it("opens the entry paths: verb, Row view key and deep links", () => {
     for (const basic of [false, true]) {
       const state = at(basic);
       expect(verbShownIn("row.splits", state)).toBe(true);
       expect(shortcutShownIn("row", "splits", state)).toBe(true);
       const search = sanitizeLaunchSearch(
-        "?tab=data&splits=hard&split=test",
+        "?tab=data&splits=hard&split=test&failed=1&fevals=quality&expr=x&q=refund",
         DATASET_PAGE,
         state,
       );
       const kept = new URLSearchParams(search.search);
-      expect(kept.get("splits"), `basic=${basic}`).toBe("hard");
-      expect(kept.get("split"), `basic=${basic}`).toBe("test");
+      expect(Object.fromEntries(kept), `basic=${basic}`).toEqual({
+        tab: "data",
+        splits: "hard",
+        split: "test",
+        failed: "1",
+        fevals: "quality",
+        expr: "x",
+        q: "refund",
+      });
     }
   });
 });
 
-describe("F50 splits: only this family's switch lines move", () => {
+describe("only these surfaces' switch lines move", () => {
   it.each(LIFTED_749)(
     "admits %s through its claim now that the 749 hold is lifted",
     (id) => {
@@ -145,21 +137,17 @@ describe("F50 splits: only this family's switch lines move", () => {
     for (const id of ["dataset.tab.experiments", "dataset.experimentDefaults"])
       expect(surfaceShownIn(id, at(false)), id).toBe(false);
   });
-});
 
-// The release as shipped: the switch stays on, so both splits show without
-// their claims and the experiments surfaces show with the flag off. A gate
-// check only; it checks no words.
-describe("F50 splits: committed default ON with showUnreleased on (unreleased parts shown)", () => {
-  it("shows both splits without a claim and the experiments surfaces, flag OFF and ON", () => {
+  it("shows the experiments surfaces with showUnreleased on, flag OFF and ON", () => {
     setLaunchOverrideForTest({ showUnreleased: true });
-    for (const basic of [false, true]) {
-      const hidden = [
+    for (const basic of [false, true])
+      for (const id of [
         ...IDS,
         "dataset.tab.experiments",
         "dataset.experimentDefaults",
-      ].filter((id) => !surfaceShownIn(id, at(basic, [])));
-      expect(hidden, `basic=${basic}`).toEqual([]);
-    }
+      ]) {
+        expect(surfaceShownIn(id, at(basic, [])), `${id} ${basic}`).toBe(true);
+        expect(isSurfaceShown(id), `${id} ${basic}`).toBe(true);
+      }
   });
 });

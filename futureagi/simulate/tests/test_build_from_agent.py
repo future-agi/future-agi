@@ -20,6 +20,7 @@ from simulate.models import (
 )
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
+from simulate.services import harness_agent_versions
 from simulate.services.agent_connect import found_check
 from simulate.services.agent_versions import (
     connected_payload,
@@ -42,13 +43,16 @@ from simulate.services.harness_agent_versions import (
     provider_agent,
     provider_agent_key,
     reused_agent_runtime,
+    stored_version_values,
 )
 from simulate.services.harness_credential_probes import ProbeResult
+from simulate.services.harness_releases import connected_agent_connection
 from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
 from simulate.services.hosted_harness_gateway import (
     _bound_agent_definition,
     _ExportRefused,
 )
+from simulate.tests import test_harness_release_fit as release_fit
 from simulate.tests.test_harness_agent_creation import (
     PREFLIGHT_URL,
     _agents_page_livekit,
@@ -81,6 +85,8 @@ pytestmark = pytest.mark.django_db
 NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 PUBLIC_ONLY = "simulate.services.harness_agent_changes.validate_github_source"
 INSTALLED = "integrations.services.github_app.installation_connected"
+retail = release_fit.retail
+fitted = release_fit.fitted
 
 
 @pytest.fixture(autouse=True)
@@ -942,6 +948,334 @@ def test_a_build_naming_a_version_the_old_form_saved_is_refused(
     assert message == (
         f"This agent version {UNCHECKED}, and this agent's source can't be synced"
     )
+
+
+CHAT_URL = "https://agent.acme.test/v1/chat/completions"
+CHAT_FIELDS = {
+    "agent_type": "text",
+    "provider": "others",
+    "websocket_url": CHAT_URL,
+    "model": "gpt-4o-mini",
+    "description": "Answer billing questions briefly.",
+}
+
+
+def test_a_connected_chat_endpoint_gets_a_version_that_can_be_built(
+    auth_client, client, workspace, gates
+):
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+    assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.PROVIDER
+    assert runtime.agent_payload["connector"] == "http"
+    assert runtime.agent_payload["mode"] == "connect_only"
+    assert runtime.agent_payload["config"] == {
+        "url": CHAT_URL,
+        "model": "gpt-4o-mini",
+        "target_system_prompt": "Answer billing questions briefly.",
+    }
+    assert runtime.credential_names == ["ALK_RUNNER_TARGET_API_KEY"]
+    assert "sk-chat-test" not in str(runtime.agent_payload)
+
+    with patch(NUDGE):
+        _preflight(version)
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+    ).json()
+
+    assert body["version_id"] == str(version.id)
+    assert body["checks"][0] == {
+        "name": "version",
+        "status": "ok",
+        "message": "v1 is ready",
+    }
+
+    _link_project(definition, prefix="chat-prod")
+    job = _job(_post(client, workspace, _dialog_request(definition, version)))
+
+    assert job.agent_version_id == version.id
+    assert job.payload["agent"]["connector"] == "http"
+    assert job.payload["agent"]["config"]["url"] == CHAT_URL
+
+
+def test_a_chat_endpoint_with_an_upper_case_scheme_is_connected(auth_client):
+    url = "HTTPS://agent.acme.test/v1/chat/completions"
+    definition = _made_with_nothing_to_connect(
+        auth_client, **{**CHAT_FIELDS, "websocket_url": url}
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+    assert runtime.agent_payload["connector"] == "http"
+    assert runtime.agent_payload["config"]["url"] == url
+
+
+def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
+    auth_client, client, workspace, gates
+):
+    new_url = "https://agent-v2.acme.test/v1/chat/completions"
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    first = AgentVersion.objects.get(agent_definition=definition)
+    edit = f"/simulate/agent-definitions/{definition.id}/edit/"
+
+    refused = auth_client.put(edit, {"websocket_url": new_url}, format="json")
+    moved = auth_client.put(
+        edit, {"websocket_url": new_url, "api_key": "sk-chat-moved"}, format="json"
+    )
+    rotated = auth_client.put(edit, {"api_key": "sk-chat-new"}, format="json")
+
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    assert moved.status_code == status.HTTP_200_OK, moved.content
+    assert rotated.status_code == status.HTTP_200_OK, rotated.content
+    versions = AgentVersion.objects.filter(agent_definition=definition)
+    assert versions.count() == 3
+    version = versions.order_by("-version_number").first()
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    assert runtime.agent_payload["connector"] == "http"
+    assert runtime.agent_payload["config"] == {
+        "url": new_url,
+        "model": "gpt-4o-mini",
+        "target_system_prompt": "Answer billing questions briefly.",
+    }
+    assert stored_version_values(version.id)["ALK_RUNNER_TARGET_API_KEY"] == (
+        "sk-chat-new"
+    )
+    assert stored_version_values(first.id)["ALK_RUNNER_TARGET_API_KEY"] == (
+        "sk-chat-test"
+    )
+    old_agent, old_secrets = connected_agent_connection(definition.organization, first)
+    new_agent, new_secrets = connected_agent_connection(
+        definition.organization, version
+    )
+    assert old_agent["config"]["url"] == CHAT_FIELDS["websocket_url"]
+    assert old_secrets == {"API_KEY": "sk-chat-test"}
+    assert new_agent["config"]["url"] == new_url
+    assert new_secrets == {"API_KEY": "sk-chat-new"}
+
+    with patch(NUDGE):
+        _preflight(version)
+    _link_project(definition, prefix="chat-edit")
+    job = _job(_post(client, workspace, _dialog_request(definition, version)))
+
+    assert job.agent_version_id == version.id
+    assert job.payload["agent"]["config"]["url"] == new_url
+
+
+def test_a_chat_key_held_only_by_the_version_is_asked_for_again_on_a_move(auth_client):
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    AgentDefinition.objects.filter(id=definition.id).update(api_key="")
+    ProviderCredentials.objects.filter(agent_version=version).update(api_key="")
+    assert stored_version_values(version.id) == {
+        "ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"
+    }
+
+    refused = auth_client.put(
+        f"/simulate/agent-definitions/{definition.id}/edit/",
+        {"websocket_url": "https://agent-v2.acme.test/v1/chat/completions"},
+        format="json",
+    )
+
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.content
+    assert "Enter the API key again" in str(refused.data)
+    definition.refresh_from_db()
+    assert definition.websocket_url == CHAT_URL
+    assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+
+
+def test_a_key_typed_for_a_new_host_is_not_sent_to_the_old_one(auth_client):
+    definition = _made_with_nothing_to_connect(auth_client, **CHAT_FIELDS)
+    first = AgentVersion.objects.get(agent_definition=definition)
+
+    moved = auth_client.put(
+        f"/simulate/agent-definitions/{definition.id}/edit/",
+        {
+            "websocket_url": "https://agent-v2.acme.test/v1/chat/completions",
+            "api_key": "sk-chat-moved",
+        },
+        format="json",
+    )
+
+    assert moved.status_code == status.HTTP_200_OK, moved.content
+    first = AgentVersion.objects.get(id=first.id)
+    agent, secrets = connected_agent_connection(definition.organization, first)
+    assert agent["config"]["url"] == CHAT_URL
+    assert secrets == {}
+
+
+UNREACHABLE_URLS = pytest.mark.parametrize(
+    "url", ["", "wss://agent.acme.test/chat"], ids=["cleared", "not_http"]
+)
+
+
+@UNREACHABLE_URLS
+def test_a_chat_endpoint_version_installs_at_its_pinned_url_after_the_agent_moves(
+    auth_client, retail, fitted, monkeypatch, url
+):
+    from simulate.services import harness_provider
+    from simulate.temporal import client as temporal_client
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", lambda *args: None
+    )
+    monkeypatch.setattr(
+        harness_provider, "_validate_known_hosted_egress", lambda *args: None
+    )
+    retail.personas = [{"name": "Gareth Hughes"}]
+    retail.save(update_fields=["personas"])
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    version = AgentVersion.objects.get(agent_definition=definition)
+    with patch(NUDGE):
+        _preflight(version)
+    AgentDefinition.objects.filter(id=definition.id).update(websocket_url=url, model="")
+    version = AgentVersion.objects.get(id=version.id)
+    pinned = {
+        "url": CHAT_URL,
+        "model": "gpt-4o-mini",
+        "target_system_prompt": "Answer billing questions briefly.",
+    }
+
+    agent, secrets = connected_agent_connection(definition.organization, version)
+    installed = auth_client.post(
+        f"{release_fit.ADAPTATIONS}/",
+        {
+            "suite_id": str(retail.id),
+            "agent_version_id": str(version.id),
+            "name": "Retail",
+            "idempotency_key": f"adapt-{uuid.uuid4()}",
+            "mode": "review",
+        },
+        format="json",
+    )
+
+    assert agent == {"connector": "http", "mode": "connect_only", "config": pinned}
+    assert secrets == {"API_KEY": "sk-chat-test"}
+    assert installed.status_code == status.HTTP_202_ACCEPTED, installed.content
+    job = HostedHarnessJob.no_workspace_objects.get(
+        organization=definition.organization,
+        payload__metadata__adaptation__isnull=False,
+    )
+    assert job.payload["agent"]["connector"] == "http"
+    assert job.payload["agent"]["config"]["url"] == CHAT_URL
+    assert job.payload["agent"]["config"]["model"] == "gpt-4o-mini"
+
+
+@UNREACHABLE_URLS
+def test_a_chat_endpoint_without_an_http_url_is_told_to_reconnect_it(
+    user, workspace, url
+):
+    definition = AgentDefinition.objects.create(
+        agent_name="no-endpoint",
+        provider="others",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        websocket_url=url,
+        description="Answer billing questions briefly.",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = definition.create_version(
+        description="", commit_message="before versions", status="active"
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        connected_agent_connection(user.organization, version)
+
+    assert refused.value.code == "adaptation_agent_unsupported"
+    assert refused.value.status_code == 409
+    assert refused.value.message == (
+        "the chat endpoint agent needs an http:// or https:// endpoint URL; "
+        "reconnect it on the Agents page"
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "connector", "config", "names"),
+    [
+        pytest.param(
+            {
+                "agent_type": AgentDefinition.AgentTypeChoices.TEXT,
+                "websocket_url": CHAT_URL,
+                "model": "gpt-4o-mini",
+                "api_key": "sk-chat-old",
+            },
+            "http",
+            {"url": CHAT_URL, "model": "gpt-4o-mini"},
+            ["ALK_RUNNER_TARGET_API_KEY"],
+            id="chat_endpoint",
+        ),
+        pytest.param(
+            {
+                "agent_type": AgentDefinition.AgentTypeChoices.VOICE,
+                "contact_number": "+14155550199",
+            },
+            "phone",
+            {"phone_number": "+14155550199"},
+            [],
+            id="phone",
+        ),
+    ],
+)
+def test_an_agent_saved_before_its_first_version_is_told_to_add_one(
+    auth_client, user, workspace, fields, connector, config, names
+):
+    prompt = "Answer billing questions briefly."
+    definition = AgentDefinition.objects.create(
+        agent_name="saved-before",
+        provider="others",
+        description=prompt,
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+        **fields,
+    )
+    old = definition.create_version(
+        description=prompt, commit_message="before versions", status="active"
+    )
+    url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+
+    before = auth_client.get(url).json()["checks"][0]["message"]
+
+    assert before == (
+        f"v1 {UNCHECKED}. Add a version of the agent to make a version that can be built"
+    )
+
+    added = auth_client.post(
+        f"/simulate/agent-definitions/{definition.id}/versions/change/",
+        {"kind": "manual", "prompt": prompt},
+        format="json",
+    )
+
+    assert added.status_code == status.HTTP_202_ACCEPTED, added.content
+    version_id = added.json()["version"]["id"]
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version_id=version_id
+    )
+    assert version_id != str(old.id)
+    assert runtime.agent_payload["connector"] == connector
+    assert runtime.agent_payload["config"].items() >= config.items()
+    assert runtime.credential_names == names
 
 
 @pytest.mark.parametrize(
@@ -2793,12 +3127,25 @@ def test_the_bind_never_builds_an_unstored_production_admission_let_through(
         user, workspace, settings, agent_block, values
     )
 
-    # Admission resolves no version; the bind still refuses the unstored one.
-    with patch(
-        "simulate.services.harness_provider._connected_build_runtime",
-        return_value=None,
+    # Admission resolves no version and refuses nothing; the bind still refuses
+    # the unstored one.
+    with (
+        patch(
+            "simulate.services.harness_provider._connected_build_runtime",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider._unstored_agent_refusal",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_agent_versions._bind_connected_version",
+            wraps=harness_agent_versions._bind_connected_version,
+        ) as bind,
     ):
         built = _post(client, workspace, request)
+
+    bind.assert_called_once()
 
     assert built.status_code == status.HTTP_409_CONFLICT, built.content
     assert built.json()["error"] == "version_not_buildable"

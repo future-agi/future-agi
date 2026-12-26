@@ -7,6 +7,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// edgeTestEntry is the stored response the ETags in these tests derive from.
+var edgeTestEntry = &models.ChatCompletionResponse{ID: "resp-edge-test", Model: "gpt-4o"}
+
 func TestEdgeCacheHandlerRejectsCallerSuppliedOptIn(t *testing.T) {
 	h := NewEdgeCacheHandler(config.CacheEdgeConfig{
 		Enabled:      true,
@@ -27,11 +30,11 @@ func TestEdgeCacheHandlerRejectsCallerSuppliedOptIn(t *testing.T) {
 			if h.IsEligible(rc) {
 				t.Fatalf("IsEligible() = true with caller-supplied %q, want false", keyVariant)
 			}
-			h.SetHeaders(rc, "HIT")
+			h.SetHeaders(rc, "HIT", edgeTestEntry)
 			if rc.Metadata["edge_cache"] != "SKIP" || rc.Metadata["edge_cache_control"] != "no-store" {
 				t.Fatalf("SetHeaders() = (%q, %q), want (SKIP, no-store)", rc.Metadata["edge_cache"], rc.Metadata["edge_cache_control"])
 			}
-			if h.CheckConditional(rc, `"key-123"`) {
+			if h.CheckConditional(rc, edgeETag("key-123", edgeTestEntry), edgeTestEntry) {
 				t.Fatalf("CheckConditional() = true with caller-supplied %q, want false", keyVariant)
 			}
 		})
@@ -55,11 +58,11 @@ func TestEdgeCacheHandlerAcceptsServerOptIn(t *testing.T) {
 	if !h.IsEligible(rc) {
 		t.Fatal("IsEligible() = false for server-set opt-in, want true")
 	}
-	h.SetHeaders(rc, "MISS")
+	h.SetHeaders(rc, "MISS", edgeTestEntry)
 	if rc.Metadata["edge_cache"] != "MISS" || rc.Metadata["edge_cache_control"] != "public, max-age=120" {
 		t.Fatalf("SetHeaders() = (%q, %q), want (MISS, public, max-age=120)", rc.Metadata["edge_cache"], rc.Metadata["edge_cache_control"])
 	}
-	if !h.CheckConditional(rc, `"key-123"`) {
+	if !h.CheckConditional(rc, edgeETag("key-123", edgeTestEntry), edgeTestEntry) {
 		t.Fatal("CheckConditional() = false for eligible matching ETag, want true")
 	}
 }
@@ -100,7 +103,7 @@ func TestEdgeCacheHandlerCheckConditionalRequiresEligibility(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := NewEdgeCacheHandler(tc.cfg)
-			if h.CheckConditional(tc.rc, `"key-abc"`) {
+			if h.CheckConditional(tc.rc, edgeETag("key-abc", edgeTestEntry), edgeTestEntry) {
 				t.Fatalf("CheckConditional() = true for ineligible case %s, want false", tc.name)
 			}
 		})

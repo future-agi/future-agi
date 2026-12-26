@@ -9,7 +9,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -299,7 +299,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 11, fontWeight: 400 }}>
               Labels have been created but no values added yet. Configure
               annotations or add values.
             </Typography>
@@ -366,7 +366,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 11, fontWeight: 400 }}>
               No Annotations have been added
             </Typography>
 

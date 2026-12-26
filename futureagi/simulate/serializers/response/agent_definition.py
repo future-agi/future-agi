@@ -17,6 +17,9 @@ from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
 )
+from simulate.services.agent_definition import (
+    has_vapi_public_key as _has_vapi_public_key,
+)
 from tfc.permissions.utils import cached_is_read_only_user
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 
@@ -36,6 +39,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
     livekit_config_json = serializers.SerializerMethodField()
     livekit_max_concurrency = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
+    has_vapi_public_key = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
         read_only=True,
         allow_null=True,
@@ -79,6 +83,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "has_vapi_public_key",
             "epoch_constraints",
         ]
         read_only_fields = fields
@@ -157,6 +162,9 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         if creds and creds.provider_type == "livekit":
             return ""
         return mask_key(obj.api_key or "")
+
+    def get_has_vapi_public_key(self, obj) -> bool:
+        return bool(_has_vapi_public_key(self._get_latest_creds(obj)))
 
     @staticmethod
     def _get_masked_api_key(creds):

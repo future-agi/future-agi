@@ -1,8 +1,10 @@
 """Shared credits lookup for RL training attempts (outside-agent and hosted-agent).
 
-Credits are read from ``ee.usage.models.usage.UsageEventLog`` (dimension ``ai_credits``,
-``amount_display``) by billing ``event_id``. On OSS installs or when an event has not yet
-been priced, lookups return ``None`` without failing.
+An attempt's model and token use is read from ``ee.usage.models.usage.UsageEventLog`` by
+billing ``event_id`` and priced at the dimension's standard rate, in the $1 credits every
+Simulate page counts in. Free allowances aren't taken off and sandbox time, billed on
+events of its own, isn't in it. On OSS installs or when an event has not yet been priced,
+lookups return ``None`` without failing.
 """
 
 from __future__ import annotations
@@ -17,16 +19,20 @@ from tfc.ee_gating import is_oss
 if TYPE_CHECKING:
     from simulate.models import HostedHarnessExecution, RlSession
 
-_AI_CREDITS_DIMENSION = "ai_credits"
-
 
 def credits_by_event_ids(
     event_ids: Iterable[UUID | str | None],
 ) -> dict[UUID, Decimal]:
-    """Return ``{event_id: amount_display}`` for ``ai_credits`` rows in ``UsageEventLog``."""
+    """Return ``{event_id: credits}`` for the events billing has counted.
+
+    The usage consumer writes the dimension the organization's plan counts an event on:
+    ``text_sim_tokens`` on a plan from before Pricing V2, ``simulate_text_tokens`` or
+    ``rl_environment_model_usd`` on the new ones. A dimension without a price of its own
+    is left out, so its attempt reads as not priced rather than free."""
     if is_oss():
         return {}
     from ee.usage.models.usage import UsageEventLog
+    from simulate.services import harness_usage
 
     normalized: list[UUID] = []
     for raw in event_ids:
@@ -38,14 +44,22 @@ def credits_by_event_ids(
             continue
     if not normalized:
         return {}
-    rows = UsageEventLog.objects.filter(
-        event_id__in=normalized, dimension=_AI_CREDITS_DIMENSION
-    ).values_list("event_id", "amount_display")
-    return {
-        event_id: amount_display
-        for event_id, amount_display in rows
-        if amount_display is not None
-    }
+    rows = UsageEventLog.objects.filter(event_id__in=normalized).values_list(
+        "event_id", "organization_id", "dimension", "amount_display"
+    )
+    unit_usd: dict[tuple[str, str], Decimal] = {}
+    credits: dict[UUID, Decimal] = {}
+    for event_id, organization_id, dimension, amount in rows:
+        priced = (str(organization_id), dimension)
+        if priced not in unit_usd:
+            unit_usd[priced] = harness_usage.dimension_unit_usd(
+                dimension, org_id=str(organization_id)
+            )
+        if unit_usd[priced] > 0:
+            credits[event_id] = (
+                amount * unit_usd[priced] / harness_usage.SIMULATION_CREDIT_USD
+            )
+    return credits
 
 
 def _session_is_billable(session: RlSession) -> bool:
@@ -81,7 +95,10 @@ def session_credits(sessions: Iterable[RlSession]) -> dict[UUID, Decimal | None]
 def hosted_execution_event_ids(
     executions: Iterable[HostedHarnessExecution],
 ) -> dict[UUID, list[UUID]]:
-    """Compute the billable ``event_id`` values emitted for each ``HostedHarnessExecution``."""
+    """Compute the billable ``event_id`` values emitted for each ``HostedHarnessExecution``.
+
+    A usage record is billed on its own id or, when it carries the model's cost, on its
+    ``rl-model:`` id (``harness_usage.emit_harness_usage``): both are looked up."""
     from simulate.models import HostedHarnessAttempt
     from simulate.services import harness_usage
     from simulate.services.harness_usage import is_billable_receipt
@@ -109,12 +126,15 @@ def hosted_execution_event_ids(
             if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
                 continue
             try:
-                event_id = harness_usage.usage_event_id(attempt.id, str(item_id))
+                event_ids = [
+                    harness_usage.usage_event_id(attempt.id, record_id)
+                    for record_id in (str(item_id), f"rl-model:{item_id}")
+                ]
             except (TypeError, ValueError):
                 continue
             records_by_job_key.setdefault(
                 (attempt.job_id, str(scenario_key)), []
-            ).append(event_id)
+            ).extend(event_ids)
 
     result: dict[UUID, list[UUID]] = {}
     for execution in execution_list:

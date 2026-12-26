@@ -1,0 +1,1721 @@
+{
+  "schema": "connector-logo-coverage-report/v2",
+  "catalog_version": "2026.12.20.0",
+  "catalog_sha256": "8755f674aa007e827aeb1b8338fb6c2e148f5f72daf5dfd2da04d74863a4d2c6",
+  "bundled_registry_entries": 808,
+  "svg_asset_files": 858,
+  "broken_svg_count": 0,
+  "broken_svgs": [],
+  "placeholder_svg_count": 0,
+  "placeholder_svgs": [],
+  "duplicate_svg_groups_count": 0,
+  "duplicate_svg_groups": [],
+  "top_200_missing_manifest_count": 0,
+  "top_200_missing_manifest_ids": [],
+  "top_200": {
+    "ranking": "marketplace_default_name_sort_active",
+    "total": 200,
+    "product_mark": 199,
+    "catalog_icon": 1,
+    "suite_parent": 0,
+    "initials": 0,
+    "rejected_placeholder_or_broken": 0,
+    "initials_share_pct": 0,
+    "covered_product_specific": 200,
+    "missing_ids": [],
+    "suite_parent_ids": [],
+    "rejected_ids": []
+  },
+  "top_200_provenance": [
+    {
+      "id": "activecampaign",
+      "name": "ActiveCampaign",
+      "source": "n8n-nodes-base:activeCampaign.svg",
+      "license": "Official vendor mark (ActiveCampaign via n8n)",
+      "light": "/assets/icons/apps/activecampaign.svg",
+      "dark": "/assets/icons/apps/activecampaign-dark.svg"
+    },
+    {
+      "id": "actual-budget-mcp",
+      "name": "Actual Budget MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/actual-budget-mcp.svg"
+    },
+    {
+      "id": "adyen",
+      "name": "Adyen",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/adyen.svg"
+    },
+    {
+      "id": "affinity",
+      "name": "Affinity",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/affinity.svg"
+    },
+    {
+      "id": "agentmail",
+      "name": "AgentMail",
+      "source": "vendor-official:https://www.agentmail.to/",
+      "license": "Official vendor mark (AgentMail)",
+      "light": "/assets/icons/apps/agentmail.svg",
+      "dark": "/assets/icons/apps/agentmail-dark.svg"
+    },
+    {
+      "id": "ahrefs",
+      "name": "Ahrefs",
+      "source": "pheralb/svgl:ahrefs.svg",
+      "license": "MIT (Ahrefs)",
+      "light": "/assets/icons/apps/ahrefs.svg"
+    },
+    {
+      "id": "airtable",
+      "name": "Airtable",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/airtable.svg",
+      "dark": "/assets/icons/apps/airtable-dark.svg"
+    },
+    {
+      "id": "akaunting-mcp",
+      "name": "Akaunting Open ERP MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/akaunting-mcp.svg"
+    },
+    {
+      "id": "aleph-finance",
+      "name": "Aleph FP&A",
+      "source": "vendor-official:https://www.getaleph.com/ (vectorized official 512px icon)",
+      "license": "Official vendor mark (Aleph)",
+      "light": "/assets/icons/apps/aleph-finance.svg",
+      "dark": "/assets/icons/apps/aleph-finance-dark.svg"
+    },
+    {
+      "id": "algolia",
+      "name": "Algolia",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/algolia.svg"
+    },
+    {
+      "id": "alteryx-cloud",
+      "name": "Alteryx Analytics Cloud",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/alteryx-cloud.svg"
+    },
+    {
+      "id": "amazon",
+      "name": "Amazon Selling Partner",
+      "source": "nango-providers:amazon.svg",
+      "license": "Official vendor mark (Amazon via Nango)",
+      "light": "/assets/icons/apps/amazon.svg",
+      "dark": "/assets/icons/apps/amazon-dark.svg"
+    },
+    {
+      "id": "aws",
+      "name": "Amazon Web Services",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/aws.svg"
+    },
+    {
+      "id": "amplitude",
+      "name": "Amplitude",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/amplitude.svg",
+      "dark": "/assets/icons/apps/amplitude-dark.svg"
+    },
+    {
+      "id": "anchor-browser",
+      "name": "Anchor Browser",
+      "source": "nango-providers:anchor-browser.svg",
+      "license": "Official vendor mark (Anchor Browser via Nango)",
+      "light": "/assets/icons/apps/anchor-browser.svg",
+      "dark": "/assets/icons/apps/anchor-browser-dark.svg"
+    },
+    {
+      "id": "x12-edi-mcp",
+      "name": "ANSI X12 Freight EDI MCP",
+      "source": "vendor-official:https://x12.org/themes/x12/images/x12_logo.svg",
+      "license": "Official vendor mark (ASC X12)",
+      "light": "/assets/icons/apps/x12-edi-mcp.svg",
+      "dark": "/assets/icons/apps/x12-edi-mcp-dark.svg"
+    },
+    {
+      "id": "apache-airflow-mcp",
+      "name": "Apache Airflow MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/apache-airflow-mcp.svg"
+    },
+    {
+      "id": "apache-iceberg-mcp",
+      "name": "Apache Iceberg MCP",
+      "source": "homarr-labs/dashboard-icons:apache-iceberg.svg",
+      "license": "Apache-2.0 (Apache Iceberg)",
+      "light": "/assets/icons/apps/apache-iceberg-mcp.svg"
+    },
+    {
+      "id": "apache-superset-mcp",
+      "name": "Apache Superset MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/apache-superset-mcp.svg"
+    },
+    {
+      "id": "apify",
+      "name": "Apify",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/apify.svg"
+    },
+    {
+      "id": "apollo",
+      "name": "Apollo",
+      "source": "pheralb/svgl:apollo-io.svg",
+      "license": "MIT (Apollo.io)",
+      "light": "/assets/icons/apps/apollo.svg"
+    },
+    {
+      "id": "appwrite-mcp",
+      "name": "Appwrite Cloud MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/appwrite.svg"
+    },
+    {
+      "id": "trivy-mcp",
+      "name": "Aqua Trivy MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/trivy-mcp.svg"
+    },
+    {
+      "id": "arize",
+      "name": "Arize",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/integrations/arize.svg"
+    },
+    {
+      "id": "artlist-mcp",
+      "name": "Artlist MCP",
+      "source": "vendor-official:https://artlist.io/safari-pinned-tab.svg",
+      "license": "Official vendor mark (Artlist)",
+      "light": "/assets/icons/apps/artlist-mcp.svg"
+    },
+    {
+      "id": "arxiv-mcp",
+      "name": "arXiv Research MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/arxiv-mcp.svg"
+    },
+    {
+      "id": "asana",
+      "name": "Asana",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/asana.svg"
+    },
+    {
+      "id": "ashby",
+      "name": "Ashby",
+      "source": "nango-providers:ashby.svg",
+      "license": "Official vendor mark (via Nango)",
+      "light": "/assets/icons/apps/ashby.svg"
+    },
+    {
+      "id": "assemblyai",
+      "name": "AssemblyAI",
+      "source": "@lobehub/icons-static-svg:assemblyai-color.svg",
+      "license": "MIT (AssemblyAI)",
+      "light": "/assets/icons/apps/assemblyai.svg"
+    },
+    {
+      "id": "atlassian-remote-mcp",
+      "name": "Atlassian Remote MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/atlassian.svg"
+    },
+    {
+      "id": "attio",
+      "name": "Attio",
+      "source": "pheralb/svgl:attio-light.svg",
+      "license": "MIT (Attio)",
+      "light": "/assets/icons/apps/attio.svg",
+      "dark": "/assets/icons/apps/attio-dark.svg"
+    },
+    {
+      "id": "auth0",
+      "name": "Auth0",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/auth0.svg"
+    },
+    {
+      "id": "local-aws-cdk-mcp",
+      "name": "AWS CDK Local MCP",
+      "source": "aws-icons:architecture-service/AWSCloudFormation.svg",
+      "license": "Official AWS architecture icon",
+      "light": "/assets/icons/apps/local-aws-cdk-mcp.svg"
+    },
+    {
+      "id": "aws-knowledge-mcp",
+      "name": "AWS Knowledge MCP Server",
+      "source": "aws-icons:architecture-service/AmazonQ.svg",
+      "license": "Official AWS architecture icon",
+      "light": "/assets/icons/apps/aws-knowledge-mcp.svg"
+    },
+    {
+      "id": "local-aws-terraform-mcp",
+      "name": "AWS Terraform Local MCP",
+      "source": "simple-icons:terraform",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/local-aws-terraform-mcp.svg"
+    },
+    {
+      "id": "axiom",
+      "name": "Axiom",
+      "source": "pheralb/svgl:axiom-light.svg",
+      "license": "MIT (Axiom)",
+      "light": "/assets/icons/apps/axiom.svg",
+      "dark": "/assets/icons/apps/axiom-dark.svg"
+    },
+    {
+      "id": "azure-devops",
+      "name": "Azure DevOps",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/azure-devops.svg"
+    },
+    {
+      "id": "azure-devops-mcp",
+      "name": "Azure DevOps MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/azure-devops-mcp.svg"
+    },
+    {
+      "id": "bannerbear",
+      "name": "Bannerbear",
+      "source": "nango-providers:bannerbear.svg (vectorized official mark)",
+      "license": "Official vendor mark (Bannerbear)",
+      "light": "/assets/icons/apps/bannerbear.svg"
+    },
+    {
+      "id": "basecamp",
+      "name": "Basecamp",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/basecamp.svg"
+    },
+    {
+      "id": "baseten",
+      "name": "Baseten",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/baseten.svg",
+      "dark": "/assets/icons/apps/baseten-dark.svg"
+    },
+    {
+      "id": "beancount-mcp",
+      "name": "Beancount Ledger MCP",
+      "source": "iconify:selfhst:fava",
+      "license": "CC0-1.0 / MIT (Beancount / Fava)",
+      "light": "/assets/icons/apps/beancount-mcp.svg"
+    },
+    {
+      "id": "beehiiv",
+      "name": "beehiiv",
+      "source": "nango-providers:beehiiv.svg",
+      "license": "Official vendor mark (beehiiv via Nango)",
+      "light": "/assets/icons/apps/beehiiv.svg"
+    },
+    {
+      "id": "benzinga",
+      "name": "Benzinga News & Data",
+      "source": "nango-providers:benzinga.svg",
+      "license": "Official vendor mark (Benzinga via Nango)",
+      "light": "/assets/icons/apps/benzinga.svg"
+    },
+    {
+      "id": "better-stack",
+      "name": "Better Stack",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/better-stack.svg",
+      "dark": "/assets/icons/apps/better-stack-dark.svg"
+    },
+    {
+      "id": "bigcommerce",
+      "name": "BigCommerce",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/bigcommerce.svg"
+    },
+    {
+      "id": "biopython-mcp",
+      "name": "Biopython Local MCP",
+      "source": "wikimedia-commons:Biopython_logo.svg",
+      "license": "Official vendor mark (Biopython)",
+      "light": "/assets/icons/apps/biopython-mcp.svg",
+      "dark": "/assets/icons/apps/biopython-mcp-dark.svg"
+    },
+    {
+      "id": "bitbucket",
+      "name": "Bitbucket",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/bitbucket.svg",
+      "dark": "/assets/icons/apps/bitbucket-dark.svg"
+    },
+    {
+      "id": "bitbucket-remote-mcp",
+      "name": "Bitbucket Cloud MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/bitbucket.svg",
+      "dark": "/assets/icons/apps/bitbucket-dark.svg"
+    },
+    {
+      "id": "bitly",
+      "name": "Bitly",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/bitly.svg"
+    },
+    {
+      "id": "bitrise-mcp",
+      "name": "Bitrise Mobile CI MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/bitrise.svg"
+    },
+    {
+      "id": "bitsight",
+      "name": "BitSight",
+      "source": "vendor-official:https://service.bitsighttech.com/stc9a80822c1/images/bitsight-logo.svg",
+      "license": "Official vendor mark (BitSight)",
+      "light": "/assets/icons/apps/bitsight.svg",
+      "dark": "/assets/icons/apps/bitsight-dark.svg"
+    },
+    {
+      "id": "bland-ai",
+      "name": "Bland AI",
+      "source": "nango-providers:blandai.svg (vectorized official mark)",
+      "license": "Official vendor mark (Bland AI)",
+      "light": "/assets/icons/apps/bland-ai.svg",
+      "dark": "/assets/icons/apps/bland-ai-dark.svg"
+    },
+    {
+      "id": "blender-mcp",
+      "name": "Blender 3D Local MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/blender-mcp.svg"
+    },
+    {
+      "id": "bloomberg-bpipe",
+      "name": "Bloomberg Data License",
+      "source": "VectorLogoZone:bloomberg-icon.svg",
+      "license": "Official vendor mark (Bloomberg)",
+      "light": "/assets/icons/apps/bloomberg-bpipe.svg",
+      "dark": "/assets/icons/apps/bloomberg-bpipe-dark.svg"
+    },
+    {
+      "id": "box",
+      "name": "Box",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/box.svg"
+    },
+    {
+      "id": "braintrust",
+      "name": "Braintrust",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/braintrust.svg",
+      "dark": "/assets/icons/apps/braintrust-dark.svg"
+    },
+    {
+      "id": "brandfetch",
+      "name": "Brandfetch",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/brandfetch.svg"
+    },
+    {
+      "id": "brave-search",
+      "name": "Brave Search",
+      "source": "simple-icons:brave",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/brave-search.svg"
+    },
+    {
+      "id": "brevo",
+      "name": "Brevo",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/brevo.svg"
+    },
+    {
+      "id": "brex",
+      "name": "Brex",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/brex.svg",
+      "dark": "/assets/icons/apps/brex-dark.svg"
+    },
+    {
+      "id": "bright-data",
+      "name": "Bright Data",
+      "source": "nango-providers:bright-data.svg",
+      "license": "Official vendor mark (Bright Data via Nango)",
+      "light": "/assets/icons/apps/bright-data.svg"
+    },
+    {
+      "id": "browser-use",
+      "name": "Browser Use",
+      "source": "nango-providers:browser-use.svg (vectorized official mark)",
+      "license": "Official vendor mark (Browser Use)",
+      "light": "/assets/icons/apps/browser-use.svg",
+      "dark": "/assets/icons/apps/browser-use-dark.svg"
+    },
+    {
+      "id": "browserbase",
+      "name": "Browserbase",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/browserbase.svg"
+    },
+    {
+      "id": "browserless",
+      "name": "Browserless",
+      "source": "homarr-labs/dashboard-icons:browserless.svg",
+      "license": "Apache-2.0 (Browserless)",
+      "light": "/assets/icons/apps/browserless.svg",
+      "dark": "/assets/icons/apps/browserless-dark.svg"
+    },
+    {
+      "id": "browserstack-mcp",
+      "name": "BrowserStack QA MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/browserstack.svg"
+    },
+    {
+      "id": "btcpay-mcp",
+      "name": "BTCPay Server MCP",
+      "source": "nango-providers:btcpay-server.svg",
+      "license": "Official vendor mark (BTCPay Server via Nango)",
+      "light": "/assets/icons/apps/btcpay-mcp.svg"
+    },
+    {
+      "id": "buffer",
+      "name": "Buffer",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/buffer.svg",
+      "dark": "/assets/icons/apps/buffer-dark.svg"
+    },
+    {
+      "id": "buildbuddy-mcp",
+      "name": "BuildBuddy Bazel MCP",
+      "source": "vendor-official:https://www.buildbuddy.io/img/favicon_black.svg",
+      "license": "Official vendor mark (BuildBuddy)",
+      "light": "/assets/icons/apps/buildbuddy-mcp.svg",
+      "dark": "/assets/icons/apps/buildbuddy-mcp-dark.svg"
+    },
+    {
+      "id": "buildkite",
+      "name": "Buildkite",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/buildkite.svg"
+    },
+    {
+      "id": "buildkite-mcp",
+      "name": "Buildkite MCP Server",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/buildkite.svg"
+    },
+    {
+      "id": "bullmq-mcp",
+      "name": "BullMQ Queue MCP",
+      "source": "vendor-official:https://bullmq.io/",
+      "license": "Official vendor mark (BullMQ)",
+      "light": "/assets/icons/apps/bullmq-mcp.svg"
+    },
+    {
+      "id": "cal",
+      "name": "Cal.com",
+      "source": "connector-catalog-inline-svg",
+      "license": "Official vendor mark (catalog)",
+      "light": "inline-catalog-svg"
+    },
+    {
+      "id": "caldav-mcp",
+      "name": "CalDAV Calendar MCP",
+      "source": "iconify:selfhst:radicale",
+      "license": "CC0-1.0 / MIT (CalDAV / Radicale)",
+      "light": "/assets/icons/apps/caldav-mcp.svg"
+    },
+    {
+      "id": "calendly",
+      "name": "Calendly",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/calendly.svg"
+    },
+    {
+      "id": "callrail",
+      "name": "CallRail",
+      "source": "nango-providers:callrail.svg",
+      "license": "Official vendor mark (CallRail via Nango)",
+      "light": "/assets/icons/apps/callrail.svg"
+    },
+    {
+      "id": "canva",
+      "name": "Canva",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/canva.svg"
+    },
+    {
+      "id": "capsule-crm",
+      "name": "Capsule CRM",
+      "source": "airbytehq/airbyte:source-capsule-crm/icon.svg",
+      "license": "MIT (Capsule CRM)",
+      "light": "/assets/icons/apps/capsule-crm.svg"
+    },
+    {
+      "id": "captivate-fm",
+      "name": "Captivate",
+      "source": "vendor-official:https://www.captivate.fm/",
+      "license": "Official vendor mark (Captivate.fm)",
+      "light": "/assets/icons/apps/captivate-fm.svg",
+      "dark": "/assets/icons/apps/captivate-fm-dark.svg"
+    },
+    {
+      "id": "cartesia",
+      "name": "Cartesia",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cartesia.svg"
+    },
+    {
+      "id": "celery-mcp",
+      "name": "Celery Task Queue MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/celery-mcp.svg"
+    },
+    {
+      "id": "chargebee",
+      "name": "Chargebee",
+      "source": "@iconify-json/logos:chargebee-icon",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/chargebee.svg"
+    },
+    {
+      "id": "chargepoint-mcp",
+      "name": "ChargePoint EV MCP",
+      "source": "vendor-official:https://www.chargepoint.com/app/uploads/2026/10/ChargePoint-Logo.svg",
+      "license": "Official vendor mark (ChargePoint)",
+      "light": "/assets/icons/apps/chargepoint-mcp.svg",
+      "dark": "/assets/icons/apps/chargepoint-mcp-dark.svg"
+    },
+    {
+      "id": "chatwoot",
+      "name": "Chatwoot",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/chatwoot.svg"
+    },
+    {
+      "id": "checkly",
+      "name": "Checkly",
+      "source": "vendor-official:https://www.checklyhq.com/safari-pinned-tab.svg",
+      "license": "Official vendor mark (Checkly)",
+      "light": "/assets/icons/apps/checkly.svg"
+    },
+    {
+      "id": "chromatic-mcp",
+      "name": "Chromatic Visual QA MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/chromatic.svg"
+    },
+    {
+      "id": "circleci",
+      "name": "CircleCI",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/circleci.svg",
+      "dark": "/assets/icons/apps/circleci-dark.svg"
+    },
+    {
+      "id": "clay",
+      "name": "Clay",
+      "source": "nango-providers:clay.svg (vectorized official mark)",
+      "license": "Official vendor mark (Clay)",
+      "light": "/assets/icons/apps/clay.svg"
+    },
+    {
+      "id": "clickhouse",
+      "name": "ClickHouse Cloud",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/clickhouse-cloud.svg"
+    },
+    {
+      "id": "clickup",
+      "name": "ClickUp",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/clickup.svg"
+    },
+    {
+      "id": "clockify",
+      "name": "Clockify",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/clockify.svg"
+    },
+    {
+      "id": "close",
+      "name": "Close",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/close.svg"
+    },
+    {
+      "id": "cloudcannon",
+      "name": "CloudCannon",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cloudcannon.svg"
+    },
+    {
+      "id": "cloudconvert",
+      "name": "CloudConvert",
+      "source": "nango-providers:cloudconvert.svg",
+      "license": "Official vendor mark (CloudConvert via Nango)",
+      "light": "/assets/icons/apps/cloudconvert.svg"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cloudflare.svg"
+    },
+    {
+      "id": "cloudflare-browser-mcp",
+      "name": "Cloudflare Browser Rendering MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/browser-run.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-browser-mcp.svg"
+    },
+    {
+      "id": "cloudflare-containers-mcp",
+      "name": "Cloudflare Containers MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/containers.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-containers-mcp.svg"
+    },
+    {
+      "id": "cloudflare-dem-mcp",
+      "name": "Cloudflare Digital Experience MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/dex.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-dem-mcp.svg"
+    },
+    {
+      "id": "cloudflare-dns-mcp",
+      "name": "Cloudflare DNS Analytics MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/dns.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-dns-mcp.svg"
+    },
+    {
+      "id": "cloudflare-docs-mcp",
+      "name": "Cloudflare Docs MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/docs-for-agents.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-docs-mcp.svg"
+    },
+    {
+      "id": "cloudflare-graphql-mcp",
+      "name": "Cloudflare GraphQL Analytics MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/web-analytics.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-graphql-mcp.svg"
+    },
+    {
+      "id": "cloudflare-logpush-mcp",
+      "name": "Cloudflare Logpush MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/logs.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-logpush-mcp.svg"
+    },
+    {
+      "id": "cloudflare-obs-mcp",
+      "name": "Cloudflare Observability MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/log-explorer.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-obs-mcp.svg"
+    },
+    {
+      "id": "cloudflare-radar-mcp",
+      "name": "Cloudflare Radar MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/radar.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-radar-mcp.svg"
+    },
+    {
+      "id": "cloudflare-workers-mcp",
+      "name": "Cloudflare Workers Bindings MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cloudflare-workers-mcp.svg"
+    },
+    {
+      "id": "cloudflare-builds-mcp",
+      "name": "Cloudflare Workers Builds MCP",
+      "source": "cloudflare/cloudflare-docs:src/icons/workers.svg",
+      "license": "CC-BY-4.0 (Cloudflare official)",
+      "light": "/assets/icons/apps/cloudflare-builds-mcp.svg"
+    },
+    {
+      "id": "cloudinary",
+      "name": "Cloudinary",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cloudinary.svg"
+    },
+    {
+      "id": "cockroachdb-cloud",
+      "name": "CockroachDB Cloud",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cockroachdb-cloud.svg"
+    },
+    {
+      "id": "coda",
+      "name": "Coda",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/coda.svg"
+    },
+    {
+      "id": "coinbase",
+      "name": "Coinbase",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/coinbase.svg"
+    },
+    {
+      "id": "comfy-cloud",
+      "name": "Comfy Cloud",
+      "source": "@lobehub/icons-static-svg:comfyui-color.svg",
+      "license": "MIT (ComfyUI / Comfy Cloud)",
+      "light": "/assets/icons/apps/comfy-cloud.svg"
+    },
+    {
+      "id": "confluence",
+      "name": "Confluence",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/confluence.svg"
+    },
+    {
+      "id": "constructor-io",
+      "name": "Constructor",
+      "source": "vendor-official:https://constructor.com/hubfs/Website%20-%202024/Logos/Logo-black.svg",
+      "license": "Official vendor mark (Constructor)",
+      "light": "/assets/icons/apps/constructor-io.svg",
+      "dark": "/assets/icons/apps/constructor-io-dark.svg"
+    },
+    {
+      "id": "contentful",
+      "name": "Contentful",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/contentful.svg"
+    },
+    {
+      "id": "context7",
+      "name": "Context7",
+      "source": "vendor-official:https://context7.com/_next/static/immutable/media/context7-logo-light.1irhnfg2jrcmg.svg",
+      "license": "Official vendor mark (Context7)",
+      "light": "/assets/icons/apps/context7.svg",
+      "dark": "/assets/icons/apps/context7-dark.svg"
+    },
+    {
+      "id": "convex-mcp",
+      "name": "Convex Backend MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/convex-mcp.svg"
+    },
+    {
+      "id": "coralogix",
+      "name": "Coralogix",
+      "source": "vendor-official:https://coralogix.com/assets/brand/coralogix-logo-2025.svg",
+      "license": "Official vendor mark (Coralogix)",
+      "light": "/assets/icons/apps/coralogix.svg",
+      "dark": "/assets/icons/apps/coralogix-dark.svg"
+    },
+    {
+      "id": "coralogix-mcp",
+      "name": "Coralogix Observability MCP",
+      "source": "vendor-official:https://coralogix.com/assets/brand/coralogix-logo-2025.svg",
+      "license": "Official vendor mark (Coralogix)",
+      "light": "/assets/icons/apps/coralogix.svg",
+      "dark": "/assets/icons/apps/coralogix-dark.svg"
+    },
+    {
+      "id": "cortex-idp-mcp",
+      "name": "Cortex Catalog MCP",
+      "source": "vendor-official:https://docs.cortex.io/",
+      "license": "Official vendor mark (Cortex)",
+      "light": "/assets/icons/apps/cortex-idp-mcp.svg",
+      "dark": "/assets/icons/apps/cortex-idp-mcp-dark.svg"
+    },
+    {
+      "id": "courier",
+      "name": "Courier",
+      "source": "airbytehq/airbyte:source-courier/icon.svg",
+      "license": "MIT (Courier)",
+      "light": "/assets/icons/apps/courier.svg"
+    },
+    {
+      "id": "courtlistener-mcp",
+      "name": "CourtListener Case Law MCP",
+      "source": "vendor-official:https://storage.courtlistener.com/static/svg/favicon.a124c6fa7c63.svg",
+      "license": "Official vendor mark (CourtListener)",
+      "light": "/assets/icons/apps/courtlistener-mcp.svg"
+    },
+    {
+      "id": "crisp",
+      "name": "Crisp",
+      "source": "nango-providers:crisp.svg",
+      "license": "Official vendor mark (Crisp via Nango)",
+      "light": "/assets/icons/apps/crisp.svg"
+    },
+    {
+      "id": "cronitor",
+      "name": "Cronitor",
+      "source": "vendor-official:https://cdn.cronitor.io/static/img/monitorio-icon.70b5220ded63.svg",
+      "license": "Official vendor mark (Cronitor)",
+      "light": "/assets/icons/apps/cronitor.svg"
+    },
+    {
+      "id": "crossbeam",
+      "name": "Crossbeam",
+      "source": "VectorLogoZone:getcrossbeam-icon.svg",
+      "license": "Official vendor mark (Crossbeam)",
+      "light": "/assets/icons/apps/crossbeam.svg",
+      "dark": "/assets/icons/apps/crossbeam-dark.svg"
+    },
+    {
+      "id": "currents-mcp",
+      "name": "Currents Playwright MCP",
+      "source": "vendor-official:https://currents.dev/icon.svg",
+      "license": "Official vendor mark (Currents)",
+      "light": "/assets/icons/apps/currents-mcp.svg"
+    },
+    {
+      "id": "custify",
+      "name": "Custify",
+      "source": "vendor-official:https://www.custify.com/",
+      "license": "Official vendor mark (Custify)",
+      "light": "/assets/icons/apps/custify.svg"
+    },
+    {
+      "id": "customer-io",
+      "name": "Customer.io",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/customer-io.svg"
+    },
+    {
+      "id": "cvent",
+      "name": "Cvent",
+      "source": "vendor-official:https://www.cvent.com/themes/custom/themekit/images/favicon/safari-pinned-tab.svg",
+      "license": "Official vendor mark (Cvent)",
+      "light": "/assets/icons/apps/cvent.svg"
+    },
+    {
+      "id": "cyera",
+      "name": "Cyera DSPM",
+      "source": "vendor-official:https://www.cyera.com/",
+      "license": "Official vendor mark (Cyera)",
+      "light": "/assets/icons/apps/cyera.svg"
+    },
+    {
+      "id": "cypress-cloud-mcp",
+      "name": "Cypress Cloud MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/cypress-cloud.svg"
+    },
+    {
+      "id": "databricks",
+      "name": "Databricks",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/databricks.svg"
+    },
+    {
+      "id": "datadog",
+      "name": "Datadog",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/datadog.svg"
+    },
+    {
+      "id": "datadog-mcp",
+      "name": "Datadog Remote MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/datadog.svg"
+    },
+    {
+      "id": "dataforseo",
+      "name": "DataForSEO",
+      "source": "vendor-official:https://docs.dataforseo.com/v3/wp-content/themes/dataforseo/assets/img/logo.svg",
+      "license": "Official vendor mark (DataForSEO)",
+      "light": "/assets/icons/apps/dataforseo.svg",
+      "dark": "/assets/icons/apps/dataforseo-dark.svg"
+    },
+    {
+      "id": "datarails",
+      "name": "Datarails",
+      "source": "vendor-official:https://www.datarails.com/wp-content/themes/dr/assets/img/favicon.svg",
+      "license": "Official vendor mark (Datarails)",
+      "light": "/assets/icons/apps/datarails.svg"
+    },
+    {
+      "id": "dbt-cloud",
+      "name": "dbt Cloud",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/dbt-cloud.svg"
+    },
+    {
+      "id": "deel",
+      "name": "Deel",
+      "source": "nango-providers:deel.svg",
+      "license": "Official vendor mark (Deel via Nango)",
+      "light": "/assets/icons/apps/deel.svg",
+      "dark": "/assets/icons/apps/deel-dark.svg"
+    },
+    {
+      "id": "deepgram",
+      "name": "Deepgram",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/deepgram.svg"
+    },
+    {
+      "id": "diffbot",
+      "name": "Diffbot",
+      "source": "nango-providers:diffbot.svg",
+      "license": "Official vendor mark (Diffbot via Nango)",
+      "light": "/assets/icons/apps/diffbot.svg"
+    },
+    {
+      "id": "digitalocean",
+      "name": "DigitalOcean",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/digitalocean.svg"
+    },
+    {
+      "id": "directus",
+      "name": "Directus",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/directus.svg"
+    },
+    {
+      "id": "discord",
+      "name": "Discord",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/discord.svg"
+    },
+    {
+      "id": "local-docker-mcp",
+      "name": "Docker Engine Local MCP",
+      "source": "simple-icons:docker",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/local-docker-mcp.svg"
+    },
+    {
+      "id": "docsend",
+      "name": "DocSend",
+      "source": "vendor-official:https://fjord.dropboxstatic.com/warp/conversion/dropbox/warp/icons/DocSend-logo-nav.svg",
+      "license": "Official vendor mark (Dropbox DocSend)",
+      "light": "/assets/icons/apps/docsend.svg"
+    },
+    {
+      "id": "docuseal-mcp",
+      "name": "DocuSeal E-Sign MCP",
+      "source": "homarr-labs/dashboard-icons:docuseal.svg",
+      "license": "Apache-2.0 (DocuSeal)",
+      "light": "/assets/icons/apps/docuseal-mcp.svg"
+    },
+    {
+      "id": "docusign",
+      "name": "Docusign",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/docusign.svg"
+    },
+    {
+      "id": "dolibarr-crm",
+      "name": "Dolibarr CRM",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/dolibarr-crm.svg"
+    },
+    {
+      "id": "dribbble-mcp",
+      "name": "Dribbble MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/dribbble-mcp.svg"
+    },
+    {
+      "id": "drivetrain-fpa",
+      "name": "Drivetrain",
+      "source": "vendor-official:https://production-cdn.drivetrain.ai/icon-192.png (vectorized official icon)",
+      "license": "Official vendor mark (Drivetrain)",
+      "light": "/assets/icons/apps/drivetrain-fpa.svg"
+    },
+    {
+      "id": "dropbox",
+      "name": "Dropbox",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/dropbox.svg"
+    },
+    {
+      "id": "drugbank-mcp",
+      "name": "DrugBank MCP",
+      "source": "wikimedia-commons:Drugbank_logo.svg",
+      "license": "Official vendor mark (DrugBank)",
+      "light": "/assets/icons/apps/drugbank-mcp.svg"
+    },
+    {
+      "id": "drupal",
+      "name": "Drupal",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/drupal.svg"
+    },
+    {
+      "id": "dub",
+      "name": "Dub",
+      "source": "pheralb/svgl:dub.svg",
+      "license": "MIT (Dub.co)",
+      "light": "/assets/icons/apps/dub.svg",
+      "dark": "/assets/icons/apps/dub-dark.svg"
+    },
+    {
+      "id": "local-duckdb-mcp",
+      "name": "DuckDB Local MCP",
+      "source": "simple-icons:duckdb",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/local-duckdb-mcp.svg"
+    },
+    {
+      "id": "duckdb-mcp",
+      "name": "DuckDB MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/duckdb-mcp.svg"
+    },
+    {
+      "id": "dune",
+      "name": "Dune",
+      "source": "iconify:arcticons:dune",
+      "license": "CC-BY-SA-4.0 (Dune Analytics)",
+      "light": "/assets/icons/apps/dune.svg"
+    },
+    {
+      "id": "easypost",
+      "name": "EasyPost",
+      "source": "nango-providers:easypost.svg",
+      "license": "Official vendor mark (EasyPost via Nango)",
+      "light": "/assets/icons/apps/easypost.svg"
+    },
+    {
+      "id": "ebanx",
+      "name": "EBANX",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/ebanx.svg"
+    },
+    {
+      "id": "elasticsearch",
+      "name": "Elasticsearch",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/elasticsearch.svg"
+    },
+    {
+      "id": "matrix-element",
+      "name": "Element Matrix",
+      "source": "simple-icons:element",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/matrix-element.svg"
+    },
+    {
+      "id": "elementary-data",
+      "name": "Elementary Data",
+      "source": "vendor-official:https://www.elementary-data.com/",
+      "license": "Official vendor mark (Elementary Data)",
+      "light": "/assets/icons/apps/elementary-data.svg",
+      "dark": "/assets/icons/apps/elementary-data-dark.svg"
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/elevenlabs.svg",
+      "dark": "/assets/icons/apps/elevenlabs-dark.svg"
+    },
+    {
+      "id": "encharge",
+      "name": "Encharge",
+      "source": "airbytehq/airbyte:source-encharge/icon.svg",
+      "license": "MIT (Encharge)",
+      "light": "/assets/icons/apps/encharge.svg"
+    },
+    {
+      "id": "ensembl-mcp",
+      "name": "Ensembl Genomics MCP",
+      "source": "vendor-official:https://www.ensembl.org/static/images/favicon.a94e5097d6f2285305b4.svg",
+      "license": "Official vendor mark (Ensembl)",
+      "light": "/assets/icons/apps/ensembl-mcp.svg"
+    },
+    {
+      "id": "espocrm",
+      "name": "EspoCRM",
+      "source": "homarr-labs/dashboard-icons:espocrm.svg",
+      "license": "Apache-2.0 (EspoCRM)",
+      "light": "/assets/icons/apps/espocrm.svg"
+    },
+    {
+      "id": "eur-lex-mcp",
+      "name": "EUR-Lex EU Law MCP",
+      "source": "wikimedia-commons:Flag_of_Europe.svg",
+      "license": "Public domain (European Union / EUR-Lex)",
+      "light": "/assets/icons/apps/eur-lex-mcp.svg"
+    },
+    {
+      "id": "evernote",
+      "name": "Evernote",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/evernote.svg"
+    },
+    {
+      "id": "evidence-dev-mcp",
+      "name": "Evidence BI MCP",
+      "source": "vendor-official:https://evidence.dev/icon.svg",
+      "license": "Official vendor mark (Evidence)",
+      "light": "/assets/icons/apps/evidence-dev-mcp.svg"
+    },
+    {
+      "id": "exa",
+      "name": "Exa",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/exa.svg"
+    },
+    {
+      "id": "excalidraw-mcp",
+      "name": "Excalidraw MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/excalidraw-mcp.svg"
+    },
+    {
+      "id": "expo",
+      "name": "Expo (EAS)",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/expo.svg"
+    },
+    {
+      "id": "expo-eas-mcp",
+      "name": "Expo EAS MCP Server",
+      "source": "simple-icons:expo",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/expo-eas-mcp.svg",
+      "dark": "/assets/icons/apps/expo-eas-mcp-dark.svg"
+    },
+    {
+      "id": "fal-ai",
+      "name": "Fal.ai",
+      "source": "@lobehub/icons-static-svg:fal-color.svg",
+      "license": "MIT (Fal.ai)",
+      "light": "/assets/icons/apps/fal-ai.svg"
+    },
+    {
+      "id": "fastmail",
+      "name": "Fastmail",
+      "source": "homarr-labs/dashboard-icons:fastmail.svg",
+      "license": "Apache-2.0 (Fastmail)",
+      "light": "/assets/icons/apps/fastmail.svg",
+      "dark": "/assets/icons/apps/fastmail-dark.svg"
+    },
+    {
+      "id": "fathom",
+      "name": "Fathom",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/fathom.svg"
+    },
+    {
+      "id": "ffmpeg-mcp",
+      "name": "FFmpeg Media Local MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/ffmpeg-mcp.svg"
+    },
+    {
+      "id": "figma",
+      "name": "Figma",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/figma.svg"
+    },
+    {
+      "id": "local-filesystem-mcp",
+      "name": "Filesystem Local MCP",
+      "source": "@lobehub/icons-static-svg:mcp.svg",
+      "license": "MIT (Model Context Protocol)",
+      "light": "/assets/icons/apps/local-filesystem-mcp.svg",
+      "dark": "/assets/icons/apps/local-filesystem-mcp-dark.svg"
+    },
+    {
+      "id": "firecrawl",
+      "name": "Firecrawl",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/firecrawl.svg"
+    },
+    {
+      "id": "fireflies",
+      "name": "Fireflies.ai",
+      "source": "nango-providers:fireflies.svg",
+      "license": "Official vendor mark (Fireflies.ai via Nango)",
+      "light": "/assets/icons/apps/fireflies.svg"
+    },
+    {
+      "id": "firefly-iii-mcp",
+      "name": "Firefly III Finance MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/firefly-iii-mcp.svg"
+    },
+    {
+      "id": "fivetran",
+      "name": "Fivetran",
+      "source": "@iconify-json/devicon:fivetran",
+      "license": "MIT",
+      "light": "/assets/icons/apps/fivetran.svg"
+    },
+    {
+      "id": "flagsmith-mcp",
+      "name": "Flagsmith Flags MCP",
+      "source": "vendor-official:https://www.flagsmith.com/",
+      "license": "Official vendor mark (Flagsmith)",
+      "light": "/assets/icons/apps/flagsmith-mcp.svg",
+      "dark": "/assets/icons/apps/flagsmith-mcp-dark.svg"
+    },
+    {
+      "id": "folk",
+      "name": "folk",
+      "source": "nango-providers:folk.svg",
+      "license": "Official vendor mark (folk via Nango)",
+      "light": "/assets/icons/apps/folk.svg",
+      "dark": "/assets/icons/apps/folk-dark.svg"
+    },
+    {
+      "id": "formance-mcp",
+      "name": "Formance Ledger MCP",
+      "source": "vendor-official:https://www.formance.com/",
+      "license": "Official vendor mark (Formance)",
+      "light": "/assets/icons/apps/formance-mcp.svg",
+      "dark": "/assets/icons/apps/formance-mcp-dark.svg"
+    },
+    {
+      "id": "forter",
+      "name": "Forter",
+      "source": "vendor-official:https://docs.forter.com/",
+      "license": "Official vendor mark (Forter)",
+      "light": "/assets/icons/apps/forter.svg",
+      "dark": "/assets/icons/apps/forter-dark.svg"
+    },
+    {
+      "id": "foxy-io",
+      "name": "Foxy.io",
+      "source": "vendor-official:https://www.foxy.io/static/svg/logo-light.svg",
+      "license": "Official vendor mark (Foxy.io)",
+      "light": "/assets/icons/apps/foxy-io.svg",
+      "dark": "/assets/icons/apps/foxy-io-dark.svg"
+    },
+    {
+      "id": "framer",
+      "name": "Framer",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/framer.svg"
+    },
+    {
+      "id": "frappe-hr-mcp",
+      "name": "Frappe HR MCP",
+      "source": "simple-icons:frappe",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/frappe-hr-mcp.svg"
+    },
+    {
+      "id": "fred-economic-mcp",
+      "name": "FRED Economic Data MCP",
+      "source": "wikimedia-commons:Seal_of_the_United_States_Federal_Reserve_System.svg",
+      "license": "Public domain (Federal Reserve / FRED)",
+      "light": "/assets/icons/apps/fred-economic-mcp.svg"
+    },
+    {
+      "id": "freescout",
+      "name": "FreeScout",
+      "source": "vendor-official:https://freescout.net/safari-pinned-tab.svg",
+      "license": "Official vendor mark (FreeScout)",
+      "light": "/assets/icons/apps/freescout.svg"
+    },
+    {
+      "id": "freshbooks",
+      "name": "FreshBooks",
+      "source": "homarr-labs/dashboard-icons:freshbooks.svg",
+      "license": "Apache-2.0 (FreshBooks)",
+      "light": "/assets/icons/apps/freshbooks.svg"
+    },
+    {
+      "id": "freshdesk",
+      "name": "Freshdesk",
+      "source": "vendor-official:https://www.freshworks.com/beta/icons/template-2026/freshdesk-logo-icon.svg",
+      "license": "Official vendor mark (Freshworks)",
+      "light": "/assets/icons/apps/freshdesk.svg"
+    },
+    {
+      "id": "freshservice",
+      "name": "Freshservice",
+      "source": "vendor-official:https://www.freshworks.com/beta/icons/template-2026/freshservice-logo-icon.svg",
+      "license": "Official vendor mark (Freshworks)",
+      "light": "/assets/icons/apps/freshservice.svg"
+    },
+    {
+      "id": "front",
+      "name": "Front",
+      "source": "pheralb/svgl:front.svg",
+      "license": "MIT (Front)",
+      "light": "/assets/icons/apps/front.svg"
+    },
+    {
+      "id": "fullstory",
+      "name": "Fullstory",
+      "source": "airbytehq/airbyte:source-fullstory/icon.svg",
+      "license": "MIT (Fullstory)",
+      "light": "/assets/icons/apps/fullstory.svg",
+      "dark": "/assets/icons/apps/fullstory-dark.svg"
+    },
+    {
+      "id": "gamma",
+      "name": "Gamma",
+      "source": "nango-providers:gamma.svg",
+      "license": "Official vendor mark (Gamma via Nango)",
+      "light": "/assets/icons/apps/gamma.svg"
+    },
+    {
+      "id": "gdal-gis-mcp",
+      "name": "GDAL Spatial Local MCP",
+      "source": "simple-icons:gdal",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/gdal-gis-mcp.svg"
+    },
+    {
+      "id": "gelato-mcp",
+      "name": "Gelato Print MCP",
+      "source": "vendor-official:https://support.gelato.com/ (vectorized official Gelato mark)",
+      "license": "Official vendor mark (Gelato)",
+      "light": "/assets/icons/apps/gelato-mcp.svg",
+      "dark": "/assets/icons/apps/gelato-mcp-dark.svg"
+    },
+    {
+      "id": "gep-smart",
+      "name": "GEP SMART",
+      "source": "vendor-official:https://www.gep.com/themes/custom/geptheme/gep-desktop-logo.svg",
+      "license": "Official vendor mark (GEP SMART)",
+      "light": "/assets/icons/apps/gep-smart.svg",
+      "dark": "/assets/icons/apps/gep-smart-dark.svg"
+    }
+  ],
+  "active_catalog": {
+    "total": 623,
+    "product_mark": 399,
+    "catalog_icon": 5,
+    "suite_parent": 0,
+    "initials": 219,
+    "rejected_placeholder_or_broken": 0,
+    "initials_share_pct": 35.15,
+    "covered_product_specific": 404
+  },
+  "full_catalog": {
+    "total": 1888,
+    "product_mark": 725,
+    "catalog_icon": 5,
+    "suite_parent": 3,
+    "initials": 1155,
+    "rejected_placeholder_or_broken": 0,
+    "initials_share_pct": 61.18,
+    "covered_product_specific": 730
+  },
+  "long_tail_initials_active": [
+    "local-git-mcp",
+    "gitguardian",
+    "gitleaks-mcp",
+    "gnucash-mcp",
+    "gocardless",
+    "gong",
+    "gorgias",
+    "local-k6-mcp",
+    "local-loki-mcp",
+    "granola",
+    "gs1-barcode-mcp",
+    "gtfs-transit-mcp",
+    "returnly-happy-mcp",
+    "local-hashicorp-tf-mcp",
+    "local-helm-mcp",
+    "helplama",
+    "hex",
+    "heygen",
+    "highlevel",
+    "hl7-fhir-mcp",
+    "hledger-mcp",
+    "holded",
+    "honeycomb",
+    "honeycomb-mcp",
+    "hotglue",
+    "hunter",
+    "hyperbrowser",
+    "hyperswitch-mcp",
+    "docling-mcp",
+    "ifcopenshell-mcp",
+    "imagemagick-mcp",
+    "inngest",
+    "instantly",
+    "invideo-mcp",
+    "ipinfo",
+    "local-jaeger-mcp",
+    "jam-dev",
+    "jam-dev-mcp",
+    "jotform",
+    "jumpcloud",
+    "justuno",
+    "keepa",
+    "keila",
+    "kernel",
+    "killbill-mcp",
+    "knock",
+    "krea",
+    "krisp",
+    "local-kubernetes-mcp",
+    "lambdatest-mcp",
+    "launchdarkly",
+    "launchdarkly-mcp",
+    "legora",
+    "lemlist",
+    "letta",
+    "linkup",
+    "liveramp",
+    "llamaindex",
+    "lnbits-mcp",
+    "logz-io",
+    "lokalise",
+    "lusha",
+    "mailerlite",
+    "malomo",
+    "mavenoid",
+    "mercury",
+    "meshy-mcp",
+    "meteomatics-mcp",
+    "markitdown-mcp",
+    "mollie",
+    "monte-carlo",
+    "moss-spend",
+    "motherduck",
+    "motherduck-mcp",
+    "mqtt-broker-mcp",
+    "mutiny-hq",
+    "mux",
+    "nango",
+    "nicereply",
+    "oscal-nist-mcp",
+    "northflank",
+    "northflank-mcp",
+    "old-dominion-mcp",
+    "olostep",
+    "omnisend",
+    "onpay",
+    "opentargets-mcp",
+    "openbb-mcp",
+    "opensanctions-mcp",
+    "local-otel-mcp",
+    "optinmonster",
+    "opusclip-mcp",
+    "orangehrm-mcp",
+    "orb",
+    "osticket",
+    "osv-scanner-mcp",
+    "oxylabs",
+    "parallel-search",
+    "parallel-task",
+    "partnerstack",
+    "pendo",
+    "perigon",
+    "persona-idv-mcp",
+    "pipedrive",
+    "pitch-mcp",
+    "playvox",
+    "local-playwright-mcp",
+    "pleo",
+    "plivo",
+    "podbean",
+    "local-postgres-mcp",
+    "printify",
+    "privy",
+    "productive",
+    "local-prometheus-mcp",
+    "local-puppeteer-mcp",
+    "puzzle-accounting",
+    "pylon",
+    "pymol-mcp",
+    "quantive-results",
+    "quartr",
+    "ramp",
+    "rdkit-mcp",
+    "rebrandly",
+    "recall-ai",
+    "reclaim-ai",
+    "local-redis-mcp",
+    "reducto",
+    "ref",
+    "reply-io",
+    "retell-ai",
+    "retently",
+    "revolut-business",
+    "rockerbox",
+    "rootly",
+    "rootly-mcp",
+    "ros2-mcp",
+    "runpod",
+    "runway",
+    "saleor",
+    "schematic",
+    "scrapegraphai",
+    "scrapeless",
+    "scraperapi",
+    "scrapfly",
+    "scrapingant",
+    "scrapingbee",
+    "scratchpad",
+    "se-ranking",
+    "searchspring",
+    "sec-edgar-mcp",
+    "semgrep",
+    "serpapi",
+    "serper",
+    "sharefile",
+    "shipengine",
+    "shippo",
+    "shlink",
+    "shodan-mcp",
+    "simplecast",
+    "smartsheet",
+    "snaptrade",
+    "snipcart",
+    "spdx-license-mcp",
+    "spider-cloud",
+    "splash-events",
+    "spree-commerce",
+    "local-sqlite-mcp",
+    "stack-ai",
+    "stan-store",
+    "statsig",
+    "steel",
+    "stringdb-mcp",
+    "suitecrm",
+    "superhuman-docs",
+    "supermemory",
+    "suprsend",
+    "surfer-seo",
+    "sylius",
+    "synq-data",
+    "tally",
+    "tavus",
+    "thoughtspot",
+    "thrivecart",
+    "tinybird",
+    "tinybird-mcp",
+    "tldv",
+    "tonkean",
+    "tradeshift",
+    "tradier",
+    "trellis-law",
+    "trigger-dev-mcp",
+    "trulioo",
+    "trulioo-mcp",
+    "typefully",
+    "udemy-business-mcp",
+    "umami-analytics-mcp",
+    "uptimerobot",
+    "upwind-security",
+    "federal-register-mcp",
+    "usersnap",
+    "valyu",
+    "vanta",
+    "vendure",
+    "videosdk",
+    "vista-social",
+    "local-vitest-mcp",
+    "vroom-routing-mcp",
+    "vtiger-crm",
+    "wazuh-mcp",
+    "webscraping-ai",
+    "whimsical",
+    "wordware",
+    "workable",
+    "wrike",
+    "you-com",
+    "zammad",
+    "zenrows",
+    "zoominfo"
+  ]
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -103,8 +104,36 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	// (async.Worker.jobTimeout). The job and its executor copy rc below, and
 	// this 202 carries no x-agentcc-timeout-ms.
 	rc.Metadata["timeout_ms"] = strconv.FormatInt(jobTimeout.Milliseconds(), 10)
+	if own := models.GatewayTimeout(r.Context()); own > 0 {
+		rc.Metadata[async.MetaGatewayTimeoutMS] = strconv.FormatInt(own.Milliseconds(), 10)
+	}
+	if rc.Provider != "" && rc.Metadata["billing_mode"] == billingBYOK {
+		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
+	}
+
+	queuedReq := rc.Request
+	if rc.Model != "" && rc.Request.Model != rc.Model {
+		// Preserve the requested model so async policy checks key on the same
+		// requested model as the synchronous path and re-resolve overrides and
+		// fallbacks cleanly at execution time.
+		reqCopy := *rc.Request
+		reqCopy.Model = rc.Model
+		queuedReq = &reqCopy
+	}
 
 	now := time.Now()
+	jobMeta := jobMetadata(rc.Metadata)
+	if jobMeta == nil {
+		jobMeta = make(map[string]string, 1)
+	}
+	if rc.FallbackModel != "" {
+		delete(jobMeta, "original_model")
+		delete(jobMeta, "fallback_model")
+		delete(jobMeta, "org_provider_model_match")
+	}
+	// Async jobs always produce full stored responses; never replay HTTP
+	// conditional revalidation headers into the background worker.
+	stripEdgeRevalidation(jobMeta)
 	job := &async.Job{
 		ID:                 async.GenerateJobID(),
 		Status:             async.StatusQueued,
@@ -114,8 +143,8 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		SubmitterOrgID:     caller.identity.OrgID,
 		SubmitterHash:      caller.keyHash,
 		EndpointType:       rc.EndpointType,
-		Request:            rc.Request,
-		Metadata:           jobMetadata(rc.Metadata),
+		Request:            queuedReq,
+		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
 		CreatedAt:          now,
@@ -135,6 +164,11 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 			writeStoreUnavailable(w, "async job", err)
 		}
 		return true
+	}
+	if (h.asyncStore == nil || !h.asyncStore.Shared()) && rc != nil && rc.Metadata != nil {
+		// Ownership of any pooled-account quota reservation now belongs to the queued job's
+		// executor (jobRC); clear it on rc so ChatCompletion's defer does not release it at 202.
+		delete(rc.Metadata, accountPoolReservationKey)
 	}
 	if h.asyncStore != nil {
 		if snap := h.asyncStore.Get(jobID); snap != nil {
@@ -160,9 +194,13 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 // admitted the request. It never resolves a provider itself.
 func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) async.Executor {
 	jobRC := rc.CloneRequest()
+	if orgCfg != nil {
+		jobRC.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	}
 	// Async results are JSON, and only a non-stream request runs the
 	// post-plugins (cost, credits, logging) inside the pipeline.
 	jobRC.IsStream = false
+	stripEdgeRevalidation(jobRC.Metadata)
 	admitted := middleware.WithAuthorizationOf(context.Background(), reqCtx)
 	// The request's retry headers and x-agentcc-config retry section were
 	// validated before routing; the job retries as the request would have.
@@ -170,7 +208,10 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 	retries = mergeConfigRetryOverrides(reqCtx, retries, orgCfg)
 
 	return func(ctx context.Context) (*async.Execution, error) {
+		defer jobRC.Release() // runs the finalizers the job's pre-plugins registered
+		defer h.releaseAccountPoolReservation(jobRC)
 		jobRC.StartTime = time.Now()
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
@@ -186,13 +227,13 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 				jobRC.Response = nil
 			}
 		}
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		result := &async.Execution{
 			Response:         jobRC.Response,
 			Provider:         jobRC.Provider,
 			CredentialSource: jobRC.CredentialSource,
 			Metadata:         jobMetadata(jobRC.Metadata),
 		}
-		jobRC.Release() // runs the finalizers the job's pre-plugins registered
 		return result, err
 	}
 }
@@ -269,6 +310,12 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	// Check ownership and delete in one step and, if the job is running,
 	// cancel its provider call. Another org's or another key's job answers
 	// 404, the same as a missing one, and is left untouched.
+	var queuedReservationID string
+	if !h.asyncStore.Shared() && h.accountPoolMgr != nil {
+		if snap, snapErr := h.asyncStore.GetForOwnerErr(jobID, caller.orgID, caller.principal); snapErr == nil && snap != nil && snap.Status == async.StatusQueued {
+			queuedReservationID = snap.Metadata[accountPoolReservationKey]
+		}
+	}
 	deleted, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
 	if err != nil {
 		writeStoreUnavailable(w, "async job", err)
@@ -277,6 +324,9 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	if !deleted {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
+	}
+	if queuedReservationID != "" && h.accountPoolMgr != nil {
+		h.accountPoolMgr.Quota().Release(queuedReservationID)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -357,7 +407,12 @@ func (h *Handlers) asyncCaller(w http.ResponseWriter, r *http.Request) (asyncCal
 			caller.identity = k.ScheduledIdentity()
 			caller.keyHash = k.KeyHash
 		} else if caller.rawKey != "" {
-			if k := h.keyStore.Authenticate(caller.rawKey); k != nil {
+			k, authErr := h.keyStore.AuthenticateContext(r.Context(), caller.rawKey)
+			if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return asyncCallerInfo{}, false
+			}
+			if k != nil {
 				caller.identity = k.ScheduledIdentity()
 				caller.keyHash = k.KeyHash
 			}
@@ -411,6 +466,19 @@ func (h *Handlers) orgNetworkAdmission(r *http.Request, orgID string) *models.AP
 // the key again.
 func jobMetadata(m map[string]string) map[string]string {
 	return credentials.WithoutCredentials(m)
+}
+
+// stripEdgeRevalidation marks m as an async job's metadata: a job always
+// produces a full response, so the edge worker markers and a conditional
+// request (If-None-Match) are never replayed into it.
+func stripEdgeRevalidation(m map[string]string) {
+	if m == nil {
+		return
+	}
+	delete(m, "if_none_match")
+	delete(m, "edge_cache_worker_version")
+	delete(m, "edge_cache_region")
+	m["edge_cache_async"] = "true"
 }
 
 func storedJobPrincipal(keyID, orgID string) string {

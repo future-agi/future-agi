@@ -30,7 +30,6 @@ BULK_RESEND_URL = "/accounts/resend-invitation-emails/"
 WORKSPACES_URL = "/accounts/workspaces/"
 USER_RESEND_URL = "/accounts/user/resend-invite/"
 WORKSPACE_MEMBER = "workspace_member"
-SYNTHETIC_PASSWORD = "Synthetic-Pass-7q!"
 INVITE_FAILED = "Could not send the invitation."
 
 
@@ -303,24 +302,21 @@ class TestInviteLogFields:
 
 
 def _quoting_mail_failure(sent):
-    """A mail error that quotes the message: the new password and the link."""
+    """A mail error that quotes the message: the recipient and invite link."""
 
     def fail(_subject, _template, context, recipients):
         sent.update(context)
         link = f"/accounts/accept-invitation/{context['uid']}/{context['token']}/"
-        raise RuntimeError(
-            f"550 {recipients[0]} refused: password={context['password']} {link}"
-        )
+        raise RuntimeError(f"550 {recipients[0]} refused: {link}")
 
     return fail
 
 
 def _assert_no_credential(response, sent):
-    # The mail helper was reached with the generated password and link token.
-    assert sent["password"] == SYNTHETIC_PASSWORD
+    # The mail helper was reached with the invite link token and no password.
+    assert "password" not in sent
     assert sent["token"]
     body = response.content.decode()
-    assert SYNTHETIC_PASSWORD not in body
     assert sent["token"] not in body
     assert "refused" not in body
 
@@ -336,10 +332,6 @@ class TestInviteMailFailureResponses:
     ):
         sent: dict = {}
         with (
-            patch(
-                "accounts.views.workspace.generate_password",
-                return_value=SYNTHETIC_PASSWORD,
-            ),
             patch(
                 "accounts.views.workspace.email_helper",
                 side_effect=_quoting_mail_failure(sent),
@@ -362,7 +354,6 @@ class TestInviteMailFailureResponses:
         failed = _events(logs, "workspace_new_member_email_failed")
         assert len(failed) == 1
         assert failed[0]["error_type"] == "RuntimeError"
-        assert SYNTHETIC_PASSWORD not in str(logs)
         assert sent["token"] not in str(logs)
         assert INVITEE not in str(logs)
 
@@ -371,10 +362,6 @@ class TestInviteMailFailureResponses:
     ):
         sent: dict = {}
         with (
-            patch(
-                "accounts.views.workspace.generate_password",
-                return_value=SYNTHETIC_PASSWORD,
-            ),
             patch(
                 "accounts.views.workspace.email_helper",
                 side_effect=_quoting_mail_failure(sent),
@@ -393,7 +380,6 @@ class TestInviteMailFailureResponses:
         failed = _events(logs, "workspace_member_email_failed")
         assert len(failed) == 1
         assert failed[0]["error_type"] == "RuntimeError"
-        assert SYNTHETIC_PASSWORD not in str(logs)
         assert sent["token"] not in str(logs)
         assert INVITEE not in str(logs)
 
@@ -401,10 +387,6 @@ class TestInviteMailFailureResponses:
         invitee = _invitee(organization, user)
         sent: dict = {}
         with (
-            patch(
-                "accounts.views.workspace_management.generate_password",
-                return_value=SYNTHETIC_PASSWORD,
-            ),
             patch(
                 "accounts.views.workspace_management.email_helper",
                 side_effect=_quoting_mail_failure(sent),

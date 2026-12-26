@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "neo4j-aura-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Neo4j Aura MCP Server"
 description: "Official Neo4j remote MCP server for AuraDB graph schemas, Cypher queries, and instance ops."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://neo4j.com/labs/genai-ecosystem/mcp/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://neo4j.com/labs/genai-ecosystem/mcp/"

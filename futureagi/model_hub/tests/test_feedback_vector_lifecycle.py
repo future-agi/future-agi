@@ -1,8 +1,9 @@
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.db import transaction
 
 from accounts.models import Organization, User
@@ -344,6 +345,116 @@ def test_rolled_back_delete_does_not_revoke_vectors(feedback_factory, deletion):
     assert Feedback.objects.filter(pk=feedback_id).exists()
 
 
+@pytest.fixture
+def queued_tombstones(monkeypatch):
+    from model_hub.tasks.feedback_vectors import tombstone_feedback_vectors_task
+
+    queued = Mock()
+    monkeypatch.setattr(tombstone_feedback_vectors_task, "apply_async", queued)
+    return queued
+
+
+@pytest.mark.parametrize("deletion", ["queryset", "cascade"])
+def test_deleting_several_records_queues_one_tombstone_task(
+    deletion, feedback_factory, queued_tombstones, django_capture_on_commit_callbacks
+):
+    records = [feedback_factory() for _ in range(3)]
+    ids = {str(record.id) for record in records}
+    with (
+        patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        if deletion == "queryset":
+            Feedback.objects.filter(pk__in=ids).delete()
+        else:
+            author = User.objects.create_user(
+                email="cascade-batch@example.com",
+                password="test-password",
+                organization=records[0].organization,
+            )
+            Feedback.objects.filter(pk__in=ids).update(user=author)
+            User.objects.filter(pk=author.pk).delete()
+        queued_tombstones.assert_not_called()
+
+    # The request runs no ClickHouse mutation of its own.
+    client.assert_not_called()
+    queued_tombstones.assert_called_once()
+    (queued_ids,) = queued_tombstones.call_args.kwargs["args"]
+    assert len(queued_ids) == 3
+    assert set(queued_ids) == ids
+
+
+def test_tombstones_that_cannot_be_queued_run_in_place(
+    feedback_factory,
+    queued_tombstones,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    monkeypatch.setattr("model_hub.signals._TOMBSTONE_TASK_FEEDBACK", 2)
+    queued_tombstones.side_effect = [None, RuntimeError("temporal unavailable")]
+    ids = {str(feedback_factory().id) for _ in range(3)}
+    with (
+        patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        Feedback.objects.filter(pk__in=ids).delete()
+
+    first, _refused = queued_tombstones.call_args_list
+    (queued_ids,) = first.kwargs["args"]
+    assert len(queued_ids) == 2
+    (in_place,) = client.return_value.mark_deleted_by_metadata.call_args_list
+    assert {in_place.args[1]["feedback_id"]} == ids - set(queued_ids)
+
+
+def test_a_rolled_back_delete_is_left_out_of_the_queued_tombstones(
+    feedback_factory, queued_tombstones, django_capture_on_commit_callbacks
+):
+    first, kept, last = (feedback_factory() for _ in range(3))
+    with django_capture_on_commit_callbacks(execute=True):
+        Feedback.objects.filter(pk=first.pk).delete()
+        with pytest.raises(RuntimeError, match="rollback"):
+            with transaction.atomic():
+                Feedback.objects.filter(pk=kept.pk).delete()
+                raise RuntimeError("rollback")
+        Feedback.objects.filter(pk=last.pk).delete()
+
+    queued_tombstones.assert_called_once()
+    assert queued_tombstones.call_args.kwargs["args"] == [[str(first.pk), str(last.pk)]]
+
+
+def test_the_tombstone_task_uses_one_connection_and_reports_failures():
+    from model_hub.tasks.feedback_vectors import tombstone_feedback_vectors_task
+
+    run = tombstone_feedback_vectors_task._original_func
+    with patch("agentic_eval.core.database.ch_vector.ClickHouseVectorDB") as client:
+        mark = client.return_value.mark_deleted_by_metadata
+        run(["a", "b"])
+        assert [call.args for call in mark.call_args_list] == [
+            ("feedbacks", {"feedback_id": "a"}),
+            ("feedbacks", {"feedback_id": "b"}),
+        ]
+        client.assert_called_once()
+        client.return_value.close.assert_called_once()
+
+        # A store with no vectors yet has no table: nothing to tombstone.
+        mark.side_effect = ServerException("no table", ErrorCodes.UNKNOWN_TABLE)
+        run(["a"])
+        # Any other failure reaches the worker, which retries the task.
+        mark.side_effect = ServerException("stopped", ErrorCodes.TIMEOUT_EXCEEDED)
+        with pytest.raises(ServerException):
+            run(["a"])
+
+
+def test_the_tombstone_task_is_registered_with_the_worker():
+    from model_hub.tasks.feedback_vectors import tombstone_feedback_vectors_task
+    from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+
+    assert "model_hub.tasks.feedback_vectors" in TEMPORAL_ACTIVITY_MODULES
+    registered = _ACTIVITY_REGISTRY[tombstone_feedback_vectors_task.name]
+    assert registered["queue"] == "tasks_s"
+
+
 @pytest.mark.integration
 def test_runtime_grounding_retains_feedback_and_tenant_scope(
     feedback_factory, vector_manager, monkeypatch
@@ -388,6 +499,7 @@ def test_runtime_grounding_retains_feedback_and_tenant_scope(
         "span_context": {"id": "synthetic-span"},
         "response": "The identifier is ABC.",
         "session_context": {"id": "synthetic-session"},
+        "call_context": {"transcript": "synthetic-call"},
         "ground_truth_blocks": [{"type": "text", "text": "runtime ground truth"}],
     }
     params = prepare_run_params(

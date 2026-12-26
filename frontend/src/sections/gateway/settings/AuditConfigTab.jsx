@@ -25,6 +25,7 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const SEVERITIES = [
   { value: "info", label: "Info" },
@@ -101,7 +102,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:pen-new-square-linear" width={24} />
+        <Icon icon="solar:pen-new-square-linear" width={22} />
         <Typography variant="h6">Audit Logging</Typography>
         {auditLogsDenied && <EnterpriseMark />}
       </Stack>
@@ -207,7 +208,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                 size="small"
                 variant="outlined"
                 onClick={handleAddSink}
-                startIcon={<Icon icon="solar:add-linear" width={16} />}
+                startIcon={<Icon icon="solar:add-linear" width={14} />}
               >
                 Add Sink
               </Button>
@@ -261,6 +262,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
                     {sink.type === "webhook" && (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="Webhook URL"
                         value={sink.url || ""}
@@ -277,7 +279,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                       size="small"
                       onClick={() => handleRemoveSink(idx)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 
@@ -300,6 +302,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           sx={{ mb: 0.5 }}
                         >
                           <Chip
+                            {...replayBlockProps()}
                             label={`${key}: ${val}`}
                             size="small"
                             variant="outlined"
@@ -316,6 +319,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
                           sx={{ width: 150 }}
                         />
                         <TextField
+                          {...replayBlockProps()}
                           size="small"
                           placeholder="Value"
                           value={newHeaderValue}

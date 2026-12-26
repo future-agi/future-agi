@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "supermetrics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Supermetrics"
 description: "Marketing intelligence queries unifying paid media, SEO, and web analytics data."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://supermetrics.com/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://supermetrics.com/docs"

@@ -1,4 +1,8 @@
 import {
+  CODING_AGENT_TEMPLATE_META,
+  getTemplateCatalogMeta,
+} from "./templateCatalog";
+import {
   OmegaError,
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
@@ -26,6 +30,10 @@ import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
  * never from anything this client sends.
  */
 const ROOT = "/workspace/sandboxes";
+
+/** Shown when a code/exec stream closes before the sandbox reports an exit status. */
+export const INCOMPLETE_RUN_MESSAGE =
+  "The run stream ended before the sandbox reported an exit status, so the result is unknown.";
 
 const segment = (value) => {
   if (typeof value !== "string" || value.length === 0) {
@@ -56,6 +64,7 @@ export const sandboxRoutes = {
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
+  filesWatch: (id) => `${ROOT}/${segment(id)}/files/watch`,
   file: (id, relPath) =>
     `${ROOT}/${segment(id)}/files/${encodeFilePath(relPath)}`,
   download: (id, relPath) =>
@@ -662,36 +671,7 @@ export function createSandboxesApi({
   const read = (operation, path, signal) =>
     observe(operation, path, signal ? { signal } : {});
 
-const TEMPLATE_META = {
-  "omega/python-3.12:latest": {
-    id: "python-3.12",
-    name: "Python 3.12 Data/ML",
-    summary: "Python 3.12, pip, numpy, pandas & pytest preinstalled",
-    contents: ["Python 3.12.3 + pip & uv", "NumPy, Pandas, Pytest & HTTPX", "Git & standard Linux shell utilities"],
-    sizeHint: "medium",
-  },
-  "omega/node-22:latest": {
-    id: "node-22",
-    name: "Node 22 + TypeScript",
-    summary: "Node 22 LTS, npm, pnpm, tsx & Vitest ready",
-    contents: ["Node.js 22 LTS + npm & pnpm", "TypeScript, tsx & Vitest", "Git, curl & jq"],
-    sizeHint: "medium",
-  },
-  "omega/ubuntu-24-docker:latest": {
-    id: "ubuntu-24-docker",
-    name: "Ubuntu 24 + Docker",
-    summary: "Ubuntu 24.04 LTS with bash, curl, build-essential & Docker CLI",
-    contents: ["Ubuntu 24.04 LTS base", "Docker CLI & build-essential", "bash, curl, jq & git"],
-    sizeHint: "large",
-  },
-  "omega/cuda-12-a10g:latest": {
-    id: "cuda-a10g",
-    name: "CUDA A10G GPU · $0.95/hr",
-    summary: "NVIDIA A10G 24 GB VRAM, CUDA 12.4, PyTorch & vLLM",
-    contents: ["NVIDIA A10G (24 GiB VRAM) + CUDA 12.4", "PyTorch, Transformers & vLLM", "Python 3.12 + nvidia-smi"],
-    sizeHint: "xl",
-  },
-};
+
 
 function normalizeSandboxRecord(sb, prototypeBuild = isPrototypeBuild()) {
   if (!sb || typeof sb !== "object" || !prototypeBuild) return sb;
@@ -744,7 +724,12 @@ function normalizeSandboxCaps(rawCaps, prototypeBuild = isPrototypeBuild()) {
     .map((item) => {
       const idOrImg = typeof item === "string" ? item : item?.id;
       if (!idOrImg) return null;
-      const meta = TEMPLATE_META[idOrImg];
+      const templateCatalogMeta = getTemplateCatalogMeta();
+      const meta =
+        templateCatalogMeta[idOrImg] ||
+        (typeof item === "object" && item?.templateId === "coding-agent"
+          ? CODING_AGENT_TEMPLATE_META
+          : undefined);
       const label = (typeof item === "object" && item?.label) || meta?.name || idOrImg;
       return {
         id: meta?.id || idOrImg.replace(/[^a-z0-9-]+/gi, "-").toLowerCase(),
@@ -791,10 +776,10 @@ function normalizeSandboxCaps(rawCaps, prototypeBuild = isPrototypeBuild()) {
 
   return {
     ...rawCaps,
-    images: imageIds.length ? imageIds : Object.keys(TEMPLATE_META),
+    images: imageIds.length ? imageIds : Object.keys(getTemplateCatalogMeta()),
     templates: templates.length
       ? templates
-      : Object.entries(TEMPLATE_META).map(([image, meta]) => ({
+      : Object.entries(getTemplateCatalogMeta()).map(([image, meta]) => ({
           ...meta,
           image,
           description: meta.summary,
@@ -896,8 +881,14 @@ function attachAuthProxyMeta(body) {
 
   return {
     /** -> { sandboxes, caps, provider, facts } */
-    list: ({ signal } = {}) =>
-      read("list", sandboxRoutes.list(), signal).then((payload) =>
+    list: ({ signal, metadata } = {}) =>
+      (typeof metadata === "string" && metadata.trim()
+        ? observe("list", sandboxRoutes.list(), {
+            ...(signal ? { signal } : {}),
+            query: { metadata: metadata.trim() },
+          })
+        : read("list", sandboxRoutes.list(), signal)
+      ).then((payload) =>
         normalizeSandboxListPayload(payload, prototypeBuild),
       ),
     get: (id, { signal } = {}) =>
@@ -1027,8 +1018,16 @@ function attachAuthProxyMeta(body) {
               reject(new OmegaError(doneResult));
               return;
             }
+            // A stream that closes without an `end` frame (proxy cut, daemon
+            // restart, network drop) never reported an exit status. Surface it
+            // as incomplete instead of inventing a successful `exit 0`.
+            const incomplete = endInfo === null;
             const failure =
-              typeof endInfo?.failure === "string" ? endInfo.failure : undefined;
+              typeof endInfo?.failure === "string"
+                ? endInfo.failure
+                : incomplete
+                  ? INCOMPLETE_RUN_MESSAGE
+                  : undefined;
             const timedOut = Boolean(endInfo?.timedOut);
             const cancelled = Boolean(endInfo?.cancelled);
             const interrupted = Boolean(endInfo?.interrupted);
@@ -1036,15 +1035,18 @@ function attachAuthProxyMeta(body) {
             const exitCode =
               typeof endInfo?.exitCode === "number"
                 ? endInfo.exitCode
-                : error || failure || timedOut || cancelled || interrupted
-                  ? 1
-                  : 0;
+                : incomplete
+                  ? null
+                  : error || failure || timedOut || cancelled || interrupted
+                    ? 1
+                    : 0;
             resolve({
               stdout,
               stderr,
               results,
               error,
               exitCode,
+              incomplete,
               durationMs:
                 typeof endInfo?.durationMs === "number"
                   ? endInfo.durationMs
@@ -1082,14 +1084,6 @@ function attachAuthProxyMeta(body) {
       omegaJson(sandboxRoutes.snapshotOne(id, snapshotId), {
         method: "DELETE",
       }),
-    volumes: ({ signal } = {}) =>
-      omegaJson(sandboxRoutes.volumes(), signal ? { signal } : {}).then(
-        (b) => b?.volumes ?? [],
-        (error) => {
-          if (error?.status === 404 || error?.status === 503) return [];
-          throw error;
-        },
-      ),
     /** -> { path, entries: [{ name, size, mode, directory? }] } */
     listFiles: (id, path = "") =>
       omegaJson(sandboxRoutes.files(id), { query: path ? { path } : {} }).then(
@@ -1110,6 +1104,43 @@ function attachAuthProxyMeta(body) {
           };
         },
       ),
+    /**
+     * Subscribe to live confined workspace file-change events
+     * (`GET /workspace/sandboxes/:id/files/watch?path=...`).
+     * Emits structured `heartbeat`, `change` (`create`/`modify`/`delete`/`rename`),
+     * and `closed` frames over Server-Sent Events.
+     */
+    watchFiles: (
+      id,
+      { path = "", recursive = true, signal, onEvent, onOpen, onState } = {},
+    ) => {
+      const query = {};
+      if (typeof path === "string" && path.length > 0) query.path = path;
+      if (recursive === false) query.recursive = "false";
+      return openOmegaStream(sandboxRoutes.filesWatch(id), {
+        method: "GET",
+        query,
+        resumable: false,
+        signal,
+        ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
+        onOpen,
+        onState,
+        onEvent: (frame) => {
+          const payload =
+            frame?.json && typeof frame.json === "object"
+              ? frame.json
+              : frame?.data && typeof frame.data === "object"
+                ? frame.data
+                : {};
+          onEvent?.({
+            event: frame?.event || "message",
+            id: frame?.id ?? null,
+            data: payload,
+            ...payload,
+          });
+        },
+      });
+    },
     /** -> { path, encoding, content, bytes, truncated, modifiedAt } */
     readFile: (id, relPath) =>
       omegaJson(sandboxRoutes.file(id, relPath)).then((body) => body.file || body),

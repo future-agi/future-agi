@@ -158,7 +158,7 @@ describe("classic experiments in a build with experimentsBasic explicitly off", 
     ]) {
       expect(new URLSearchParams(search.search).has(key), key).toBe(false);
     }
-    // All-on F50: the split surfaces leave the hold; their claims admit them.
+    // Splits are no experiment surface: the flag does not hide them.
     expect(new URLSearchParams(search.search).get("split")).toBe("test");
     expect(new URLSearchParams(search.search).get("version_id")).toBe("v1");
     expect(isSurfaceShown("dataset.splits")).toBe(true);

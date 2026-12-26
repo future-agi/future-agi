@@ -138,7 +138,7 @@ def reserve_call(
         )
         if org_id is None:
             raise GroupingNotFound("grouping attempt was not found")
-        Organization.objects.select_for_update().get(pk=org_id)
+        Organization.objects.select_for_update(no_key=True).get(pk=org_id)
         if severity_job_id is not None:
             from tracer.services.grouping.severity import severity_accounting_authority
 

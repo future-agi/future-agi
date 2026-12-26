@@ -11,6 +11,7 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
+const navigateMock = vi.hoisted(() => vi.fn());
 const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
   () => {
     const validated = [
@@ -110,7 +111,7 @@ vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
 }));
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigateMock,
   useParams: () => ({ observeId: routeState.observeId }),
 }));
 vi.mock("src/utils/axios", () => ({
@@ -356,6 +357,46 @@ describe("UsersGrid deterministic pagination", () => {
     expect(firstId).toBe("project-a:shared-end-user-id");
     expect(secondId).toBe("project-b:shared-end-user-id");
     expect(firstId).not.toBe(secondId);
+  });
+
+  // The detail page defaults to Today: a click that drops the list's window
+  // opens it empty for a user last active a day ago.
+  it.each([
+    [
+      "the picked window",
+      {
+        dateFilter: ["2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+        dateOption: "Custom",
+      },
+      "Custom",
+    ],
+    ["the default Past 7D", null, "7D"],
+  ])("opens a clicked user on %s", (_name, picked, dateOption) => {
+    window.history.replaceState(
+      {},
+      "",
+      picked
+        ? `/?${new URLSearchParams({ userDateFilter: JSON.stringify(picked) })}`
+        : "/",
+    );
+    renderGrid();
+
+    act(() =>
+      gridState.props.onCellClicked({
+        colDef: { colId: "user_id" },
+        data: { user_id: "alice@example.com" },
+      }),
+    );
+
+    const url = new URL(navigateMock.mock.lastCall[0], "http://localhost");
+    expect(url.pathname).toBe("/dashboard/users/alice%40example.com");
+    expect(url.searchParams.get("userTab")).toBe("sessions");
+    const sent = JSON.parse(url.searchParams.get("sessionDateFilter"));
+    expect(sent.dateOption).toBe(dateOption);
+    if (picked) expect(sent).toEqual(picked);
+    expect(url.searchParams.get("primaryTraceDateFilter")).toBe(
+      url.searchParams.get("sessionDateFilter"),
+    );
   });
 
   it("bounds retained blocks and concurrent server-side reads", () => {
@@ -2024,5 +2065,20 @@ describe("UsersGrid deterministic pagination", () => {
     expect(destroyedParams.fail).toHaveBeenCalledTimes(1);
     expect(currentParams.success).toHaveBeenCalledOnce();
     expect(props.setIsLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("ignores passive observe-list-refresh events when polling is off", async () => {
+    renderGrid();
+    await readPage(makeGridParams());
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", passive: true, reason: "interval" },
+        }),
+      );
+    });
+    expect(gridState.api.refreshServerSide).not.toHaveBeenCalled();
   });
 });

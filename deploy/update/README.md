@@ -17,6 +17,29 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
+One exception keeps an upgraded install reachable: releases up to v1.68.0
+published the UI and LLM gateway on every interface, and the compose files now
+default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+publishes one of those ports on every interface today, the variable is unset
+in the env file and the shell, and the release's compose files would narrow
+it, a manual `apply` or `apply --stage` (not the run that finishes a staged
+update, not an automatic update) appends `FI_UI_BIND=` and/or
+`FI_GATEWAY_BIND=` in its own env commit after the backup, says so, and
+keeps them on rollback (older releases ignore them). The empty value means
+every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
+only gets `0.0.0.0` or `::`. See `host_binds.py`.
+
+Another keeps the LLM gateway starting: from v1.68.0 it refuses an
+`AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`
+placeholder or contains a default published in this repository, and a
+Distributed install made before `./bin/install` generated them leaves both
+empty, so Compose hands the published defaults to the app and the gateway. A
+manual, non-production `apply` (not `--stage`, not an automatic update, which
+refuses with `required_env_missing`) writes a new 64-hex value for each such
+key, and for an empty one on Distributed, in its own env commit after the
+backup, as `./bin/install` does. Nothing but the env file keeps either value.
+See `gateway_tokens.py`.
+
 ## What an update does
 
 1. **Verify the release.** Each release publishes `future-agi-update-manifest.json`
@@ -26,14 +49,19 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    release's own tag (keyless Sigstore, GitHub Actions issuer). The manifest
    cannot name its own signer.
 2. **Plan.** It finds the installed version of every Future AGI image (the tag
-   in the env file, or, for images that follow `:latest`, the version label of
-   the running image) and refuses the update when:
+   in the env file, or—when the env key is unset/empty or follows `:latest`—the
+   version label of the running image) and refuses the update when:
    - the release is older than or equal to what runs (it never downgrades),
    - the install is older than the release's `minimum_version`
      (`deploy/update/upgrade-floor`),
    - the jump is larger than the policy allows (default `minor`),
    - the checkout's compose files and bind-mounted bootstrap files differ from
      the release's (`deploy/update/deployment-files.txt`),
+   - the release adds a new default service (such as `code-executor` in
+     Standalone) that the installed compose file does not run: a newly added
+     default service is a layout change that needs a manual update—keeping an
+     older compose file and changing only the image version is not a supported
+     upgrade to such a release,
    - `.env` lacks a setting the release's `.env.example` adds,
    - the install runs images built from source (`local`), or another stack
      than the env file selects, or a compose file pins an image by digest,
@@ -44,7 +72,14 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
      edited without restarting the stack: put the key back, or restart first),
      or the containers of one image run different versions,
    - containers of a service whose Compose profile is not active are running
-     (they would stay on the old release: enable the profile or remove them).
+     (they would stay on the old release: enable the profile or remove them),
+   - `code-executor` runs under an AppArmor profile (`security_opt`, default
+     `fa-code-executor`) that this Linux host has visibly not loaded: Docker
+     would not start it after the restart, so code evals would stop. Load it
+     first with `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (only
+     `./bin/install` loads it on its own), or set
+     `CODE_EXECUTOR_APPARMOR_PROFILE` to `fa-code-executor-relaxed` (once
+     loaded) or `unconfined` in the env file.
 3. **Back up.** It runs your backup hook and stops if the hook fails.
 4. **Update.** It writes the new version tags, checks the resolved Compose
    configuration, pulls the images (and any third-party image the release
@@ -56,14 +91,27 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    `apply --stage` stops here: the env file selects the release and its
    verified images are on the host, but nothing restarted (see production
    below).
-5. **Restart and verify.** Standalone restarts with `docker compose up -d` and
+5. **Restart and verify.** First, on a Standalone install on the bundled
+   object store, a manual `apply` asks the release's verified image, on the
+   `app-data` volume mounted read-only, whether the volume still holds the
+   files of the MinIO store earlier releases bundled, which this release's
+   object store does not serve. While it does, `apply` stops here, puts the
+   version keys back, keeps the previous release running and names
+   `deploy/standalone/migrate-object-store`
+   ([INSTALLATION.md › Upgrading](../../INSTALLATION.md#upgrading)); it never
+   runs the migration itself. Standalone restarts with `docker compose up -d` and
    waits the way `./bin/install` does: migrations extend the wait up to
    `INSTALL_READY_MAX_SECONDS`. Distributed and production use
    `up -d --wait` like `./bin/install` and `deploy/setup.sh`. `up` never
    pulls again (`--pull never`, where Compose supports it), so only the
    verified images start. Then `/health/` must answer and every container
    must run the new image. One-off `docker compose run` containers (such as
-   initialization jobs) are left out of these checks.
+   initialization jobs) are left out of these checks. On Distributed this
+   `up` ends with `post-rollout-reconcile`, which runs after the new backend,
+   workers and fi-collector have started; the UI starts when it has finished
+   and `--wait` waits for it. A fi-collector outside this Compose project must
+   run the release before you apply. Production runs the step after `apply`
+   ([deploy/README.md](../README.md#upgrading-a-production-install)).
 
 Each run leaves a receipt in `.futureagi-updates/`.
 
@@ -93,13 +141,19 @@ cannot be proved: verify and repair the installation manually using a Compose
 release that records it. There is no adoption flag, automatic deletion, or
 ownership bypass.
 
-An install that followed `:latest` (empty version keys) is pinned to the
+An install with empty version keys (which runs the release pinned in the
+checked-out compose files, or a local build with `--from-source`, rather than
+floating `:latest`) is pinned to the
 release's version tags by its first update. On a Distributed install that
 includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
 fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
 starting the pinned versions, even after `git pull`: keep upgrading with
-`bin/update`, or set the keys yourself (or empty them to follow `:latest`
-again) before re-running `./bin/install`.
+`bin/update`, or set the keys yourself (or empty them to run the release the
+checked-out compose files pin) before re-running `./bin/install`. bin/update
+refuses to apply a release while another service runs a `latest` or untagged
+image (a compose override, say) unless `FI_ALLOW_FLOATING_IMAGES=1` is set in
+the shell or the env file; a rollback and an automatic update only warn.
+After upgrading, confirm the running images with `docker compose images`.
 
 ## Update a Standalone or Distributed install
 
@@ -143,7 +197,11 @@ so `./bin/install --no-up -y` adds exactly the keys `check` names as missing.
 
 Production installs are configured by `deploy/setup.sh`, and their bootstrap
 jobs only check the schema: the release's initialization jobs apply it, and
-they have to run on the new images before those images start. So a production
+they have to run on the new images before those images start. When
+`deploy/.env.production` has no `FI_API_SECRET_PEPPER` of its own (unset, empty,
+the published default or a `CHANGEME-` placeholder), `bin/update --production`
+refuses before planning: run `./deploy/setup.sh --skip-up`, which sets one and
+keeps the previous value in `FI_API_SECRET_PEPPERS_RETIRED`. So a production
 update has two steps around your initialization jobs:
 
 ```bash
@@ -161,6 +219,10 @@ two steps the old release keeps running; do not run `docker compose up` or
 backup taken at `apply --stage` is the one to restore from: run the jobs soon
 after staging, or take a fresh backup first if the old release kept writing
 data in between. To abandon a staged update, roll it back.
+
+For the production admin-token rotation overlay, check out the target release,
+including its updater and production Compose helper, before staging or running
+initialization. Do not pair an older updater with the target overlay alone.
 
 `apply --stage` and `check` print the Compose command to run the jobs with:
 it carries this install's `--env-file` and both compose files, which matters
@@ -214,6 +276,138 @@ run that was killed (see below) and then stops with exit 0.
 **Rollback does not revert database migrations.** If the previous version
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
+
+**Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
+earlier releases compare `secret_key = <plaintext>` in SQL, in Django and in
+`fi-collector`, so they cannot authenticate sealed rows. Restore the plaintext
+values first, while this release's compose files are still checked out and
+`INTEGRATION_ENCRYPTION_KEY` is unchanged:
+
+1. Stop this release's writers and leave the databases running. Until the
+   rollback has finished, do not start this release again
+   (`docker compose up`, or `docker compose start app` on Standalone):
+   outside the production overlay, Distributed runs `post-rollout-reconcile`
+   again, and the Standalone bootstrap runs full upgrade reconciliation
+   (`--phase all`). Either one seals the values again.
+2. Run `seal_org_api_keys --reverse` with the operator environment it needs
+   (an application container refuses it). It prints one JSON line. Continue
+   only when `status` is `unsealed` or `clean` and `undecryptable` is `0`.
+   Undecryptable rows mean the configured key is not the one that sealed them.
+3. Run `encrypt_provider_credentials --reverse` with the same operator
+   environment and `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`. This release
+   writes Model Hub provider and BYOK keys, dataset secrets and custom model
+   credentials as `enc::` Fernet ciphertext and converts older ones after the
+   update, and earlier releases (v1.68.0 and older) cannot read `enc::`, so
+   without this step every saved provider key stops working after the
+   rollback. It converts them back to the legacy encoding those releases read
+   and prints one JSON line. Continue only when `mode` is `reverse` and
+   `skipped_undecryptable` is `0`; running it again reports `reversed: 0`.
+4. Going back to v1.68, let running simulations, experiments and agent
+   playground runs finish before step 1: v1.68 cannot continue one that this
+   release has worked on, and it would stay open for good. Also end the two
+   Temporal workflows that hand out voice calls. They never finish by
+   themselves, and v1.68 cannot continue those either: every voice simulation
+   would then wait without an error. v1.68 starts new ones with its next call.
+   An answer that a workflow is not found is fine. On Standalone, Temporal runs inside `app`, so do this right before
+   step 1.
+5. Going back to v1.68, hide decision tree evaluators, and remote evaluators
+   made through the API. v1.68 does not know these types and shows an error
+   instead of its list of evaluators. The command prints the ids it hides.
+   Keep them, and after the next upgrade show these evaluators again with
+   `UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
+
+If you already went back without steps 4 and 5, run them on v1.68 now; they
+work there too.
+
+With the built-in object store, or with `PRIVATE_STORAGE_BUCKET` set, v1.68
+does not find the knowledge base files, agent source code, Falcon attachments
+and other private files saved since the upgrade: this release keeps them in a
+private bucket of their own (`futureagi-private` unless you named another),
+which v1.68 does not read. On Distributed and with external storage they are
+back after the next upgrade, so do not delete that bucket. For Standalone, see
+"To go back to the release you came from" in
+[INSTALLATION.md](../../INSTALLATION.md).
+
+Distributed. For production, use the same commands with `$COMPOSE` from
+[deploy/README.md](../README.md#upgrading-a-production-install):
+
+```bash
+docker compose stop backend fi-collector worker worker-exact-aggregation worker-sql-workbench \
+  worker-default worker-tasks-s worker-tasks-l worker-tasks-xl worker-trace-ingestion \
+  worker-agent-compass worker-simulation-runner
+docker compose run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand \
+  --entrypoint python post-rollout-reconcile manage.py seal_org_api_keys --reverse
+docker compose run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
+# Step 4. Put your own TEMPORAL_NAMESPACE in place of "default" if you set one.
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T temporal temporal workflow terminate --address temporal:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
+```
+
+On Distributed, steps 2 and 3 run in `post-rollout-reconcile`, the job that
+seals the values, so they read the same key settings, including any set only in
+`.env` (such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
+post-rollout step runs in, with the same environment. `--no-deps` keeps `run`
+from starting the backend, workers and fi-collector that job waits for, so it
+starts nothing else and needs the databases step 1 left running.
+
+If you go back on Distributed by hand (`git checkout` of the old tag), start it
+with `docker compose up -d --build`. Unless you set `FI_COLLECTOR_VERSION`, the
+collector's image is built on your machine as `futureagi/fi-collector:local` in
+both releases, so a plain `docker compose up -d` keeps the new one.
+
+Standalone. The fallback reads the key the app keeps on its data volume when
+`.env` sets none:
+
+```bash
+# Step 4, while the app still runs
+for id in call-dispatcher-singleton phone-number-dispatcher-singleton; do
+  docker compose exec -T app temporal workflow terminate --address 127.0.0.1:7233 \
+    --namespace default --workflow-id "$id" --reason "rollback" </dev/null
+done
+docker compose stop app
+docker compose run --rm -w /app/backend \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand \
+  app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py seal_org_api_keys --reverse'
+docker compose run --rm -w /app/backend \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
+  app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_provider_credentials --reverse'
+# Step 5
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+UPDATE model_hub_evaltemplate SET visible_ui = false
+WHERE eval_type IN ('dag', 'remote') AND visible_ui AND NOT deleted
+RETURNING id;
+SQL
+```
+
+Here `run --rm` starts only the databases `app` needs. To also reverse
+`accounts` migration `0044_orgapikey_seal_secret_key`, run the same command
+with `migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` in
+place of `seal_org_api_keys --reverse`. With
+`FI_UPGRADE_RECONCILE_PHASE=expand`, the post-migrate reconciliation runs only
+its expand step, so it neither seals the API key secrets nor encrypts the
+Model Hub credentials again. On Standalone, going back to v1.68, also delete
+the `FI_COLLECTOR_ADMIN_TOKEN` line from `.env`: that release's collector asks
+for the token on its health check too, and the app container would never become
+healthy. If you moved the stored files to the new object store, put them back
+(`deploy/standalone/migrate-object-store --restore-legacy`). Then run
+`./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
+production). For Helm, see
+[UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
 
 ## When something fails
 
@@ -495,7 +689,25 @@ The workflow is checked out at the exact release tag before signing, so an
 existing pre-fix tag cannot run new bootstrap logic. Bootstrap does not mutate
 or repair that old release: if recovery is needed, create a new patch release
 (for example, `v1.59.2`) whose tag contains this fix, build and publish that
-release's own images and chart, then run bootstrap from the new tag. The new
+release's own images and chart, then run bootstrap from the new tag:
+
+```bash
+gh workflow run release-update-manifest.yml \
+  --repo future-agi/future-agi \
+  --ref vX.Y.Z \
+  -f version=vX.Y.Z \
+  -f bootstrap=true
+```
+
+Approve the single `production` environment gate when prompted, then confirm both
+signed assets are attached and verifiable:
+
+```bash
+gh release view vX.Y.Z --repo future-agi/future-agi --json assets --jq '.assets[].name'
+./bin/update check
+```
+
+The new
 release carries the application fix forward; its signed manifest is the first
 manual baseline.
 
@@ -514,7 +726,9 @@ Setup runs the same read-only state probes in every mode, so these apply to
   section, and no extra service, named volume or mount: every one must match
   `deploy/update/automatic-layout.json`. The optional host-status overlay adds a
   mount that layout does not cover, so an install that uses it is refused with
-  `unsupported_installation`.
+  `unsupported_installation`. A release that adds a new default service (such as
+  `code-executor`) is a layout change that cannot be applied by keeping an older
+  compose file and changing only the image version; it requires a manual update.
 - **Restart policies `unless-stopped` or `no`.** The shipped file uses
   `unless-stopped`; `always` and `on-failure` are refused, never rewritten. Apply
   also inspects each running container's actual policy.
@@ -820,7 +1034,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release. |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`), or `AGENTCC_ADMIN_TOKEN` / `AGENTCC_INTERNAL_API_KEY` holds a value the LLM gateway refuses (a `CHANGEME-` placeholder or one containing a default published in this repository). Automatic updates never replace those two: run `./bin/update apply` by hand once, which gives the install new ones before the rollout, as `./bin/install` does. |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |

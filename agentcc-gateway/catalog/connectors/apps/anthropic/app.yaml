@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "anthropic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Anthropic"
 description: "Invoke Anthropic Messages API, count prompt tokens, inspect models, and manage Message Batches."
 vendor:
@@ -17,7 +17,8 @@ tags:
 docsUrl: "https://docs.anthropic.com/en/api/getting-started"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.anthropic.com/en/api/getting-started"

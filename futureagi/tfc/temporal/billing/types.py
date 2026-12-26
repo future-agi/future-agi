@@ -3,7 +3,7 @@
 Separated from activities to avoid Django imports in workflow sandbox.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -12,6 +12,7 @@ class MonthlyInvoiceInput:
 
     period: str = ""  # YYYY-MM. Empty = previous month.
     org_id: str = ""  # Empty = all paid orgs.
+    org_ids: list[str] = field(default_factory=list)  # Only these, when given.
 
 
 @dataclass
@@ -22,6 +23,7 @@ class MonthlyInvoiceOutput:
     invoices_skipped: int = 0
     errors: int = 0
     status: str = "COMPLETED"
+    retry_org_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -44,3 +46,5 @@ class MonthlyClosingOutput:
     invoices_skipped: int = 0
     errors: int = 0
     status: str = "COMPLETED"
+    # Of the errors, the orgs a repeat may finish without charging them twice.
+    retry_org_ids: list[str] = field(default_factory=list)

@@ -113,6 +113,41 @@ def test_replay_session_create_list_retrieve_and_eval_configs(
 
 
 @pytest.mark.django_db
+def test_eval_configs_leave_out_an_eval_whose_template_is_deleted(
+    auth_client, observe_project, organization, workspace
+):
+    configs = {}
+    for name, models in (("live", ["gpt-4o"]), ("stale", ["gpt-4o-mini"])):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"replay_eval_{name}_{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            config={"models": models, "required_keys": ["input"]},
+        )
+        configs[name] = CustomEvalConfig.no_workspace_objects.create(
+            name=f"Replay {name}",
+            project=observe_project,
+            eval_template=template,
+            config={},
+            mapping={"input": "input"},
+        )
+    # Deleting templates in bulk leaves the project's evals in place.
+    EvalTemplate._base_manager.filter(id=configs["stale"].eval_template_id).update(
+        deleted=True
+    )
+
+    response = auth_client.get(
+        f"{REPLAY_SESSION_PATH}eval-configs/",
+        data={"project_id": str(observe_project.id)},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    payload = result(response)
+    assert [row["id"] for row in payload["eval_configs"]] == [str(configs["live"].id)]
+    assert payload["common_models"] == ["gpt-4o"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("customer", ["+15550100001", ["+15550100001"], 7])
 def test_replay_session_create_reads_a_voice_customer_that_is_not_an_object(
     auth_client, observe_project, session_trace, monkeypatch, customer

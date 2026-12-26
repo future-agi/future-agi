@@ -2,6 +2,7 @@ package trajectory
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -168,7 +169,7 @@ func TestConfigItemsInsertKnobs(t *testing.T) {
 		{"FI_TRAJECTORY_ITEMS_INSERT_TIMEOUT": "500ms"},
 		{"FI_TRAJECTORY_ITEMS_INSERT_TIMEOUT": "2m"},
 		{"FI_TRAJECTORY_SEEN_REDIS": "maybe"},
-		{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "0"},
+		{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "-1"},
 	} {
 		if _, err := ConfigFromEnv(Config{}, envOf(bad)); err == nil {
 			t.Fatalf("%v must be rejected", bad)
@@ -199,9 +200,41 @@ func TestConfigSeenRedisOffUsesLocalOnly(t *testing.T) {
 		t.Fatal("the pod-local LRU must still remember committed items")
 	}
 	on, _ := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}))
-	NewSeenStoreFor(on, rdb).MarkCommitted(context.Background(), items)
-	if len(mr.Keys()) == 0 {
-		t.Fatal("seen_redis on (default) must share through Redis, or the test above is vacuous")
+	shared := NewSeenStoreFor(on, rdb)
+	shared.memProbe = seenTestMemoryProbe
+	shared.MarkCommitted(context.Background(), items)
+	for _, key := range mr.Keys() {
+		if strings.HasPrefix(key, seenKeyPrefix) {
+			return
+		}
+	}
+	t.Fatal("seen_redis on (default) must share through Redis, or the test above is vacuous")
+}
+
+// From 2^43 MiB up, seen_redis_max_mb wraps negative when shifted to bytes,
+// and a negative byte cap means no absolute cap. Such values are rejected,
+// and the conversion saturates for a config that skipped Validate.
+func TestConfigSeenRedisMaxMBOverflow(t *testing.T) {
+	const top = "8796093022207" // 2^43 - 1
+	cfg, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": top}))
+	if err != nil {
+		t.Fatalf("largest representable cap rejected: %v", err)
+	}
+	if got := NewSeenStoreFor(cfg, nil).maxBytes; got != maxSeenRedisMaxMB<<20 || got <= 0 {
+		t.Fatalf("largest cap = %d bytes", got)
+	}
+	for _, v := range []string{"8796093022208", "9223372036854775807"} {
+		if _, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": v})); err == nil {
+			t.Fatalf("seen_redis_max_mb %s must be rejected", v)
+		}
+	}
+	over64 := maxSeenRedisMaxMB + 1
+	over := int(over64)
+	if err := (Config{SeenRedisMaxMB: over}).Validate(); err == nil {
+		t.Fatal("Validate accepted a cap that wraps when shifted to bytes")
+	}
+	if got := NewSeenStoreFor(Config{SeenRedisMaxMB: over}, nil).maxBytes; got != math.MaxInt64 {
+		t.Fatalf("unvalidated overflowing cap = %d bytes, want saturation", got)
 	}
 }
 
@@ -217,6 +250,27 @@ func TestRequireDormantAcceptsDefaultsAndKillSwitch(t *testing.T) {
 		if err := bad.RequireDormant(); err == nil {
 			t.Fatalf("%+v must be refused while dormant", bad)
 		}
+	}
+}
+
+// TestConfigGateCluster: FI_TRAJECTORY_GATE_CLUSTER replaces gate_cluster,
+// both are trimmed, the default is empty (writer endpoint only), and a
+// cluster alone is not an enable setting (it only adds checks).
+func TestConfigGateCluster(t *testing.T) {
+	cfg, err := ConfigFromEnv(Config{}, envOf(nil))
+	if err != nil || cfg.GateCluster != "" {
+		t.Fatalf("default gate cluster %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = ConfigFromEnv(Config{GateCluster: "yaml_cluster"}, envOf(map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": " env_cluster "}))
+	if err != nil || cfg.GateCluster != "env_cluster" {
+		t.Fatalf("env gate cluster %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = ConfigFromEnv(Config{GateCluster: " yaml_cluster "}, envOf(map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": "  "}))
+	if err != nil || cfg.GateCluster != "yaml_cluster" {
+		t.Fatalf("a blank env keeps the trimmed YAML cluster: %q %v", cfg.GateCluster, err)
+	}
+	if err := cfg.RequireDormant(); err != nil {
+		t.Fatalf("gate_cluster alone must stay dormant-compatible: %v", err)
 	}
 }
 
@@ -236,5 +290,52 @@ func TestConfigFromEnvOnNormalizedBase(t *testing.T) {
 	}
 	if cfg.EnabledForProject("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") {
 		t.Fatal("the env list replaces the base list")
+	}
+}
+
+// TestNewSeenStoreForAppliesReuseAgeAndRedisCap: the validated max_reuse_age
+// and seen_redis_max_mb reach the seen store. session_ttl / project_ttl can
+// only lower the reuse age of their scope.
+func TestNewSeenStoreForAppliesReuseAgeAndRedisCap(t *testing.T) {
+	def, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Default: no absolute cap (0); only the fraction of Redis maxmemory
+	// bounds the reservations. The instance's whole used_memory is compared
+	// only with the separate instance stop (default 90% of maxmemory).
+	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != 0 || s.maxFrac != SeenDefaultRedisMaxFraction || s.stopFrac != SeenDefaultRedisStopFraction {
+		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d maxFrac=%v stopFrac=%v", s.MaxReuseAge(), s.maxBytes, s.maxFrac, s.stopFrac)
+	}
+
+	cfg, err := ConfigFromEnv(Config{ProjectTTL: 2 * time.Hour}, envOf(map[string]string{
+		"FI_TRAJECTORY_DEDUP_MODE":        "on",
+		"FI_TRAJECTORY_MAX_REUSE_AGE":     "6h",
+		"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "128",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSeenStoreFor(cfg, nil)
+	if s.rSession != 3*time.Hour || s.rProject != time.Hour || s.MaxReuseAge() != 6*time.Hour {
+		t.Fatalf("reuse age: rSession=%s rProject=%s max=%s, want 3h/1h/6h", s.rSession, s.rProject, s.MaxReuseAge())
+	}
+	if s.maxBytes != 128<<20 {
+		t.Fatalf("maxBytes=%d, want %d", s.maxBytes, 128<<20)
+	}
+
+	// A copy committed 7h ago is past the 6h bound: it is written again, not
+	// reused (with the old 24h default it would still be reused).
+	t0 := time.Unix(43200*40000, 0)
+	now := t0
+	s.nowFn = func() time.Time { return now }
+	items := []Item{{ProjectID: "11111111-1111-4111-8111-111111111111", ScopeID: "sess", ItemHash: strings.Repeat("b", 32), Content: "x"}}
+	s.MarkCommitted(context.Background(), items)
+	if newItems, reused, _ := s.CheckNew(context.Background(), items); len(newItems) != 0 || reused != 1 {
+		t.Fatalf("right after commit: new=%d reused=%d, want 0/1", len(newItems), reused)
+	}
+	now = t0.Add(7 * time.Hour)
+	if newItems, reused, _ := s.CheckNew(context.Background(), items); len(newItems) != 1 || reused != 0 {
+		t.Fatalf("7h later: new=%d reused=%d, want 1/0 (max_reuse_age=6h)", len(newItems), reused)
 	}
 }

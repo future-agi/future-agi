@@ -32,6 +32,9 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     floor_hour,
     witness_envelope_sql,
 )
+from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
+    trace_count_state_source,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _TRACE_ANY_SPAN_COLUMNS,
     _rendered_literal_bytes,
@@ -55,6 +58,9 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 from tracer.services.simulation_recordings import recording_resource_path_sql
 from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
@@ -73,7 +79,23 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "first_llm_provider",
     "first_llm_input",
     "first_llm_output",
+    "trace_rollup_tool_count",
+    "trace_rollup_failed_tool_count",
 )
+# What the rollup adds while the trajectory store is readable: the first LLM
+# span's pointers, so its content is hydrated with the page's root content.
+# Stripped by ``hydrate_trace_content_rows`` before any consumer sees a row.
+FIRST_LLM_POINTER_COLUMNS: tuple[str, ...] = (
+    "first_llm_span_id",
+    "first_llm_payload_encoding",
+    "first_llm_payload_envelope",
+    "first_llm_item_scope_id",
+    "first_llm_input_item_hashes",
+    "first_llm_output_item_hashes",
+    "first_llm_tool_def_hashes",
+    "first_llm_created_at",
+)
+FIRST_LLM_CONTENT_STATE_KEY = "_first_llm_content_state"
 
 
 def _blank_content(value: Any) -> bool:
@@ -103,8 +125,17 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
             row[column] = value
     # Only an explicit coverage result can replace a numeric root with NULL.
     # An absent/join-default rollup must still leave the root unchanged.
+    # cost_status / price_known carry price availability apart from the
+    # amount, so a client can tell unpriced usage from known free usage
+    # (an explicit or estimated $0). The rollup cost is NULL whenever any
+    # span's price is unknown, so there is no partial state to report.
     if rollup.get("trace_rollup_cost_unknown"):
         row["cost"] = None
+        row["cost_status"] = "unknown"
+        row["price_known"] = False
+    elif rollup.get("trace_rollup_cost") is not None:
+        row["cost_status"] = "known"
+        row["price_known"] = True
     capture = capture_coverage_from_counts(
         source_summary_present=bool(rollup.get("trace_rollup_source_summary_present")),
         request_count=int(rollup.get("trace_rollup_request_count") or 0),
@@ -119,12 +150,86 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
         if not (_blank_content(llm_input) and _blank_content(llm_output)):
             row["input"] = llm_input or ""
             row["output"] = llm_output or ""
+            llm_state = rollup.get(FIRST_LLM_CONTENT_STATE_KEY)
+            if llm_state:
+                # The row now shows the first LLM span's content.
+                row[_CONTENT_STATE_KEY] = llm_state
     for column, key in (
         ("model", "first_llm_model"),
         ("provider", "first_llm_provider"),
     ):
         if _blank_content(row.get(column)) and not _blank_content(rollup.get(key)):
             row[column] = rollup[key]
+    tool_count = int(rollup.get("trace_rollup_tool_count") or 0)
+    failed_tool_count = int(rollup.get("trace_rollup_failed_tool_count") or 0)
+    if tool_count > 0 and failed_tool_count == tool_count:
+        row["status"] = "ERROR"
+
+
+_CONTENT_STATE_KEY = "_content_state"
+
+
+def hydrate_trace_content_rows(
+    content_rows: list[dict[str, Any]],
+    query_fn: Any,
+    *,
+    state: Any,
+    surface: str,
+    project_id_fallback: str | None = None,
+) -> list[dict[str, Any]]:
+    """Hydrate a trace-list content replay in place, roots and first LLM
+    spans in one batched items read.
+
+    A root's ``input``/``output`` and ``attributes_extra`` are hydrated as
+    ``hydrate_span_dicts`` does. A rollup's ``first_llm_input`` /
+    ``first_llm_output`` (read only for a trace whose root has no content)
+    are hydrated from the ``FIRST_LLM_POINTER_COLUMNS`` in the same read;
+    the side states go to ``FIRST_LLM_CONTENT_STATE_KEY`` so
+    ``apply_trace_rollup`` carries them onto a row that falls back, and the
+    pointer columns are removed. A row without them is left as it was.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_STATE_KEY,
+        ENCODING_ITEMS_V1,
+        hydrate_span_dicts,
+    )
+
+    llm_rows: list[dict[str, Any]] = []
+    owners: list[dict[str, Any]] = []
+    for row in content_rows:
+        pointers = {col: row.pop(col, None) for col in FIRST_LLM_POINTER_COLUMNS}
+        if pointers["first_llm_payload_encoding"] != ENCODING_ITEMS_V1:
+            continue
+        llm_rows.append(
+            {
+                "id": pointers["first_llm_span_id"],
+                "project_id": str(row.get("project_id") or project_id_fallback or ""),
+                "payload_encoding": ENCODING_ITEMS_V1,
+                "payload_envelope": pointers["first_llm_payload_envelope"],
+                "item_scope_id": pointers["first_llm_item_scope_id"],
+                "input_item_hashes": pointers["first_llm_input_item_hashes"],
+                "output_item_hashes": pointers["first_llm_output_item_hashes"],
+                "tool_def_hashes": pointers["first_llm_tool_def_hashes"],
+                "created_at": pointers["first_llm_created_at"],
+                "input": row.get("first_llm_input"),
+                "output": row.get("first_llm_output"),
+            }
+        )
+        owners.append(row)
+    hydrate_span_dicts(
+        [*content_rows, *llm_rows],
+        query_fn,
+        project_id_fallback=project_id_fallback,
+        attr_key="attributes_extra",
+        state=state,
+        surface=surface,
+    )
+    for row, llm in zip(owners, llm_rows, strict=True):
+        row["first_llm_input"] = llm.get("input")
+        row["first_llm_output"] = llm.get("output")
+        if CONTENT_STATE_KEY in llm:
+            row[FIRST_LLM_CONTENT_STATE_KEY] = llm[CONTENT_STATE_KEY]
+    return content_rows
 
 
 @dataclass(frozen=True)
@@ -507,7 +612,9 @@ class _TraceRootReplayV2:
     def _root_replay_content_join_sql(self) -> str:
         return self._trace_tags_join_sql()
 
-    def _trace_rollup_join_sql(self, prefix: str) -> str:
+    def _trace_rollup_join_sql(
+        self, prefix: str, *, first_llm_refs: bool = False
+    ) -> str:
         """Join each page trace's whole-trace rollup onto its replayed root.
 
         A trace list row reads its root span, but a trace's usage and, for
@@ -540,6 +647,20 @@ class _TraceRootReplayV2:
             "project_id, observation_type, service_name, "
             "toStartOfHour(start_time), trace_id, id"
         )
+        first_llm_content = "input, output"
+        first_llm_pointers = ""
+        if first_llm_refs:
+            # The first LLM span's pointers ride in the same tuple as its
+            # content, so they always describe the version that was read.
+            first_llm_content = (
+                "input, output, toString(id), payload_encoding, payload_envelope, "
+                "item_scope_id, input_item_hashes, output_item_hashes, "
+                "tool_def_hashes, created_at"
+            )
+            first_llm_pointers = "".join(
+                f",\n                tupleElement(first_llm_content, {index}) AS {column}"
+                for index, column in enumerate(FIRST_LLM_POINTER_COLUMNS, start=3)
+            )
         # Reference each WITH scalar once in the final SELECT. The analyzer
         # re-resolves a scalar subquery at every reference (its value is cached,
         # its analysis is not), and first_llm_contents nests trace_rollup_rows,
@@ -556,7 +677,8 @@ class _TraceRootReplayV2:
                     rollup_prompt_tokens, rollup_completion_tokens,
                     rollup_first_llm_model, rollup_first_llm_provider,
                     rollup_first_llm_key, rollup_root_has_content,
-                    usage_cost_unknown, usage_source_summary_present, usage_request_count
+                    usage_cost_unknown, usage_source_summary_present, usage_request_count,
+                    rollup_tool_count, rollup_failed_tool_count
                 ))
                 FROM (
                     SELECT project_id, trace_id,
@@ -568,7 +690,8 @@ class _TraceRootReplayV2:
                         usage_metrics.6 AS usage_source_summary_present,
                         usage_metrics.7 AS usage_request_count,
                         rollup_first_llm_model, rollup_first_llm_provider,
-                        rollup_first_llm_key, rollup_root_has_content
+                        rollup_first_llm_key, rollup_root_has_content,
+                        rollup_tool_count, rollup_failed_tool_count
                     FROM (
                     SELECT
                         project_id,
@@ -592,7 +715,12 @@ class _TraceRootReplayV2:
                         countIf(
                             (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
                             AND (latest_input_length > 0 OR latest_output_length > 0)
-                        ) > 0 AS rollup_root_has_content
+                        ) > 0 AS rollup_root_has_content,
+                        countIf(observation_type = 'tool') AS rollup_tool_count,
+                        countIf(
+                            observation_type = 'tool'
+                            AND upperUTF8(latest_status) = 'ERROR'
+                        ) AS rollup_failed_tool_count
                     FROM (
                         SELECT
                             project_id,
@@ -607,6 +735,7 @@ class _TraceRootReplayV2:
                                 {usage_coverage_sql(attrs="attrs_string", include_summary=True)},
                                 {source_summary_sql(attrs="attrs_string")}), _version)
                                 AS latest_span,
+                            argMax(status, _version) AS latest_status,
                             id AS latest_id,
                             observation_type AS latest_observation_type,
                             latest_span.1 AS latest_start_time,
@@ -639,7 +768,7 @@ class _TraceRootReplayV2:
                 FROM (
                     SELECT
                         tuple({span_key}) AS content_key,
-                        argMax(tuple(input, output), _version) AS latest_content
+                        argMax(tuple({first_llm_content}), _version) AS latest_content
                     FROM {self.TABLE}
                     PREWHERE {project_filter}
                       AND observation_type = 'llm'
@@ -671,7 +800,9 @@ class _TraceRootReplayV2:
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
-                tupleElement(first_llm_content, 2) AS first_llm_output
+                tupleElement(first_llm_content, 2) AS first_llm_output,
+                tupleElement(rollup_row, 14) AS trace_rollup_tool_count,
+                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count{first_llm_pointers}
             FROM (
                 SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
                     first_llm_contents AS page_first_llm_contents
@@ -749,16 +880,18 @@ class _TraceRootReplayV2:
             ("project_version_id", "latest_project_version_id"),
             ("_version", "_root_version"),
         ]
+        with_pointers = False
         if content:
             fields += self._root_replay_content_fields()
             if include_trajectory:
                 from tracer.services.clickhouse.v2.trajectory_hydration import (
-                    TRAJECTORY_SPAN_COLUMNS,
-                    is_trajectory_store_read_enabled,
+                    TRAJECTORY_HYDRATION_COLUMNS,
+                    trajectory_read_state,
                 )
 
-                if is_trajectory_store_read_enabled():
-                    fields += [(col, col) for col in TRAJECTORY_SPAN_COLUMNS]
+                if trajectory_read_state().projects_pointers:
+                    with_pointers = True
+                    fields += [(col, col) for col in TRAJECTORY_HYDRATION_COLUMNS]
         else:
             fields += [
                 ("trace_name", "trace_name"),
@@ -813,6 +946,8 @@ class _TraceRootReplayV2:
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
                 selected.extend(TRACE_ROLLUP_COLUMNS)
+                if with_pointers:
+                    selected.extend(FIRST_LLM_POINTER_COLUMNS)
                 params[f"{prefix}_rollup_trace_identities"] = tuple(
                     dict.fromkeys(
                         (str(project), str(trace))
@@ -850,7 +985,7 @@ class _TraceRootReplayV2:
             ) AS replayed_root_versions
         ) AS latest_physical_roots
         {self._root_replay_content_join_sql() if content else ""}
-        {self._trace_rollup_join_sql(prefix) if trace_rollup else ""}
+        {self._trace_rollup_join_sql(prefix, first_llm_refs=with_pointers) if trace_rollup else ""}
         WHERE latest_is_deleted = 0
           {"" if runtime_cohort else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version}
@@ -2325,6 +2460,19 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         )
         if not normalized_trace_ids or not requested_keys:
             return "", {}
+        from tracer.services.clickhouse.v2.trajectory_sql import (
+            builder_project_ids,
+            refuse_promoted_attribute_sql,
+        )
+
+        # A promoted content key left attributes_extra on items_v1 rows (its
+        # value is in trajectory items) and the sentinels are not span data:
+        # refuse those columns while the store is readable.
+        refuse_promoted_attribute_sql(
+            requested_keys,
+            surface="trace_attribute_columns",
+            project_ids=builder_project_ids(self),
+        )
 
         if trace_identities is None:
             if self.project_ids is not None:
@@ -2428,11 +2576,31 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         """
         return query, params
 
-    @staticmethod
-    def _trace_tags_select_sql() -> str:
-        """Project tags from the bounded latest trace row, without a dictionary."""
+    def _saved_trace_tags_joined(self) -> bool:
+        """Whether this builder's trace tags read the saved tags: only with
+        ``FI_SAVED_TAGS_ENABLED`` on and the ``saved_tags`` table present.
+        Decided once per builder, so its select and its join always agree."""
 
-        return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
+        try:
+            return self._saved_trace_tags_join
+        except AttributeError:
+            self._saved_trace_tags_join: bool = saved_tags_joinable()
+            return self._saved_trace_tags_join
+
+    def _trace_tags_select_sql(self) -> str:
+        """Project the bounded latest trace row's tags, without a dictionary.
+
+        When the saved tags are joined (``_saved_trace_tags_joined``), a trace
+        with a saved row shows the saved tags instead (an explicit empty list
+        included)."""
+
+        if not self._saved_trace_tags_joined():
+            return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
+        return (
+            "if(ifNull(saved_trace_tags_id, '') != '', "
+            "ifNull(saved_trace_tags, '[]'), "
+            "ifNull(nullIf(latest_trace_tags, ''), '[]')) AS trace_tags"
+        )
 
     def _trace_tags_join_sql(self) -> str:
         """Resolve trace tags directly from the CH25 ``traces`` table.
@@ -2442,9 +2610,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         discard a latest tombstone, and join on both tenant and trace identity.
         This preserves the dictionary's missing-row ``[]`` contract while
         avoiding a runtime ``dictGet`` privilege dependency.
+
+        When the saved tags are joined (``_saved_trace_tags_joined``), a second
+        bounded join reads the latest live saved tags for the same page ids;
+        the select prefers it over the ingested tags.
         """
 
-        return f"""
+        ingested_join = f"""
         LEFT ANY JOIN (
             SELECT
                 project_id AS trace_tags_project_id,
@@ -2459,6 +2631,24 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         ) AS latest_trace_tags_rows
           ON latest_physical_roots.project_id = trace_tags_project_id
          AND latest_physical_roots.trace_id = trace_tags_trace_id
+        """
+        if not self._saved_trace_tags_joined():
+            return ingested_join
+        saved_sql = saved_tags_select_sql(
+            project_predicate=self.project_filter_sql(),
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+            entity_filter=" AND entity_id IN %(content_trace_ids)s",
+        )
+        return f"""{ingested_join}
+        LEFT ANY JOIN (
+            SELECT
+                project_id AS saved_trace_tags_project_id,
+                entity_id AS saved_trace_tags_id,
+                latest_tags AS saved_trace_tags
+            FROM ({saved_sql})
+        ) AS saved_trace_tags_rows
+          ON latest_physical_roots.project_id = saved_trace_tags_project_id
+         AND latest_physical_roots.trace_id = saved_trace_tags_id
         """
 
     def build_user_id_query(
@@ -2772,6 +2962,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         *,
         root_row_metrics: bool = False,
         exact: bool = False,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
 
@@ -2785,17 +2976,28 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         raw path scales linearly with row count while the rollup stays
         O(hours × projects); the rollup is the only path that survives.
 
-        Slow path (with filters): fall back to v1's uniq over spans. The
-        rollup can't answer filtered counts because it doesn't know about
-        attribute-level filter predicates.
+        Slow path (with filters, ``exact`` or ``exclude_deleted``): fall back to
+        v1's uniq over spans. The rollup can't answer filtered counts because it
+        doesn't know about attribute-level filter predicates, and it never gives
+        back a root deleted after it was counted. The raw roots give one back
+        once its parts merge, or at once with ``exclude_deleted``.
         """
         # Fast-path: rollup-backed count is safe whenever the only filters
-        # the caller supplied are time bounds (the rollup is itself keyed by
-        # hour so the time range applies natively). Search/project_version
-        # and any attribute filter still require raw scan.
+        # the caller supplied are time bounds (whole hours come from the
+        # rollup, the partial hours at the edges from raw roots). Exclusions
+        # such as ``not_between`` cut inside the hours, so like search,
+        # project_version and any attribute filter they require a raw scan.
         non_time_filters = self._active_non_time_filters()
+        excludes_time = any(
+            self.is_datetime_complement_filter(item)
+            for item in self.filters
+            if isinstance(item, dict)
+        )
         if (
-            not non_time_filters
+            not exact
+            and not exclude_deleted
+            and not non_time_filters
+            and not excludes_time
             and not self.search
             and not self.project_version_id
             and self.simulation_filter == SIMULATION_FILTER_INCLUDE
@@ -2808,17 +3010,13 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
             params = dict(self.params)
             params["start_date"] = start_date
             params["end_date"] = end_date
-            # toStartOfHour requires DateTime, not String — explicitly cast
-            # the bound %(start_date)s / %(end_date)s. CH's clickhouse-connect
-            # binds Python datetime as ISO-8601 String which would otherwise
-            # fail toStartOfHour with ILLEGAL_TYPE_OF_ARGUMENT.
-            sql = """
+            # The window is the list's own ``[start, end)``: the rollup alone
+            # would count the whole hours the window starts and ends in.
+            source = trace_count_state_source(self.project_filter_sql())
+            sql = f"""
         SELECT uniqExactMerge(uniq_traces_state) AS total
-        FROM trace_count_rollup
-        WHERE project_id = %(project_id)s
-          AND hour >= toStartOfHour(toDateTime(%(start_date)s))
-          AND hour <  toStartOfHour(toDateTime(%(end_date)s)) + INTERVAL 1 HOUR
-            """
+        FROM {source}
+            """  # noqa: S608 - fragments built in code; values are bound
             # V2RewriteMixin appends the v2 SETTINGS to the returned SQL.
             return sql, params
 
@@ -2833,6 +3031,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         return super().build_count_query(
             root_row_metrics=root_row_metrics,
             exact=exact,
+            exclude_deleted=exclude_deleted,
         )
 
 
@@ -2846,7 +3045,10 @@ class TraceListQueryBuilderV2(V2RewriteMixin, _TraceListQueryBuilderV2Core):
 
 
 __all__ = [
+    "FIRST_LLM_CONTENT_STATE_KEY",
+    "FIRST_LLM_POINTER_COLUMNS",
     "TRACE_ROLLUP_COLUMNS",
     "TraceListQueryBuilderV2",
     "apply_trace_rollup",
+    "hydrate_trace_content_rows",
 ]

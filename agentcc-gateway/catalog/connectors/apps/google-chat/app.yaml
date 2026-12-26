@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-chat"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Chat"
 description: "List spaces, read threads, post messages, and inspect members via the Google Chat REST API v1."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://developers.google.com/workspace/chat/api/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.google.com/workspace/chat/api/reference/rest"

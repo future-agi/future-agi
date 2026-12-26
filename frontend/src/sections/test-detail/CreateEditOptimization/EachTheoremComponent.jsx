@@ -19,16 +19,16 @@ const EachTheoremComponent = ({ model }) => {
       <SvgColor
         sx={{
           color: "primary.main",
-          width: 16,
-          height: 16,
+          width: 14,
+          height: 14,
           marginTop: "2px",
         }}
         src={model?.icon}
       />
       <Box display="flex" flexDirection="column" flex="1">
         <Typography
-          fontSize={12}
-          lineHeight="20px"
+          fontSize={11}
+          lineHeight="18px"
           fontWeight="fontWeightMedium"
           color="text.primary"
           sx={{ mb: 0.25 }}

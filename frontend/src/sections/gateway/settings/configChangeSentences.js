@@ -39,6 +39,11 @@ const FIELDS = {
     per_key_tpm: limit("Token limit per key", PER_MINUTE_TOKENS),
     per_model_rpm: limit("Rate limit per model", PER_MINUTE_REQUESTS),
     per_user_rpm: limit("Rate limit per user", PER_MINUTE_REQUESTS),
+    default_output_tokens: {
+      label: "Output tokens assumed per request",
+      unit: "tokens",
+      zero: "none (the prompt alone is estimated)",
+    },
   },
   cache: {
     enabled: { label: "Response cache" },

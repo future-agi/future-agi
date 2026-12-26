@@ -378,6 +378,7 @@ async def grade_semantic(*, scope: SkillScope, attempt_id: UUID) -> list[dict]:
             messages=messages,
             tools=[],
             timeout_ms=remaining_ms,
+            priced_at=run.snapshot.get("priced_at"),
         )
     except SkillsHubError:
         return invalid
@@ -544,7 +545,9 @@ def reduce_results(
                 "expected_cases": len(cases),
                 "delta_percentage_points": (
                     None
-                    if diagnostic or not values
+                    if diagnostic
+                    or not values
+                    or (baseline == "base" and len(values) != len(cases))
                     else 100 * sum(values) / len(values)
                 ),
             }

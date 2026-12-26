@@ -5,7 +5,7 @@
 // catalogue), computed at read time, so a new matching run appears without
 // editing the board. Pure: the mock world and the page share these rules.
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
-import { aggValueOf } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
+import { assignCompetitionRanks } from "./boardStats";
 import {
   bestDir,
   declaredUnit,
@@ -43,6 +43,38 @@ export function columnOptions(defsByDataset) {
     }),
   );
   return [...byKey.values()];
+}
+
+/**
+ * Evals of one name say where they ran (`ran_in`, shown by metricTitle): every
+ * experiment keeps evaluators of its own, so a board can be offered several of
+ * one name. The experiment's name tells them apart, then the dataset's where
+ * the runs come from several (each has experiment names and run numbers of its
+ * own), then the run number. The server names a saved board's columns by the
+ * same rule (leaderboards.py, tell_apart).
+ * @param {object[]} defs column options, each with the ids of its `runs`
+ * @param {object[]} runs the runs of the chosen datasets (R1 rows), each with
+ *   its dataset's name as `dataset`
+ */
+export function tellApart(defs, runs) {
+  const byId = new Map(runs.map((r) => [r.run_id, r]));
+  const several = new Set(runs.map((r) => r.dataset)).size > 1;
+  const fields = ["experiment_name", ...(several ? ["dataset"] : []), "label"];
+  return fields.reduce((list, field) => {
+    const titles = list.map((d) =>
+      d.kind === "eval" ? metricTitle(d).toLowerCase() : null,
+    );
+    return list.map((d, i) => {
+      const title = titles[i];
+      if (!title || titles.indexOf(title) === titles.lastIndexOf(title))
+        return d;
+      const names = (d.runs ?? []).map((id) => byId.get(id)?.[field]);
+      const [first, ...rest] = new Set(names.filter(Boolean));
+      if (!first) return d;
+      const part = rest.length ? `${first} and ${rest.length} more` : first;
+      return { ...d, ran_in: d.ran_in ? `${d.ran_in}, ${part}` : part };
+    });
+  }, defs);
 }
 
 /** The direction a column ranks in: best first. */
@@ -87,12 +119,11 @@ export function normalizeSort(sort, columns, defsByKey = {}) {
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
-/** The value a run shows in a column: the leaderboard's own aggregate rule. */
-export const runColumnValue = (run, def) => (def ? aggValueOf(run, def) : null);
-
 /**
- * Rank rows by the sort column. Rows without a value there are left out of
- * the ranking (counted, never hidden silently). Ties keep the label order.
+ * Rank rows by the sort column using standard competition ranking (1, 1, 3):
+ * tied values share the same rank (`1 + count strictly better`), matching the
+ * run drawer. Rows without a value there are left out of the ranking (counted,
+ * never hidden silently). Ties keep deterministic dataset/label display order.
  * @returns {{rows: object[], noValue: object[]}}
  */
 export function rankRows(rows, sort) {
@@ -112,7 +143,7 @@ export function rankRows(rows, sort) {
       }),
   );
   return {
-    rows: withValue.map((r, i) => ({ ...r, rank: i + 1 })),
+    rows: assignCompetitionRanks(withValue, sort),
     noValue,
   };
 }

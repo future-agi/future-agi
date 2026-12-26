@@ -40,7 +40,7 @@ const ChatRightPanel = ({
   onAction,
   hideAnnotationTab = false,
 }) => {
-  const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const [chosenTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const isSimulate = data?.module === "simulate";
 
   // Prefer the conversation root span (same logic as VoiceRightPanel).
@@ -125,6 +125,10 @@ const ChatRightPanel = ({
     }
     return t;
   }, [hasScenarioData, hideAnnotationTab]);
+  // As in the voice drawer: a call without the chosen tab shows its analytics.
+  const currentTab = tabs.some((tab) => tab.value === chosenTab)
+    ? chosenTab
+    : TABS.ANALYTICS;
 
   // Eval normalization — mirrors VoiceRightPanel.normalizedEvals byte-for-byte
   // so the Evals pane renders consistently across both drawers. If this logic
@@ -273,7 +277,7 @@ const ChatRightPanel = ({
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={13} />
                 }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
@@ -376,7 +380,7 @@ const ChatRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAction("annotate")}
                     sx={{
                       borderColor: "divider",

@@ -1,14 +1,22 @@
 import React from "react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, within } from "src/utils/test-utils";
+import { enqueueSnackbar } from "src/components/snackbar";
 import QueueDetailView from "../queue-detail-view";
 
 const mocks = vi.hoisted(() => ({
   assignItems: vi.fn(),
   assignPending: false,
   annotators: null,
+  assignedUsers: [],
+  isDefaultQueue: false,
+  queueMode: "standard",
   navigate: vi.fn(),
   viewerRoles: ["manager"],
+  workspaceRole: undefined,
+  queueStatus: "active",
+  noItems: false,
+  updateStatus: vi.fn(),
   queryClient: {
     removeQueries: vi.fn(),
     invalidateQueries: vi.fn(),
@@ -35,6 +43,7 @@ vi.mock("@tanstack/react-query", async () => {
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     user: { id: "manager-1", email: "manager@example.com" },
+    role: mocks.workspaceRole,
   }),
 }));
 
@@ -64,8 +73,11 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     data: {
       id: "queue-1",
       name: "Bulk Queue",
-      status: "active",
-      viewer_role: mocks.viewerRoles[0],
+      mode: mocks.queueMode,
+      status: mocks.queueStatus,
+      auto_assign: false,
+      is_default: mocks.isDefaultQueue,
+      viewer_role: mocks.viewerRoles[0] ?? null,
       viewer_roles: mocks.viewerRoles,
       annotators: mocks.annotators ?? [
         {
@@ -93,18 +105,21 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     },
   }),
   useQueueItems: () => ({
-    data: {
-      results: [
-        {
-          id: "item-1",
-          status: "pending",
-          review_status: "pending_review",
-          source_type: "trace",
-          created_at: "2026-01-01T00:00:00Z",
+    data: mocks.noItems
+      ? { results: [], count: 0 }
+      : {
+          results: [
+            {
+              id: "item-1",
+              status: "pending",
+              review_status: "pending_review",
+              source_type: "trace",
+              assigned_users: mocks.assignedUsers,
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          count: 1,
         },
-      ],
-      count: 1,
-    },
     isLoading: false,
     fetchNextPage: vi.fn(),
     hasNextPage: false,
@@ -124,12 +139,19 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     mutate: vi.fn(),
     isPending: false,
   }),
-  useUpdateAnnotationQueueStatus: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAnnotationQueueStatus: () => ({
+    mutate: mocks.updateStatus,
+    isPending: false,
+  }),
 }));
 
 vi.mock("../../items/queue-items-table", () => ({
-  default: ({ onSelectToggle }) => (
+  default: ({ data, onItemClick, onSelectToggle, canManageItems }) => (
     <div>
+      <button type="button" onClick={() => onItemClick(data[0])}>
+        Open first item
+      </button>
+      {canManageItems && <button type="button">Remove item</button>}
       <label htmlFor="select-item-1">Item 1</label>
       <input
         id="select-item-1"
@@ -145,7 +167,7 @@ vi.mock("../../items/add-items-dialog", () => ({
 }));
 
 vi.mock("../export-to-dataset-dialog", () => ({
-  default: () => null,
+  default: ({ open }) => (open ? <p>Export dialog</p> : null),
 }));
 
 vi.mock("../queue-settings-tab", () => ({
@@ -154,6 +176,10 @@ vi.mock("../queue-settings-tab", () => ({
 
 vi.mock("../queue-analytics-tab", () => ({
   default: () => null,
+}));
+
+vi.mock("../pairwise-results-summary", () => ({
+  default: () => <div data-testid="pairwise-results" />,
 }));
 
 vi.mock("../queue-agreement-tab", () => ({
@@ -169,11 +195,282 @@ vi.mock("../automation-rules-tab", () => ({
   default: () => null,
 }));
 
+describe("QueueDetailView item click for a viewer who is not a manager", () => {
+  const someoneElse = {
+    id: "annotator-1",
+    name: "Alice",
+    email: "alice@example.com",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
+    mocks.viewerRoles = ["annotator"];
+  });
+
+  const openFirstItem = async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+    await user.click(screen.getByRole("button", { name: "Open first item" }));
+  };
+
+  it("opens an unassigned item of a default queue for an annotator", async () => {
+    mocks.isDefaultQueue = true;
+
+    await openFirstItem();
+
+    expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/annotations/queues/queue-1/annotate?itemId=item-1&mode=annotate",
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unassigned item of a queue that is not default", false, true, []],
+    ["a default queue item held by someone else", true, true, [someoneElse]],
+    ["a default queue item when they have no queue role", true, false, []],
+  ])("refuses %s", async (_case, isDefault, isAnnotator, assignedUsers) => {
+    mocks.isDefaultQueue = isDefault;
+    mocks.viewerRoles = isAnnotator ? ["annotator"] : [];
+    mocks.assignedUsers = assignedUsers;
+
+    await openFirstItem();
+
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "You cannot annotate items that are not assigned to you",
+      { variant: "warning" },
+    );
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("QueueDetailView of a pairwise queue", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
+    mocks.viewerRoles = ["manager"];
+    mocks.queueMode = "pairwise";
+  });
+  afterEach(() => {
+    mocks.queueMode = "standard";
+  });
+
+  const tabs = () =>
+    screen.getAllByRole("tab").map((tab) => tab.textContent.trim());
+
+  it("adds pairs and shows the votes beside the usual tabs", async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+
+    expect(screen.getByRole("button", { name: "Add pair" })).toBeVisible();
+    expect(tabs()).toEqual([
+      "Items",
+      "Settings",
+      "Analytics",
+      "Agreement",
+      "Rules",
+    ]);
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(screen.getByTestId("pairwise-results")).toBeInTheDocument();
+  });
+
+  it("does not ask for the votes when the viewer has no role in the queue", async () => {
+    const user = userEvent.setup();
+    mocks.viewerRoles = [];
+    render(<QueueDetailView />);
+
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+
+    expect(screen.queryByTestId("pairwise-results")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add pair" })).toBeNull();
+  });
+
+  it("changes nothing for an ordinary queue", async () => {
+    const user = userEvent.setup();
+    mocks.queueMode = "standard";
+    render(<QueueDetailView />);
+
+    expect(screen.getByRole("button", { name: "Add Items" })).toBeVisible();
+    expect(tabs()).toEqual([
+      "Items",
+      "Settings",
+      "Analytics",
+      "Agreement",
+      "Rules",
+    ]);
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+    expect(screen.queryByTestId("pairwise-results")).toBeNull();
+  });
+});
+
+describe("QueueDetailView tabs while the viewer's role is still loading", () => {
+  const selected = () => screen.getByRole("tab", { selected: true });
+
+  it("keeps the chosen tab when the manager's tabs come in", async () => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.viewerRoles = [];
+    const user = userEvent.setup();
+    const { rerender } = render(<QueueDetailView />);
+    expect(screen.queryByRole("tab", { name: "Settings" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Analytics" }));
+
+    mocks.viewerRoles = ["manager"];
+    rerender(<QueueDetailView />);
+    expect(screen.getByRole("tab", { name: "Settings" })).toBeInTheDocument();
+    expect(selected()).toHaveTextContent("Analytics");
+
+    // Without the role, a manager's tab falls back to the items.
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(selected()).toHaveTextContent("Settings");
+    mocks.viewerRoles = ["annotator"];
+    rerender(<QueueDetailView />);
+    expect(selected()).toHaveTextContent("Items");
+  });
+});
+
+describe("QueueDetailView export to a dataset", () => {
+  const REASON =
+    "Viewers can't add items to a dataset. Ask a workspace admin for Member access.";
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = [];
+    mocks.viewerRoles = ["manager"];
+  });
+  afterEach(() => {
+    mocks.workspaceRole = undefined;
+  });
+
+  const openMenu = async () => {
+    const user = userEvent.setup();
+    render(<QueueDetailView />);
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    return {
+      user,
+      toDataset: screen.getByRole("menuitem", { name: "Export to Dataset" }),
+    };
+  };
+
+  // The queue role does not count: the server asks for workspace write access.
+  it.each(["workspace_viewer", "Viewer"])(
+    "is off for %s, who can still download",
+    async (role) => {
+      mocks.workspaceRole = role;
+      const { toDataset } = await openMenu();
+      expect(toDataset).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByLabelText(REASON)).toContainElement(toDataset);
+      expect(
+        screen.getByRole("menuitem", { name: "Download" }),
+      ).not.toHaveAttribute("aria-disabled");
+    },
+  );
+
+  // Undefined: the role has not loaded yet.
+  it.each(["workspace_member", "Member", undefined])(
+    "opens for %s",
+    async (role) => {
+      mocks.workspaceRole = role;
+      const { user, toDataset } = await openMenu();
+      await user.click(toDataset);
+      expect(screen.getByText("Export dialog")).toBeInTheDocument();
+    },
+  );
+});
+
+// A default queue can hold a manager row for a workspace viewer. The server
+// takes assign and bulk-review from the queue role alone; activating the queue
+// and adding or removing its items need workspace write access.
+describe("QueueDetailView for a queue manager, by workspace role", () => {
+  const ADD =
+    "Viewers can't add items to a queue. Ask a workspace admin for Member access.";
+  const REMOVE =
+    "Viewers can't remove items from a queue. Ask a workspace admin for Member access.";
+  const ACTIVATE =
+    "Viewers can't change a queue. Ask a workspace admin for Member access.";
+  const button = (name) => screen.getByRole("button", { name });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.annotators = null;
+    mocks.assignPending = false;
+    mocks.viewerRoles = ["manager"];
+    mocks.queueStatus = "paused";
+  });
+  afterEach(() => {
+    mocks.workspaceRole = undefined;
+    mocks.queueStatus = "active";
+    mocks.noItems = false;
+  });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "keeps for %s only what the server takes from the queue role",
+    async (role) => {
+      mocks.workspaceRole = role;
+      const user = userEvent.setup();
+      render(<QueueDetailView />);
+      await user.click(screen.getByLabelText("Item 1"));
+
+      [
+        ["Activate", ACTIVATE],
+        ["Add Items", ADD],
+        ["Remove Selected (1)", REMOVE],
+      ].forEach(([name, reason]) => {
+        expect(button(name)).toBeDisabled();
+        expect(screen.getByLabelText(reason)).toContainElement(button(name));
+      });
+      expect(screen.queryByRole("button", { name: "Remove item" })).toBeNull();
+      expect(button("Assign Selected (1)")).toBeEnabled();
+      expect(button("Approve Selected (1)")).toBeEnabled();
+    },
+  );
+
+  // Undefined: the role has not loaded yet.
+  it.each(["workspace_member", "Member", undefined])(
+    "takes nothing from %s",
+    async (role) => {
+      mocks.workspaceRole = role;
+      const user = userEvent.setup();
+      render(<QueueDetailView />);
+      await user.click(screen.getByLabelText("Item 1"));
+
+      ["Add Items", "Remove Selected (1)", "Remove item"].forEach((name) =>
+        expect(button(name)).toBeEnabled(),
+      );
+      await user.click(button("Activate"));
+      expect(mocks.updateStatus).toHaveBeenCalledWith({
+        id: "queue-1",
+        status: "active",
+      });
+    },
+  );
+
+  it.each([
+    ["workspace_viewer", false],
+    ["workspace_member", true],
+    [undefined, true],
+  ])("offers Add Items in an empty queue to %s: %s", (role, offered) => {
+    mocks.workspaceRole = role;
+    mocks.noItems = true;
+    render(<QueueDetailView />);
+
+    expect(screen.getByText("No items in this queue")).toBeInTheDocument();
+    expect(button("Add Items").disabled).toBe(!offered);
+    expect(Boolean(screen.queryByLabelText(ADD))).toBe(!offered);
+  });
+});
+
 describe("QueueDetailView bulk assignment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.assignPending = false;
     mocks.annotators = null;
+    mocks.assignedUsers = [];
+    mocks.isDefaultQueue = false;
     mocks.viewerRoles = ["manager"];
     mocks.assignItems.mockImplementation((_payload, options) => {
       options?.onSuccess?.();

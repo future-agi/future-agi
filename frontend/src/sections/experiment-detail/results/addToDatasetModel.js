@@ -192,8 +192,9 @@ export function latestExpectedOf(row) {
 
 const asText = (v) =>
   v == null ? null : typeof v === "string" ? v : JSON.stringify(v);
-// The grid's copy of a long output is cut and ends with `…`.
-const CUT_MARK = "…";
+// The grid's copy of a long output is cut and ends with `…`, an agent's one
+// answer (`{"response":"…"}`) inside its port.
+const CUT_MARK = /…(?:"\})?$/;
 
 /**
  * integration review 2 (DI-06 d): what `Use …'s output as the expected value`
@@ -224,9 +225,9 @@ export function expectedPlanOf({ rows, exampleIds, runId, trial = 1 }) {
     const now = asText(latestExpectedOf(row));
     if (out === now) plan.same.push(row);
     else if (
-      out.endsWith(CUT_MARK) &&
+      CUT_MARK.test(out) &&
       typeof now === "string" &&
-      now.startsWith(out.slice(0, -CUT_MARK.length))
+      now.startsWith(out.replace(CUT_MARK, ""))
     )
       plan.unsure.push(row);
     else plan.change.push(row);

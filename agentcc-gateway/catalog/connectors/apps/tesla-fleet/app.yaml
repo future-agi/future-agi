@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tesla-fleet"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tesla Fleet"
 description: "Manage commercial Tesla EV fleets, Powerwall energy sites, charging billing, and vehicle commands."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.tesla.com/docs/fleet-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.tesla.com/docs/fleet-api"

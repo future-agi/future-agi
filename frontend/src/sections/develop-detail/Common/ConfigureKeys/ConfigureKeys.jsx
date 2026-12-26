@@ -77,7 +77,7 @@ const ConfigureKeys = ({ open, onClose }) => {
                 alignItems: "center",
               }}
             >
-              <Typography fontWeight={600} fontSize="16px">
+              <Typography fontWeight={600} fontSize="14px">
                 API Key Configuration
               </Typography>
             </Box>
@@ -95,7 +95,7 @@ const ConfigureKeys = ({ open, onClose }) => {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>

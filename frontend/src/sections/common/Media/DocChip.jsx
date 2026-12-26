@@ -59,8 +59,8 @@ export default function DocChip({ mediaRef }) {
         }}
       >
         <Iconify
-          icon={pdf ? "mdi:file-pdf-box" : "mdi:file-document-outline"}
-          width={16}
+          icon={pdf ? "solar:document-text-linear" : "solar:document-linear"}
+          width={14}
           sx={{
             color: pdf ? "status.danger.fg" : "text.secondary",
             flexShrink: 0,

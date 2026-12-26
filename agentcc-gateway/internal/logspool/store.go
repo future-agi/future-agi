@@ -135,7 +135,6 @@ func (s *Store) metaOf(b *Batch) meta {
 const evictLua = `
 local function evict(id, keepSpend)
   local j = redis.call('HGET', KEYS[1], id)
-  if not j then return 0 end
   if keepSpend == 1 and redis.call('SISMEMBER', KEYS[3], id) == 0 then
     local m = redis.call('HGET', KEYS[4], id)
     if m then
@@ -149,12 +148,18 @@ local function evict(id, keepSpend)
       end
     end
   end
-  redis.call('HDEL', KEYS[1], id)
   redis.call('ZREM', KEYS[2], id)
   redis.call('SREM', KEYS[3], id)
   redis.call('HDEL', KEYS[4], id)
+  if not j then return 0, 0 end
+  local recs = 0
+  local ok, batch = pcall(cjson.decode, j)
+  if ok and type(batch) == 'table' and type(batch['entries']) == 'table' then
+    recs = #batch['entries']
+  end
+  redis.call('HDEL', KEYS[1], id)
   redis.call('DECRBY', KEYS[5], string.len(j))
-  return 1
+  return 1, recs
 end
 `
 
@@ -166,14 +171,19 @@ redis.call('HSET', KEYS[4], id, ARGV[5])
 redis.call('ZADD', KEYS[2], ARGV[6], id)
 local total = redis.call('INCRBY', KEYS[5], string.len(ARGV[4]))
 local evicted = 0
+local evictedRecords = 0
 local max = tonumber(ARGV[7])
 while total > max do
-  local oldest = redis.call('ZRANGE', KEYS[2], 0, 0)[1]
-  if not oldest or oldest == id then break end
-  evicted = evicted + evict(oldest, 1)
+  local candidates = redis.call('ZRANGE', KEYS[2], 0, 1)
+  local oldest = candidates[1]
+  if oldest == id then oldest = candidates[2] end
+  if not oldest then break end
+  local nb, nr = evict(oldest, 1)
+  evicted = evicted + nb
+  evictedRecords = evictedRecords + nr
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
-return evicted
+return {evicted, evictedRecords}
 `)
 
 // KEYS: b, t, d, s, bytes, lease. ARGV: tomb prefix, now ms, id, token, mode.
@@ -218,27 +228,32 @@ func (s *Store) do(ctx context.Context, fn func(rdb redis.UniversalClient) error
 
 // Put spools a sealed batch. Older batches are evicted, oldest first, until
 // the spool is within its size; their spend stays as tombstones. It returns
-// how many were evicted.
-func (s *Store) Put(ctx context.Context, b *Batch) (int, error) {
+// how many batches and log records were evicted.
+func (s *Store) Put(ctx context.Context, b *Batch) (evictedBatches, evictedRecords int, err error) {
 	raw, err := json.Marshal(b)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if int64(len(raw)) > s.maxBytes {
-		return 0, ErrTooLarge
+		return 0, 0, ErrTooLarge
 	}
 	m, err := json.Marshal(s.metaOf(b))
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	var evicted int
 	err = s.do(ctx, func(rdb redis.UniversalClient) error {
-		n, err := putScript.Run(ctx, rdb, []string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey()},
-			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes).Int()
-		evicted = n
-		return err
+		res, err := putScript.Run(ctx, rdb, []string{s.bKey(), s.tKey(), s.dKey(), s.sKey(), s.bytesKey()},
+			s.tombPrefix(), s.now().UnixMilli(), b.ID, raw, m, b.SpooledAt.UnixMilli(), s.maxBytes).Int64Slice()
+		if err != nil {
+			return err
+		}
+		if len(res) >= 2 {
+			evictedBatches = int(res[0])
+			evictedRecords = int(res[1])
+		}
+		return nil
 	})
-	return evicted, err
+	return evictedBatches, evictedRecords, err
 }
 
 // Lease is a held drain lease: a random token, renewed while held and

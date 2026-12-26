@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "signnow"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "1.0.1"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -42,7 +42,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "upstream.spec"
     url: "https://docs.signnow.com/docs/signnow/reference"

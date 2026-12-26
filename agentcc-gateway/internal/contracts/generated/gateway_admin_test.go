@@ -65,3 +65,70 @@ func TestOrgConfigContractRoundTripsIntoGatewayTenantConfig(t *testing.T) {
 		t.Fatalf("mcp server missing: %#v", runtime.MCP)
 	}
 }
+
+func TestMultiScopeRateLimitConfigRoundTripsIntoTenantConfig(t *testing.T) {
+	raw := []byte(`{
+		"rate_limiting": {
+			"enabled": true,
+			"global_rpm": 1000,
+			"global_tpm": 250000,
+			"global_rps": 50,
+			"global_max_concurrent": 40,
+			"default_output_tokens": 2048,
+			"per_key_rpm": 100,
+			"per_key_tpm": 20000,
+			"per_key_max_parallel": 5,
+			"defaults": {
+				"team": {"rpm": 400, "tpm": 100000, "rps": 20, "max_concurrent": 15},
+				"key": {"rps": 10},
+				"user": {"rpm": 30, "tpm": 5000, "rps": 2, "max_concurrent": 2},
+				"model": {"rpm": 200, "tpm": 80000, "rps": 15, "max_concurrent": 10},
+				"provider": {"rpm": 500, "tpm": 150000, "rps": 25, "max_concurrent": 20}
+			},
+			"teams": {"eng": {"rpm": 600, "max_concurrent": 25}},
+			"keys": {"gk_vip": {"rpm": 300, "tpm": 60000}},
+			"users": {"u_heavy": {"rpm": 10}},
+			"models": {"gpt-5": {"tpm": 40000, "max_concurrent": 4}},
+			"providers": {"openai": {"rpm": 300, "rps": 10, "max_concurrent": 12}}
+		}
+	}`)
+
+	var contract gatewayadmin.OrgConfig
+	if err := json.Unmarshal(raw, &contract); err != nil {
+		t.Fatalf("decode contract: %v", err)
+	}
+	encoded, err := json.Marshal(contract)
+	if err != nil {
+		t.Fatalf("encode contract: %v", err)
+	}
+	var runtime tenant.OrgConfig
+	if err := json.Unmarshal(encoded, &runtime); err != nil {
+		t.Fatalf("decode runtime: %v", err)
+	}
+	rl := runtime.RateLimiting
+	if rl == nil || !rl.Enabled {
+		t.Fatalf("rate_limiting missing: %#v", rl)
+	}
+	org := rl.EffectiveOrgBucket()
+	if org != (tenant.RateLimitBucket{RPM: 1000, TPM: 250000, RPS: 50, MaxConcurrent: 40}) {
+		t.Fatalf("org bucket = %+v", org)
+	}
+	if got := rl.EffectiveDefaultOutputTokens(); got != 2048 {
+		t.Fatalf("default_output_tokens = %d, want 2048", got)
+	}
+	// Key inherits legacy per_key_rpm/tpm/max_parallel plus defaults.key.rps, overridden by keys["gk_vip"].
+	vip := rl.ResolveBucket(tenant.RateLimitScopeKey, "gk_vip")
+	if vip != (tenant.RateLimitBucket{RPM: 300, TPM: 60000, RPS: 10, MaxConcurrent: 5}) {
+		t.Fatalf("vip key bucket = %+v", vip)
+	}
+	// Team override merges over defaults.team.
+	eng := rl.ResolveBucket(tenant.RateLimitScopeTeam, "eng")
+	if eng != (tenant.RateLimitBucket{RPM: 600, TPM: 100000, RPS: 20, MaxConcurrent: 25}) {
+		t.Fatalf("eng team bucket = %+v", eng)
+	}
+	// Provider override merges over defaults.provider.
+	openai := rl.ResolveBucket(tenant.RateLimitScopeProvider, "openai")
+	if openai != (tenant.RateLimitBucket{RPM: 300, TPM: 150000, RPS: 10, MaxConcurrent: 12}) {
+		t.Fatalf("openai provider bucket = %+v", openai)
+	}
+}

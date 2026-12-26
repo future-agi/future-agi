@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -27,6 +26,7 @@ import {
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { notify } from "src/sections/common/ux/toast";
 import { fmtCount } from "src/sections/common/format/fmt";
@@ -128,7 +128,7 @@ function Shell({
   testId,
 }) {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -159,7 +159,7 @@ function Shell({
           Download
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -587,7 +587,9 @@ function DatasetExportContent({
           </FormControl>
         )}
         {!splitsOn && !hasFilter ? (
-          <Typography typography="s2">All current rows</Typography>
+          <Typography typography="s2">
+            {isLatest ? "All current rows" : `All rows of v${version.number}`}
+          </Typography>
         ) : (
           <FormControl size="small" sx={{ flex: 1 }}>
             <Typography sx={labelSx}>Rows</Typography>

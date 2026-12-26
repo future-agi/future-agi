@@ -878,3 +878,52 @@ describe("SimulationTestMode exact snapshot pagination", () => {
     ).toBeEnabled();
   });
 });
+
+describe("SimulationTestMode transcript values", () => {
+  beforeEach(() => {
+    mocks.get.mockReset();
+    mocks.post.mockReset();
+    installInitialResponses();
+    const original = mocks.get.getMockImplementation();
+    mocks.get.mockImplementation((url, config) =>
+      url === endpoints.runTests.callExecutionDetail("call-1")
+        ? Promise.resolve({
+            data: {
+              ...call("call-1"),
+              simulation_call_type: "text",
+              transcript: [
+                {
+                  role: "user",
+                  content: "Where is order 2?\nIt was due Monday.",
+                },
+                { role: "assistant", content: "Order 2 ships today." },
+                { role: "user", content: "Thanks." },
+              ],
+            },
+          })
+        : original(url, config),
+    );
+  });
+
+  it("keeps the joined value, and shows each message on its own with no tooltip when expanded", async () => {
+    render(
+      <SimulationTestMode initialRunTestId="run-1" variables={["output"]} />,
+    );
+    const row = (await screen.findByText("call.user_chat_transcript"))
+      .parentElement;
+    const cell = within(row).getByText(
+      '"Where is order 2? It was due Monday. Thanks."',
+    );
+
+    fireEvent.click(cell);
+
+    expect(
+      within(row).getByText("Where is order 2? It was due Monday."),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("Thanks.")).toBeInTheDocument();
+
+    fireEvent.mouseOver(cell);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});

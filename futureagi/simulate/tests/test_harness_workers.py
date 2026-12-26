@@ -1689,6 +1689,88 @@ def test_a_recorded_timeline_places_the_call_s_messages_on_the_tool_calls_clock(
     assert said["Refund issued"] == "2024-11-01T09:50:11.200000+00:00"
 
 
+def test_a_tool_call_shown_at_a_text_call_s_end_keeps_the_clock_it_ran_on():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    started = datetime(2024, 11, 1, 9, 50, tzinfo=UTC)
+    start = started.timestamp()
+    call = SimpleNamespace(started_at=started)
+    # Ran 12 s in, after the 10 s call ended: shown at its end, kept as observed.
+    bounded = [
+        {
+            "name": "lookup",
+            "at": start + 12,
+            "start_time_ms": 10000,
+            "observed_start_time_ms": 12000,
+        },
+    ]
+    assert harness_workers._clock_start(call, bounded) == start
+    # A row that was never bounded reads as it always did.
+    unbounded = [{"name": "lookup", "at": start + 12, "start_time_ms": 12000}]
+    assert harness_workers._clock_start(call, unbounded) == start
+
+
+@pytest.mark.django_db
+def test_a_text_call_s_messages_keep_when_they_were_said_in_receipt_order(
+    user, workspace, storage, settings
+):
+    from django.utils import timezone
+
+    from simulate.models import CallExecution
+    from simulate.models.chat_message import ChatMessageModel
+    from simulate.tests.test_harness_versioning_picks import _create, _environment
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    run = _create(_environment(user, workspace, "workers-bounded", storage), key="b")
+    call = CallExecution.objects.filter(test_execution_id=run.test_execution_id).first()
+    # Written out of receipt order; the reply was said after the call ended.
+    for ordinal, role, text, offset, observed in (
+        (1, "assistant", "Refund issued", 10000, 12000),
+        (0, "user", "Refund order 1043", 4300, None),
+    ):
+        item = {"role": role, "content": text, "start_time_ms": offset}
+        if observed is not None:
+            item["observed_start_time_ms"] = observed
+        ChatMessageModel.objects.create(
+            call_execution=call,
+            role=role,
+            messages=[text],
+            content=[item],
+            session_id=f"alk-chat-{call.id}",
+            tool_calls=[],
+            receipt_ordinal=ordinal,
+            organization=call.test_execution.run_test.organization,
+            workspace=call.test_execution.run_test.workspace,
+        )
+    # A zero-span receipt stores every row at one instant.
+    ChatMessageModel.objects.filter(call_execution=call).update(
+        created_at=timezone.now()
+    )
+
+    # A rerun snapshot keeps the bounded time it displays, and when it was said.
+    kept = harness_workers.timed_messages(call)
+    assert kept == [
+        {
+            "speaker_role": "user",
+            "content": "Refund order 1043",
+            "start_time_ms": 4300,
+        },
+        {
+            "speaker_role": "assistant",
+            "content": "Refund issued",
+            "start_time_ms": 10000,
+            "observed_start_time_ms": 12000,
+        },
+    ]
+    # The worker record places each message on the clock it was said on.
+    assert harness_workers._transcript_said(kept) == [
+        (4300, "user", "Refund order 1043"),
+        (12000, "agent", "Refund issued"),
+    ]
+
+
 @pytest.mark.django_db
 def test_a_requester_with_no_organization_is_refused_before_any_call_is_read(
     django_assert_num_queries,
@@ -2283,6 +2365,64 @@ def test_a_row_that_cannot_be_told_apart_is_kept_rather_than_dropped():
     assert len(_searches(spans[:-1], [bare])) == 2
 
 
+def test_a_row_with_no_id_is_matched_by_time_to_a_call_whose_input_was_unread():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    # Only the stored preview of the span's input could be read: it holds the marker.
+    unread = _span(
+        "a",
+        "r",
+        "tool",
+        "search",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:02",
+        input=CONTENT_UNAVAILABLE_TEXT,
+        content_unavailable=["input"],
+    )
+    spans = [*_RESEARCH, unread]
+    rows = [_search_row("a", 2)]
+    events = worker_timeline(spans, [], run_key=RUN, traced_calls=rows)["events"]
+    # The marker is never compared with the row's input: the row is the span's call by
+    # time, shown once, with the row's input in place of the marker.
+    (call,) = [one for one in events if one["type"] == "tool_call"]
+    assert call["span_id"] == "a"
+    assert call["row"] == 0
+    assert call["input"] == {"q": "a"}
+    assert "content_unavailable" not in call
+    # Two rows in its time: the marker tells neither apart, so both are kept.
+    assert len(_searches(spans, [_search_row("b", 2), _search_row("a", 2)])) == 3
+
+
+def test_a_row_with_no_id_is_the_call_of_a_span_whose_output_was_unread():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    unread = _span(
+        "a",
+        "r",
+        "tool",
+        "search",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:02",
+        input=json.dumps({"q": "a"}),
+        output=CONTENT_UNAVAILABLE_TEXT,
+        content_unavailable=["output"],
+    )
+    spans = [*_RESEARCH, unread]
+    rows = [_search_row("a", 2, result={"hits": 3})]
+    events = worker_timeline(spans, [], run_key=RUN, traced_calls=rows)["events"]
+    # The marker is not an outcome that differs from the row's: one call, shown with
+    # the row's output in place of the marker.
+    (call,) = [one for one in events if one["type"] == "tool_call"]
+    assert call["span_id"] == "a"
+    assert call["row"] == 0
+    assert call["output"] == {"hits": 3}
+    assert "content_unavailable" not in call
+
+
 def test_a_sealed_hand_off_the_spans_did_not_show_is_kept_whatever_order_the_rows_come_in():
     spans = [
         *_RESEARCH[:2],
@@ -2697,6 +2837,79 @@ def test_a_hand_off_by_one_agent_is_not_taken_for_another_agent_s_hand_off_of_th
         for one in events
         if one["type"] == "delegated" and one["worker_id"] == f"{RUN}/researcher"
     ) == ["None", f"{RUN}/writer"]
+
+
+def _researcher_run(unread):
+    """The researcher's run, each side in `unread` read only as the marker."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    return _span(
+        "a1",
+        "t1",
+        "agent",
+        "researcher",
+        "2024-11-01T09:50:02",
+        "2024-11-01T09:50:19",
+        input=CONTENT_UNAVAILABLE_TEXT if "input" in unread else "find x",
+        output=CONTENT_UNAVAILABLE_TEXT if "output" in unread else "x found",
+        content_unavailable=list(unread),
+    )
+
+
+def test_a_hand_off_row_with_no_id_is_matched_by_time_to_a_span_whose_task_was_unread():
+    spans = [*_LAUNCHED, _researcher_run(["input"])]
+    events = worker_timeline(
+        spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=[_hand_off_row()]
+    )["events"]
+    # The marker is never compared with the row's task: the row is the span's hand-off
+    # by time, shown once, with the row's task in place of the marker.
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert (handed["span_id"], handed["row"], handed["task"]) == ("t1", 0, "find x")
+    # Two rows in its time: the marker tells neither apart, so both are kept.
+    rows = [_hand_off_row(arguments={"input": "find y"}), _hand_off_row()]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    assert [one["type"] for one in events].count("delegated") == 3
+
+
+def test_a_hand_off_row_with_no_id_is_the_hand_off_of_a_span_whose_answer_was_unread():
+    for unread in (["output"], ["input", "output"]):
+        events = worker_timeline(
+            [*_LAUNCHED, _researcher_run(unread)],
+            _RESEARCH_DECLARED,
+            run_key=RUN,
+            traced_calls=[_hand_off_row()],
+        )["events"]
+        # The marker is no answer that differs from the row's: one hand-off, shown
+        # with the row's task and answer.
+        (handed,) = [one for one in events if one["type"] == "delegated"]
+        (back,) = [one for one in events if one["type"] == "returned"]
+        assert (handed["row"], handed["task"]) == (0, "find x")
+        assert (back["row"], back["result"]) == (0, "x found")
+
+
+def test_a_hand_off_row_naming_its_span_gives_the_task_the_span_could_not_read():
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    spans = [*_LAUNCHED, _researcher_run(["input"])]
+    rows = [_hand_off_row(span_id="t1")]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert (handed["span_id"], handed["task"]) == ("t1", "find x")
+    # A row that kept no task leaves the marker as it is.
+    rows = [_hand_off_row(span_id="t1", arguments=None)]
+    events = worker_timeline(spans, _RESEARCH_DECLARED, run_key=RUN, traced_calls=rows)[
+        "events"
+    ]
+    (handed,) = [one for one in events if one["type"] == "delegated"]
+    assert handed["task"] == CONTENT_UNAVAILABLE_TEXT
 
 
 def test_a_transfer_recorded_on_the_agent_run_replaces_the_hand_off_of_its_launching_tool():
@@ -4522,6 +4735,102 @@ def test_each_worker_s_model_and_tokens_on_a_sealed_call_come_from_the_framework
     )
     # The supervisor's 1,500 tokens are no worker's.
     assert sum(one.get("tokens") or 0 for one in timeline["workers"]) == 900 + 345
+
+
+def test_a_tool_call_whose_input_could_not_be_read_keeps_the_marker_and_names_the_side():
+    """A compacted span whose input only its stored preview could be read of: the record keeps a fixed marker, never
+    the preview, and the tool call names the side, so comparing trials never reads the marker as the call's input."""
+    from dataclasses import replace
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_INLINE,
+        CONTENT_MISSING,
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    preview = "refund order A1 for 50, only the stored preview"
+    exported = [
+        _exported(
+            "r1", None, "agent", "Refund worker", {"graph.node.id": "Refund worker"}
+        ),
+        replace(
+            _exported("r2", "r1", "tool", "issue_refund", {}),
+            input=preview,
+            output='{"refund": "RF-7"}',
+            content_state=(CONTENT_MISSING, CONTENT_INLINE),
+        ),
+        replace(
+            _exported("r3", "r1", "tool", "send_reply", {}), input='{"text": "done"}'
+        ),
+    ]
+
+    events = worker_timeline(
+        [harness_workers._span_dict(one) for one in exported], DECLARED, run_key=RUN
+    )["events"]
+
+    calls = {one["tool"]: one for one in events if one["type"] == "tool_call"}
+    assert calls["issue_refund"]["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert calls["issue_refund"]["content_unavailable"] == ["input"]
+    assert calls["issue_refund"]["output"] == {"refund": "RF-7"}
+    assert calls["send_reply"]["input"] == {"text": "done"}
+    assert "content_unavailable" not in calls["send_reply"]
+    assert preview not in json.dumps(events, default=str)
+
+
+def test_a_sealed_row_matched_by_span_id_fills_in_the_sides_the_span_could_not_read():
+    """A sealed row recorded the call's input and output in full: where it names a span whose sides could only be
+    read as their stored previews, the call shows the row's input and output, and no side is flagged unreadable."""
+    from dataclasses import replace
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_MISSING,
+        CONTENT_UNAVAILABLE_TEXT,
+    )
+
+    preview = "refund order A1 for 50, only the stored preview"
+    exported = [
+        _exported(
+            "r1", None, "agent", "Refund worker", {"graph.node.id": "Refund worker"}
+        ),
+        replace(
+            _exported("r2", "r1", "tool", "issue_refund", {}),
+            input=preview,
+            output=preview,
+            content_state=(CONTENT_MISSING, CONTENT_MISSING),
+        ),
+    ]
+
+    def spans():
+        return [harness_workers._span_dict(one) for one in exported]
+
+    row = {
+        "name": "issue_refund",
+        "arguments": {"order": "A1", "amount": 50},
+        "result": {"refund": "RF-7"},
+        "ok": True,
+        "at": 1_763_000_000.0,
+        "worker_id": "refund",
+        "span_id": "r2",
+    }
+
+    timeline = worker_timeline(spans(), DECLARED, run_key=RUN, traced_calls=[row])
+
+    (call,) = [one for one in timeline["events"] if one["type"] == "tool_call"]
+    assert call["span_id"] == "r2"
+    assert call["row"] == 0
+    assert call["input"] == {"order": "A1", "amount": 50}
+    assert call["output"] == {"refund": "RF-7"}
+    assert "content_unavailable" not in call
+
+    # A row that kept no input leaves the input flagged; its output still fills in.
+    kept_no_input = {**row, "arguments": None}
+    timeline = worker_timeline(
+        spans(), DECLARED, run_key=RUN, traced_calls=[kept_no_input]
+    )
+    (call,) = [one for one in timeline["events"] if one["type"] == "tool_call"]
+    assert call["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert call["content_unavailable"] == ["input"]
+    assert call["output"] == {"refund": "RF-7"}
 
 
 def test_a_worker_is_matched_by_its_id_before_any_name_and_an_ambiguous_name_is_undeclared():

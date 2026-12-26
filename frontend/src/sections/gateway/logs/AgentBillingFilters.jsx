@@ -12,12 +12,12 @@ import {
 import {
   BILLING_MODES,
   ERROR_CLASSES,
+  NO_AGENT_IN_LOG,
   POLICY_VARIANTS,
   STEPS,
   isKnownValue,
   labelOf,
 } from "./explorerLabels";
-import { isGatewayPageHidden } from "../shell/page-status";
 
 // The filter panel's agent and billing fields (explorerFilters.js). The panel
 // owns the values; each field reports a patch of the keys it edits.
@@ -140,10 +140,9 @@ const OWN_KEY_ONLY = Object.fromEntries(
 );
 
 // `managedBilling` false: no managed call can be listed, so Managed is not
-// offered (a value already applied from the URL is still listed). The
-// Policy variant field is offered only while the Policies page is shown:
-// with no policies, no request differs by its variant. An applied variant
-// is kept on Apply.
+// offered (a value already applied from the URL is still listed). A policy
+// variant is the one that served the request: Candidate only while the org's
+// routing config runs a staged rollout, Stable otherwise.
 const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
   <>
     <ChoiceField
@@ -152,14 +151,12 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
       value={value.billingMode}
       onChange={(billingMode) => onChange({ billingMode })}
     />
-    {!isGatewayPageHidden("policies") && (
-      <ChoiceField
-        label="Policy variant"
-        options={POLICY_VARIANTS}
-        value={value.policyVariant}
-        onChange={(policyVariant) => onChange({ policyVariant })}
-      />
-    )}
+    <ChoiceField
+      label="Policy variant"
+      options={POLICY_VARIANTS}
+      value={value.policyVariant}
+      onChange={(policyVariant) => onChange({ policyVariant })}
+    />
     <Field label="Run ID">
       <TextField
         size="small"
@@ -195,6 +192,11 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
       placeholder="Any error class"
       helperText="Requests with at least one attempt in a picked class"
     />
+    <Typography typography="s2" color="text.secondary">
+      Category, policy variant, agent, step and error class search the last 30
+      days unless you choose a start time or a run. Requests stored before these
+      details were recorded do not match. {NO_AGENT_IN_LOG}
+    </Typography>
   </>
 );
 

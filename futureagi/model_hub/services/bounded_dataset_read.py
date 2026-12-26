@@ -8,9 +8,11 @@ the cross-request snapshot guarantees of ``dataset_table_snapshot``.
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
-from django.db import connection
+from django.db import connection, transaction
+from django.db.models.expressions import RawSQL
 
 from model_hub.services.dataset_read_limits import DATASET_READ_LIMITS
 from model_hub.services.dataset_table_snapshot import (
@@ -34,6 +36,45 @@ class BoundedDatasetReadLimitExceeded(RuntimeError):
 
 class BoundedDatasetPageDepthExceeded(ValueError):
     """A numbered page would require an excessive database offset scan."""
+
+
+@contextmanager
+def bounded_dataset_read():
+    """Keep SET LOCAL effective in autocommit and restore an enclosing read.
+
+    Releasing a successful savepoint does not undo SET LOCAL. Restore explicitly
+    on success; on failure atomic rolls back the savepoint (and its settings).
+    Never try to restore with SQL in an aborted transaction.
+    """
+    with transaction.atomic():
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW statement_timeout")
+                previous = cursor.fetchone()[0]
+        yield
+        if connection.vendor == "postgresql" and not connection.needs_rollback:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config(%s, %s, true)",
+                    ["statement_timeout", previous],
+                )
+
+
+def statement_timed_out(exc):
+    """Whether PostgreSQL cancelled the statement at the read's own timeout."""
+    cause = exc.__cause__ or exc
+    code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+    return code == "57014"
+
+
+def uuid_array(ids):
+    """Ids for an ``__in`` lookup as one array parameter, not one each."""
+    return RawSQL("SELECT unnest(%s::uuid[])", [[str(value) for value in ids]])
+
+
+def rows_with_ids(rows, ids):
+    """The rows a scan matched; the count, page and subqueries all repeat them."""
+    return rows.filter(id__in=uuid_array(ids))
 
 
 @dataclass(frozen=True)

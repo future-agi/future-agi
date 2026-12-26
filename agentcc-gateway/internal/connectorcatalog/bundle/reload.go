@@ -65,7 +65,7 @@ func (b *Bundle) Catalog() (*manifest.Catalog, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	cat, err := manifest.LoadDir(fsys)
+	cat, err := manifest.LoadBundleFS(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("bundle: its records are not a valid catalog:\n%w", err)
 	}

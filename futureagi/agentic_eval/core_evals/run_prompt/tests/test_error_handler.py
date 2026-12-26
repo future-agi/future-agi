@@ -24,25 +24,28 @@ def _raise_masked_api_key_error():
         raise TypeError("instance exception may not have a separate value")
 
 
-def _raise_generic_wrapper_api_key_error():
+def _raise_generic_wrapper_provider_error():
     try:
-        raise Exception(
-            "Authentication failed because the configured API key is invalid"
-        )
+        raise Exception("Rate limit exceeded for this model, retry shortly")
     except Exception as exc:
         raise RuntimeError("runprompt provider call failed") from exc
 
 
 @pytest.mark.unit
 def test_handle_api_error_unwraps_masked_api_key_error():
-    from agentic_eval.core_evals.run_prompt.error_handler import handle_api_error
+    from agentic_eval.core_evals.run_prompt.error_handler import (
+        AUTH_ERROR_USER_MESSAGE,
+        handle_api_error,
+    )
 
     try:
         _raise_masked_api_key_error()
     except Exception as exc:
         message = handle_api_error(exc, DummyLogger())
 
-    assert "Incorrect API key provided" in message
+    # A rejected key gets the fixed message, never the provider's text.
+    assert message == AUTH_ERROR_USER_MESSAGE
+    assert "sk-invalid" not in message
     assert "instance exception may not have a separate value" not in message
 
 
@@ -51,11 +54,11 @@ def test_handle_api_error_uses_api_signal_not_exact_wrapper_text():
     from agentic_eval.core_evals.run_prompt.error_handler import handle_api_error
 
     try:
-        _raise_generic_wrapper_api_key_error()
+        _raise_generic_wrapper_provider_error()
     except Exception as exc:
         message = handle_api_error(exc, DummyLogger())
 
-    assert message == "Authentication failed because the configured API key is invalid"
+    assert message == "Rate limit exceeded for this model, retry shortly"
 
 
 @pytest.mark.unit
@@ -104,6 +107,7 @@ def test_handle_api_error_unwraps_chained_provider_error(chain_attribute):
     import litellm
 
     from agentic_eval.core_evals.run_prompt.error_handler import (
+        AUTH_ERROR_USER_MESSAGE,
         _iter_exception_chain,
         handle_api_error,
     )
@@ -118,7 +122,9 @@ def test_handle_api_error_unwraps_chained_provider_error(chain_attribute):
     logger = CapturingLogger()
 
     assert list(_iter_exception_chain(wrapper)) == [wrapper, provider_error]
-    assert handle_api_error(wrapper, logger) == "Incorrect API key provided"
+    # The chained provider error is found (its provider and status are
+    # logged), and the returned message is the fixed one for a rejected key.
+    assert handle_api_error(wrapper, logger) == AUTH_ERROR_USER_MESSAGE
     assert logger.fields["provider"] == "openai"
     assert logger.fields["status_code"] == 401
 
@@ -243,20 +249,27 @@ def test_handle_api_error_still_accepts_plain_dict_context():
 
 @pytest.mark.unit
 def test_litellm_try_except_unwraps_masked_api_key_error():
-    from agentic_eval.core_evals.run_prompt.error_handler import litellm_try_except
+    from agentic_eval.core_evals.run_prompt.error_handler import (
+        AUTH_ERROR_USER_MESSAGE,
+        litellm_try_except,
+    )
 
     with pytest.raises(Exception) as exc_info:
         with litellm_try_except():
             _raise_masked_api_key_error()
 
-    assert "Incorrect API key provided" in str(exc_info.value)
-    assert "instance exception may not have a separate value" not in str(exc_info.value)
+    assert str(exc_info.value) == AUTH_ERROR_USER_MESSAGE
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__ is True
 
 
 @pytest.mark.unit
 def test_new_runprompt_path_formats_masked_api_key_error(simple_messages):
     from unittest.mock import patch
 
+    from agentic_eval.core_evals.run_prompt.error_handler import (
+        AUTH_ERROR_USER_MESSAGE,
+    )
     from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 
     class FailingHandler:
@@ -294,5 +307,6 @@ def test_new_runprompt_path_formats_masked_api_key_error(simple_messages):
         with pytest.raises(Exception) as exc_info:
             run_prompt._litellm_response_new()
 
-    assert "Incorrect API key provided" in str(exc_info.value)
-    assert "instance exception may not have a separate value" not in str(exc_info.value)
+    assert str(exc_info.value) == AUTH_ERROR_USER_MESSAGE
+    assert "sk-invalid" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None

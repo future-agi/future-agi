@@ -24,6 +24,13 @@ export const CONTRACTED_PROTOTYPE_PATHS = Object.freeze([
   "/model-hub/eval-templates/dag/execute-adhoc/",
   "/model-hub/eval-templates/{template_id}/dag/paths/",
   "/model-hub/eval-templates/{template_id}/composite/jury/",
+  // W7 remote scorers: served and published, but evals.remote ships hidden
+  // and no slot claims them (main ruling t37: REMOTE-E2E-001 has no walk yet).
+  "/model-hub/eval-templates/create-remote/",
+  "/model-hub/eval-templates/{template_id}/remote/",
+  "/model-hub/eval-templates/remote/test/",
+  "/model-hub/eval-templates/{template_id}/remote/score-run/",
+  "/model-hub/eval-templates/remote/jobs/{job_id}/",
   // F06 run control: the backend publishes resume; the XP claim backs it.
   "/model-hub/experiments/v2/{experiment_id}/resume/",
   // 708J published these and dropped their exceptions (71c17835b4: versions,

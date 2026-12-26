@@ -2328,3 +2328,83 @@ class TestReconcileHooks:
             (built.id,),
             (extended.id,),
         ]
+
+
+def test_a_sandbox_stop_is_scheduled_with_a_short_dispatch_deadline(monkeypatch):
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    seen = {}
+
+    def record(**kwargs):
+        seen.update(kwargs)
+
+    monkeypatch.setattr(nudge_tasks.stop_harness_nudge_sandbox, "apply_async", record)
+
+    nudge_tasks.schedule_sandbox_stop("conversation-1", "sandbox-1")
+
+    assert seen["task_id"] == "harness-nudge-sandbox-stop-sandbox-1"
+    assert seen["args"] == ["conversation-1", "sandbox-1"]
+    assert seen["dispatch_timeout_seconds"] == 2.0
+    assert seen["id_conflict_policy"] is WorkflowIDConflictPolicy.USE_EXISTING
+
+
+@pytest.mark.parametrize(
+    "schedule, task, call",
+    [
+        (
+            nudge_tasks.schedule_nudge_check_task,
+            nudge_tasks.check_harness_nudges,
+            ("environment-1",),
+        ),
+        (
+            nudge_tasks.schedule_fix_check,
+            nudge_tasks.check_harness_readiness_fix,
+            ("environment-1",),
+        ),
+        (
+            nudge_tasks.schedule_finish_turn,
+            nudge_tasks.finish_harness_nudge_turn,
+            ("conversation-1", 3),
+        ),
+        (
+            nudge_tasks.schedule_sandbox_stop,
+            nudge_tasks.stop_harness_nudge_sandbox,
+            ("conversation-1", "sandbox-1"),
+        ),
+    ],
+)
+def test_request_path_schedules_carry_the_short_dispatch_deadline(
+    monkeypatch, schedule, task, call
+):
+    seen = {}
+    monkeypatch.setattr(task, "apply_async", lambda **kwargs: seen.update(kwargs))
+
+    schedule(*call)
+
+    assert seen["dispatch_timeout_seconds"] == 2.0
+
+
+@pytest.mark.parametrize(
+    "schedule, task, call",
+    [
+        (
+            nudge_tasks.schedule_reconcile_task,
+            nudge_tasks.reconcile_harness_environment_nudges,
+            ("environment-1",),
+        ),
+        (
+            nudge_tasks.schedule_deferred_activations,
+            nudge_tasks.retry_harness_deferred_activations,
+            ("version-1",),
+        ),
+    ],
+)
+def test_schedules_without_a_deadline_omit_dispatch_timeout_seconds(
+    monkeypatch, schedule, task, call
+):
+    seen = {}
+    monkeypatch.setattr(task, "apply_async", lambda **kwargs: seen.update(kwargs))
+
+    schedule(*call)
+
+    assert "dispatch_timeout_seconds" not in seen

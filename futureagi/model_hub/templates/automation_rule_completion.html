@@ -53,6 +53,18 @@
         <td style="padding:7px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Duplicates skipped</td>
         <td style="padding:7px 0; text-align:right; font-family:'Inter',sans-serif; font-size:14px; color:#a1a1aa; font-weight:500; border-top:1px solid #1a1a1d;">{{ duplicates }}</td>
       </tr>
+      {% if failed %}
+      <tr>
+        <td style="padding:7px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Failed</td>
+        <td style="padding:7px 0; text-align:right; font-family:'Inter',sans-serif; font-size:14px; color:#ef4444; font-weight:500; border-top:1px solid #1a1a1d;">{{ failed }}</td>
+      </tr>
+      {% endif %}
+      {% if waiting %}
+      <tr>
+        <td style="padding:7px 0; font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.06em; text-transform:uppercase; color:#71717a; border-top:1px solid #1a1a1d;">Waiting for a later run</td>
+        <td style="padding:7px 0; text-align:right; font-family:'Inter',sans-serif; font-size:14px; color:#fafafa; font-weight:500; border-top:1px solid #1a1a1d;">{{ waiting }}</td>
+      </tr>
+      {% endif %}
     </table>
   </div>
 

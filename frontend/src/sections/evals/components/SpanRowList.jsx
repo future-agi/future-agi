@@ -102,7 +102,7 @@ const SpanRowList = ({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
               {/* Global index badge */}
@@ -120,7 +120,7 @@ const SpanRowList = ({
               >
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     color: "text.secondary",
                   }}
@@ -155,7 +155,7 @@ const SpanRowList = ({
               <Typography
                 variant="caption"
                 fontWeight={500}
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
                 noWrap
               >
                 {nameLabel}
@@ -173,7 +173,7 @@ const SpanRowList = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.secondary",
                       fontFamily: "monospace",
                     }}
@@ -198,7 +198,7 @@ const SpanRowList = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 600,
                       color:
                         span.status === "ERROR"
@@ -214,7 +214,7 @@ const SpanRowList = ({
               {span.total_tokens > 0 && (
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.tertiary",
                     fontVariantNumeric: "tabular-nums",
                   }}
@@ -226,7 +226,7 @@ const SpanRowList = ({
               {span.latency_ms != null && (
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.tertiary",
                     fontVariantNumeric: "tabular-nums",
                     ml: "auto",
@@ -309,7 +309,7 @@ const SpanRowList = ({
                             width: 120,
                             flexShrink: 0,
                             pt: 0.15,
-                            fontSize: "12px",
+                            fontSize: "11px",
                           }}
                         >
                           {k}
@@ -325,7 +325,7 @@ const SpanRowList = ({
                             <Typography
                               variant="caption"
                               color="text.disabled"
-                              sx={{ fontSize: "12px" }}
+                              sx={{ fontSize: "11px" }}
                             >
                               —
                             </Typography>
@@ -345,7 +345,7 @@ const SpanRowList = ({
                               variant="caption"
                               color="primary.main"
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 wordBreak: "break-all",
                               }}
                             >

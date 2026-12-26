@@ -380,7 +380,7 @@ const TurnRow = memo(function TurnRow({
       </Typography>
     );
   } else if (markdown) {
-    body = <CellMarkdown spacing={0} fontSize={12} text={turn.text} />;
+    body = <CellMarkdown spacing={0} fontSize={11} text={turn.text} />;
   } else {
     body = (
       <Typography component="div" sx={plainTextSx}>
@@ -407,7 +407,7 @@ const TurnRow = memo(function TurnRow({
       <Stack direction="row" alignItems="center" spacing={0.75} sx={{ mb: 0.5 }}>
         <Iconify
           icon={role.icon}
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography
@@ -686,7 +686,7 @@ export default function SessionConversation({
                     color="inherit"
                     size="small"
                     startIcon={
-                      <Iconify icon="solar:arrow-right-up-linear" width={16} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={14} />
                     }
                     onClick={() =>
                       setOpenTrace({ traceId: row.trace_id, open: true })
@@ -808,7 +808,7 @@ export default function SessionConversation({
               disabled={total === 0 && input === query}
               onClick={() => stepMatch(-1)}
             >
-              <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-up-linear" width={14} />
             </IconButton>
             <IconButton
               size="small"
@@ -817,7 +817,7 @@ export default function SessionConversation({
               disabled={total === 0 && input === query}
               onClick={() => stepMatch(1)}
             >
-              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={14} />
             </IconButton>
           </Stack>
           {showScopeNotice && (

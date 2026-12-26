@@ -2,6 +2,7 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import {
   AlertTitle,
   Chip,
   Autocomplete,
+  createFilterOptions,
   MenuItem,
   Checkbox,
   CircularProgress,
@@ -31,9 +33,13 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import ConfirmDialog from "../components/ConfirmDialog";
+import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
+import { maskedKey } from "./maskedKey";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   gatewayConfigRefreshFailed,
   useUpdateProvider,
@@ -137,7 +143,7 @@ const AWS_REGIONS = [
 
 // A custom provider's name is its ID: model IDs are prefixed with it, keys
 // allow it by name, and saving under a name that exists replaces that provider.
-const customNameError = (value, existingNames) => {
+const customNameError = (value, existingNames, existingProviders = EMPTY_PROVIDERS) => {
   if (!value) return "Name is required";
   if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(value)) {
     return "Use lowercase letters, digits, - and _, starting with a letter or digit";
@@ -145,7 +151,14 @@ const customNameError = (value, existingNames) => {
   if (value !== "custom" && Object.hasOwn(PROVIDER_PRESETS, value)) {
     return `"${value}" is a built-in provider. Choose it from the Provider list, or use another name`;
   }
-  if (existingNames.includes(value)) {
+  const lowered = value.toLowerCase();
+  const matchedName = existingNames.find(
+    (entry) => String(entry).toLowerCase() === lowered,
+  );
+  if (matchedName) {
+    if (existingProviders[matchedName]?.enabled === false) {
+      return `A turned-off provider named "${value}" already exists. Use another name to avoid overwriting its saved key`;
+    }
     return `A provider named "${value}" already exists. Use another name, or edit that provider`;
   }
   return "";
@@ -192,6 +205,13 @@ const splitModelTokens = (value) =>
 // server-admitted response via serverModelIds. No second admission regex here.
 const normalizeModels = (list) =>
   Array.isArray(list) ? list.flatMap(splitModelTokens) : [];
+
+const filterModelIds = createFilterOptions();
+
+const VISIBLE_MODEL_CHIPS = 3;
+const MIN_MODEL_LIST_HEIGHT = 160;
+const TWO_MODEL_ROWS_HEIGHT = 72;
+const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -337,21 +357,33 @@ const AddProviderDialog = ({
   const connectedForAdd = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
+  // An explicit unknown card/preset id must never silently substitute another
+  // provider (e.g. OpenAI); keep the selection empty until the user chooses one.
+  const unknownInitialPreset = Boolean(
+    initialPreset && !PROVIDER_PRESETS[initialPreset],
+  );
   // A preset chosen from the Providers hub wins; otherwise the first
   // provider that is not connected yet.
-  const addDefaultName =
-    initialPreset && PROVIDER_PRESETS[initialPreset]
+  const addDefaultName = initialPreset
+    ? PROVIDER_PRESETS[initialPreset]
       ? initialPreset
-      : firstUnconnectedPreset(connectedForAdd);
+      : ""
+    : firstUnconnectedPreset(connectedForAdd);
   const [name, setName] = useState(addDefaultName);
   // Keep the picker available when arriving from Add, but hydrate the actual
   // connection and label its action as an edit. No write occurs on selection.
+  const disabledExistingProvider =
+    !editTarget &&
+    name !== "custom" &&
+    Object.hasOwn(existingProviders, name) &&
+    existingProviders[name]?.enabled === false;
   const provider = useMemo(
     () =>
       editTarget ||
       (name !== "custom" &&
       Object.hasOwn(existingProviders, name) &&
-      existingProviders[name]
+      existingProviders[name] &&
+      existingProviders[name].enabled !== false
         ? { name, config: existingProviders[name] }
         : null),
     [editTarget, existingProviders, name],
@@ -361,8 +393,16 @@ const AddProviderDialog = ({
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
   const missingConnectedConfig =
-    !isEditMode && name !== "custom" && connectedNames.includes(name);
+    !isEditMode &&
+    !disabledExistingProvider &&
+    name !== "custom" &&
+    connectedNames.some((entry) => String(entry).toLowerCase() === name.toLowerCase());
   const [modelInput, setModelInput] = useState("");
+  const [pickedDuringInput, setPickedDuringInput] = useState(false);
+  const [showAllModelChips, setShowAllModelChips] = useState(false);
+  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
+  const [modelListOpen, setModelListOpen] = useState(false);
+  const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
   const [baseUrl, setBaseUrl] = useState(
@@ -372,10 +412,15 @@ const AddProviderDialog = ({
   // Set once the API key field is left, so an empty required key says so
   // under the field without waiting for a save attempt.
   const [apiKeyTouched, setApiKeyTouched] = useState(false);
+  const [isUpdatingKey, setIsUpdatingKey] = useState(false);
+  const [isKeyDeleted, setIsKeyDeleted] = useState(false);
+  const [deleteKeyConfirmOpen, setDeleteKeyConfirmOpen] = useState(false);
   const [apiFormat, setApiFormat] = useState(
     PROVIDER_PRESETS[addDefaultName]?.apiFormat ?? "openai",
   );
-  const [apiPathPrefix, setApiPathPrefix] = useState(DEFAULT_API_PATH_PREFIX);
+  const [apiPathPrefix, setApiPathPrefix] = useState(
+    PROVIDER_PRESETS[addDefaultName]?.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX,
+  );
   const [models, setModels] = useState([]);
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
@@ -431,6 +476,8 @@ const AddProviderDialog = ({
   const [hasFetched, setHasFetched] = useState(false);
   // Kept out of `errors` so a failed fetch does not raise the Save-time summary.
   const [keyFetchError, setKeyFetchError] = useState("");
+  // The provider answered the typed key with an error, not with an empty list.
+  const [keyRefused, setKeyRefused] = useState(false);
   // A debounced fetch is armed but has not fired yet.
   const [fetchScheduled, setFetchScheduled] = useState(false);
   const fetchSeqRef = useRef(0);
@@ -464,6 +511,7 @@ const AddProviderDialog = ({
       setCurrentOmittedCount(0);
       setFetchError("");
       setKeyFetchError("");
+      setKeyRefused(false);
       setHasFetched(false);
       // A by-name fetch uses the stored credential; no key here to blame.
       const blameKey = !usingSavedKey;
@@ -490,7 +538,10 @@ const AddProviderDialog = ({
                 ? result?.error || "Provider returned no models"
                 : "";
             setFetchError(emptyReason);
-            if (emptyReason && blameKey) setKeyFetchError(KEY_FETCH_FAILED);
+            if (emptyReason && blameKey) {
+              setKeyFetchError(KEY_FETCH_FAILED);
+              setKeyRefused(authRejected || Boolean(result?.error));
+            }
             fetched.forEach((m) => offeredModels.current.add(m));
             setModelOptions(fetched);
             const hasVerdict =
@@ -568,6 +619,8 @@ const AddProviderDialog = ({
       // from the previous one. Saved credentials are never put into inputs.
       fetchSeqRef.current += 1;
       setModelInput("");
+      setPickedDuringInput(false);
+      setShowAllModelChips(false);
       setModelOptions([]);
       setFetchError("");
       setKeyFetchError("");
@@ -586,6 +639,9 @@ const AddProviderDialog = ({
       setBaseUrl(c.base_url ?? c.baseUrl ?? "");
       setApiKey("");
       setApiKeyTouched(false);
+      setIsUpdatingKey(false);
+      setIsKeyDeleted(false);
+      setDeleteKeyConfirmOpen(false);
       // "typesafe" is the gateway's alias for System One; the select only
       // offers the canonical name. A decision preset's name only ever means
       // System One, so a credential pushed under it with another format (the
@@ -671,9 +727,41 @@ const AddProviderDialog = ({
   // Reset on close as well as an initial Add. Switching presets resets in its
   // handler, not an isEditMode effect that would put the picker back on OpenAI.
   useEffect(() => {
-    if (!open || !editTarget) resetForm();
+    if (!open || (!editTarget && (!initialPreset || !isEditMode))) resetForm();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPreset]);
+
+  // Clear a previous mutation error once the user edits any form input.
+  const prevInputKeyRef = useRef(null);
+  const inputSignature = JSON.stringify([
+    name,
+    customName,
+    baseUrl,
+    apiKey,
+    apiFormat,
+    apiPathPrefix,
+    models,
+    timeoutVal,
+    maxConcurrent,
+    awsAccessKeyId,
+    awsSecretAccessKey,
+    awsRegion,
+    awsSessionToken,
+    gcpProject,
+    gcpLocation,
+    serviceAccountJSON,
+  ]);
+  useEffect(() => {
+    if (
+      prevInputKeyRef.current !== null &&
+      prevInputKeyRef.current !== inputSignature &&
+      updateProvider.isError
+    ) {
+      updateProvider.reset?.();
+    }
+    prevInputKeyRef.current = inputSignature;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inputSignature]);
 
   const isAwsAuth = PROVIDER_PRESETS[name]?.authType === "aws";
   const isVertexAuth = PROVIDER_PRESETS[name]?.authType === "gcp";
@@ -681,6 +769,20 @@ const AddProviderDialog = ({
   // Azure lists catalogue models, not the deployment names a call must use.
   const requiresDeploymentIds = apiFormat === "azure";
   const keyIsOptional = allowsKeylessSystemOne(name, apiFormat, baseUrl);
+  const savedKeyMask = useMemo(
+    () => maskedKey(provider?.config?.key_hint),
+    [provider?.config?.key_hint],
+  );
+  const hasSavedApiKey =
+    isEditMode &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    (!keyIsOptional ||
+      Boolean(
+        savedKeyMask ||
+          provider?.config?.api_key ||
+          provider?.config?.has_api_key,
+      ));
   const savedFor = isEditMode ? savedDestination.current : null;
   // Vertex's endpoint is built from the project and location on save.
   const savedVertex = savedFor ? vertexSettingsFromUrl(savedFor.baseUrl) : null;
@@ -790,7 +892,7 @@ const AddProviderDialog = ({
   useEffect(() => {
     if (!PROVIDER_MODEL_DISCOVERY_ENABLED || !open || !isEditMode || !provider)
       return;
-    if (apiKey.trim()) return;
+    if (apiKey.trim() || movesStoredKey) return;
     if (
       isAwsAuth ||
       isVertexAuth ||
@@ -817,6 +919,7 @@ const AddProviderDialog = ({
     apiPathPrefix,
     apiKey,
     apiFormat,
+    movesStoredKey,
     open,
     isEditMode,
     isAwsAuth,
@@ -827,6 +930,8 @@ const AddProviderDialog = ({
   const resetForm = () => {
     fetchSeqRef.current += 1;
     setModelInput("");
+    setPickedDuringInput(false);
+    setShowAllModelChips(false);
     const defaultPreset = PROVIDER_PRESETS[addDefaultName];
     setName(addDefaultName);
     setCustomName("custom");
@@ -837,6 +942,9 @@ const AddProviderDialog = ({
     );
     setApiKey("");
     setApiKeyTouched(false);
+    setIsUpdatingKey(false);
+    setIsKeyDeleted(false);
+    setDeleteKeyConfirmOpen(false);
     setApiFormat(defaultPreset?.apiFormat ?? "openai");
     setApiPathPrefix(defaultPreset?.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX);
     const builtIn = systemOneModelsFor(addDefaultName);
@@ -864,6 +972,7 @@ const AddProviderDialog = ({
     setServiceAccountJSON("");
     setErrors({});
     setSummaryDismissed(false);
+    updateProvider.reset?.();
     setAdvancedExpanded(false);
     setAdvancedFocus(null);
     offeredModels.current = new Set();
@@ -872,9 +981,14 @@ const AddProviderDialog = ({
     savedDestination.current = null;
   };
 
-  const handleClose = () => {
+  const closeDialog = () => {
     resetForm();
     onClose();
+  };
+
+  const handleClose = () => {
+    if (updateProvider.isPending) return;
+    closeDialog();
   };
 
   const handleProviderChange = (newName) => {
@@ -922,6 +1036,7 @@ const AddProviderDialog = ({
     if (!tokens.length) return;
     setModels((prev) => Array.from(new Set([...prev, ...tokens])));
     setModelInput("");
+    setPickedDuringInput(false);
   };
 
   // What the model rules below match on. The format rides along so the
@@ -985,26 +1100,86 @@ const AddProviderDialog = ({
     [pickerOptions, modelContext],
   );
 
+  const isSearchingModels = modelInput.trim() !== "";
+  const selectScope = useMemo(
+    () =>
+      isSearchingModels
+        ? filterModelIds(bulkSelectable, {
+            inputValue: modelInput,
+            getOptionLabel: (option) => option,
+          })
+        : bulkSelectable,
+    [isSearchingModels, bulkSelectable, modelInput],
+  );
+
   const allSelected =
-    bulkSelectable.length > 0 &&
-    bulkSelectable.every((m) => models.includes(m));
+    selectScope.length > 0 && selectScope.every((m) => models.includes(m));
+
+  const selectButtonLabel = isSearchingModels
+    ? `${allSelected ? "Deselect" : "Select"} ${selectScope.length} matching`
+    : allSelected
+      ? "Deselect all"
+      : `Select all ${selectScope.length}`;
 
   const handleSelectAll = () => {
-    if (allSelected) {
+    if (allSelected && isSearchingModels) {
+      const matching = new Set(selectScope);
+      setModels((prev) => prev.filter((m) => !matching.has(m)));
+    } else if (allSelected) {
       setModels([]);
     } else {
       // Union, not replacement: a tagged model the user picked on purpose, or
       // one restored from the saved config, must survive this.
-      setModels((prev) => Array.from(new Set([...prev, ...bulkSelectable])));
+      setModels((prev) => Array.from(new Set([...prev, ...selectScope])));
     }
+    setModelInput("");
+    setPickedDuringInput(false);
   };
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const field = modelFieldRef.current;
+    if (!modelListOpen || !content || !field) return;
+    const spaceBelowField = () =>
+      content.getBoundingClientRect().bottom -
+      field.getBoundingClientRect().bottom -
+      MODEL_LIST_GAP;
+    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
+      field.scrollIntoView?.({ block: "start" });
+    }
+    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
+  }, [modelListOpen, models]);
+
+  // Pending typed text that is not an exact (case-insensitive) match to any
+  // listed option and was not left over from picking an option during this
+  // search. Using exact match (not substring filtering) ensures unlisted IDs
+  // that are prefixes/substrings of listed IDs (e.g. `gpt-4` alongside
+  // `gpt-4o`) are committed rather than silently dropped.
+  const pendingUnlistedModels = useMemo(() => {
+    const trimmed = modelInput.trim();
+    if (!trimmed || pickedDuringInput) return [];
+    const lowered = trimmed.toLowerCase();
+    const exactMatch = autocompleteOptions.some(
+      (option) => option.toLowerCase() === lowered,
+    );
+    return exactMatch ? [] : splitModelTokens(trimmed);
+  }, [modelInput, pickedDuringInput, autocompleteOptions]);
 
   // A model the provider never offered was typed in by hand, overriding an
   // empty listing: the azure and custom presets are probed with a plain
   // `{base_url}/models` a working endpoint need not serve, so an empty list
   // there is no proof the key is bad. Derived, so removing the chip re-arms
   // the gate.
-  const manualModels = models.some((m) => !offeredModels.current.has(m));
+  const manualModels =
+    models.some((m) => !offeredModels.current.has(m)) ||
+    (PROVIDER_MODEL_DISCOVERY_ENABLED &&
+      pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
+
+  // Replacing the key of a provider that already has models: an address that
+  // lists none (many self-hosted ones do not) says nothing about the new key,
+  // so its models stand. A key the provider refused still holds Save.
+  const savedModelsStand =
+    isEditMode && savedLoadedCount > 0 && models.length > 0 && !keyRefused;
 
   const validate = (timeoutSeconds) => {
     const newErrors = {};
@@ -1013,7 +1188,11 @@ const AddProviderDialog = ({
       newErrors.name = "Provider name is required";
     }
     if (!isEditMode && name === "custom") {
-      const nameError = customNameError(customName.trim(), connectedNames);
+      const nameError = customNameError(
+        customName.trim(),
+        connectedNames,
+        existingProviders,
+      );
       if (nameError) newErrors.customName = nameError;
     }
 
@@ -1101,7 +1280,8 @@ const AddProviderDialog = ({
         apiKey.trim() &&
         hasFetched &&
         modelOptions.length === 0 &&
-        !manualModels
+        !manualModels &&
+        !savedModelsStand
       ) {
         newErrors.apiKey = KEY_FETCH_FAILED;
       }
@@ -1137,7 +1317,12 @@ const AddProviderDialog = ({
   };
 
   const handleSave = () => {
-    if (missingConnectedConfig || savedModelsPending || savedModelsFailed)
+    if (
+      disabledExistingProvider ||
+      missingConnectedConfig ||
+      savedModelsPending ||
+      savedModelsFailed
+    )
       return;
     const timeoutSeconds = parseTimeoutSeconds(timeoutVal);
     if (!validate(timeoutSeconds)) {
@@ -1164,7 +1349,7 @@ const AddProviderDialog = ({
       if (awsSessionToken.trim()) config.aws_session_token = awsSessionToken;
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
-    } else if (movesStoredKey) {
+    } else if (isKeyDeleted || movesStoredKey) {
       // Reached only for an endpoint that may be keyless (validate asks for
       // the key otherwise): an empty key clears the saved one, so it is not
       // carried to the new endpoint.
@@ -1182,8 +1367,28 @@ const AddProviderDialog = ({
         savedConnPool > 0
       )
         config.conn_pool_size = saved.conn_pool_size;
+      const savedWeight = Number(saved.weight);
+      if (
+        saved.weight != null &&
+        Number.isFinite(savedWeight) &&
+        savedWeight > 0
+      )
+        config.weight = saved.weight;
     }
-    if (models.length > 0) config.models = models;
+    // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
+    // when the user clicks Save without pressing Enter, while ignoring exact
+    // matches to listed options and leftover search text after picking an option.
+    const pendingManualModels = pendingUnlistedModels;
+    const modelsToSave =
+      pendingManualModels.length > 0
+        ? Array.from(new Set([...models, ...pendingManualModels]))
+        : models;
+    if (pendingManualModels.length > 0) {
+      setModels(modelsToSave);
+      setModelInput("");
+      setPickedDuringInput(false);
+    }
+    if (modelsToSave.length > 0) config.models = modelsToSave;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
     if (maxConcurrentTrimmed) {
@@ -1229,7 +1434,7 @@ const AddProviderDialog = ({
           }
           // A partial model save needs an explicit visible notice, not an
           // unqualified success followed by a closed dialog.
-          if (!dropped) handleClose();
+          if (!dropped) closeDialog();
         },
         onError: (err) => {
           enqueueSnackbar(
@@ -1252,8 +1457,18 @@ const AddProviderDialog = ({
       !isSystemOne &&
       (fetchScheduled || fetchModels.isPending));
 
-  // A typed key answered with an empty list; hand-entered models lift it.
-  const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
+  const canRefreshModels =
+    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    !isSystemOne &&
+    !requiresDeploymentIds &&
+    (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
+
+  // A typed key answered with an empty list; hand-entered models lift it, and
+  // so do the provider's saved ones unless the key was refused.
+  const typedKeyUnverified =
+    !isSystemOne && !!keyFetchError && !manualModels && !savedModelsStand;
 
   // Every saved model is held back (none could be loaded), so an edit may
   // save without models: the request leaves the list out and the server keeps
@@ -1372,7 +1587,8 @@ const AddProviderDialog = ({
   const activeBrandSrc = providerBrandSrc(activeBrand, theme.palette.mode);
 
   return (
-    <ClosableDialog
+    <>
+      <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -1440,6 +1656,25 @@ const AddProviderDialog = ({
             </Alert>
           )}
 
+          {!editTarget && unknownInitialPreset && !name && (
+            <Alert severity="warning" data-testid="unknown-preset-alert">
+              The &ldquo;{initialPreset}&rdquo; provider preset is not available
+              on this deployment. Choose a supported provider below or select
+              Custom / Self-hosted.
+            </Alert>
+          )}
+
+          {!editTarget && disabledExistingProvider && (
+            <Alert
+              severity="warning"
+              data-testid="disabled-provider-collision-alert"
+            >
+              A turned-off provider named &ldquo;{name}&rdquo; already exists
+              with saved settings. Choose another provider or edit the existing
+              entry from the list instead of overwriting its key.
+            </Alert>
+          )}
+
           {!editTarget && (isEditMode || missingConnectedConfig) && (
             <Alert severity="info">
               {isEditMode
@@ -1470,11 +1705,22 @@ const AddProviderDialog = ({
               error={!!errors.name}
               helperText={errors.name || <PresetNote preset={preset} />}
               SelectProps={{
-                MenuProps: { PaperProps: { sx: { maxHeight: 420 } } },
+                MenuProps: { PaperProps: { sx: { maxHeight: 420, pt: 0 } } },
               }}
             >
               {PROVIDER_GROUPS.flatMap((group) => [
-                <ListSubheader key={`group-${group.label}`}>
+                <ListSubheader
+                  key={`group-${group.label}`}
+                  sx={{
+                    typography: "s1",
+                    fontWeight: "fontWeightSemiBold",
+                    lineHeight: "28px",
+                    color: "text.primary",
+                    bgcolor: "background.muted",
+                    mx: "-4px",
+                    px: "12px",
+                  }}
+                >
                   {group.label}
                 </ListSubheader>,
                 ...group.ids.map((id) => (
@@ -1603,6 +1849,8 @@ const AddProviderDialog = ({
                 label="AWS Access Key ID"
                 fullWidth
                 required={!isEditMode || movesStoredKey}
+                autoComplete="off"
+                className={AUTH_REPLAY_MASK_CLASS}
                 value={awsAccessKeyId}
                 onChange={(e) => {
                   setAwsAccessKeyId(e.target.value);
@@ -1659,41 +1907,105 @@ const AddProviderDialog = ({
             <>
               {!optionalBaseUrl && baseUrlField}
 
-              <TextField
-                label="API key"
-                fullWidth
-                required={(!isEditMode || movesStoredKey) && !keyIsOptional}
-                type="password"
-                value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value);
-                  setErrors((prev) => ({ ...prev, apiKey: undefined }));
-                  // The refetch is debounced; drop the stale verdict now.
-                  setKeyFetchError("");
-                }}
-                placeholder={
-                  isEditMode && !movesStoredKey
-                    ? "Leave blank to keep current key"
-                    : preset.keyPlaceholder
-                }
-                onBlur={() => setApiKeyTouched(true)}
-                error={
-                  !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
-                }
-                helperText={
-                  errors.apiKey ||
-                  apiKeyBlurError ||
-                  keyFetchError ||
-                  (movesStoredKey && !apiKey.trim()
-                    ? keyIsOptional
-                      ? KEYLESS_MOVE_DROPS_KEY
-                      : REENTER_KEY_FOR_DESTINATION
-                    : undefined) ||
-                  (keyIsOptional
-                    ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
-                    : undefined)
-                }
-              />
+              {hasSavedApiKey &&
+              !isUpdatingKey &&
+              !isKeyDeleted &&
+              !movesStoredKey ? (
+                <Stack spacing={1}>
+                  <TextField
+                    label="API key"
+                    fullWidth
+                    type="text"
+                    value={savedKeyMask ?? "••••••••"}
+                    className={AUTH_REPLAY_MASK_CLASS}
+                    InputProps={{
+                      readOnly: true,
+                    }}
+                    inputProps={{
+                      "aria-readonly": "true",
+                      onCopy: (e) => e.preventDefault(),
+                      onCut: (e) => e.preventDefault(),
+                      style: {
+                        userSelect: "none",
+                      },
+                    }}
+                    error={!!keyFetchError}
+                    helperText={
+                      keyFetchError ||
+                      "Saved API key cannot be edited, revealed, or copied."
+                    }
+                  />
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => {
+                        setIsUpdatingKey(true);
+                        setIsKeyDeleted(false);
+                        setApiKey("");
+                        setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                        setKeyFetchError("");
+                      }}
+                      data-testid="update-provider-key-btn"
+                    >
+                      Update key
+                    </Button>
+                    {keyIsOptional && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        onClick={() => setDeleteKeyConfirmOpen(true)}
+                        data-testid="delete-provider-key-btn"
+                      >
+                        Delete key
+                      </Button>
+                    )}
+                  </Stack>
+                </Stack>
+              ) : (
+                <TextField
+                  label="API key"
+                  fullWidth
+                  required={(!isEditMode || movesStoredKey) && !keyIsOptional}
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => {
+                    setApiKey(e.target.value);
+                    if (isKeyDeleted && e.target.value.trim()) {
+                      setIsKeyDeleted(false);
+                    }
+                    setErrors((prev) => ({ ...prev, apiKey: undefined }));
+                    // The refetch is debounced; drop the stale verdict now.
+                    setKeyFetchError("");
+                  }}
+                  placeholder={
+                    isEditMode && !movesStoredKey
+                      ? "Leave blank to keep current key"
+                      : preset.keyPlaceholder
+                  }
+                  onBlur={() => setApiKeyTouched(true)}
+                  error={
+                    !!errors.apiKey || !!apiKeyBlurError || typedKeyUnverified
+                  }
+                  helperText={
+                    errors.apiKey ||
+                    apiKeyBlurError ||
+                    keyFetchError ||
+                    (isKeyDeleted && !apiKey.trim()
+                      ? "Saved API key will be removed when you save changes."
+                      : undefined) ||
+                    (movesStoredKey && !apiKey.trim()
+                      ? keyIsOptional
+                        ? KEYLESS_MOVE_DROPS_KEY
+                        : REENTER_KEY_FOR_DESTINATION
+                      : undefined) ||
+                    (keyIsOptional
+                      ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
+                      : undefined)
+                  }
+                />
+              )}
             </>
           )}
 
@@ -1714,7 +2026,9 @@ const AddProviderDialog = ({
                 >
                   {models.length} selected
                 </Typography>
-                {modelsLoading && <CircularProgress size={14} sx={{ ml: 1 }} />}
+                {modelsLoading && !canRefreshModels && (
+                  <CircularProgress size={14} sx={{ ml: 1 }} />
+                )}
                 {hasFetched && modelOptions.length > 0 && (
                   <Typography
                     component="span"
@@ -1726,11 +2040,47 @@ const AddProviderDialog = ({
                   </Typography>
                 )}
               </Typography>
-              {modelOptions.length > 0 && (
-                <Button onClick={handleSelectAll}>
-                  {allSelected ? "Deselect all" : "Select all"}
-                </Button>
-              )}
+              <Stack direction="row" spacing={1} alignItems="center">
+                {canRefreshModels && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      modelsLoading ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : (
+                        <Iconify icon="solar:refresh-linear" width={14} />
+                      )
+                    }
+                    disabled={modelsLoading}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      doFetchModels({
+                        providerName:
+                          isEditMode && !apiKey.trim()
+                            ? provider?.name
+                            : undefined,
+                        url: baseUrl.trim(),
+                        key: apiKey.trim() || undefined,
+                        format: apiFormat,
+                        prefix: apiPathPrefix.trim(),
+                      })
+                    }
+                    data-testid="refresh-provider-models-btn"
+                  >
+                    Refresh models
+                  </Button>
+                )}
+                {modelOptions.length > 0 && (
+                  <Button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleSelectAll}
+                    disabled={modelsLoading || selectScope.length === 0}
+                  >
+                    {selectButtonLabel}
+                  </Button>
+                )}
+              </Stack>
             </Stack>
 
             {!PROVIDER_MODEL_DISCOVERY_ENABLED && (
@@ -1746,6 +2096,7 @@ const AddProviderDialog = ({
                 sx={{ mb: 1 }}
                 action={
                   <Button
+                    variant="outlined"
                     color="inherit"
                     onClick={() => loadSavedModels(provider.name)}
                   >
@@ -1764,22 +2115,70 @@ const AddProviderDialog = ({
               alignItems="flex-start"
             >
               <Autocomplete
+                ref={modelFieldRef}
                 multiple
                 freeSolo
                 fullWidth
-                autoSelect={PROVIDER_MODEL_DISCOVERY_ENABLED}
+                autoSelect={
+                  PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                  autocompleteOptions.length === 0
+                }
                 inputValue={modelInput}
-                onInputChange={(_, value) => setModelInput(value)}
+                onInputChange={(_, value, reason) => {
+                  if (reason !== "reset") {
+                    setPickedDuringInput(false);
+                    setModelInput(value);
+                  }
+                }}
+                onBlur={() => {
+                  if (
+                    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                    pendingUnlistedModels.length > 0
+                  ) {
+                    addManualModels(modelInput);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  const removesHiddenChip =
+                    event.key === "Backspace" &&
+                    !modelInput &&
+                    !showAllModelChips &&
+                    models.length > VISIBLE_MODEL_CHIPS;
+                  if (removesHiddenChip) {
+                    event.defaultMuiPrevented = true;
+                    setShowAllModelChips(true);
+                  }
+                }}
+                onOpen={() => setModelListOpen(true)}
+                onClose={() => setModelListOpen(false)}
+                ListboxProps={{
+                  style: modelListMaxHeight
+                    ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
+                    : undefined,
+                }}
                 disableCloseOnSelect
                 size="small"
                 sx={{
                   "&:hover .MuiAutocomplete-input, &.Mui-focused .MuiAutocomplete-input":
                     { minWidth: 30 },
+                  ...(showAllModelChips && {
+                    "& .MuiAutocomplete-inputRoot": {
+                      maxHeight: 160,
+                      overflowY: "auto",
+                    },
+                  }),
                 }}
                 options={autocompleteOptions}
                 value={models}
-                onChange={(_, val) => {
+                onChange={(_, val, reason) => {
+                  if (reason === "selectOption") {
+                    setPickedDuringInput(true);
+                  }
                   setModels(Array.from(new Set(normalizeModels(val))));
+                  if (reason === "createOption" || reason === "blur") {
+                    setPickedDuringInput(false);
+                    setModelInput("");
+                  }
                 }}
                 renderOption={(props, option, { selected }) => (
                   <li {...props} key={option}>
@@ -1793,27 +2192,51 @@ const AddProviderDialog = ({
                     )}
                   </li>
                 )}
-                renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip
-                      variant="outlined"
-                      label={
-                        <>
-                          <span>{option}</span>
-                          {responsesOnly.has(option) && (
-                            <EndpointTag label={RESPONSES_ONLY_TAG} />
-                          )}
-                          {decisionsOnly.has(option) && (
-                            <EndpointTag label={DECISIONS_ONLY_TAG} />
-                          )}
-                        </>
-                      }
-                      size="small"
-                      {...getTagProps({ index })}
-                      key={option}
-                    />
-                  ))
-                }
+                renderTags={(value, getTagProps) => {
+                  const hiddenCount = showAllModelChips
+                    ? 0
+                    : Math.max(value.length - VISIBLE_MODEL_CHIPS, 0);
+                  const shown = value.slice(0, value.length - hiddenCount);
+                  return [
+                    ...shown.map((option, index) => (
+                      <Chip
+                        variant="outlined"
+                        label={
+                          <>
+                            <span>{option}</span>
+                            {responsesOnly.has(option) && (
+                              <EndpointTag label={RESPONSES_ONLY_TAG} />
+                            )}
+                            {decisionsOnly.has(option) && (
+                              <EndpointTag label={DECISIONS_ONLY_TAG} />
+                            )}
+                          </>
+                        }
+                        size="small"
+                        {...getTagProps({ index })}
+                        key={option}
+                      />
+                    )),
+                    hiddenCount > 0 && (
+                      <Chip
+                        key="show-all-models"
+                        size="small"
+                        variant="outlined"
+                        label={`+${hiddenCount} more`}
+                        onClick={() => setShowAllModelChips(true)}
+                      />
+                    ),
+                    showAllModelChips && value.length > VISIBLE_MODEL_CHIPS && (
+                      <Chip
+                        key="show-fewer-models"
+                        size="small"
+                        variant="outlined"
+                        label="Show less"
+                        onClick={() => setShowAllModelChips(false)}
+                      />
+                    ),
+                  ];
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -2089,7 +2512,9 @@ const AddProviderDialog = ({
           borderColor: "divider",
         }}
       >
-        <Button onClick={handleClose}>Cancel</Button>
+        <Button onClick={handleClose} disabled={updateProvider.isPending}>
+          Cancel
+        </Button>
         {/* Held for the states a click could never get past. Each is explained
             on its own field, and each has a way out — pick or type a model, or
             enter a key that lists them. */}
@@ -2099,13 +2524,17 @@ const AddProviderDialog = ({
           onClick={handleSave}
           disabled={
             !name.trim() ||
+            disabledExistingProvider ||
             missingConnectedConfig ||
             (isAwsAuth && !awsRegion) ||
             updateProvider.isPending ||
             modelsLoading ||
             savedModelsFailed ||
             typedKeyUnverified ||
-            (models.length === 0 && !keepsHeldBackModels)
+            (models.length === 0 &&
+              (!PROVIDER_MODEL_DISCOVERY_ENABLED ||
+                pendingUnlistedModels.length === 0) &&
+              !keepsHeldBackModels)
           }
         >
           {modelsLoading
@@ -2120,6 +2549,23 @@ const AddProviderDialog = ({
         </Button>
       </DialogActions>
     </ClosableDialog>
+    <ConfirmDialog
+      open={deleteKeyConfirmOpen}
+      onClose={() => setDeleteKeyConfirmOpen(false)}
+      onConfirm={() => {
+        setDeleteKeyConfirmOpen(false);
+        setIsKeyDeleted(true);
+        setIsUpdatingKey(false);
+        setApiKey("");
+        setErrors((prev) => ({ ...prev, apiKey: undefined }));
+        setKeyFetchError("");
+      }}
+      title="Delete saved API key?"
+      message="This removes the saved API key when you save changes. You can enter a new key before saving."
+      confirmLabel="Delete key"
+      confirmColor="error"
+    />
+    </>
   );
 };
 

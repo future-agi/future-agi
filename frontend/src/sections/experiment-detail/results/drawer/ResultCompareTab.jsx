@@ -52,7 +52,7 @@ import { diffSource } from "../cells/OutputCell";
 import { outputTextOrNull } from "../outputText";
 // The reviewers' corrected answers on this row.
 import CorrectedOutputsBlock from "src/sections/develop-detail/Review/CorrectedOutputsBlock";
-// The pair's votes, turned off in this release; J / K move rows.
+// The pair's votes; J / K move rows.
 import PairVoteStrip from "src/sections/develop-detail/Review/PairVoteStrip";
 import { usePairVote } from "./usePairVote";
 // Input leads with the grid's preview field.
@@ -152,6 +152,7 @@ const ResultCompareTab = ({
   readOnly,
   rowIds,
   rowsFromOne,
+  pairwise,
 }) => {
   const navigate = useNavigate();
   // A3-14: `Show eval definitions` always there, collapsed, remembered.
@@ -206,6 +207,8 @@ const ResultCompareTab = ({
     runs,
     baselineId,
     focusedRunId,
+    pairwise,
+    readOnly,
   });
 
   const rerun = useRerunResultCells(datasetId, {
@@ -349,7 +352,6 @@ const ResultCompareTab = ({
                 aria-label="Diff vs"
                 sx={{
                   flexShrink: 0,
-
                 }}
               >
                 <ToggleButton value="off">Off</ToggleButton>
@@ -548,10 +550,12 @@ const ResultCompareTab = ({
           right={
             <Button
               size="small"
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+              endIcon={
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
+              }
               onClick={() =>
                 navigate(
-                  `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}&edit=expected`,
+                  `/dashboard/develop/${datasetId}?tab=data&row=${row.legacy_row_id ?? row.example_id}&edit=expected`,
                 )
               }
               sx={{ typography: "s2", color: "text.secondary" }}
@@ -584,7 +588,7 @@ const ResultCompareTab = ({
               sx={{
                 typography: "s3",
                 bgcolor: (t) => `${t.palette.warning.main}1F`,
-                color: "warning.dark",
+                color: "status.warning.fg",
               }}
             />
             <Button
@@ -609,10 +613,10 @@ const ResultCompareTab = ({
                 <Iconify
                   icon={
                     c.passed === true
-                      ? "mdi:check"
+                      ? "solar:check-linear"
                       : c.passed === false
-                        ? "mdi:close"
-                        : "mdi:minus"
+                        ? "solar:close-linear"
+                        : "solar:minus-linear"
                   }
                   width={16}
                   sx={{
@@ -654,8 +658,12 @@ const ResultCompareTab = ({
                 onClick={() => setShowDefs((v) => !v)}
                 startIcon={
                   <Iconify
-                    icon={showDefs ? "mdi:chevron-down" : "mdi:chevron-right"}
-                    width={16}
+                    icon={
+                      showDefs
+                        ? "solar:alt-arrow-down-linear"
+                        : "solar:alt-arrow-right-linear"
+                    }
+                    width={14}
                   />
                 }
                 sx={{ typography: "s2", px: 0.5 }}
@@ -703,9 +711,6 @@ const ResultCompareTab = ({
               exclusive
               value={mode}
               onChange={(_, v) => v && setMode(v)}
-              sx={{
-
-              }}
             >
               <ToggleButton value="formatted">Formatted</ToggleButton>
               <ToggleButton value="raw">Raw</ToggleButton>
@@ -792,7 +797,7 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setAddOpen(true)}
         >
           Add to dataset
@@ -801,7 +806,7 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="jam:write" width={14} />}
+          startIcon={<Iconify icon="solar:pen-new-square-linear" width={13} />}
           onClick={(e) => setQueueAnchor(e.currentTarget)}
         >
           Add to annotation queue
@@ -810,8 +815,8 @@ const ResultCompareTab = ({
           size="small"
           variant="outlined"
           disabled={readOnly}
-          startIcon={<Iconify icon="mdi:refresh" width={16} />}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setRerunAnchor(e.currentTarget)}
         >
           Re-run
@@ -869,7 +874,23 @@ const ResultCompareTab = ({
           anchorEl={queueAnchor}
           onClose={() => setQueueAnchor(null)}
           sourceType="dataset_row"
-          sourceIds={[row.example_id]}
+          sourceIds={[
+            row.row_id || row.legacy_row_id || row.id || row.example_id,
+          ].filter(Boolean)}
+          itemMetadata={{
+            example_id: row.example_id,
+            run_id: focusedRunId || runs?.[0]?.run_id || null,
+            experiment_id:
+              (runs || []).find((r) => r.run_id === focusedRunId)
+                ?.experiment_id ||
+              runs?.[0]?.experiment_id ||
+              null,
+            input: row.inputs ?? row.values ?? null,
+            output:
+              row.results?.[focusedRunId || runs?.[0]?.run_id]?.output ?? null,
+            scores:
+              row.results?.[focusedRunId || runs?.[0]?.run_id]?.scores ?? {},
+          }}
           itemName="row"
           onSuccess={() => setQueueAnchor(null)}
         />
@@ -889,6 +910,8 @@ ResultCompareTab.propTypes = {
   readOnly: PropTypes.bool,
   rowIds: PropTypes.array,
   rowsFromOne: PropTypes.bool,
+  /** usePairwise's answer with the column's `runIds` (pairVoteState). */
+  pairwise: PropTypes.object,
 };
 
 export default ResultCompareTab;

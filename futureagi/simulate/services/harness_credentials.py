@@ -6,6 +6,7 @@ from typing import Any
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from agentcc.services.credential_manager import reject_encrypted_prefix
 from simulate.models import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -144,6 +145,8 @@ def mint_secret_refs(
             f"unsupported secret purpose {purpose!r}; expected one of "
             f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
         )
+    for secret_value in secret_values.values():
+        reject_encrypted_prefix(secret_value)
     refs = {}
     for alias, secret_value in secret_values.items():
         key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
@@ -316,7 +319,7 @@ def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
     import base64
     import json
 
-    from simulate.credential_validation import check_credential_values
+    from simulate.credential_validation import is_valid_stored_credential_alias
     from simulate.services.hosted_harness import HostedHarnessError
 
     if not secret_value.startswith(_CREDENTIAL_FILE_PREFIX):
@@ -324,7 +327,7 @@ def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
     try:
         secret_document = json.loads(secret_value[len(_CREDENTIAL_FILE_PREFIX) :])
         alias = secret_document["name"]
-        if not isinstance(alias, str) or check_credential_values({alias: ""}):
+        if not is_valid_stored_credential_alias(alias):
             raise ValueError
         secret_content = base64.b64decode(secret_document["content"], validate=True)
     except (ValueError, KeyError, TypeError):

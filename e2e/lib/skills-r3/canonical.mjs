@@ -21,6 +21,11 @@ export function exactSet(actual, expected, label = 'set') {
   requireValue(new Set(expected).size === expected.length, `${label}: duplicate expected member`);
   requireValue(canonical([...actual].sort()) === canonical([...expected].sort()), `${label}: membership differs`);
 }
+/** The task-owned GCP project is set by the operator in CTXHUB_GCP_PROJECT; unset approves no GCP host. */
+export function approvedGcpProject() {
+  const project = process.env.CTXHUB_GCP_PROJECT?.trim();
+  return project || null;
+}
 export const SHA256 = /^[a-f0-9]{64}$/;
 export const COMMIT = /^[a-f0-9]{40}$/;
 export function token(value, field) {

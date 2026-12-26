@@ -509,6 +509,8 @@ def _agent_item(
     parents: Mapping[Any, Any],
     job: HostedHarnessJob,
     lineage: set[Any],
+    *,
+    held_elsewhere_ids: Collection[Any] | None = None,
 ) -> dict[str, Any]:
     from simulate.services.harness_agent_versions import (
         _held_elsewhere,
@@ -614,8 +616,12 @@ def _agent_item(
         and runtime.preflight_status != Status.DISCARDED
         and version.id != default_id
         and (asked_here or version.id in lineage)
-        and not _held_elsewhere(
-            version, getattr(runtime, "asked_for", None), environment_id
+        and (
+            version.id not in held_elsewhere_ids
+            if held_elsewhere_ids is not None
+            else not _held_elsewhere(
+                version, getattr(runtime, "asked_for", None), environment_id
+            )
         ),
         "candidate_state": None,
         "saved_without_check": False,
@@ -676,9 +682,14 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         .defer(*_PIECE_DEFERRED)
         .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
     )
-    from simulate.services.harness_agent_versions import _default_lineage
+    from simulate.services.harness_agent_versions import (
+        _default_lineage,
+        _held_elsewhere_ids,
+        requested_here,
+    )
     from simulate.services.harness_readiness.release import release_checks_for
     from simulate.services.harness_versioning import locked_versions
+    from simulate.services.harness_versioning.assembly import legacy_runtime
 
     # Two documents of each environment version, read in one query; never the rest.
     release = {
@@ -707,6 +718,28 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
     agent_default = default_agent_version_id(job)
+    Status = HarnessAgentVersionRuntime.PreflightStatus
+    held_candidates = [
+        version
+        for version in agents
+        if version.id != agent_default
+        and (runtime := runtimes.get(version.id)) is not None
+        and not legacy_runtime(runtime)
+        and runtime.preflight_status != Status.DISCARDED
+        and (
+            requested_here(
+                getattr(runtime, "asked_by", None),
+                getattr(runtime, "asked_for", None),
+                job.id,
+            )
+            or version.id in lineage
+        )
+    ]
+    held_elsewhere = (
+        _held_elsewhere_ids(job.id, held_candidates, runtimes)
+        if held_candidates
+        else set()
+    )
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         benchmark_upstream_update,
@@ -721,6 +754,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
                 parents,
                 job,
                 lineage,
+                held_elsewhere_ids=held_elsewhere,
             )
             for version in agents
         ],

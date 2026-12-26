@@ -1,4 +1,4 @@
-// OME-403: every script door (the Your code card, a waiting run's local
+// every script door (the Your code card, a waiting run's local
 // script command, the Upload results tile) follows this one switch. The
 // generated scripts (run_and_upload.py / run_and_upload.ts) call the
 // /model-hub/experiment-runs/ REST routes directly and install published

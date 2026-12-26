@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Chip,
@@ -25,6 +25,7 @@ import {
   errorTurnsOf,
   firstErrorOf,
 } from "src/sections/simulate/components/logs";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 import { SCORING_STATUS } from "../runs.constants";
 import {
@@ -58,6 +59,7 @@ import {
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
+import GraderVerdictReview from "./calibration/GraderVerdictReview";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
@@ -89,7 +91,7 @@ export function NavArrow({ icon, label, onClick, disabled }) {
           disabled={disabled}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         </IconButton>
       </span>
     </Tooltip>
@@ -119,14 +121,14 @@ export default function ChatCallDrawer({
   wide = false,
   runLive = false,
   runCompletedAt,
+  reviewable = false,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
+  const rootRef = useRef(null);
   useEffect(() => {
     if (shareOpen || traceOpen) return undefined;
     const onKeyDown = (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
-        return;
+      if (!takesArrowStep(e, rootRef.current)) return;
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -337,7 +339,7 @@ export default function ChatCallDrawer({
     : 0;
 
   return (
-    <Stack sx={{ height: "100%" }}>
+    <Stack ref={rootRef} sx={{ height: "100%" }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -375,7 +377,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="solar:copy-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -409,7 +411,7 @@ export default function ChatCallDrawer({
           >
             <Iconify
               icon="basil:share-outline"
-              width={16}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -417,7 +419,7 @@ export default function ChatCallDrawer({
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Iconify
             icon="solar:close-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle" }}
           />
         </IconButton>
@@ -654,7 +656,7 @@ export default function ChatCallDrawer({
             >
               <Iconify
                 icon="solar:close-circle-bold"
-                width={15}
+                width={14}
                 sx={{ color: "status.danger.solid", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s2", minWidth: 0 }}>
@@ -687,7 +689,7 @@ export default function ChatCallDrawer({
                 >
                   <Iconify
                     icon="solar:close-circle-bold"
-                    width={15}
+                    width={14}
                     sx={{
                       color: "status.danger.solid",
                       flexShrink: 0,
@@ -844,11 +846,35 @@ export default function ChatCallDrawer({
                 emptyMessage="No evaluations ran on this call."
                 showSpanColumn={false}
                 showFixWithFalcon={false}
-                showAddEvals={false}
+              />
+            )}
+            {side === "evals" && !attempt && (
+              <GraderVerdictReview
+                executionId={executionId}
+                callId={task.id}
+                reviewable={reviewable}
+                evals={evalResults
+                  .filter((result) => result.id)
+                  .map((result) => ({
+                    id: String(result.id),
+                    name: result.name,
+                    passed: result.passed ?? null,
+                  }))}
               />
             )}
 
-            {side === "messages" && (
+            {side === "messages" &&
+              !turns.length &&
+              (isLoading || switching ? (
+                <TranscriptSkeleton />
+              ) : (
+                <Typography
+                  sx={{ p: 2, typography: "s2", color: "text.subtitle" }}
+                >
+                  No messages captured for this conversation.
+                </Typography>
+              ))}
+            {side === "messages" && turns.length > 0 && (
               <Box
                 component="pre"
                 sx={{
@@ -891,6 +917,8 @@ export default function ChatCallDrawer({
   );
 }
 ChatCallDrawer.propTypes = {
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,

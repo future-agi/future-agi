@@ -13,9 +13,14 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportOptions from "./BulkExportOptions";
-import { SCHEDULE_ADMIN_NOTICE, refusalMessage } from "./exportScheduleAccess";
+import { fetchExportColumns } from "./bulkExportCatalog";
+import {
+  SCHEDULE_ADMIN_NOTICE,
+  requestErrorMessage,
+} from "./exportScheduleAccess";
 
 // Non-secret settings per destination type, sent as `destination`.
 const DESTINATION_FIELDS = {
@@ -54,6 +59,14 @@ const SECRET_FIELDS = {
   ],
 };
 const OPTIONAL_SECRETS = new Set(["private_key_passphrase"]);
+// The rows of one run; the 15 minutes and the two intervals are the server's
+// SETTLE_DELAY and window_start (futureagi/tracer/services/export_schedule.py).
+const WINDOW_HINTS = {
+  hourly:
+    "Each run exports the rows that started since the last run, up to 15 minutes before it starts. The first run covers the first full hour from now. If this view has a date range, no run goes back further than that range (at least two hours), so rows can be left out after failed runs or a pause.",
+  daily:
+    "Each run exports the rows that started since the last run, up to 15 minutes before it starts. The first run covers the first full day from now. If this view has a date range, no run goes back further than that range (at least two days), so rows can be left out after failed runs or a pause.",
+};
 
 // Mounted only while open, so cancelled changes and destination secrets are discarded.
 export default function BulkExportScheduleDialog({
@@ -76,11 +89,13 @@ export default function BulkExportScheduleDialog({
   );
   const [compression, setCompression] = useState(initialCompression);
   const [columns, setColumns] = useState([]);
+  const [pickAgain, setPickAgain] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [interval, setInterval] = useState("daily");
+  const [fileFormat, setFileFormat] = useState(format);
   const [destinationType, setDestinationType] = useState("s3");
   const [destination, setDestination] = useState({});
   const [credentials, setCredentials] = useState({});
@@ -93,16 +108,17 @@ export default function BulkExportScheduleDialog({
     let cancelled = false;
     setLoading(true);
     setError("");
-    axios
-      .get(endpoints.project.createBulkExport, {
-        params: {
-          project_id: projectId,
-          row_type: rowType,
-          filters: catalogFilters,
-        },
-      })
-      .then(({ data }) => {
-        if (!cancelled) setColumns(data.fields);
+    fetchExportColumns(projectId, rowType, catalogFilters)
+      .then((nextColumns) => {
+        if (cancelled) return;
+        setColumns(nextColumns);
+        const known = new Set(nextColumns.map((c) => c.id));
+        setFields((current) => {
+          if (!current) return current;
+          const kept = current.filter((id) => known.has(id));
+          if (!kept.length) setPickAgain(true);
+          return kept;
+        });
       })
       .catch(() => {
         if (!cancelled) setError("Could not load export fields. Please retry.");
@@ -163,7 +179,7 @@ export default function BulkExportScheduleDialog({
     } catch (requestError) {
       setConnection({
         ok: false,
-        message: refusalMessage(
+        message: requestErrorMessage(
           requestError,
           "Could not test the connection. Check the settings and retry.",
         ),
@@ -174,7 +190,12 @@ export default function BulkExportScheduleDialog({
   };
 
   const submit = async () => {
-    if (savingRef.current || readOnly) return;
+    if (
+      savingRef.current ||
+      readOnly ||
+      (fields !== null && fields.length === 0)
+    )
+      return;
     if (!schedule) {
       onApply(fields || [], compression);
       onClose();
@@ -189,7 +210,7 @@ export default function BulkExportScheduleDialog({
         row_type: rowType,
         filters,
         // Warehouses load uncompressed Parquet only.
-        format: warehouse ? "parquet" : format,
+        format: warehouse ? "parquet" : fileFormat,
         fields: fields || [],
         compression: warehouse ? "none" : compression,
         interval,
@@ -201,7 +222,7 @@ export default function BulkExportScheduleDialog({
       onClose();
     } catch (requestError) {
       setError(
-        refusalMessage(
+        requestErrorMessage(
           requestError,
           "Could not create export schedule. Check the destination and retry.",
         ),
@@ -249,6 +270,12 @@ export default function BulkExportScheduleDialog({
               onCompressionChange={setCompression}
             />
           )}
+          {pickAgain && Array.isArray(fields) && fields.length === 0 && (
+            <Typography variant="caption" role="status">
+              The fields picked before are not in this view any more. Pick
+              fields again.
+            </Typography>
+          )}
           {schedule && (
             <>
               <TextField
@@ -261,6 +288,9 @@ export default function BulkExportScheduleDialog({
                 <MenuItem value="hourly">Hourly</MenuItem>
                 <MenuItem value="daily">Daily</MenuItem>
               </TextField>
+              <Typography variant="body2" color="text.secondary">
+                {WINDOW_HINTS[interval]}
+              </Typography>
               <TextField
                 select
                 size="small"
@@ -272,6 +302,18 @@ export default function BulkExportScheduleDialog({
                 <MenuItem value="bigquery">BigQuery</MenuItem>
                 <MenuItem value="snowflake">Snowflake</MenuItem>
               </TextField>
+              {!warehouse && (
+                <TextField
+                  select
+                  size="small"
+                  label="File format"
+                  value={fileFormat}
+                  onChange={(event) => setFileFormat(event.target.value)}
+                >
+                  <MenuItem value="csv">CSV</MenuItem>
+                  <MenuItem value="parquet">Parquet</MenuItem>
+                </TextField>
+              )}
               {warehouse && (
                 <Typography variant="body2" color="text.secondary">
                   Rows are appended as uncompressed Parquet. The table is
@@ -295,6 +337,7 @@ export default function BulkExportScheduleDialog({
               ))}
               {SECRET_FIELDS[destinationType].map(([key, label, secret]) => (
                 <TextField
+                  {...replayBlockProps()}
                   key={`${destinationType}-${key}`}
                   size="small"
                   label={label}

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "particle-iot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Particle IoT"
 description: "Control Particle cellular and Wi-Fi edge fleets, OTA firmware rollouts, and device functions."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.particle.io/reference/cloud-apis/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.particle.io/reference/cloud-apis/api/"

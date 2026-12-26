@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sabre-travel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sabre"
 description: "Run Bargain Finder Max air shopping, PNR ticketing, hotel offers, and car rentals via Sabre."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.sabre.com/docs/rest_apis"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sabre.com/docs/rest_apis"

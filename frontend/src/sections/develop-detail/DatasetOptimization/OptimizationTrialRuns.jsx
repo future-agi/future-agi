@@ -65,10 +65,12 @@ const OptimizationTrialRuns = ({ optimization }) => {
         endpoints.develop.runPrompt.commitSavePrompt(w6.prompt.id),
         b.commit(version),
       );
-      await axios.put(
-        endpoints.develop.datasetRuns.baseline(w6.dataset_id),
-        b.baseline,
-      );
+      if (typeof endpoints?.develop?.datasetRuns?.baseline === "function") {
+        await axios.put(
+          endpoints.develop.datasetRuns.baseline(w6.dataset_id),
+          b.baseline,
+        );
+      }
       setPromoted({ version, label: best.label });
       queryClient.invalidateQueries();
       enqueueSnackbar(
@@ -147,8 +149,8 @@ const OptimizationTrialRuns = ({ optimization }) => {
             margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
           >
             <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-            <YAxis unit="%" domain={["auto", "auto"]} tick={{ fontSize: 11 }} />
+            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+            <YAxis unit="%" domain={["auto", "auto"]} tick={{ fontSize: 10 }} />
             <Tooltip />
             <Legend />
             <Line

@@ -23,10 +23,76 @@ RUNNER_RESERVED_ENVIRONMENT = frozenset(
     }
 )
 
+RUNTIME_STEERING_ENVIRONMENT = frozenset(
+    {
+        "BASH_ENV",
+        "CLAUDE_CONFIG_DIR",
+        "GCONV_PATH",
+        "GLIBC_TUNABLES",
+        "GODEBUG",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "LOCPATH",
+        "NLSPATH",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "NODE_REPL_EXTERNAL_MODULE",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "OPENSSL_CONF",
+        "OPENSSL_ENGINES",
+        "OPENSSL_MODULES",
+        "PERL5LIB",
+        "PERL5OPT",
+        "PWD",
+        "PYTHONBREAKPOINT",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONPLATLIBDIR",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONWARNINGS",
+        "RES_OPTIONS",
+        "RUBYLIB",
+        "RUBYOPT",
+        "SHELL",
+        "SSLKEYLOGFILE",
+        "TMPDIR",
+        "USER",
+        "VIRTUAL_ENV",
+    }
+)
+RUNTIME_STEERING_ENVIRONMENT_PREFIXES = (
+    "BUILDKIT_",
+    "BUILDX_",
+    "CLAUDE_CODE_",
+    "COMPOSE_",
+    "DOCKER_",
+    "DYLD_",
+    "GIT_",
+    "LD_",
+    "SSH_",
+    "XDG_",
+)
+TOOL_CREDENTIAL_PREFIXES = ("DOCKER_", "GIT_", "SSH_")
+TOOL_CREDENTIAL_SUFFIXES = (
+    "_PASSWORD",
+    "_PRIVATE_KEY",
+    "_TOKEN",
+    "_USER",
+    "_USERNAME",
+)
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
 MAX_ENV_CHOICES = 8
 MAX_CHOICE_NAMES = 20
+ENCRYPTED_PREFIX = "enc::"
+STORED_PREFIX_ERROR = "Credential value cannot start with the reserved storage prefix."
+
+
+def has_encrypted_prefix(value: object) -> bool:
+    """Whether ``value`` is a string starting with the stored ciphertext prefix."""
+    return isinstance(value, str) and value.lstrip().startswith(ENCRYPTED_PREFIX)
+
 
 _SENSITIVE_EXACT = frozenset(
     {
@@ -110,10 +176,42 @@ def is_sensitive_environment_name(name: object) -> bool:
     return False
 
 
-def is_runner_reserved_environment(name: str) -> bool:
-    """True for runner-owned or ALK_* environment names, case-insensitively."""
+def is_tool_credential_name(name: str) -> bool:
+    """True for customer credentials under GIT_*, SSH_*, or DOCKER_* prefixes."""
     key = str(name).strip().upper()
-    return key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_")
+    return key.startswith(TOOL_CREDENTIAL_PREFIXES) and key.endswith(
+        TOOL_CREDENTIAL_SUFFIXES
+    )
+
+
+def is_runner_reserved_environment(name: str) -> bool:
+    """True for runner-owned, runtime-steering, or ALK_* env names, case-insensitively."""
+    key = str(name).strip().upper()
+    if key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_"):
+        return True
+    if is_tool_credential_name(key):
+        return False
+    return key in RUNTIME_STEERING_ENVIRONMENT or key.startswith(
+        RUNTIME_STEERING_ENVIRONMENT_PREFIXES
+    )
+
+
+def is_valid_stored_credential_alias(name: object) -> bool:
+    """Structural and reserved check for already-stored credential envelopes.
+
+    The rule v1.68.0 stored values under: aliases that only became reserved under the
+    steering denylist (such as ``SSH_KEY`` or ``NODE_OPTIONS``) keep decoding on read,
+    adaptation, and composition paths; malformed names and runner/platform-owned names
+    are refused.
+    """
+    if not isinstance(name, str) or not name:
+        return False
+    if not name.replace("_", "").isalnum() or name[0].isdigit():
+        return False
+    key = name.strip().upper()
+    return key not in RUNNER_RESERVED_ENVIRONMENT and not key.startswith(
+        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    )
 
 
 def is_reserved_environment_name(name: object) -> bool:
@@ -179,18 +277,25 @@ def choice_label(names: Iterable[str]) -> str:
     return " or ".join(names)
 
 
-def check_variable_values(values: Mapping[str, object]) -> list[str]:
+def check_variable_values(
+    values: Mapping[str, object], *, allow_legacy_stored: bool = False
+) -> list[str]:
     """What is wrong with a map of variable values, by name; never a value."""
     if len(values) > 100:
         return ["at most 100 values may be stored at once"]
-    invalid = [
-        name
-        for name in values
-        if not name
-        or not name.replace("_", "").isalnum()
-        or name[0].isdigit()
-        or is_runner_reserved_environment(name)
-    ]
+    if allow_legacy_stored:
+        invalid = [
+            name for name in values if not is_valid_stored_credential_alias(name)
+        ]
+    else:
+        invalid = [
+            name
+            for name in values
+            if not name
+            or not name.replace("_", "").isalnum()
+            or name[0].isdigit()
+            or is_runner_reserved_environment(name)
+        ]
     if invalid:
         return [
             "invalid or runner-reserved environment names: "
@@ -203,12 +308,16 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
     )
     if secret_bytes > 1_048_576:
         return ["environment values may not exceed 1 MiB"]
+    if any(has_encrypted_prefix(value) for value in values.values()):
+        return [STORED_PREFIX_ERROR]
     return []
 
 
-def check_credential_values(values: Mapping[str, object]) -> list[str]:
+def check_credential_values(
+    values: Mapping[str, object], *, allow_legacy_stored: bool = False
+) -> list[str]:
     """Credential input problems by name, without exposing any values."""
-    problems = check_variable_values(values)
+    problems = check_variable_values(values, allow_legacy_stored=allow_legacy_stored)
     reserved = sorted(
         name for name in values if str(name).strip().upper().startswith("SIMULATOR_")
     )

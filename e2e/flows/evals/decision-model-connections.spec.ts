@@ -132,14 +132,17 @@ test('EVAL-E2E-012: a decision evaluator runs through the chosen direct or OpenR
       expect(groups[0].connections.map(c => c.is_available)).toEqual([false, false]);
     });
     await test.step('UI: author a new judge and choose native OpenAI', async () => {
-      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` && r.request().method() === 'POST', { timeout: UI_READY });
       await page.goto(`${E2E.appUrl}/dashboard/evaluations/create`, { waitUntil: 'domcontentloaded' });
+      const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+      await ui(llmTab).toBeVisible();
+      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` && r.request().method() === 'POST', { timeout: UI_READY });
+      await llmTab.click();
+      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
       const response = await draft;
       expect(response.status()).toBe(200);
       id = ((await response.json()) as Created).result.id;
+      await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${id}$`));
       await testInfo.attach('created-template', { contentType: 'application/json', body: JSON.stringify({ id, name, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
-      await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
-      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
       await page.locator('.ql-editor[contenteditable="true"]').first().fill('Does {{input}} explicitly confirm the requested action?');
       const picker = await openPicker(page);
       const selector = picker.getByRole('combobox', { name: `Connection for ${LABEL}`, exact: true });

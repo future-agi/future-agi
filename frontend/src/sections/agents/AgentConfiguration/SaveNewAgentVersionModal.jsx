@@ -62,8 +62,8 @@ const SaveNewAgentVersionModal = ({
             <Iconify
               icon="solar:close-linear"
               color="text.primary"
-              width={26}
-              height={26}
+              width={23}
+              height={23}
             />
           </IconButton>
         </Box>

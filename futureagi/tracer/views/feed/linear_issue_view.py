@@ -10,7 +10,7 @@ from typing import Any
 
 import structlog
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import F, Q
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -238,16 +238,16 @@ def _linear_connection_in_scope(organization, workspace):
         else:
             scope &= Q(workspace=workspace)
 
-    return (
-        IntegrationConnection.objects.filter(
-            scope,
-            platform=IntegrationPlatform.LINEAR,
-            deleted=False,
-        )
-        .exclude(status=ConnectionStatus.ERROR)
-        .order_by("-created_at")
-        .first()
-    )
+    qs = IntegrationConnection.objects.filter(
+        scope,
+        platform=IntegrationPlatform.LINEAR,
+        deleted=False,
+    ).exclude(status=ConnectionStatus.ERROR)
+    if workspace is None:
+        return qs.order_by(
+            F("workspace__is_default").desc(nulls_last=True), "-created_at"
+        ).first()
+    return qs.order_by("-created_at").first()
 
 
 def _linear_connection_for_request(request):
@@ -452,7 +452,27 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
         responses={200: LinearTeamsResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        connection = _linear_connection_for_request(request)
+        cluster_id = (request.query_params.get("cluster_id") or "").strip()
+        if cluster_id:
+            project_ids = resolve_requested_project_ids(request, None)
+            if project_ids is None:
+                return self._gm.forbidden_response("Access denied")
+            cluster = (
+                TraceErrorGroup.objects.filter(
+                    cluster_id=cluster_id,
+                    project_id__in=project_ids,
+                    target_type="error_feed",
+                )
+                .select_related("project__workspace")
+                .first()
+            )
+            connection = (
+                _linear_connection_for_cluster(request, cluster)
+                if cluster is not None
+                else None
+            )
+        else:
+            connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.success_response(
                 {

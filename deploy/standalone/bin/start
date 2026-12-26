@@ -5,11 +5,258 @@
 #                 docker compose run --rm app python manage.py create_user
 # A one-off command never touches /data state or starts a second supervisor
 # (a second Temporal server on the same SQLite file would corrupt it).
+#
+# Everything runs as uid 10001 (`futureagi`). The container starts as root
+# (the image's USER; docker-compose.yml also keeps only CHOWN, DAC_OVERRIDE,
+# FOWNER, SETGID, SETUID and SETPCAP) for one step: an install upgraded from
+# an image that ran as root has a root-owned /data, which is handed over here.
+# Then this script runs itself again as 10001 with no capabilities and an
+# empty bounding set (no-new-privileges keeps it that way). Started as 10001
+# directly (--user 10001), it skips that step and needs /data to be 10001's
+# already.
+# FI_STANDALONE_RUN_AS_ROOT=true keeps the legacy root mode instead
+# (docker-compose.dev.yml): supervisord as root for bind-mounted hot reload.
 set -euo pipefail
+
+# The image's `futureagi` and `objects` users (deploy/standalone/Dockerfile).
+STANDALONE_UID=10001
+STANDALONE_GID=10001
+OBJECTS_UID=18061
+OBJECTS_GID=18061
+# docker-compose.yml bind-mounts the gateway config and the GCP key here.
+STANDALONE_SECRETS_DIR=/etc/futureagi/secrets
 
 fail() {
   echo "[start] $*" >&2
   exit 1
+}
+
+is_true() {
+  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The bundled object store's command line (VersityGW, the same as
+# [program:objects] in supervisord.conf), run through bin/objects-store.
+# --versioning-dir keeps older object versions under /data/objects-versions:
+# without it VersityGW refuses bucket versioning, and with it object lock,
+# which the Omega Hub bucket needs (omega_hub/services/storage_provision.py).
+OBJECTS_COMMAND='/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:9007 --allow-any-region --health /minio/health/live --quiet posix --sidecar /data/objects-meta --versioning-dir /data/objects-versions /data/objects'
+
+# Sets FI_OBJECTS_LEGACY_MINIO: whether $1/objects holds the files of the
+# MinIO store that earlier releases bundled (it has a .minio.sys, the check
+# bin/objects-store makes). Such a tree stays exactly as it is, ownership and
+# modes included, until deploy/standalone/migrate-object-store moves it: the
+# release it came from reads it as it was. bin/objects-store runs as
+# `objects`, which may not be able to look inside it (v1.67 and earlier ran
+# MinIO as root on a 0700 directory), so the flag tells it.
+detect_legacy_minio() {
+  local dir="$1"
+  FI_OBJECTS_LEGACY_MINIO=false
+  if [ -e "$dir/objects/.minio.sys" ] || [ -L "$dir/objects/.minio.sys" ]; then
+    FI_OBJECTS_LEGACY_MINIO=true
+  fi
+  export FI_OBJECTS_LEGACY_MINIO
+}
+
+# Root step: the object store's directories under the data dir ($1) go to the
+# `objects` uid, mode 0700: /data/objects (unless it holds MinIO's files, see
+# detect_legacy_minio), /data/objects-meta and /data/objects-versions.
+prepare_object_store_dirs() {
+  local dir="$1" path
+  local -a dirs=("$dir/objects" "$dir/objects-meta" "$dir/objects-versions")
+  if [ "${FI_OBJECTS_LEGACY_MINIO:-false}" = true ]; then
+    dirs=("$dir/objects-meta" "$dir/objects-versions")
+  fi
+  for path in "${dirs[@]}"; do
+    if ! find "$path" \( ! -user objects -o ! -group objects \) -exec chown -h objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $path to objects:objects; check $dir volume mount permissions"
+    fi
+  done
+  chmod 700 "${dirs[@]}" || fail "cannot set permissions 0700 on ${dirs[*]}"
+}
+
+# The bundled object store's CORS origin, which VersityGW reads from
+# VGW_CORS_ALLOW_ORIGIN (its --cors-allow-origin): the UI's public origin, so
+# the UI can fetch() a stored file from :9005 (the PDF preview and its
+# Download file). FRONTEND_URL, else APP_URL, else
+# http://localhost:${FRONTEND_PORT:-3000}, as bin/bootstrap.py's public_url
+# names the UI (http:// when it has no scheme), cut to scheme://host[:port] as
+# a browser sends it in Origin.
+# Never "*": VersityGW answers with this one origin, so a page on any other
+# origin cannot read the files.
+object_store_cors_origin() {
+  local url origin
+  for url in "${FRONTEND_URL:-}" "${APP_URL:-}"; do
+    url=$(printf '%s' "$url" | tr -d '[:space:]')
+    # docker-compose.yml's default APP_URL is localhost:<FRONTEND_PORT>, with no scheme.
+    if printf '%s' "$url" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$'; then
+      url="http://$url"
+    fi
+    origin=$(printf '%s' "$url" | sed -nE 's#^([Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.-]+(:[0-9]{1,5})?)([/?\#].*)?$#\1#p' | tr '[:upper:]' '[:lower:]')
+    if [ -n "$origin" ]; then
+      origin=$(printf '%s' "$origin" | sed -E 's#^(http://[^/]+):80$#\1#; s#^(https://[^/]+):443$#\1#')
+      printf '%s\n' "$origin"
+      return 0
+    fi
+  done
+  printf 'http://localhost:%s\n' "${FRONTEND_PORT:-3000}"
+}
+
+# The bundled object store's keys: the app's S3 keys (S3_ACCESS_KEY and
+# S3_SECRET_KEY, which docker-compose.yml takes from MINIO_ROOT_USER and
+# MINIO_ROOT_PASSWORD), as the MinIO of earlier releases had them.
+object_store_keys() {
+  OBJECTS_ACCESS_KEY="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
+  OBJECTS_SECRET_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
+}
+
+# Root step: gives the service user its subdirs under the data dir and confines
+# the object store's directories to the unprivileged `objects` uid (18061) when
+# present, with /data 0710 ($uid:objects) so `objects` can traverse into them
+# without listing /data or touching sibling service data. Entries named
+# objects* (the store's directories, and what migrate-object-store keeps next
+# to them) are left to prepare_object_store_dirs and the migration.
+hand_over_data() {
+  local dir="$1" uid="$2" gid="$3"
+  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry"
+  detect_legacy_minio "$dir"
+  if id -u objects >/dev/null 2>&1; then
+    find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+    find "$dir" -maxdepth 1 -mindepth 1 ! -name 'objects*' ! -name temporal ! -name collector ! -name telemetry \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+    if ! chown -h "$uid:objects" "$dir" 2>/dev/null; then
+      fail "cannot set ownership of $dir to ${uid}:objects; check $dir volume mount permissions (e.g. root_squash NFS or read-only mount)"
+    fi
+    chmod 710 "$dir" || fail "cannot set permissions 0710 on $dir"
+    prepare_object_store_dirs "$dir"
+    chmod 700 "$dir/temporal" "$dir/collector" "$dir/telemetry"
+  elif [ "$FI_OBJECTS_LEGACY_MINIO" = true ]; then
+    find "$dir" -path "$dir/objects" -prune -o \
+      \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+  else
+    find "$dir" \( ! -user "$uid" -o ! -group "$gid" \) -exec chown -h "$uid:$gid" {} +
+  fi
+}
+
+# The setpriv flags that leave a program without capabilities. Emptying the
+# bounding set needs CAP_SETPCAP, which a docker-compose.yml older than this
+# image does not grant (an automatic update runs the image with such a file);
+# setpriv then exits instead of starting anything. Without that flag a program
+# that left root still holds no capability, and no-new-privileges, which that
+# file sets too, keeps it from gaining one.
+DROP_CAPS=(--inh-caps=-all --bounding-set=-all)
+resolve_drop_caps() {
+  if ! setpriv --bounding-set=-all -- true >/dev/null 2>&1; then
+    DROP_CAPS=(--inh-caps=-all)
+    echo "[start] WARNING: this container cannot empty its capability bounding set (no SETPCAP): docker-compose.yml is older than this image. Check out this release's compose files and run ./bin/install; until then code evaluations do not run" >&2
+  fi
+}
+
+# Root step: launch bundled object storage under its own unprivileged uid
+# (18061) with a minimal environment (its own keys, no other secret) and no
+# capabilities before dropping to uid 10001. Because uid 10001 has no
+# CAP_SETUID and no-new-privileges is set, supervisord cannot switch to uid
+# 18061 after the drop; starting it here keeps zero root processes while
+# isolating object storage from /etc/futureagi/secrets and the API's
+# /proc/<pid>/environ.
+start_isolated_objects() {
+  object_store_keys
+  local -a env_args=(
+    "PATH=$PATH"
+    "HOME=/nonexistent"
+    "GOMEMLIMIT=384MiB"
+    "FI_OBJECTS_LEGACY_MINIO=${FI_OBJECTS_LEGACY_MINIO:-false}"
+    "ROOT_ACCESS_KEY_ID=$OBJECTS_ACCESS_KEY"
+    "ROOT_SECRET_ACCESS_KEY=$OBJECTS_SECRET_KEY"
+    "VGW_CORS_ALLOW_ORIGIN=${VGW_CORS_ALLOW_ORIGIN:-}"
+  )
+  setpriv --reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups \
+    "${DROP_CAPS[@]}" -- \
+    env -i "${env_args[@]}" \
+    sh -c "while true; do $OBJECTS_COMMAND; sleep 1; done" &
+  export FI_OBJECTS_ISOLATED="true"
+}
+
+# Root step: a bind-mounted secret the service uid cannot read (the host file
+# is mode 0600 for its owner, say) is copied next to it for that uid, mode
+# 0600, on every start; a readable one is used in place. The copy's name is
+# the mount's with .staged before the extension.
+stage_secret() {
+  local name="$1" uid="$2" gid="$3"
+  local src="$STANDALONE_SECRETS_DIR/$name"
+  local dst="$STANDALONE_SECRETS_DIR/${name%.*}.staged.${name##*.}"
+  rm -f "$dst"
+  if [ -s "$src" ] && ! setpriv --reuid="$uid" --regid="$gid" --clear-groups test -r "$src" 2>/dev/null; then
+    install -m 0600 -o "$uid" -g "$gid" "$src" "$dst"
+  fi
+}
+
+# The file a program reads for a mounted secret: the staged copy if the root
+# step made one, else the mount.
+secret_path() {
+  local name="$1"
+  local staged="$STANDALONE_SECRETS_DIR/${name%.*}.staged.${name##*.}"
+  if [ -f "$staged" ]; then
+    printf '%s\n' "$staged"
+  else
+    printf '%s\n' "$STANDALONE_SECRETS_DIR/$name"
+  fi
+}
+
+# Non-root: every path this script or a program writes must be this uid's.
+require_writable() {
+  local path
+  for path in "$@"; do
+    if [ ! -w "$path" ]; then
+      fail "$path is not writable by uid $(id -u). docker-compose.yml starts the app as user 0 so this script can hand /data to uid ${STANDALONE_UID} and drop to it; started as another user, first run: docker compose run --rm --no-deps --user 0 --entrypoint chown app -R ${STANDALONE_UID}:${STANDALONE_GID} /data"
+    fi
+  done
+}
+
+# Bind mounts keep the host file's mode, and uid 10001 has no capability to
+# read past it. [ -s ] alone would pass an unreadable file.
+require_readable_mount() {
+  local path="$1" variable="$2"
+  if [ -e "$path" ] && [ ! -r "$path" ]; then
+    fail "$path (${variable} in .env) is not readable by uid $(id -u): make the host file readable to it (chmod 0644, or chown ${STANDALONE_UID} with mode 0600), or start the app as user 0 (docker-compose.yml does), which copies it for that uid"
+  fi
+}
+
+# Legacy root mode (FI_STANDALONE_RUN_AS_ROOT=true): the stock config plus
+# user=root on [supervisord] and user=objects on [program:objects] so bundled
+# object storage stays confined to uid 18061 even in dev/root mode.
+write_root_supervisor_conf() {
+  local src="$1" dst="$2"
+  install -d -m 0755 "$(dirname "$dst")"
+  awk '
+    { print }
+    $0 == "[supervisord]" { print "user=root"; found = 1 }
+    $0 == "[program:objects]" { print "user=objects" }
+    END {
+      if (!found) {
+        print "[start] no [supervisord] section to run as root" > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "$src" > "$dst"
+  chmod 0644 "$dst"
+}
+
+# Non-root mode when bundled object storage was already started under its own
+# uid (18061): omit [program:objects] so uid-10001 supervisord does not spawn a
+# duplicate server on 127.0.0.1:9007.
+write_without_objects_supervisor_conf() {
+  local src="$1" dst="$2"
+  install -d -m 0755 "$(dirname "$dst")"
+  awk '
+    /^\[/ { skip = ($0 == "[program:objects]") }
+    !skip { print }
+  ' "$src" > "$dst"
+  chmod 0644 "$dst"
 }
 
 # Resolve Standalone API concurrency and whether Temporal runs in-process
@@ -47,6 +294,23 @@ resolve_standalone_worker_mode() {
 # AGENTCC_GOMEMLIMIT defaults to 768MiB (256MiB starved GC during gateway startup).
 # FI_COLLECTOR_GOMEMLIMIT defaults to 512MiB and may be raised on larger hosts
 # together with FI_INGEST_BUDGET_MIB / FI_INSERT_CONCURRENCY for higher throughput.
+# Resolve Standalone Redis bind address. Base docker-compose.yml keeps Redis
+# strictly on loopback (127.0.0.1); deploy/docker-compose.omega.standalone.yml
+# sets REDIS_BIND=0.0.0.0 so the omega-gateway sidecar can reach Django's
+# revocation feed over the private Compose network, always requiring REDIS_PASSWORD.
+resolve_standalone_redis_bind() {
+  REDIS_BIND="${REDIS_BIND:-127.0.0.1}"
+  case "$REDIS_BIND" in
+    127.0.0.1|0.0.0.0) ;;
+    *)
+      fail "REDIS_BIND must be 127.0.0.1 or 0.0.0.0, got '${REDIS_BIND}'" ;;
+  esac
+  if [ "$REDIS_BIND" != "127.0.0.1" ] && [ -z "${REDIS_PASSWORD:-}" ]; then
+    fail "REDIS_BIND=${REDIS_BIND} requires a non-empty REDIS_PASSWORD"
+  fi
+  export REDIS_BIND
+}
+
 resolve_standalone_memory_limits() {
   local name val
   export AGENTCC_GOMEMLIMIT="${AGENTCC_GOMEMLIMIT:-768MiB}"
@@ -60,8 +324,7 @@ resolve_standalone_memory_limits() {
 }
 
 # Build a split-worker supervisord config from the stock template when opted in.
-# Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
-# every other section intact) and [program:worker] is appended with autostart=true
+# Only [program:api] is rewritten (leaving every other section intact) and [program:worker] is appended with autostart=true
 # so default Standalone installs never carry a STOPPED worker program.
 write_split_worker_supervisor_conf() {
   local src="$1" dst="$2" workers="$3"
@@ -94,8 +357,6 @@ write_split_worker_supervisor_conf() {
 
 [program:worker]
 command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
-user=appuser
-environment=HOME="/home/appuser"
 directory=/app/backend
 priority=35
 autostart=true
@@ -189,8 +450,14 @@ EOF
       cat <<EOF
 location ^~ /omega/console/ {
 $(omega_proxy_pass omega_console_upstream "$console_upstream")
-    # Comes after any set: break also stops set directives below it.
-    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    # No URI on proxy_pass and no rewrite: the gateway's Console listener serves
+    # only /omega/console/..., so the prefix must reach it unchanged.
+    # A header of its own drops the server-level UI headers here
+    # (X-Frame-Options DENY, frame-ancestors 'none'), which would stop this UI
+    # from framing the Console: the Console sends its own CSP, whose
+    # frame-ancestors names the UI origin (OMEGA_CONSOLE_FRAME_ANCESTORS).
+    proxy_hide_header X-Content-Type-Options;
+    add_header X-Content-Type-Options "nosniff" always;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
@@ -199,9 +466,36 @@ $(omega_proxy_pass omega_console_upstream "$console_upstream")
     proxy_set_header X-Forwarded-Proto \$scheme;
 }
 EOF
+    else
+      # Unconfigured: an honest 404, so the frame shows its setup panel
+      # instead of this UI's own index.html.
+      cat <<'EOF'
+location ^~ /omega/console/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_console_not_configured"}';
+}
+EOF
     fi
   } > "$dst"
   chmod 0644 "$dst"
+}
+
+# .env names another key than the one an earlier start kept on /data: that one
+# stays as a key to decrypt with, so credentials saved under it can still be
+# read. New ones are encrypted with .env's.
+keep_volume_encryption_key() {
+  local key_file="$1" volume_key
+  [ -r "$key_file" ] || return 0
+  volume_key=$(tr -d '[:space:]' < "$key_file")
+  # One malformed entry would make the app refuse every configured key.
+  [[ "$volume_key" =~ ^[A-Za-z0-9_-]{43}=$ ]] || return 0
+  case ",${INTEGRATION_ENCRYPTION_KEY:-},${INTEGRATION_ENCRYPTION_KEYS:-},${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:-}," in
+    *",$volume_key,"*) return 0 ;;
+  esac
+  export INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="${INTEGRATION_ENCRYPTION_PREVIOUS_KEYS:+$INTEGRATION_ENCRYPTION_PREVIOUS_KEYS,}$volume_key"
+  echo "[start] INTEGRATION_ENCRYPTION_KEY in .env is not the key in $key_file: credentials saved under that one stay readable while the file exists" >&2
 }
 
 # Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
@@ -211,6 +505,7 @@ resolve_standalone_integration_encryption_key() {
   local key_file="${1:-/data/.integration-encryption-key}"
   if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
     export INTEGRATION_ENCRYPTION_KEY
+    keep_volume_encryption_key "$key_file"
     return 0
   fi
   INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
@@ -246,63 +541,106 @@ fi
 # one-off `docker compose run --rm app ...` commands.
 export FI_STANDALONE_INSTALL="true"
 
+# Read by the bundled object store, whichever way it starts (start_isolated_objects
+# passes it through env -i; supervisord's [program:objects] inherits it).
+VGW_CORS_ALLOW_ORIGIN=$(object_store_cors_origin)
+export VGW_CORS_ALLOW_ORIGIN
+
+RUN_AS_ROOT="false"
+if [ "$(id -u)" = 0 ]; then
+  if is_true "${FI_STANDALONE_RUN_AS_ROOT:-false}"; then
+    RUN_AS_ROOT="true"
+  else
+    resolve_drop_caps
+    if [ "$#" -eq 0 ]; then
+      hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"
+      stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"
+      stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"
+      stage_secret omega-host-events-secrets.json "$STANDALONE_UID" "$STANDALONE_GID"
+      if id -u objects >/dev/null 2>&1; then
+        start_isolated_objects
+      fi
+    fi
+    # stdout and stderr are the pipes (or the tty) Docker made for a root
+    # process; supervisord re-opens /dev/stdout and /dev/stderr for the
+    # programs' logs. Only those, never a file or device they point at, and
+    # this shell's own descriptors ($$): chown's would be its redirections.
+    for fd in 1 2; do
+      if [ -p "/proc/$$/fd/$fd" ] || [ -t "$fd" ]; then
+        chown "$STANDALONE_UID:$STANDALONE_GID" "/proc/$$/fd/$fd" 2>/dev/null || true
+      fi
+    done
+    export HOME=/home/futureagi USER=futureagi LOGNAME=futureagi
+    exec setpriv --reuid="$STANDALONE_UID" --regid="$STANDALONE_GID" --init-groups \
+      "${DROP_CAPS[@]}" -- "$0" "$@"
+  fi
+fi
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
-# Eval code runs as the unprivileged `sandbox` user (uid 18060); keep stored
-# state private. Service dirs belong to non-root `appuser` (uid 1000) while
-# object storage runs as its own unprivileged `objects` user: /data is 0710
-# root:objects (objects can traverse into /data/objects without listing /data,
-# and sandbox has no access at all).
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry /app/backend/tfc/logs
-touch /app/backend/tfc/logs/wsgi.log
-chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
-chmod 700 /data/temporal /data/collector /data/telemetry
-if id -u objects >/dev/null 2>&1; then
-  if ! chown root:objects /data 2>/dev/null; then
-    fail "cannot set ownership of /data to root:objects; check /data volume mount permissions (e.g. root_squash NFS or read-only mount)"
-  fi
-  if id -Gn appuser 2>/dev/null | tr " " "\n" | grep -qx objects; then
-    chmod 710 /data || fail "cannot set permissions 0710 on /data"
-  else
-    # Fallback for base images where appuser is not in group objects: allow traverse only.
-    chmod 711 /data || fail "cannot set permissions 0711 on /data"
-  fi
-  if ! find /data/objects \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
-    fail "cannot set ownership of /data/objects to objects:objects; check /data volume mount permissions"
-  fi
-  chmod 700 /data/objects || fail "cannot set permissions 0700 on /data/objects"
-else
-  chown appuser:appuser /data /data/objects 2>/dev/null || true
-  chmod 700 /data /data/objects
+if [ "$RUN_AS_ROOT" != "true" ]; then
+  require_writable /data /run/futureagi /etc/futureagi/secrets /var/lib/nginx \
+    /srv/frontend/config.js
 fi
-# Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
-if [ -d /app/backend/tfc ]; then
-  install -d -m 0755 /app/backend/tfc/logs
-  touch /app/backend/tfc/logs/wsgi.log
-  chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
+# Keep stored state private to the service user (and the object store's
+# directories confined to uid 18061 when isolated object storage is active).
+# A /data/objects with MinIO files from earlier releases keeps its ownership
+# and modes (detect_legacy_minio).
+mkdir -p /data/temporal /data/collector /data/telemetry
+if [ "${FI_OBJECTS_ISOLATED:-false}" = "true" ]; then
+  chmod 710 /data
+  chmod 700 /data/temporal /data/collector /data/telemetry
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_writable /data/temporal /data/collector /data/telemetry
+  fi
+elif [ "$RUN_AS_ROOT" = "true" ] && id -u objects >/dev/null 2>&1; then
+  mkdir -p /data/objects /data/objects-meta /data/objects-versions
+  detect_legacy_minio /data
+  chown root:objects /data 2>/dev/null || fail "cannot set ownership of /data to root:objects"
+  chmod 710 /data || fail "cannot set permissions 0710 on /data"
+  prepare_object_store_dirs /data
+  chmod 700 /data/temporal /data/collector /data/telemetry
+else
+  mkdir -p /data/objects /data/objects-meta /data/objects-versions
+  detect_legacy_minio /data
+  chmod 700 /data /data/temporal /data/objects-meta /data/objects-versions /data/collector /data/telemetry
+  if [ "$FI_OBJECTS_LEGACY_MINIO" != true ]; then
+    chmod 700 /data/objects
+  fi
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_writable /data/temporal /data/objects-meta /data/objects-versions /data/collector /data/telemetry
+    if [ "$FI_OBJECTS_LEGACY_MINIO" != true ]; then
+      require_writable /data/objects
+    fi
+  fi
+fi
+# supervisord runs [program:objects] itself unless bin/start already did:
+# give it the store's keys.
+if [ "${FI_OBJECTS_ISOLATED:-false}" != "true" ]; then
+  object_store_keys
+  export ROOT_ACCESS_KEY_ID="$OBJECTS_ACCESS_KEY"
+  export ROOT_SECRET_ACCESS_KEY="$OBJECTS_SECRET_KEY"
 fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
 
 # Boot progress (bin/bootstrap.py): the UI on :3000 shows a starting page
-# until this boot's API answers, then the app. Root-owned but world-readable,
-# since nginx's workers read it; the container filesystem survives a restart,
-# so start from an empty directory every time.
+# until this boot's API answers, then the app. World-readable, since nginx's
+# workers read it; the container filesystem survives a restart, so start from
+# an empty directory every time. The image creates it for uid 10001, which
+# cannot create entries in /run itself, so only its contents go.
 FI_BOOT_STARTED_AT=$(date +%s)
 export FI_BOOT_STARTED_AT
-rm -rf /run/futureagi
-install -d -m 0755 /run/futureagi
+mkdir -p /run/futureagi
+find /run/futureagi -mindepth 1 -delete
+chmod 0755 /run/futureagi
 printf '{"status": "starting", "phase": "starting", "message": "Starting services"}\n' \
   > /run/futureagi/status.json
 chmod 0644 /run/futureagi/status.json
-# /tmp survives a container restart. Drop what code evals left there, so a
-# planted file cannot outlive the run that made it.
-find /tmp -mindepth 1 -user sandbox -delete 2>/dev/null || true
-# Service-group-only runtime secrets (readable by root and appuser, never sandbox)
-# and nginx's temp directories.
-install -d -m 0750 -o root -g appuser /etc/futureagi/secrets 2>/dev/null || install -d -m 0700 /etc/futureagi/secrets
+# Private runtime files (Redis config) and nginx's temp directories.
+install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
@@ -310,9 +648,6 @@ resolve_standalone_worker_mode
 resolve_standalone_memory_limits
 resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
-# Empty: code-executor/server.py's default, 80,443.
-export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
-
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the
 # Temporal worker embedded in it, when code under /app/backend changes.
 # granian takes one value per option from the environment, so the watch list
@@ -359,10 +694,11 @@ case "$REDIS_PASSWORD" in
   *[!A-Za-z0-9._~-]*)
     fail "REDIS_PASSWORD may only contain letters, digits and . _ ~ - (it is part of the Redis URLs)" ;;
 esac
+resolve_standalone_redis_bind
 (
-  umask 037
+  umask 077
   cat > /etc/futureagi/secrets/redis.conf <<EOF
-bind 127.0.0.1
+bind ${REDIS_BIND}
 port 6379
 save ""
 appendonly no
@@ -375,8 +711,6 @@ EOF
   else
     echo "[start] REDIS_PASSWORD is empty: Redis accepts clients without a password" >&2
   fi
-  chgrp appuser /etc/futureagi/secrets/redis.conf 2>/dev/null || true
-  chmod 0640 /etc/futureagi/secrets/redis.conf 2>/dev/null || true
 )
 # fi-collector builds without FI_AUTH_REDIS_PASSWORD cannot log in to Redis.
 # They run without it: API-key revocation then reaches the collector through
@@ -416,17 +750,6 @@ EOF
     ;;
 esac
 
-# Code evals go to the nsjail executor when its profile is enabled in .env
-# (COMPOSE_PROFILES=sandbox), unless CODE_EXECUTOR_URL names another one.
-case ",${COMPOSE_PROFILES:-}," in
-  *,sandbox,*)
-    if [ "${CODE_EXECUTOR_URL:-http://code-executor:8060}" = "http://code-executor:8060" ]; then
-      export CODE_EXECUTOR_URL=http://code-executor-nsjail:8060
-      echo "[start] code evals run in the nsjail sandbox (${CODE_EXECUTOR_URL})"
-    fi
-    ;;
-esac
-
 # Omega gateway routes: when the omega profile is enabled in .env
 # (COMPOSE_PROFILES=omega), point /omega/api/ and /omega/console/ at the
 # bundled omega-gateway container unless overridden.
@@ -443,32 +766,82 @@ case ",${COMPOSE_PROFILES:-}," in
 esac
 write_omega_nginx_conf /run/futureagi/omega-routes.conf
 
+# Who may use object storage on :9005 (nginx-objects.conf includes this file).
+# In-container clients use 127.0.0.1. The browser comes in through the port
+# docker-compose.yml publishes on the host, which Docker forwards from the
+# network's gateway. Every other address on a network this container is
+# attached to is another container (postgres, clickhouse, ...) and is denied.
+# Read from /proc/net/route, so it needs no `ip`; if no attached network is
+# found, only loopback gets in.
+write_objects_access_conf() {
+  local dst="$1"
+  local routes="${2:-/proc/net/route}"
+  {
+    echo "# Written by bin/start on every boot."
+    echo "allow 127.0.0.1;"
+    echo "allow ::1;"
+    awk '
+      function h2d(s,   i, n) {
+        n = 0
+        s = toupper(s)
+        for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789ABCDEF", substr(s, i, 1)) - 1
+        return n
+      }
+      function ip(s) {
+        return h2d(substr(s, 7, 2)) "." h2d(substr(s, 5, 2)) "." h2d(substr(s, 3, 2)) "." h2d(substr(s, 1, 2))
+      }
+      function prefix(s,   i, b, n) {
+        n = 0
+        for (i = 1; i <= 8; i += 2) {
+          b = h2d(substr(s, i, 2))
+          while (b > 0) { n += b % 2; b = int(b / 2) }
+        }
+        return n
+      }
+      NR > 1 && $1 != "lo" && h2d($4) % 2 == 1 {
+        if ($2 == "00000000" && $8 == "00000000") {
+          if ($3 != "00000000") gw[ip($3)] = 1
+        } else if ($3 == "00000000") {
+          net[ip($2) "/" prefix($8)] = 1
+        }
+      }
+      END {
+        for (g in gw) print "allow " g ";"
+        for (n in net) { print "deny " n ";"; found = 1 }
+        print (found ? "allow all;" : "deny all;")
+      }
+    ' "$routes" 2>/dev/null || echo "deny all;"
+  } > "$dst"
+  chmod 0644 "$dst"
+}
+write_objects_access_conf /run/futureagi/objects-access.conf
+
 # Vertex AI: docker-compose.yml mounts the key file here, while
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
 # key (the /dev/null mount) the variable is dropped, so Google's other
 # credential sources keep working.
-# Stage bind-mounted gateway secrets when the host file owner/mode blocks appuser.
-install -d -m 0750 -o root -g appuser /run/futureagi/secrets 2>/dev/null || install -d -m 0700 /run/futureagi/secrets
-AGENTCC_CONFIG_FILE=/etc/futureagi/secrets/agentcc.yaml
-if [ -f /etc/futureagi/secrets/agentcc.yaml ] && id -u appuser >/dev/null 2>&1 \
-  && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/agentcc.yaml" 2>/dev/null; then
-  install -m 0640 -o root -g appuser /etc/futureagi/secrets/agentcc.yaml /run/futureagi/secrets/agentcc.yaml
-  AGENTCC_CONFIG_FILE=/run/futureagi/secrets/agentcc.yaml
+# A host file the service uid cannot read (mode 0600 for its host owner) was
+# copied for it by the root step, before the drop (stage_secret).
+AGENTCC_CONFIG_FILE=$(secret_path agentcc.yaml)
+STANDALONE_VERTEX_CREDENTIALS=$(secret_path vertex.json)
+if [ "$RUN_AS_ROOT" != "true" ]; then
+  require_readable_mount "$AGENTCC_CONFIG_FILE" AGENTCC_CONFIG_PATH
+  require_readable_mount "$STANDALONE_VERTEX_CREDENTIALS" GOOGLE_APPLICATION_CREDENTIALS
 fi
 export AGENTCC_CONFIG_FILE
-
-STANDALONE_VERTEX_CREDENTIALS=/etc/futureagi/secrets/vertex.json
-if [ -s /etc/futureagi/secrets/vertex.json ]; then
-  if id -u appuser >/dev/null 2>&1 \
-    && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/vertex.json" 2>/dev/null; then
-    install -m 0640 -o root -g appuser /etc/futureagi/secrets/vertex.json /run/futureagi/secrets/vertex.json
-    STANDALONE_VERTEX_CREDENTIALS=/run/futureagi/secrets/vertex.json
-  fi
+if [ -s "$STANDALONE_VERTEX_CREDENTIALS" ]; then
   export GOOGLE_APPLICATION_CREDENTIALS="$STANDALONE_VERTEX_CREDENTIALS"
 else
   unset GOOGLE_APPLICATION_CREDENTIALS
 fi
 export STANDALONE_VERTEX_CREDENTIALS
+if [ "${OMEGA_HOST_EVENTS_SECRETS_FILE:-}" = "$STANDALONE_SECRETS_DIR/omega-host-events-secrets.json" ]; then
+  OMEGA_HOST_EVENTS_SECRETS_FILE=$(secret_path omega-host-events-secrets.json)
+  if [ "$RUN_AS_ROOT" != "true" ]; then
+    require_readable_mount "$OMEGA_HOST_EVENTS_SECRETS_FILE" OMEGA_HOST_EVENTS_SECRETS_FILE
+  fi
+  export OMEGA_HOST_EVENTS_SECRETS_FILE
+fi
 
 # The gateway posts its request logs to the API with this shared secret. Both
 # run in this container, so without one in .env, a random one for this start
@@ -493,27 +866,18 @@ if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
   export AGENTCC_INTERNAL_API_KEY
 fi
 
-# Code evals: the executor runs nothing without this bearer token, and the
-# API sends it. The built-in sandbox runs in this container, so without one in
-# .env, a random one for this start does. The nsjail sandbox
-# (COMPOSE_PROFILES=sandbox) is a container of its own and reads only .env.
+# Code evals: the external code-executor container requires this shared bearer
+# token (written to .env by ./bin/install); warn clearly when unset so
+# misconfigured startups surface in logs.
 if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then
-  CODE_EXECUTOR_API_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-  export CODE_EXECUTOR_API_TOKEN
-  case ",${COMPOSE_PROFILES:-}," in
-    *,sandbox,*)
-      echo "[start] WARNING: the nsjail sandbox needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it has one it refuses every code eval" >&2
-      ;;
-  esac
+  echo "[start] WARNING: code-executor needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it is set every code eval is refused" >&2
 fi
-# The built-in sandbox starts with a scrubbed environment
-# (supervisord.conf), so it reads the token from a file only its user and
-# root can read. printf is a builtin: the value is on no command line.
-(
-  umask 077
-  printf '%s' "$CODE_EXECUTOR_API_TOKEN" > /run/futureagi/code-executor-token
-)
-chown sandbox:sandbox /run/futureagi/code-executor-token
+
+# Self-hosted gateway Future AGI Eval guardrails: route empty/default base_url
+# to this container's local API instead of https://api.futureagi.com.
+if [ -z "${FI_BASE_URL:-}" ]; then
+  export FI_BASE_URL="http://127.0.0.1:8000"
+fi
 
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the
@@ -535,12 +899,19 @@ VITE_HOST_API="${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}" \
   /opt/futureagi/bin/frontend-config true
 
 supervisor_conf=/etc/futureagi/supervisord.conf
+if [ "$RUN_AS_ROOT" = "true" ]; then
+  write_root_supervisor_conf "$supervisor_conf" /run/futureagi/supervisord-root.conf
+  supervisor_conf=/run/futureagi/supervisord-root.conf
+elif [ "${FI_OBJECTS_ISOLATED:-false}" = "true" ]; then
+  write_without_objects_supervisor_conf "$supervisor_conf" /run/futureagi/supervisord-isolated-objects.conf
+  supervisor_conf=/run/futureagi/supervisord-isolated-objects.conf
+fi
 if [ "$SPLIT_WORKER" = "true" ]; then
-  supervisor_conf=/run/futureagi/supervisord.conf
   write_split_worker_supervisor_conf \
-    /etc/futureagi/supervisord.conf \
     "$supervisor_conf" \
+    /run/futureagi/supervisord.conf \
     "$GRANIAN_WORKERS"
+  supervisor_conf=/run/futureagi/supervisord.conf
 fi
 
 exec supervisord -c "$supervisor_conf"

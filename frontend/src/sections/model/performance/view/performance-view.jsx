@@ -15,32 +15,32 @@ export default function PerformanceView({ model }) {
     {
       value: "modelPerformance",
       label: "Performance",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     {
       value: "drift",
       label: "Drift",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     {
       value: "embedding",
       label: "Embedding",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     {
       value: "explainability",
       label: "Explainability",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     // {
     //   value: "fairness",
     //   label: "Fairness",
-    //   icon: <Iconify icon="solar:user-id-bold" width={24} />,
+    //   icon: <Iconify icon="solar:user-id-bold" width={22} />,
     // },
     {
       value: "dataset",
       label: "Datasets",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
   ];
 

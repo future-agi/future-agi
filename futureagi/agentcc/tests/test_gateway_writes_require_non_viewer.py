@@ -150,6 +150,11 @@ GATEWAY_WRITES = [
     ("set-budget", {"level": "org", "config": {"limit": 50}}),
     ("remove-budget", {"level": "org"}),
     (
+        "update-alert-channel",
+        {"name": "ops", "channel": {"name": "ops", "type": "log"}},
+    ),
+    ("test-alert-channel", {"name": "ops"}),
+    (
         "update-mcp-server",
         {"server_id": "search", "config": {"url": "https://mcp.example.com/search"}},
     ),
@@ -159,6 +164,7 @@ GATEWAY_WRITES = [
     ("submit-batch", {"requests": [{"model": "gpt-4o", "messages": []}]}),
     ("cancel-batch", {"batch_id": "batch-test-1"}),
     ("test-playground", {"prompt": "Hello", "model": "gpt-4o"}),
+    ("test-playground-stream", {"prompt": "Hello", "model": "gpt-4o"}),
     ("test-mcp-tool", {"name": "search", "arguments": {}}),
     # Sent as POST, the health probe gets the same rule as every change.
     ("health_check", {}),
@@ -293,9 +299,13 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "remove-guardrail",
                 "set-budget",
                 "remove-budget",
+                "update-alert-channel",
+                "test-alert-channel",
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",
+                # Runs a tool with the organization's own MCP keys.
+                "test-mcp-tool",
                 "reload",
             )
         ),
@@ -856,9 +866,15 @@ def test_view_permission_alone_lets_an_owner_or_admin_make_an_admin_only_change(
 
 
 def test_view_permission_alone_lets_a_member_retry_a_delivery(
-    client_as, saved_settings, outbound
+    client_as, organization, saved_settings, outbound
 ):
+    # A Member reads the deliveries of the workspace's own keys.
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, gateway_key_id="key-delivery", name="delivery key"
+    )
     event = saved_settings.event
+    event.payload = {"event": event.event_type, "api_key_id": "key-delivery"}
+    event.save(update_fields=["payload"])
 
     response = client_as("member").post(
         f"{WEBHOOK_EVENTS}/{event.id}/retry/", {}, format="json"

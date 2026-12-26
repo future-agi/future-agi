@@ -16,6 +16,8 @@ from model_hub.services.eval_template_as_of import (
     VERSION_SNAPSHOT_FIELDS,
     counts_as_differing,
     differing_graded_fields,
+    recover_version_field_from_config,
+    resolve_version_model,
 )
 from simulate.models.ask import SimulateAsk
 
@@ -119,24 +121,23 @@ def classify_kept_from_row_holes(
     template: EvalTemplate,
     version: EvalTemplateVersion,
 ) -> tuple[list[str], list[str]]:
-    """Split a version's kept-from-row holes into fillable vs empty-on-row-too.
-
-    A hole on the version is empty text for ``model`` or ``None`` for any
-    snapshot column. An empty list/dict or ``False`` on the row is a value
-    (not empty) and therefore fillable.
-    """
+    """Split a version's kept-from-row holes into fillable vs empty-on-row-too."""
     row_has_value: list[str] = []
     row_is_empty_too: list[str] = []
 
     if not version.model:
-        if template.model:
+        if resolve_version_model(version) or template.model:
             row_has_value.append("model")
         else:
             row_is_empty_too.append("model")
 
     for field_name in _SNAPSHOT_HOLE_FIELDS:
         if getattr(version, field_name) is None:
-            if getattr(template, field_name) is not None:
+            found, recovered = recover_version_field_from_config(version, field_name)
+            if found:
+                if recovered is not None:
+                    row_has_value.append(field_name)
+            elif getattr(template, field_name) is not None:
                 row_has_value.append(field_name)
             else:
                 row_is_empty_too.append(field_name)
@@ -397,6 +398,7 @@ def count_kept_from_row_holes(
         .only(
             "id",
             "model",
+            "config_snapshot",
             *_SNAPSHOT_HOLE_FIELDS,
             "eval_template__id",
             "eval_template__model",

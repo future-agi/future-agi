@@ -14,9 +14,13 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
-from simulate.services.harness_evals import EVAL_RUN_CREDITS, offerable_eval_names
+from simulate.services.harness_evals import (
+    JUDGED_EVAL_RUN_CREDITS,
+    offerable_eval_names,
+)
 from simulate.services.harness_run_evals import (
     EVAL_QUEUE_STAMP_WINDOW,
     EVAL_QUEUED_KEY,
@@ -27,6 +31,7 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     register_attempt,
 )
+from simulate.utils.websocket_notifications import notify_environment_update
 
 from .test_hosted_harness_channels import _headers, _payload
 
@@ -35,14 +40,26 @@ ENVIRONMENTS = "/simulate/api/harness-environments"
 
 
 def _template(name, required_keys, *, tags=("Conversation",), **extra):
-    return EvalTemplate.objects.create(
+    owner = extra.pop("owner", OwnerChoices.SYSTEM.value)
+    template = EvalTemplate.objects.create(
         name=name,
         description=f"{name} description",
         config={"required_keys": list(required_keys)},
         eval_tags=list(tags),
+        owner=owner,
         eval_id=extra.pop("eval_id", 0),
         **extra,
     )
+    if (
+        owner == OwnerChoices.SYSTEM.value
+        and "organization" not in extra
+        and "workspace" not in extra
+    ):
+        EvalTemplate._base_manager.filter(pk=template.pk).update(
+            organization=None, workspace=None
+        )
+        template.refresh_from_db()
+    return template
 
 
 def _assert_catalog_key(name: str, *, listed: bool) -> None:
@@ -337,7 +354,7 @@ def test_selected_excludes_empty_mapping_rows(env_client, environment, workspace
         {"key": "conversation", "source": "voice_recording", "label": "Call recording"}
     ]
     assert row["source"] == "system"
-    assert row["credits_per_run"] == EVAL_RUN_CREDITS
+    assert row["credits_per_run"] == JUDGED_EVAL_RUN_CREDITS
     assert row["charges_judge_tokens"] is True
 
 
@@ -871,6 +888,18 @@ def test_run_add_stamps_every_call_it_queues(
     assert call_execution.eval_outputs == {str(config.id): {"status": "pending"}}
 
 
+def _batch_dispatch_callback(callbacks):
+    # The job save signal publishes independently of batch dispatch.
+    assert len(callbacks) == 2
+    batch = [
+        callback
+        for callback in callbacks
+        if getattr(callback, "func", None) is not notify_environment_update
+    ]
+    assert len(batch) == 1, "one on_commit callback for the whole batch"
+    return batch[0]
+
+
 @pytest.mark.django_db
 def test_nothing_is_dispatched_before_the_stamp_is_committed(
     env_client,
@@ -893,11 +922,11 @@ def test_nothing_is_dispatched_before_the_stamp_is_committed(
         )
 
     assert response.status_code == 202, response.content
-    assert len(callbacks) == 1, "one on_commit callback for the whole batch"
+    dispatch_batch = _batch_dispatch_callback(callbacks)
     # The captured on_commit callback must be nameable by Django's robust
     # handler, which formats its log line with `func.__qualname__` -- a
     # `functools.partial` does not have one, a closure does.
-    assert hasattr(callbacks[0], "__qualname__")
+    assert hasattr(dispatch_batch, "__qualname__")
     dispatch.assert_not_called()
     config = _bound_config(environment)
     call_execution.refresh_from_db()
@@ -946,14 +975,14 @@ def test_a_broker_failure_stops_further_dispatch_and_clears_the_remaining_stamps
             env_client, environment, finished_run, workspace, template.name
         )
     assert response.status_code == 202, response.content
-    assert len(callbacks) == 1, "one on_commit callback for the whole batch"
+    dispatch_batch = _batch_dispatch_callback(callbacks)
     # Five statements for the whole batch, not one set per call:
     # `_clear_queued_stamps`'s own `transaction.atomic()` is a SAVEPOINT and
     # a RELEASE SAVEPOINT, plus the run-row `SELECT ... FOR UPDATE` (taken
     # before the calls), the calls' `SELECT ... FOR UPDATE` and one bulk
     # `UPDATE`.
     with django_assert_num_queries(5) as captured:
-        callbacks[0]()
+        dispatch_batch()
     # The unstamp path must not fetch the wide row for every locked call.
     # Pick the call-table lock; the first FOR UPDATE is the run row's.
     select_sql = next(

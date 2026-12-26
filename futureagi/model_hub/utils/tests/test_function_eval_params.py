@@ -12,9 +12,15 @@ type coercion runs.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
-from model_hub.utils.function_eval_params import normalize_function_params
+from model_hub.utils.function_eval_params import (
+    merge_code_eval_kwargs,
+    normalize_eval_runtime_config,
+    normalize_function_params,
+)
 
 
 def _schema_word_count():
@@ -325,3 +331,49 @@ def test_number_enforces_maximum():
     assert normalize_function_params(schema, {"temperature": "1.5"}) == {
         "temperature": 1.5
     }
+
+
+# ---------------------------------------------------------------------------
+# Mapped inputs and params of a code eval
+# ---------------------------------------------------------------------------
+
+OWN_CODE_SCHEMA = {
+    "function_params_schema": {
+        "reference": {"type": "string", "default": ""},
+        "threshold": {"type": "number", "default": 0.5},
+    }
+}
+
+
+@pytest.mark.parametrize("value", ["from the column", "", None])
+def test_a_mapped_column_wins_over_the_default_filled_in_on_save(value):
+    """`def evaluate(output, reference="", threshold=0.5)`, reference mapped."""
+    template = SimpleNamespace(eval_type="code", owner="user", config=OWN_CODE_SCHEMA)
+    binding = normalize_eval_runtime_config(
+        template.config, {"mapping": {"output": "c1", "reference": "c2"}}
+    )
+    assert binding["params"] == {"reference": "", "threshold": 0.5}
+
+    merged = merge_code_eval_kwargs(
+        {"output": "answer", "reference": value}, template, binding
+    )
+
+    assert merged == {"output": "answer", "reference": value, "threshold": 0.5}
+
+
+def test_own_code_params_still_win_over_the_template_settings():
+    template = SimpleNamespace(
+        eval_type="code", owner="user", config={"config": {"mode": {"default": "a"}}}
+    )
+    merged = merge_code_eval_kwargs(
+        {"output": "answer"}, template, {"params": {"mode": "b"}}
+    )
+    assert merged == {"output": "answer", "mode": "b"}
+
+
+def test_a_built_in_evaluators_params_still_win_over_its_inputs():
+    template = SimpleNamespace(eval_type="code", owner="system", config={})
+    merged = merge_code_eval_kwargs(
+        {"response": "text", "k": 1}, template, {"params": {"k": 5}}
+    )
+    assert merged == {"response": "text", "k": 5}

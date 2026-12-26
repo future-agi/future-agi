@@ -27,16 +27,18 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { getInitials } from "../annotation-queue-table";
-import { isQueueAnnotatorRole } from "../constants";
+import { isQueueAnnotatorRole, shortId } from "../constants";
 import SourceBadge from "./source-badge";
 import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import "src/styles/clean-data-table.css";
 
 const CHIP_ROLE = {
@@ -74,7 +76,10 @@ function getPreviewText(preview) {
 
   switch (preview.type) {
     case "dataset_row":
-      return `${preview.dataset_name || "Dataset"} - Row ${preview.row_order ?? ""}`;
+      // `row_order` counts from 0, the dataset's table from 1.
+      return `${preview.dataset_name || "Dataset"} - Row ${
+        preview.row_order == null ? "" : preview.row_order + 1
+      }`;
     case "trace":
       return preview.name || preview.input_preview || "Trace";
     case "observation_span":
@@ -83,9 +88,37 @@ function getPreviewText(preview) {
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "pairwise":
+      return `A: ${getPairSideText(preview.source_a)} · B: ${getPairSideText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }
+}
+
+// Two sessions are told apart by their names, not by the word for the type.
+function getPairSideText(preview) {
+  if (preview?.type === "trace_session" && !preview.deleted) {
+    return preview.name || `Session ${shortId(preview.session_id)}`;
+  }
+  return getPreviewText(preview);
+}
+
+// A trace's input_preview is the preview text only when the trace has no
+// name. When the live preview marks that input unavailable, the text is a
+// shortened preview of content that could not be read, so it needs a marker.
+function shownPreviewIsUnavailable(preview) {
+  if (preview?.type === "pairwise") {
+    return [preview.source_a, preview.source_b].some(shownPreviewIsUnavailable);
+  }
+  return Boolean(
+    preview &&
+      preview.type === "trace" &&
+      !preview.deleted &&
+      !preview.error &&
+      !preview.name &&
+      preview.input_preview &&
+      isSideUnavailable(preview, "input"),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -108,10 +141,15 @@ function PreviewCellRenderer({ data }) {
   if (!data) return null;
   const preview = data.source_preview;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
+    >
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
+      {shownPreviewIsUnavailable(preview) && (
+        <ContentUnavailableChip sides={["input"]} subject="trace" compact />
+      )}
     </Box>
   );
 }
@@ -136,7 +174,7 @@ function StatusCellRenderer({ data }) {
           <Tooltip title={`Reserved by ${data.reserved_by_name || "someone"}`}>
             <Iconify
               icon="solar:lock-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main" }}
             />
           </Tooltip>
@@ -182,10 +220,12 @@ function AssignedCellRenderer({ data, context }) {
   const handleClick = (e) => {
     if (!canAssign) return;
     e.stopPropagation();
+    // Someone who left the queue is not in the list and the API refuses them,
+    // so they are not carried along as a hidden choice.
     const selectedIds =
       isAutoAssign && assignedUsers.length === 0
         ? annotatorIds
-        : assignedUsers.map((u) => String(u.id));
+        : annotatorIds.filter((uid) => assignedUserIds.has(uid));
     setLocalSelected(new Set(selectedIds));
     setAnchorEl(e.currentTarget);
     setSearch("");
@@ -269,7 +309,7 @@ function AssignedCellRenderer({ data, context }) {
               "& .MuiAvatar-root": {
                 width: 28,
                 height: 28,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               },
             }}
@@ -446,7 +486,7 @@ function CommentsCellRenderer({ data }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:chat-round-dots-bold" width={14} />}
+            icon={<Iconify icon="solar:chat-round-dots-bold" width={13} />}
             label={comments}
           />
         )}
@@ -455,7 +495,7 @@ function CommentsCellRenderer({ data }) {
             size="small"
             color="warning"
             variant="outlined"
-            icon={<Iconify icon="solar:flag-bold" width={14} />}
+            icon={<Iconify icon="solar:flag-bold" width={13} />}
             label={openFeedback}
           />
         )}
@@ -507,7 +547,7 @@ function ActionsCellRenderer({ data, context }) {
             "&:hover": { color: "error.main" },
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Tooltip>
     </Box>
@@ -798,7 +838,7 @@ export default function QueueItemsTable({
             alignItems: "center",
             py: 1.5,
             px: 2,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             flexShrink: 0,
           }}

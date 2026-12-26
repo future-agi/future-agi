@@ -10,7 +10,11 @@ from django.conf import settings
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import DatasetSourceChoices, DataTypeChoices
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    StatusType,
+)
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
@@ -324,9 +328,9 @@ def optional_param_code_template(db):
 
 
 def _create_experiment_with_eval(
-    client, ds, pt, pv, text_col, template, params
+    client, ds, pt, pv, text_col, template, params, **config
 ) -> ExperimentsTable:
-    eval_config = {"mapping": {"text": str(text_col.id)}}
+    eval_config = {"mapping": {"text": str(text_col.id)}, **config}
     if params is not None:
         eval_config["params"] = params
     resp = client.post(
@@ -484,3 +488,126 @@ def test_v2_update_still_checks_params_when_pre_fix_row_changes_them(
 
     assert resp.status_code == 400, resp.data
     assert "min_words is required" in str(resp.data)
+
+
+@pytest.mark.django_db
+def test_v2_accepts_a_score_map_older_than_the_evaluators_choices(
+    exp_client, exp_dataset_and_prompt, optional_param_code_template
+):
+    """The web app saves the evaluator's whole score map with it and sends it
+    back on every save, so it can name choices the evaluator no longer has."""
+    ds, text_col, pt, pv = exp_dataset_and_prompt
+    template = optional_param_code_template
+    old_scores = {"Good": 1, "Bad": 0}
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+        choices=["Good", "Fair", "Poor"],
+        choice_scores={"Good": 1, "Fair": 0.5, "Poor": 0},
+    )
+
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-old-scores",
+    ):
+        experiment = _create_experiment_with_eval(
+            exp_client,
+            ds,
+            pt,
+            pv,
+            text_col,
+            template,
+            {},
+            choice_scores=old_scores,
+        )
+        metric = experiment.user_eval_template_ids.get()
+        assert metric.config["choice_scores"] == old_scores
+
+        def put(choice_scores):
+            entry = _unchanged_entry(metric)
+            entry["config"]["choice_scores"] = choice_scores
+            return exp_client.put(
+                f"/model-hub/experiments/v2/{experiment.id}/",
+                {"user_eval_metrics": [entry]},
+                format="json",
+            )
+
+        unchanged = put(old_scores)
+        out_of_range = put({"Good": 5, "Bad": 0})
+
+    assert unchanged.status_code == 200, unchanged.data
+    assert out_of_range.status_code == 400, out_of_range.data
+    assert "'Good' must be between 0 and 1" in str(out_of_range.data)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("state", [StatusType.RUNNING.value, StatusType.QUEUED.value])
+def test_v2_eval_only_update_is_refused_while_a_run_is_going(
+    state, exp_client, exp_dataset_and_prompt, word_count_template
+):
+    """An evaluation-only edit restarts the experiment's workflow, which
+    would stop the run that is going: it is refused and rolled back, and is
+    accepted once the run has finished."""
+    ds, text_col, pt, pv = exp_dataset_and_prompt
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-eval-only-running",
+    ) as mock_wf:
+        experiment = _create_experiment_with_eval(
+            exp_client,
+            ds,
+            pt,
+            pv,
+            text_col,
+            word_count_template,
+            {"min_words": "1", "max_words": "30"},
+        )
+        old_metric = experiment.user_eval_template_ids.get()
+        snap_col_id = old_metric.config["mapping"]["text"]
+        ExperimentsTable.objects.filter(id=experiment.id).update(status=state)
+        payload = {
+            "user_eval_metrics": [
+                {
+                    "id": str(old_metric.id),
+                    "template_id": str(word_count_template.id),
+                    "name": old_metric.name,
+                    "config": {
+                        "mapping": {"text": snap_col_id},
+                        "params": {"min_words": "1", "max_words": "30"},
+                    },
+                },
+                {
+                    "template_id": str(word_count_template.id),
+                    "name": "Added While Running",
+                    "config": {
+                        "mapping": {"text": snap_col_id},
+                        "params": {"min_words": "2", "max_words": "40"},
+                    },
+                },
+            ]
+        }
+
+        mock_wf.reset_mock()
+        refused = exp_client.put(
+            f"/model-hub/experiments/v2/{experiment.id}/", payload, format="json"
+        )
+
+        assert refused.status_code == 400, refused.data
+        assert "still running" in str(refused.data)
+        mock_wf.assert_not_called()
+        assert list(experiment.user_eval_template_ids.values_list("id", flat=True)) == [
+            old_metric.id
+        ]
+        assert not UserEvalMetric.objects.filter(name="Added While Running").exists()
+        experiment.refresh_from_db()
+        assert experiment.status == state
+
+        ExperimentsTable.objects.filter(id=experiment.id).update(
+            status=StatusType.COMPLETED.value
+        )
+        accepted = exp_client.put(
+            f"/model-hub/experiments/v2/{experiment.id}/", payload, format="json"
+        )
+
+    assert accepted.status_code == 200, accepted.data
+    added = experiment.user_eval_template_ids.get(name="Added While Running")
+    assert mock_wf.call_count == 1
+    assert str(added.id) in mock_wf.call_args.kwargs["rerun_eval_template_ids"]

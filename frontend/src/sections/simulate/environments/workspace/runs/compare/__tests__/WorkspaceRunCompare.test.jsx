@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import {
+  act,
   renderWithRouter,
   screen,
   waitFor,
@@ -636,6 +637,23 @@ describe("RunCompare", () => {
     );
   });
 
+  it("brings the row's drawer back when its call is closed", async () => {
+    renderCompare();
+    await loaded();
+    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    await screen.findByText(`Hello from ${CALL.aRefund1}`);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Open call" })[0]);
+    await waitFor(() =>
+      expect(screen.queryByText(/Comparing \d runs/)).toBeNull(),
+    );
+    fireEvent.keyDown(await screen.findByText("Couldn’t load this call."), {
+      key: "Escape",
+    });
+
+    expect(await screen.findByText(/Comparing \d runs/)).toBeInTheDocument();
+  });
+
   it("folds and unfolds a group from the keyboard", async () => {
     const user = userEvent.setup();
     renderCompare();
@@ -838,6 +856,112 @@ describe("RunCompare", () => {
     fireEvent.click(screen.getByText("Remove run 1"));
 
     await waitFor(() => expect(lastParams().runs).toBe(`${RUN.b},${RUN.c}`));
+  });
+
+  const unfinished = {
+    statusCode: 400,
+    error: "comparison_run_unfinished",
+    message: "Compare this run once it finishes",
+    retryable: false,
+    execution_id: RUN.b,
+  };
+
+  it("keeps the comparison and says why when a run is graded again", async () => {
+    renderCompare();
+    await loaded();
+    expect(screen.queryByTestId("compare-waiting-for-run")).toBeNull();
+
+    axios.get.mockRejectedValue(unfinished);
+    await lastClient.refetchQueries();
+    expect(
+      await screen.findByTestId("compare-waiting-for-run"),
+    ).toHaveTextContent("Run 2 is being graded again");
+    expect(screen.queryByText("Run 2 can't be compared")).toBeNull();
+
+    axios.get.mockResolvedValue({ data: compareRunsResponse() });
+    await lastClient.refetchQueries();
+    await waitFor(() =>
+      expect(screen.queryByTestId("compare-waiting-for-run")).toBeNull(),
+    );
+  });
+
+  it("opens the comparison once the run it waits for is done", async () => {
+    axios.get.mockReset();
+    axios.get.mockRejectedValueOnce(unfinished);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <RunCompare env={env} envState={{}} />
+      </QueryClientProvider>,
+      { route: ROUTE },
+    );
+    const refusal = "Compare this run once it finishes";
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+
+    let answer;
+    axios.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.refetchQueries();
+    await waitFor(() => expect(answer).toBeDefined());
+    // Not a skeleton every few seconds: the refusal stays while it asks.
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+
+    answer({ data: compareRunsResponse() });
+    await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
+    expect(await loaded()).toHaveLength(3);
+    expect(groupHeads().length).toBeGreaterThan(0);
+  });
+
+  it("never shows the earlier comparison in place of a refused one", async () => {
+    const refusal = "Compare this run once it finishes";
+    renderCompare();
+    await loaded();
+    axios.get.mockRejectedValue(unfinished);
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Status" }));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(groupToggles()).toHaveLength(0);
+
+    const answers = [];
+    axios.get.mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    // Only the refused question: the earlier one is no longer on screen.
+    lastClient.refetchQueries({ type: "active" });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // Time for the page to draw the state of a query that is asking.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    expect(groupToggles()).toHaveLength(0);
+
+    answers[0]({ data: compareRunsResponse() });
+    await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
+    expect(groupHeads().length).toBeGreaterThan(0);
+  });
+
+  it("keeps the earlier rows, not an earlier refusal, while a new question loads", async () => {
+    renderCompare();
+    await loaded();
+    axios.get.mockRejectedValue(unfinished);
+    await lastClient.refetchQueries();
+    await screen.findByTestId("compare-waiting-for-run");
+
+    axios.get.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Status" }));
+    await waitFor(() => expect(lastParams().group_by).toBe("status"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(screen.queryByText("Run 2 can't be compared")).toBeNull();
+    expect(
+      screen.getAllByText("refund-double-charge · Trial 1")[0],
+    ).toBeInTheDocument();
   });
 
   const plotted = () => bars.mock.calls.at(-1)[0].rows;

@@ -22,7 +22,11 @@ from simulate.services.agent_definition import (
     resolve_vapi_configuration_for_version,
 )
 from tracer.constants.external_endpoints import ObservabilityRoutes
-from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
+from tracer.models.observability_provider import (
+    VOICE_CALL_PROVIDERS,
+    ObservabilityProvider,
+    ProviderChoices,
+)
 from tracer.models.project import VoiceCallLogs
 from tracer.utils.attribute_accessor import vapi_customer
 
@@ -37,15 +41,44 @@ RETELL_MAX_ATTEMPTS = 3
 RETELL_HYDRATION_WORKERS = 4
 RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
+
+def _oldest_vapi_timestamp(batch: list[Any], field: str) -> tuple[str, datetime] | None:
+    oldest_raw: str | None = None
+    oldest_dt: datetime | None = None
+    for log in batch:
+        if not isinstance(log, dict):
+            continue
+        raw = log.get(field)
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        if oldest_dt is None or parsed < oldest_dt:
+            oldest_dt = parsed
+            oldest_raw = raw
+    if oldest_raw is None or oldest_dt is None:
+        return None
+    return oldest_raw, oldest_dt
+
+
+VAPI_MAX_ATTEMPTS = 3
+VAPI_RETRY_AFTER_CAP_SECONDS = 30
+
 # Module-level so it stays patchable.
 _sleep = time.sleep
 
 
-def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+def _retry_after_seconds(
+    response: requests.Response, *, cap_seconds: float
+) -> float | None:
     """Parse a 429's ``Retry-After`` header (seconds only), capped at
-    RETELL_RETRY_AFTER_CAP_SECONDS. Returns None when absent, malformed, negative,
-    or non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric and
-    treated as absent — date parsing is intentionally not implemented)."""
+    ``cap_seconds``. Returns None when absent, malformed, negative, or
+    non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric
+    and treated as absent — date parsing is intentionally not implemented)."""
     raw = response.headers.get("Retry-After")
     if raw is None:
         return None
@@ -55,7 +88,19 @@ def _retell_retry_after_seconds(response: requests.Response) -> float | None:
         return None
     if not math.isfinite(seconds) or seconds < 0:
         return None
-    return min(seconds, RETELL_RETRY_AFTER_CAP_SECONDS)
+    return min(seconds, cap_seconds)
+
+
+def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a 429's ``Retry-After`` header (seconds only), capped at
+    RETELL_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=RETELL_RETRY_AFTER_CAP_SECONDS)
+
+
+def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a Vapi 429's ``Retry-After`` header (seconds only), capped at
+    VAPI_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
 
 
 def _retell_page_digest(items: list[Any]) -> str | None:
@@ -542,6 +587,36 @@ class ObservabilityService:
             raise NotImplementedError(f"Provider {provider.provider} not implemented.")
 
     @staticmethod
+    def _vapi_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, Any],
+        timeout: int = 120,
+    ) -> requests.Response:
+        """GET a Vapi call-log page, honouring ``Retry-After`` on 429 responses."""
+        attempt = 0
+        while True:
+            attempt += 1
+            response = requests.get(
+                url,
+                headers=headers,
+                params=params,
+                timeout=timeout,
+            )
+            if response.status_code == 429 and attempt < VAPI_MAX_ATTEMPTS:
+                retry_after = _vapi_retry_after_seconds(response)
+                delay = (
+                    retry_after
+                    if retry_after is not None
+                    else (1 if attempt == 1 else 2)
+                )
+                _sleep(delay)
+                continue
+            response.raise_for_status()
+            return response
+
+    @staticmethod
     def _fetch_vapi_logs(
         provider: ObservabilityProvider,
         configuration: VapiConfiguration,
@@ -549,47 +624,64 @@ class ObservabilityService:
         end_time: datetime | None = None,
     ):
         """
-        Fetches call logs from Vapi using time-based pagination.
+        Fetches call logs from Vapi using backwards time-based pagination.
 
-        Fetches in batches of VAPI_PAGE_LIMIT, using the max `updatedAt`
-        from each batch as the cursor for the next request. Stops when a
-        batch returns fewer results than the limit or after VAPI_MAX_PAGES.
+        Vapi ``GET /call`` returns newest calls first (ordered by ``createdAt``
+        descending). Keep the ``updatedAtGt`` / ``updatedAtLe`` poll window
+        fixed and walk backwards using the oldest ``createdAt`` (``createdAtLt``)
+        from each batch, falling back to ``updatedAtLt`` when ``createdAt`` is
+        absent. Stops when a batch returns fewer results than the limit, the
+        cursor stops advancing, or after VAPI_MAX_PAGES.
         """
         headers = {"Authorization": f"Bearer {configuration.api_key}"}
         all_logs: list[dict] = []
-        current_start = start_time
+        seen_ids: set[str] = set()
+        cursor_param: str | None = None
+        cursor_value: str | None = None
 
         for page in range(VAPI_MAX_PAGES):
             params: dict[str, Any] = {
                 "assistantId": configuration.assistant_id,
                 "limit": VAPI_PAGE_LIMIT,
             }
-            if current_start:
-                params["updatedAtGt"] = current_start.isoformat()
-            if end_time:
+            if start_time:
+                params["updatedAtGt"] = start_time.isoformat()
+            if end_time and cursor_param != "updatedAtLt":
                 params["updatedAtLe"] = end_time.isoformat()
+            if cursor_param and cursor_value:
+                params[cursor_param] = cursor_value
 
-            response = requests.get(
+            response = ObservabilityService._vapi_get(
                 ObservabilityRoutes.VAPI_CALL_URL.value,
                 headers=headers,
                 params=params,
                 timeout=120,
             )
-            response.raise_for_status()
             batch = response.json()
-            all_logs.extend(batch)
+            for log in batch:
+                call_id = log.get("id") if isinstance(log, dict) else None
+                if call_id is not None:
+                    call_id_str = str(call_id)
+                    if call_id_str in seen_ids:
+                        continue
+                    seen_ids.add(call_id_str)
+                all_logs.append(log)
 
             if len(batch) < VAPI_PAGE_LIMIT:
                 break
 
-            # Use max updatedAt from batch as cursor for next page
-            timestamps = [log["updatedAt"] for log in batch if log.get("updatedAt")]
-            if not timestamps:
+            oldest_created = _oldest_vapi_timestamp(batch, "createdAt")
+            if oldest_created is not None:
+                next_param, next_value = "createdAtLt", oldest_created[0]
+            else:
+                oldest_updated = _oldest_vapi_timestamp(batch, "updatedAt")
+                if oldest_updated is None:
+                    break
+                next_param, next_value = "updatedAtLt", oldest_updated[0]
+
+            if next_param == cursor_param and next_value == cursor_value:
                 break
-            max_updated_at = max(timestamps)
-            current_start = datetime.fromisoformat(
-                max_updated_at.replace("Z", "+00:00")
-            )
+            cursor_param, cursor_value = next_param, next_value
 
             logger.debug(
                 "vapi_pagination_progress",
@@ -1306,6 +1398,7 @@ class ObservabilityService:
             The API key if valid, None if missing or mismatched (logs a warning)
         """
         if not agent or getattr(agent, "deleted", False) is True:
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
             logger.warning(
                 "missing_api_key_for_provider",
                 provider_name=provider_name,
@@ -1313,17 +1406,20 @@ class ObservabilityService:
             return None
         api_key: object = getattr(agent, "api_key", None)
         if not isinstance(api_key, str) or not api_key.strip():
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
             logger.warning(
                 "missing_api_key_for_provider",
                 provider_name=provider_name,
             )
             return None
         if not _api_key_matches_provider(agent, provider):
+            provider.__dict__["_last_key_validation_error"] = "provider_mismatch"
             logger.warning(
                 "provider_mismatch_for_api_key",
                 provider_name=provider_name,
             )
             return None
+        provider.__dict__["_last_key_validation_error"] = None
         return api_key
 
     @staticmethod
@@ -1700,6 +1796,26 @@ class ObservabilityService:
         return VoiceCallLogs(**processed_log).model_dump()
 
     @staticmethod
+    def resolve_voice_provider(
+        provider: str | None, span_attributes: dict | None
+    ) -> str:
+        """The voice provider of a call root, from its provider and attributes.
+
+        The ``provider`` hot column can carry the LLM provider (e.g. 'openai')
+        for a voice span whose assistant runs an OpenAI model — the collector
+        ranks gen_ai.provider.name above gen_ai.system. A label that names no
+        voice provider falls back to gen_ai.system, then to vapi (the dominant
+        provider) rather than 400 the whole voice list on an unrecognized
+        label. ``voice_provider_expression`` is the ClickHouse side of this
+        rule.
+        """
+        labels = (provider, (span_attributes or {}).get("gen_ai.system"))
+        for label in (str(value or "").lower() for value in labels):
+            if label in VOICE_CALL_PROVIDERS:
+                return label
+        return ProviderChoices.VAPI
+
+    @staticmethod
     def process_raw_logs(
         raw_log: dict,
         provider: str,
@@ -1710,7 +1826,9 @@ class ObservabilityService:
 
         Args:
             raw_log: Raw call log from the provider
-            provider: One of ProviderChoices.VAPI or ProviderChoices.RETELL
+            provider: The call root's provider label. It is resolved with
+                ``resolve_voice_provider``, so an LLM provider or an unknown
+                label falls back to ``gen_ai.system``, then to Vapi.
             span_attributes: Optional ObservationSpan.span_attributes. When
                 provided, the canonical recording URLs from the span (which
                 may be FAGI-S3-rehosted) override the provider URLs read from
@@ -1718,9 +1836,6 @@ class ObservabilityService:
 
         Returns:
             VoiceCallLogs object containing processed call logs
-
-        Raises:
-            ValueError: If provider is not recognized
         """
         if not raw_log:
             # OTLP export drops raw_log; rebuild the call-log shape from the span's call.* attrs.
@@ -1754,22 +1869,9 @@ class ObservabilityService:
                 "call_metadata": sim_meta,
             }
 
-        # The `provider` hot column can carry the LLM provider (e.g. 'openai')
-        # for a voice span whose assistant runs an OpenAI model — the collector
-        # ranks gen_ai.provider.name above gen_ai.system. Resolve the real voice
-        # provider: prefer gen_ai.system, then default to vapi (the dominant
-        # provider) rather than 400 the whole voice list on an unrecognized label.
-        voice_providers = {
-            ProviderChoices.VAPI,
-            ProviderChoices.RETELL,
-            ProviderChoices.ELEVEN_LABS,
-            ProviderChoices.BLAND,
-            ProviderChoices.TWILIO,
-        }
-        if provider not in voice_providers:
-            provider = (span_attributes or {}).get("gen_ai.system") or provider
-        if provider not in voice_providers:
-            provider = ProviderChoices.VAPI
+        provider = ObservabilityService.resolve_voice_provider(
+            provider, span_attributes
+        )
 
         if provider == ProviderChoices.RETELL:
             processed = ObservabilityService._process_retell_logs(raw_log)

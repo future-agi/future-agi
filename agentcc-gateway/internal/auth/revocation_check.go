@@ -40,7 +40,8 @@ func (ks *KeyStore) SetRevocationIdentityCheck(check func(context.Context, strin
 
 // activeWithRevocation checks even cached-active keys against current authority.
 // Never hold the store lock over network IO: local revoke/sync must proceed.
-// An expired/error result refuses without permanently revoking unrelated keys.
+// An expired/error result refuses with ErrAuthStoreUnavailable (retryable)
+// without permanently revoking unrelated keys.
 func (ks *KeyStore) activeWithRevocation(hash string, markUsed bool) (*APIKey, map[string]string) {
 	key, meta, _ := ks.activeWithRevocationCtx(context.Background(), hash, markUsed)
 	return key, meta
@@ -51,7 +52,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		ctx = context.Background()
 	}
 	ks.mu.RLock()
-	key := ks.byHash[hash]
+	key := ks.lookupLocked(hash)
 	if key == nil || !key.IsActive() || ks.configPending(key) {
 		ks.mu.RUnlock()
 		return nil, nil, nil
@@ -61,7 +62,9 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 
 	var freshUntil time.Time
 	if binding != nil {
-		checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+		// The check's own timeout, not the request's: a caller's short deadline
+		// says nothing about the store and must not open its circuit breaker.
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		freshUntil, _ = checkCtx.Deadline()
 		revoked, err := binding.check(checkCtx, id, identity)
 		expired := checkCtx.Err() != nil
@@ -69,8 +72,12 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
 		}
-		if revoked || expired {
+		if revoked {
 			return nil, nil, nil
+		}
+		if expired {
+			// No answer in time is not a revocation: the caller retries (503).
+			return nil, nil, fmt.Errorf("%w: revocation check deadline exceeded", ErrAuthStoreUnavailable)
 		}
 	}
 	if checkFn != nil {
@@ -87,12 +94,12 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	defer ks.mu.RUnlock()
 	// Waiting for a local writer must not extend the authority's validity.
 	if !freshUntil.IsZero() && !time.Now().Before(freshUntil) {
-		return nil, nil, nil
+		return nil, nil, fmt.Errorf("%w: revocation answer went stale", ErrAuthStoreUnavailable)
 	}
 	// Re-check identity (ID + hash + active status), not pointer equality, so
 	// a concurrent periodic sync that replaces map entries does not reject an
 	// active key with 401.
-	cur := ks.byHash[hash]
+	cur := ks.lookupLocked(hash)
 	if cur == nil || ks.revocation != binding || cur.ID != id || cur.KeyHash != identity || !cur.IsActive() || ks.configPending(cur) {
 		return nil, nil, nil
 	}

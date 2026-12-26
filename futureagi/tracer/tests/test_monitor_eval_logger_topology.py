@@ -83,7 +83,12 @@ def test_monitor_eval_queries_follow_authoritative_logger_shape(
     assert f"FROM {table} AS eval_scan" in normalized
     assert f"ORDER BY eval_scan.{version} DESC" in normalized
     assert "LIMIT 1 BY eval_scan.id" in normalized
-    assert "FINAL" not in normalized
+    # The eval rows collapse by LIMIT 1 BY, never FINAL; only the span
+    # membership reads spans FINAL.
+    assert "eval_scan FINAL" not in normalized
+    assert f"{table} FINAL" not in normalized
+    assert normalized.count(" FINAL") == 1
+    assert "FROM spans FINAL" in normalized
     for predicate in live_predicates:
         assert predicate in normalized
     for column in foreign_columns:

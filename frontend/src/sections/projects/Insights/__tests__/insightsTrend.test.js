@@ -61,7 +61,7 @@ describe("buildAreaSeries", () => {
     ]);
   });
 
-  it("preserves eight named identities with four hues before folding the tail", () => {
+  it("preserves eight named identities, each with a hue, before folding the tail", () => {
     const many = Array.from({ length: 10 }, (_, i) => ({
       category_id: `c${i}`,
       name: `C${i}`,
@@ -83,8 +83,9 @@ describe("buildAreaSeries", () => {
       "c7",
       OTHER_ID,
     ]);
+    // Slots five to eight take the lighter step of the four hues.
     expect(result.series.slice(4, 8).map((entry) => entry.color)).toEqual(
-      Array(4).fill(OTHER_COLOR.light),
+      CATEGORY_PALETTE.light.slice(4, 8),
     );
     expect(result.rows[0].counts.c3).toBe(1);
     expect(result.rows[0].counts[OTHER_ID]).toBe(2);
@@ -150,8 +151,10 @@ describe("the categories the trend names", () => {
         color: segment.color,
       }),
     );
+    // Six categories in the order, all within the eight hues.
     const hued = order.filter((id) => colorFor(id, order));
-    expect(hued).toHaveLength(4);
+    expect(hued).toEqual(order);
+    expect(hued).toHaveLength(6);
     hued.forEach((id) =>
       expect(series.find((entry) => entry.id === id)?.color).toBe(
         colorFor(id, order),
@@ -159,7 +162,7 @@ describe("the categories the trend names", () => {
     );
   });
 
-  it("fills the named series left over from the oldest runs first", () => {
+  it("names eight in the report's order, the oldest run's before the next oldest's", () => {
     const latest = run(
       "r3",
       "2026-10-03T09:00:00Z",
@@ -190,20 +193,63 @@ describe("the categories the trend names", () => {
       ],
     };
     const { series, rows } = trendOf(config);
-    // The four with a hue, then the oldest run's, then the next oldest's.
+    // The latest run's six, then the oldest run's two largest: the first
+    // eight slots, each with a hue.
     expect(named(series)).toEqual([
       "l1",
       "l2",
       "l3",
       "l4",
+      "l5",
+      "l6",
+      "o1",
+      "o2",
+    ]);
+    expect(series.at(-1).id).toBe(OTHER_ID);
+    // What is left to Other: the oldest run's smallest, all of the middle
+    // run's, none of the latest's.
+    const other = rows.map((row) => row.counts[OTHER_ID]);
+    expect(other).toEqual([10, 60, undefined]);
+  });
+
+  it("fills the names a saved category leaves unused from the oldest run first", () => {
+    // Six saved categories that no run has (each found its own), so only
+    // two of the first eight slots are drawn.
+    const saved = ["s1", "s2", "s3", "s4", "s5", "s6"];
+    const latest = run(
+      "r2",
+      "2026-10-02T09:00:00Z",
+      tops(["l1", 40], ["l2", 30], ["l3", 20], ["l4", 10]),
+    );
+    const oldest = run(
+      "r1",
+      "2026-10-01T09:00:00Z",
+      tops(
+        ["o1", 60],
+        ["o2", 50],
+        ["o3", 40],
+        ["o4", 30],
+        ["o5", 20],
+        ["o6", 10],
+      ),
+    );
+    const { series, rows } = trendOf({
+      taxonomy: { tops: saved.map((id) => ({ id, name: id.toUpperCase() })) },
+      latest_run: latest,
+      runs: [latest, oldest],
+    });
+    // The two drawn slots, then the rest of the oldest run, then the next.
+    expect(named(series)).toEqual([
       "o1",
       "o2",
       "o3",
-      "m1",
+      "o4",
+      "o5",
+      "o6",
+      "l1",
+      "l2",
     ]);
-    expect(series.at(-1).id).toBe(OTHER_ID);
-    // What is left to Other: none of the oldest run, two of each other.
-    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([undefined, 30, 30]);
+    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([undefined, 30]);
   });
 
   it("keeps the latest completed run named and coloured after several unrelated runs", () => {
@@ -254,21 +300,23 @@ describe("the categories the trend names", () => {
       latest_run: latest,
       runs: [latest, oldest],
     });
-    // Eight names, the most there are: four from each run. Only the smallest
-    // of each run is left to Other.
+    // Eight names, the most there are, each in one of the eight hues: the
+    // latest run's five, then the older run's three largest. Its two
+    // smallest are left to Other.
     expect(named(series)).toEqual([
       "l1",
       "l2",
       "l3",
       "l4",
+      "l5",
       "o1",
       "o2",
       "o3",
-      "o4",
     ]);
-    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([10, 10]);
+    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([30, undefined]);
+    expect(rows[0].counts).not.toHaveProperty("o4");
     expect(rows[0].counts).not.toHaveProperty("o5");
-    expect(rows[1].counts).not.toHaveProperty("l5");
+    expect(rows[1].counts).toHaveProperty("l5");
   });
 
   it("names the report's saved categories before older runs' own", () => {

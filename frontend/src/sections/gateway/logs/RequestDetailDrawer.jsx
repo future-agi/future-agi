@@ -55,7 +55,12 @@ import { callEndOf } from "./callEnd";
 import { errorSourceLabel } from "./errorSource";
 import { NO_CHARGE, formatLogCost, noChargeComputed } from "./logCost";
 import RequestTimeline from "./timeline/RequestTimeline";
-import { BILLING_MODES, apiKeyLabel } from "./explorerLabels";
+import {
+  BILLING_MODES,
+  ERROR_CLASSES,
+  apiKeyLabel,
+  labelOf,
+} from "./explorerLabels";
 import { DetailRow, DetailSection } from "../components/frame/DetailRows";
 import EventTime from "../components/EventTime";
 import { formatMs, statusOf } from "./logStatus";
@@ -531,6 +536,15 @@ function OverviewTab({ log }) {
               </DetailRow>
               {/* The auto block shows these itself. */}
               {!isAutoRouted(log) && <PolicyRows routing={log.routing} />}
+              {/* What the Error class filter matches: a request that was
+                  answered can have had a failed attempt too. */}
+              {log.error_classes?.length > 0 && (
+                <DetailRow label="Error class">
+                  {log.error_classes
+                    .map((value) => labelOf(ERROR_CLASSES, value))
+                    .join(", ")}
+                </DetailRow>
+              )}
             </Box>
           </DetailSection>
 
@@ -843,7 +857,7 @@ function RequestCopyActions({ logId, requestId, generationId }) {
 
   return (
     <>
-      {logId && <Button onClick={copyRequestLink}>Copy request link</Button>}
+      {logId && <Button variant="outlined" onClick={copyRequestLink}>Copy request link</Button>}
       {requestId != null && (
         <CopyIdsButton
           requestId={requestId}
@@ -1043,7 +1057,7 @@ const RequestDetailDrawer = ({
             <Alert
               severity="warning"
               action={
-                <Button
+                <Button variant="outlined"
                   color="inherit"
                   disabled={isFetching}
                   onClick={() => refetch()}

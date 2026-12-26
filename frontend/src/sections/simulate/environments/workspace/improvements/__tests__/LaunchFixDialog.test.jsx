@@ -294,7 +294,7 @@ describe("LaunchFixDialog", () => {
     [
       "change the budget",
       "budget",
-      (user) => pickOption(user, "Budget", "5,000 credits"),
+      (user) => pickOption(user, "Budget", "50 credits"),
     ],
   ])("%s changes only its own field", async (_name, field, change) => {
     const user = userEvent.setup();
@@ -318,11 +318,11 @@ describe("LaunchFixDialog", () => {
     );
     await user.click(screen.getByTestId("launch-narrow-toggle"));
     await user.click(screen.getByTestId("narrow-surface-chip-tools"));
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 50 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -339,10 +339,10 @@ describe("LaunchFixDialog", () => {
     // "Agent's cost" is the agent's spend; the fix's own stop is not a second "Cost".
     expect(screen.queryByText("Cost")).not.toBeInTheDocument();
 
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
-      screen.getByText("5,000 credits or 1 h, whichever comes first."),
+      screen.getByText("50 credits or 1 h, whichever comes first."),
     ).toBeInTheDocument();
   });
 
@@ -839,6 +839,41 @@ describe("LaunchFixDialog", () => {
       .setup()
       .click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("takes a request for more cases to the builder when the run has too few", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    const failing = base.scenarios.filter((s) => s.failing_sub_goals.length);
+    const kept = failing.slice(0, 2);
+    pinOptions({
+      ...base,
+      scenarios: kept,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: kept.map((s) => s.key),
+      },
+    });
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Add cases with the builder",
+      }),
+    );
+    // Leaving the page drops the form, so it asks first.
+    expect(navigate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Open the builder" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(
+      `${paths.dashboard.simulate.environments.detail("env-1")}?tab=scenarios`,
+      {
+        state: {
+          builderMessage: expect.stringContaining(
+            `${kept[0].key} (${kept[0].failing_sub_goals.join(", ")}); ${kept[1].key}`,
+          ),
+        },
+      },
+    );
   });
 
   it("starts from the cases Run Epoch picked, not the suggestion", async () => {

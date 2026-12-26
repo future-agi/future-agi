@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "increase-bank"
-version: "1.0.0"
+version: "1.0.1"
 name: "Increase"
 description: "Programmable bank API with direct Fedwire, ACH, check deposits, and real-time webhooks."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://increase.com/documentation/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://increase.com/documentation/api"

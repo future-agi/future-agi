@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -9,6 +10,8 @@ import {
   Tab,
   TextField,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { LoadingButton } from "@mui/lab";
@@ -16,12 +19,14 @@ import PropTypes from "prop-types";
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
+import { visuallyHidden } from "src/components/empty-state/useCopyCode";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -52,10 +57,15 @@ import DatasetTestMode from "src/sections/evals/components/DatasetTestMode";
 import TracingTestMode from "src/sections/evals/components/TracingTestMode";
 import SimulationTestMode from "src/sections/evals/components/SimulationTestMode";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
+import AllowNaSwitch from "./AllowNaSwitch";
+import { createNameErrorOf } from "src/sections/evals/components/createNameError";
+import { allowNaApplies } from "./allowNaModel";
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
+import CodeParamList from "./CodeParamList";
+import useMappedCodeParams from "./hooks/useMappedCodeParams";
 import {
   contextOptionsForRowType,
-  extractCodeEvaluateParams,
+  splitCodeEvaluateParams,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import { useParams } from "react-router";
@@ -92,6 +102,9 @@ def evaluate(input: Any, output: Any, expected: Any, context: dict, **kwargs):
     return {"score": 1.0, "reason": "Evaluation passed"}
 `;
 
+// Code is always listed, as on Create evaluation; where the deployment does
+// not run code evaluations it shows turned off, with the sentence the
+// capabilities answer carries.
 const EVAL_TYPE_TABS = [
   { value: "agent", label: "Agents" },
   { value: "llm", label: "LLM-As-A-Judge" },
@@ -112,6 +125,20 @@ const MODE_TABS = [
 // the current context, and the binding name is capped at 50 characters.
 const EVAL_NAME_MAX_LENGTH = 50;
 
+// Phone layout of the resizable split: the open pane takes the full width,
+// the other pane and the resize handle are hidden. Both panes stay mounted,
+// so the mapping and test state survive switching between them.
+const phonePanesSx = (pane) => ({
+  flex: 1,
+  minHeight: 0,
+  pt: 1.5,
+  "& > .panels-container > .first-panel, & > .panels-container > .second-panel":
+    { width: "100% !important" },
+  "& > .panels-container > .divider-handle": { display: "none" },
+  [`& > .panels-container > .${pane === "details" ? "second" : "first"}-panel`]:
+    { display: "none" },
+});
+
 const SOURCE_LABELS = {
   dataset: "Dataset",
   tracing: "Tracing",
@@ -126,6 +153,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     sourceId,
     sourceRowType,
     sourceColumns,
+    excludeModels,
     setSelectedEval,
     setStep,
     onFiltersChange,
@@ -141,6 +169,13 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const { locked: fagiLocked, isLoading: capabilitiesLoading } =
     useFeatureLocked(CAPABILITY.TURING_MODELS);
   const { locked: agentEvalLocked } = useFeatureLocked(CAPABILITY.AGENTIC_EVAL);
+  // Code is off only on the server's answer that carries its sentence; while
+  // loading, on a failed read or on an older server it works as before.
+  const { locked: codeEvalsLocked, reason: codeEvalsReason } = useFeatureLocked(
+    CAPABILITY.CUSTOM_CODE_EVALS,
+  );
+  const codeEvalsOff = codeEvalsLocked && Boolean(codeEvalsReason);
+  const codeEvalsReasonId = useId();
   // Confirmed denial (loaded AND not allowed). Seed model/evalType defaults raw
   // and only strip them on confirmed denial — seeding off `locked` (true while
   // loading) blanks the default model / flips the eval type for entitled users.
@@ -160,6 +195,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [openModelMenuSignal, setOpenModelMenuSignal] = useState(0);
   const [outputType, setOutputType] = useState("pass_fail");
   const [passThreshold, setPassThreshold] = useState(0.5);
+  // W1-4: the judge may answer N/A (saved on the template as allow_na).
+  const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
   const [decisionMapping, setDecisionMapping] = useState({});
   const [agentMode, setAgentMode] = useState("agent");
@@ -249,6 +286,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   // Draft management
   const [draftId, setDraftId] = useState(null);
+  const [draftError, setDraftError] = useState(null);
+  const [draftAttempt, setDraftAttempt] = useState(0);
+  const [isDraftPending, setIsDraftPending] = useState(false);
   const updateDraft = useUpdateEval(draftId, { isDraft: true });
   const publishDraft = useUpdateEval(draftId, { isDraft: false });
   const draftCreating = useRef(false);
@@ -259,10 +299,68 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [testError, setTestError] = useState(null);
   const [sourceReady, setSourceReady] = useState(false);
   const [sourceMapping, setSourceMapping] = useState({});
+  const [codeParams, setCodeParams] = useState({});
+  // Static params of a code eval: a parameter with an int, float, bool or str
+  // literal default (e.g. `max_words_length=100`). Every other named param
+  // stays a mapping row.
+  const liveCodeSplit = useMemo(
+    () =>
+      evalType === "code" ? splitCodeEvaluateParams(code, codeLanguage) : null,
+    [evalType, code, codeLanguage],
+  );
+  const codeParamEntries = useMemo(
+    () => Object.entries(liveCodeSplit?.functionParamsSchema || {}),
+    [liveCodeSplit],
+  );
+  const { mappedParams, setParamMapped, sentMapping } = useMappedCodeParams({
+    configParams: liveCodeSplit?.configParams,
+    mapping: sourceMapping,
+  });
+  // Only values for params the code still declares: a value left from a
+  // renamed or removed param would fail the backend's unknown-params check.
+  // A mapped param has its value in the mapping.
+  const sendableCodeParams = useMemo(() => {
+    const declared = new Set(codeParamEntries.map(([key]) => key));
+    return Object.fromEntries(
+      Object.entries(codeParams).filter(
+        ([key, value]) =>
+          declared.has(key) &&
+          !mappedParams.includes(key) &&
+          value !== undefined,
+      ),
+    );
+  }, [codeParams, codeParamEntries, mappedParams]);
+  const handleCodeParamChange = useCallback((key, value) => {
+    setCodeParams((prev) => ({ ...prev, [key]: value }));
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   // Inline field-level validation errors. Cleared on the corresponding
   // field edit so the form feels responsive rather than nagging.
   const [errors, setErrors] = useState({});
+  // On a phone the details form and the variable mapping / test pane are
+  // shown one at a time at the drawer's full width; from sm up they sit side
+  // by side in the resizable split.
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+  const [phonePane, setPhonePane] = useState("details");
+  // A save blocked by a details field brings the details form back into
+  // view, so the flagged field is on screen.
+  useEffect(() => {
+    if (
+      errors.name ||
+      errors.instructions ||
+      errors.passThreshold ||
+      errors.choiceScores
+    ) {
+      setPhonePane("details");
+    }
+  }, [errors]);
+  // Opens the model menu in the details form. On a phone the details form is
+  // brought into view first, so the menu opens next to its model pill.
+  const openModelMenu = useCallback(() => {
+    setPhonePane("details");
+    setOpenModelMenuSignal((n) => n + 1);
+  }, []);
 
   const handleColumnsLoaded = useCallback((cols, jsonSchemas) => {
     setDatasetColumns(cols || []);
@@ -305,6 +403,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   useEffect(() => {
     if (draftCreating.current || draftId) return;
     draftCreating.current = true;
+    setIsDraftPending(true);
     (async () => {
       try {
         const data = await createEval.mutateAsync({
@@ -314,12 +413,17 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           model: "turing_large",
           pass_threshold: 0.5,
         });
-        if (data?.id) setDraftId(data.id);
+        if (!data?.id) throw new Error("Draft response missing id");
+        setDraftId(data.id);
+        setDraftError(null);
       } catch {
-        // silent
+        setDraftError("Draft not ready yet, please try again");
+      } finally {
+        draftCreating.current = false;
+        setIsDraftPending(false);
       }
     })();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftAttempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What gets saved: a host default never reaches an eval that cannot read it.
   const sentContextOptions = useMemo(
@@ -365,7 +469,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         Object.keys(choiceScores || {}).length > 0 ? choiceScores : null,
       messages: evalType === "llm" ? messages : undefined,
       few_shot_examples:
-        evalType === "llm" && fewShotExamples.length > 0
+        evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -375,9 +479,10 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         evalType === "agent"
           ? dataInjectionFromContextOptions(sentContextOptions)
           : undefined,
+      ...(allowNaApplies({ evalType }) ? { allow_na: allowNa } : {}),
     }),
     [
-      sentContextOptions,
+      allowNa,
       evalType,
       instructions,
       code,
@@ -389,6 +494,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       messages,
       fewShotExamples,
       templateFormat,
+      sentContextOptions,
       agentMode,
       decision.active,
       decision.payload,
@@ -419,12 +525,25 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       enqueueSnackbar(decision.blockedReason, { variant: "error" });
       return;
     }
+    // options-truth L3 G2 (evals:create-new): a composite tests its unsaved
+    // children, weights and aggregation (execute-adhoc), no draft needed.
+    // On a phone a started test shows the test pane, where its result lands.
+    if (mode === "composite") {
+      setPhonePane("test");
+      setIsTesting(true);
+      setTestError(null);
+      setTestPassed(false);
+      sourceRef.current?.runTest?.();
+      setTimeout(() => setIsTesting((v) => (v ? false : v)), 60000);
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
-      setOpenModelMenuSignal((n) => n + 1);
+      openModelMenu();
       return;
     }
     if (!draftId) return;
+    setPhonePane("test");
     setIsTesting(true);
     setTestError(null);
     setTestPassed(false);
@@ -440,6 +559,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     }
   }, [
     draftId,
+    mode,
     fagiLocked,
     evalType,
     model,
@@ -447,6 +567,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     updateDraft,
     handleTestResult,
     enqueueSnackbar,
+    openModelMenu,
     decision.blockedReason,
   ]);
 
@@ -585,8 +706,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       return;
     }
     if (agentEvalLocked && evalType === "agent") {
+      // Code is named only where code evaluations run.
       enqueueSnackbar(
-        "Agent evaluations aren't enabled for this workspace. Use LLM-as-a-Judge or Code evaluations instead.",
+        codeEvalsOff
+          ? "Agent evaluations aren't enabled for this workspace. Use LLM-as-a-Judge instead."
+          : "Agent evaluations aren't enabled for this workspace. Use LLM-as-a-Judge or Code evaluations instead.",
         { variant: "error" },
       );
       return;
@@ -596,12 +720,12 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         "Turing models aren't enabled for this workspace. Please select your own model.",
         { variant: "error" },
       );
-      setOpenModelMenuSignal((n) => n + 1);
+      openModelMenu();
       return;
     }
     if (fagiLocked && evalType !== "code" && !model) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
-      setOpenModelMenuSignal((n) => n + 1);
+      openModelMenu();
       return;
     }
     if (!validate()) return;
@@ -642,10 +766,16 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         evalTemplateId: draftId,
         name: name.trim(),
         model,
-        mapping: sourceMapping,
+        mapping: sentMapping,
+        ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
+          ? { params: sendableCodeParams }
+          : {}),
         evalType,
         outputType,
         instructions,
+        ...(allowNaApplies({ evalType })
+          ? { config: { allow_na: allowNa } }
+          : {}),
         ...(decision.active
           ? {
               ...decision.payload,
@@ -659,14 +789,20 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
             : undefined,
       });
     } catch (error) {
-      enqueueSnackbar(getSafeActionErrorMessage(error, "Failed to save"), {
-        variant: "error",
-      });
+      // L7c g7 (evalcreate:name): a name the workspace already uses (or
+      // one the rules refuse) is said at the field, not only in a toast.
+      const msg = createNameErrorOf(error);
+      if (msg) setErrors((prev) => ({ ...prev, name: msg }));
+      enqueueSnackbar(
+        msg ?? getSafeActionErrorMessage(error, "Failed to save"),
+        {
+          variant: "error",
+        },
+      );
     } finally {
       setIsSaving(false);
     }
   }, [
-    sentContextOptions,
     validate,
     requireInputs,
     draftId,
@@ -678,11 +814,16 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     onSave,
     model,
     sourceMapping,
+    sentMapping,
+    sendableCodeParams,
     evalType,
     outputType,
     instructions,
+    allowNa,
+    sentContextOptions,
     enqueueSnackbar,
     agentEvalLocked,
+    codeEvalsOff,
     fagiLocked,
     source,
     onFiltersChange,
@@ -690,6 +831,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     decision.active,
     decision.payload,
     decision.blockedReason,
+    openModelMenu,
   ]);
 
   // Save & Add — composite branch. Composite templates are created via
@@ -781,7 +923,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   const canSave = isComposite
     ? !!name.trim() && selectedChildren.length > 0
-    : !decision.blockedReason &&
+    : !!draftId &&
+      !decision.blockedReason &&
       name.trim() &&
       (evalType === "code"
         ? code.trim()
@@ -789,6 +932,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       (source === "composite" || sourceReady || hasDataInjection);
 
   const getDisabledReason = () => {
+    if (!isComposite && !draftId)
+      return "Draft not ready yet, please try again";
     if (!isComposite && decision.blockedReason) return decision.blockedReason;
     if (!name.trim()) return "Name is required";
     if (isComposite) {
@@ -813,10 +958,14 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   // Variables from instructions
   const variables = useMemo(() => {
     if (evalType === "code") {
-      // Live-parse the user's `def evaluate(...)` signature so adding /
-      // renaming a parameter immediately surfaces a new mapping row.
-      const liveParams = extractCodeEvaluateParams(code, codeLanguage);
-      if (liveParams.length > 0) return [...new Set(liveParams)];
+      // Live-parse the user's `def evaluate(...)` signature: standard row vars
+      // surface in Variable Mapping while configurable params surface in
+      // Parameters, unless the person maps them too.
+      const mappingVars = liveCodeSplit?.mappingVars || [];
+      const configParams = liveCodeSplit?.configParams || [];
+      if (mappingVars.length > 0 || configParams.length > 0) {
+        return [...new Set([...mappingVars, ...mappedParams])];
+      }
       return ["input", "output", "expected"];
     }
     if (!instructions) return [];
@@ -829,11 +978,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       vars = matches.map((m) => m.replace(/\{\{|\}\}/g, "").trim());
     }
     return [...new Set(vars)];
-  }, [instructions, evalType, templateFormat, code, codeLanguage]);
+  }, [instructions, evalType, templateFormat, liveCodeSplit, mappedParams]);
 
   if (capabilitiesLoading) {
     return null;
   }
+
+  // Phone-only class names for the action bar's wrapping layout.
+  const statusClass = isPhone ? "eval-create-status" : undefined;
+  const actionClass = isPhone ? "eval-create-action" : undefined;
 
   return (
     <Box
@@ -855,8 +1008,13 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-            <Iconify icon="solar:arrow-left-linear" width={20} />
+          <IconButton
+            size="small"
+            onClick={onBack}
+            sx={{ p: 0.5 }}
+            aria-label="Back to evaluations"
+          >
+            <Iconify icon="solar:arrow-left-linear" width={18} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600}>
             Create New Evaluation
@@ -866,7 +1024,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               variant="caption"
               sx={{
                 fontFamily: "monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.disabled",
                 bgcolor: "action.hover",
                 px: 0.75,
@@ -881,9 +1039,60 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       </Box>
 
       <Divider />
+      {draftError && !isComposite && (
+        <Alert
+          severity="error"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={isDraftPending}
+              onClick={() => {
+                if (!draftCreating.current)
+                  setDraftAttempt((value) => value + 1);
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {draftError}
+        </Alert>
+      )}
+
+      {/* Phone: one full-width button opens the other pane */}
+      {isPhone && (
+        <Box sx={{ pt: 1.5, flexShrink: 0 }}>
+          {phonePane === "details" ? (
+            <Button
+              fullWidth
+              variant="outlined"
+              size="small"
+              onClick={() => setPhonePane("test")}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+            >
+              {isComposite ? "Composite test" : "Variable mapping & test"}
+            </Button>
+          ) : (
+            <Button
+              fullWidth
+              variant="outlined"
+              size="small"
+              onClick={() => setPhonePane("details")}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            >
+              Back to details
+            </Button>
+          )}
+        </Box>
+      )}
 
       {/* Two-panel layout */}
-      <Box sx={{ flex: 1, minHeight: 0, pt: 1.5 }}>
+      <Box
+        sx={
+          isPhone ? phonePanesSx(phonePane) : { flex: 1, minHeight: 0, pt: 1.5 }
+        }
+      >
         <ResizablePanels
           initialLeftWidth={55}
           minLeftWidth={35}
@@ -895,7 +1104,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 display: "flex",
                 flexDirection: "column",
                 gap: 2.5,
-                pr: 2,
+                pr: isPhone ? 0 : 2,
                 height: "100%",
                 overflow: "auto",
               }}
@@ -906,6 +1115,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  ...(isPhone && { flexWrap: "wrap", gap: 1 }),
                 }}
               >
                 <Typography variant="subtitle1" fontWeight={600}>
@@ -913,6 +1123,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 </Typography>
                 {!hideCompositeCreate && (
                   <SegmentedTabs
+                    wrap={isPhone}
                     value={mode}
                     onChange={(_, val) => setMode(val)}
                   >
@@ -996,6 +1207,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               {/* Single branch: eval-type tabs + the matching editor */}
               {!isComposite && (
                 <SegmentedTabs
+                  wrap={isPhone}
                   value={evalType}
                   onChange={(_, val) => {
                     if (agentEvalLocked && val === "agent") {
@@ -1005,18 +1217,48 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                       );
                       return;
                     }
+                    if (codeEvalsOff && val === "code") {
+                      enqueueSnackbar(codeEvalsReason, { variant: "info" });
+                      return;
+                    }
                     setEvalType(val);
                   }}
                   sx={{ width: "fit-content" }}
                 >
                   {EVAL_TYPE_TABS.map((tab) => {
                     const locked = agentEvalLocked && tab.value === "agent";
+                    const codeOff = codeEvalsOff && tab.value === "code";
                     return (
                       <Tab
                         key={tab.value}
                         value={tab.value}
+                        // Turned off but still focusable, so its reason is
+                        // read by keyboard and screen reader.
+                        {...(codeOff && {
+                          "aria-disabled": true,
+                          "aria-describedby": codeEvalsReasonId,
+                        })}
                         label={
-                          locked ? (
+                          codeOff ? (
+                            <CustomTooltip
+                              show
+                              type=""
+                              arrow
+                              describeChild
+                              title={codeEvalsReason}
+                            >
+                              <Box
+                                sx={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 0.5,
+                                }}
+                              >
+                                {tab.label}
+                                <Iconify icon="solar:lock-linear" width={13} />
+                              </Box>
+                            </CustomTooltip>
+                          ) : locked ? (
                             <CustomTooltip
                               show
                               type=""
@@ -1031,7 +1273,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                                 }}
                               >
                                 {tab.label}
-                                <Iconify icon="solar:lock-linear" width={14} />
+                                <Iconify icon="solar:lock-linear" width={13} />
                               </Box>
                             </CustomTooltip>
                           ) : (
@@ -1043,6 +1285,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   })}
                 </SegmentedTabs>
               )}
+              {!isComposite && codeEvalsOff && (
+                <Box
+                  component="span"
+                  id={codeEvalsReasonId}
+                  sx={visuallyHidden}
+                >
+                  {codeEvalsReason}
+                </Box>
+              )}
 
               {/* Agent type */}
               {!isComposite && evalType === "agent" && (
@@ -1051,6 +1302,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={outputType}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     value={instructions}
                     onChange={handleInstructionsChange}
                     model={model}
@@ -1082,6 +1334,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={outputType}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     messages={messages}
                     onMessagesChange={(msgs) => {
                       setMessages(msgs);
@@ -1177,6 +1430,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                       passThreshold={passThreshold}
                       onPassThresholdChange={handlePassThresholdChange}
                     />
+                    {allowNaApplies({ evalType }) && (
+                      <AllowNaSwitch checked={allowNa} onChange={setAllowNa} />
+                    )}
                     {errors.choiceScores && (
                       <Typography variant="caption" color="error.main">
                         {errors.choiceScores}
@@ -1237,7 +1493,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           rightPanel={
             <Box
               sx={{
-                pl: 2,
+                pl: isPhone ? 0 : 2,
                 height: "100%",
                 display: "flex",
                 flexDirection: "column",
@@ -1254,9 +1510,14 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
-                  {`${SOURCE_LABELS[source] || "Preview"} — ${isComposite ? "Composite Test" : "Variable Mapping"}`}
+                  {[
+                    SOURCE_LABELS[source],
+                    isComposite ? "Composite Test" : "Variable mapping",
+                  ]
+                    .filter(Boolean)
+                    .join(" — ")}
                 </Typography>
                 {source === "task" && ROW_TYPE_LABELS[sourceRowType] && (
                   <Chip
@@ -1276,7 +1537,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                    sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
                   >
                     Narrow down which{" "}
                     {(ROW_TYPE_LABELS[sourceRowType] || "rows").toLowerCase()}{" "}
@@ -1302,8 +1563,10 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <DatasetTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    evalType={evalType}
                     variables={isComposite ? compositeUnionKeys : variables}
                     model={evalType === "code" ? "" : model}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     initialDatasetId={sourceId}
@@ -1322,6 +1585,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1333,6 +1597,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
+                    evalType={evalType}
                   />
                 )}
                 {source === "tracing" && (
@@ -1341,6 +1606,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1349,6 +1615,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
+                    evalType={evalType}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1359,16 +1626,30 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
-                    initialRunTestId={testId}
+                    initialRunTestId={sourceId || testId}
                     initialExecutionId={executionId}
+                    sourceColumns={sourceColumns}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
                   />
                 )}
+                {evalType === "code" &&
+                  !isComposite &&
+                  codeParamEntries.length > 0 && (
+                    <CodeParamList
+                      entries={codeParamEntries}
+                      values={codeParams}
+                      onChange={handleCodeParamChange}
+                      mappableParams={liveCodeSplit.configParams}
+                      mappedParams={mappedParams}
+                      onMappedChange={setParamMapped}
+                    />
+                  )}
                 {/* Fallback: no source context (standalone composite create page) */}
                 {isComposite &&
                   !source &&
@@ -1393,6 +1674,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                       requiredKeys={compositeUnionKeys}
                       isComposite
                       compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                       showVersions={false}
                       onTestResult={handleTestResult}
                       onColumnsLoaded={handleColumnsLoaded}
@@ -1404,7 +1686,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         />
       </Box>
 
-      {/* Bottom action bar */}
+      {/* Bottom action bar. On a phone a status line takes its own row and
+          the two buttons share the row below it. */}
       <Box
         sx={{
           display: "flex",
@@ -1416,13 +1699,19 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           borderColor: "divider",
           flexShrink: 0,
           pb: 0.5,
+          ...(isPhone && {
+            flexWrap: "wrap",
+            "& > .eval-create-status": { flexBasis: "100%", maxWidth: "none" },
+            "& > .eval-create-action": { flex: "1 1 0", minWidth: 0 },
+          }),
         }}
       >
         {testError && (
           <Typography
+            className={statusClass}
             variant="caption"
             color="error.main"
-            sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+            sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
             noWrap
           >
             {testError}
@@ -1430,17 +1719,18 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         )}
         {testPassed && !testError && (
           <Box
+            className={statusClass}
             sx={{ display: "flex", alignItems: "center", gap: 0.5, mr: "auto" }}
           >
             <Iconify
               icon="solar:check-circle-bold"
-              width={16}
+              width={14}
               sx={{ color: "success.main" }}
             />
             <Typography
               variant="caption"
               color="success.main"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Test completed
             </Typography>
@@ -1448,9 +1738,10 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         )}
         {!sourceReady && !hasDataInjection && !testError && !testPassed && (
           <Typography
+            className={statusClass}
             variant="caption"
             color="text.secondary"
-            sx={{ mr: "auto", fontSize: "12px" }}
+            sx={{ mr: "auto", fontSize: "11px" }}
           >
             Map all variables to enable{" "}
             {source === "workbench" ? "saving" : "testing & saving"}
@@ -1466,8 +1757,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
             type="black"
             placement="top"
           >
-            <span>
+            <span className={actionClass}>
               <Button
+                fullWidth={isPhone}
                 variant="outlined"
                 size="small"
                 onClick={handleTestEvaluation}
@@ -1475,15 +1767,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   isTesting ||
                   !!disabledReason ||
                   !sourceReady ||
-                  !draftId ||
-                  isComposite ||
+                  (!draftId && !isComposite) ||
+                  (isComposite && !selectedChildren.length) ||
                   source === "workbench"
                 }
                 startIcon={
                   isTesting ? (
                     <CircularProgress size={14} />
                   ) : (
-                    <Iconify icon="solar:play-circle-linear" width={16} />
+                    <Iconify icon="solar:play-circle-linear" width={14} />
                   )
                 }
               >
@@ -1501,8 +1793,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           type="black"
           placement="top"
         >
-          <span>
+          <span className={actionClass}>
             <LoadingButton
+              fullWidth={isPhone}
               variant="contained"
               size="small"
               loading={isSaving}

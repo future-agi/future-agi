@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://docs.discourse.org/",
+    "url": "https://docs.discourse.org/openapi.json",
     "sha256": "ff45c28b1ef42a213e529c644b19fbd37b5f75c5526af127a1ec674720c086ae"
   },
   "tools": [

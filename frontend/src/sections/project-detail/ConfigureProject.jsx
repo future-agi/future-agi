@@ -8,7 +8,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   MenuItem,
   Switch,
   TextField,
@@ -20,7 +19,6 @@ import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { useNavigate } from "react-router";
@@ -163,7 +161,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
       reset({
         projectName: projectDetail.name || "",
         samplingRate: getSamplingRatePercent(projectDetail, module),
-        samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
+        samplingContactAttribute:
+          projectDetail?.sampling_contact_attribute || "",
         piiRedactionEnabled: projectDetail.pii_redaction_enabled ?? false,
         piiRedactionMode: projectDetail.pii_redaction_mode ?? "mask_pii",
         piiCustomRules: projectDetail.pii_custom_rules ?? [],
@@ -208,21 +207,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
             paddingX: theme.spacing(1.5),
           }}
         >
-          <Box
-            display="flex"
-            justifyContent="space-between"
-            alignItems="center"
-          >
-            <Box display="flex" alignItems="center" gap={theme.spacing(1)}>
-              Configure Project
-            </Box>
-            <IconButton
-              size="small"
-              aria-label="close-configure-project"
-              onClick={handleClose}
-            >
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
+          <Box display="flex" alignItems="center" gap={theme.spacing(1)}>
+            Configure Project
           </Box>
         </DialogTitle>
 
@@ -308,7 +294,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                       helperText={errors.piiRedactionMode?.message}
                     >
                       <MenuItem value="mask_pii">Mask PII</MenuItem>
-                      <MenuItem value="hide_io">Hide inputs and outputs</MenuItem>
+                      <MenuItem value="hide_io">
+                        Hide inputs and outputs
+                      </MenuItem>
                     </TextField>
                   )}
                 />
@@ -318,7 +306,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   hide inputs and outputs replaces their content with [hidden].
                 </Typography>
                 <ShowComponent condition={watchPiiRedactionMode !== "hide_io"}>
-                  <CustomPiiRulesField control={control} errors={errors} />
+                  <CustomPiiRulesField
+                    control={control}
+                    errors={errors}
+                    disabled={!canEdit}
+                  />
                 </ShowComponent>
               </Box>
               <FormTextFieldV2
@@ -366,7 +358,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                       }}
                     >
                       <Typography
-                        fontSize={"12px"}
+                        fontSize={"11px"}
                         typography={"s2_1"}
                         fontWeight={"fontWeightRegular"}
                         color={"text.secondary"}
@@ -570,5 +562,5 @@ export function getSamplingRatePercent(projectDetail, module) {
   if (projectDetail == null) {
     return module === "observe" ? 0 : undefined;
   }
-  return projectDetail.sampling_rate * 100;
+  return Math.round(projectDetail.sampling_rate * 10000) / 100;
 }

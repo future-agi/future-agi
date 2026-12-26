@@ -413,6 +413,7 @@ def _fetch_trace_field_values(
                 limit=SMART_FILTER_VALUE_LIMIT,
                 lookback_days=365,
                 deadline=deadline,
+                **({"organization": organization} if organization is not None else {}),
             )
             if not read.query_complete:
                 logger.warning(
@@ -1473,6 +1474,16 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         for s in schema
         if isinstance(s, dict) and s.get("field") and _ai_schema_identity(s)
     }
+    native_to_ids: dict[str, list[str]] = {}
+    for identity, field_schema in schema_by_id.items():
+        native_name = str(field_schema.get("field") or "")
+        if native_name:
+            native_to_ids.setdefault(native_name, []).append(identity)
+    unique_native_to_id = {
+        native_name: ids[0]
+        for native_name, ids in native_to_ids.items()
+        if len(ids) == 1
+    }
 
     # Configured choices are exact metadata and can be inlined. Dynamic values
     # are never pre-fetched: only a field the model actually selects may issue
@@ -1651,24 +1662,72 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         terminated = False
         for tc in tool_calls:
             name = tc.function.name
+            args_invalid = False
             try:
-                args = json.loads(tc.function.arguments or "{}")
+                parsed_args = json.loads(tc.function.arguments or "{}")
+                args = parsed_args if isinstance(parsed_args, dict) else {}
+                if not isinstance(parsed_args, dict):
+                    args_invalid = True
             except json.JSONDecodeError:
                 args = {}
+                args_invalid = True
 
             if name == "get_field_values":
-                fid = args.get("field_id")
-                search_query = args.get("search_query")
-                if fid in schema_by_id:
-                    search_query = _normalize_grounding_search(search_query)
-                    if fid in static_choices_by_field:
-                        vals = static_choices_by_field[fid]
+                raw_fid = args.get("field_id")
+                fid = (
+                    raw_fid
+                    if raw_fid in schema_by_id
+                    else unique_native_to_id.get(str(raw_fid or ""))
+                )
+                if not fid:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "unknown field_id; pass an exact f value"
+                                        " from Available fields"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                raw_search = str(args.get("search_query") or "").strip()
+                if fid in static_choices_by_field:
+                    vals = static_choices_by_field[fid]
+                    if raw_search:
+                        search_query = _normalize_grounding_search(raw_search)
+                        ranked = _smart_search_values(vals, search_query)
                     else:
-                        vals = fetch_values(fid, search_query=search_query)
+                        search_query = ""
+                        ranked = list(vals[:20])
                 else:
-                    raise _grounding_too_broad()
-                ranked = _smart_search_values(vals, search_query)
-                grounded_values_by_field[fid] = tuple(vals)
+                    if not raw_search:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": json.dumps(
+                                    {
+                                        "error": (
+                                            "search_query is required; pass a"
+                                            " specific keyword from the query"
+                                        )
+                                    }
+                                ),
+                            }
+                        )
+                        continue
+                    search_query = _normalize_grounding_search(raw_search)
+                    vals = fetch_values(fid, search_query=search_query)
+                    ranked = _smart_search_values(vals, search_query)
+                existing_grounded = grounded_values_by_field.get(fid, ())
+                grounded_values_by_field[fid] = tuple(
+                    dict.fromkeys((*existing_grounded, *vals))
+                )
                 tool_result = {
                     "field_id": fid,
                     "search_query": search_query,
@@ -1684,7 +1743,23 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
                     }
                 )
             elif name == "submit_filter":
-                submitted = args.get("filters", [])
+                if args_invalid or not isinstance(args.get("filters"), list):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "invalid submit_filter arguments; pass"
+                                        " a JSON object with a filters array"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                submitted = args["filters"]
                 messages.append(
                     {
                         "role": "tool",
@@ -1730,6 +1805,7 @@ def _authorize_smart_property_schema(
 
     from tracer.utils.property_registry import (
         parse_property_registry_id,
+        property_row_binding_source,
         validate_property_filter_binding,
     )
 
@@ -1779,7 +1855,7 @@ def _authorize_smart_property_schema(
                 property_id,
                 column_id=native_field,
                 column_type=filter_column_type_by_category[declared_category],
-                source=source,
+                source=property_row_binding_source(decoded, source),
             )
         except (KeyError, ValueError) as exc:
             raise _grounding_too_broad() from exc

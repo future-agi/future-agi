@@ -71,8 +71,8 @@ function DurationCell({ row }) {
     <Box display="flex" alignItems="center" gap={0.5}>
       <Iconify
         icon="solar:clock-circle-linear"
-        width={14}
-        height={14}
+        width={13}
+        height={13}
         sx={{ color: "text.primary" }}
       />
       <Typography typography="s1">{formatted}</Typography>

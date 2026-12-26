@@ -31,6 +31,7 @@ const ENTERPRISE_LOCKED = [
   'protect',
   'instant_eval',
   'insights',
+  'topics',
   'fix_my_agent',
   'audit_logs',
   'scim',

@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -26,6 +25,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import CustomTooltip from "src/components/tooltip";
@@ -96,7 +96,7 @@ function EditSourceDialog({ source, onClose, datasetId }) {
       },
     );
   return (
-    <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
+    <ClosableDialog open onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>Edit source</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
@@ -171,7 +171,7 @@ function EditSourceDialog({ source, onClose, datasetId }) {
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 EditSourceDialog.propTypes = {
@@ -251,7 +251,7 @@ function SourceItem({ source, datasetId, columnIdByName, canWrite }) {
           {source.name}
         </Typography>
         {source.paused ? (
-          <Chip size="small" label="Paused" sx={{ height: 20 }} />
+          <Chip size="small" label="Paused" />
         ) : null}
       </Stack>
       <Typography
@@ -292,7 +292,7 @@ function SourceItem({ source, datasetId, columnIdByName, canWrite }) {
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mdi:refresh" width={16} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 disabled={source.paused || refresh.isPending}
                 onClick={onRefresh}
                 data-testid="import-source-refresh"
@@ -376,7 +376,7 @@ export default function SavedSourcesChip({ datasetId, canWrite = true }) {
       <Chip
         size="small"
         variant="outlined"
-        icon={<Iconify icon="mdi:database-import-outline" width={16} />}
+        icon={<Iconify icon="solar:database-linear" width={14} />}
         label={`Sources ${sources.length}`}
         onClick={(e) => setAnchor(e.currentTarget)}
         data-testid="import-sources-chip"

@@ -5,6 +5,8 @@ import {
   buildStatusFor,
   jobStatusFor,
   envStatusFor,
+  isStaleInProgress,
+  STALE_IN_PROGRESS_MS,
 } from "../harnessJobToRow";
 import {
   ENV_STATUS,
@@ -112,11 +114,166 @@ describe("harnessEnvToRow", () => {
       name: "Support Line",
       description: "Handles inbound billing calls",
       status: ENV_STATUS.READY,
+      staleBuild: false,
       agentType: "voice",
       tools: 4,
       scenarios: 12,
       updatedAt: "2026-09-15T09:00:00Z",
     });
+  });
+
+  it("marks stale runtime builds (>24h with no progress) as failed while excluding reads, sources, and queued stages", () => {
+    const baseMs = Date.parse("2026-09-15T09:00:00Z");
+    const staleIso = new Date(
+      Date.now() - STALE_IN_PROGRESS_MS - 60_000,
+    ).toISOString();
+    const freshIso = new Date(Date.now() - 60_000).toISOString();
+
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.BUILDING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS + 1000,
+        "generating_environment",
+      ),
+    ).toBe(true);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.BUILDING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS,
+        "generating_environment",
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.FINALIZING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS - 1000,
+        "finalizing",
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.READY,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS * 10,
+        "completed",
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.BUILDING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS + 1000,
+        null,
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.READING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS + 1000,
+        "understanding_agent",
+      ),
+    ).toBe(false);
+
+    const staleBuilding = harnessEnvToRow(
+      env({
+        status: "building",
+        stage: "generating_environment",
+        last_updated: staleIso,
+      }),
+    );
+    expect(staleBuilding.status).toBe(ENV_STATUS.FAILED);
+    expect(staleBuilding.staleBuild).toBe(true);
+
+    const staleFinalizing = harnessEnvToRow(
+      env({
+        status: "building",
+        stage: "finalizing",
+        last_updated: staleIso,
+      }),
+    );
+    expect(staleFinalizing.status).toBe(ENV_STATUS.FAILED);
+    expect(staleFinalizing.staleBuild).toBe(true);
+
+    const freshBuilding = harnessEnvToRow(
+      env({
+        status: "building",
+        stage: "generating_environment",
+        last_updated: freshIso,
+      }),
+    );
+    expect(freshBuilding.status).toBe(ENV_STATUS.BUILDING);
+    expect(freshBuilding.staleBuild).toBe(false);
+
+    const requeuedBuild = harnessEnvToRow(
+      env({ status: "building", stage: "queued", last_updated: staleIso }),
+    );
+    expect(requeuedBuild.status).toBe(ENV_STATUS.BUILDING);
+    expect(requeuedBuild.staleBuild).toBe(false);
+
+    const retriedRead = harnessEnvToRow(
+      env({
+        status: "reading",
+        stage: "understanding_agent",
+        last_updated: staleIso,
+      }),
+    );
+    expect(retriedRead.status).toBe(ENV_STATUS.READING);
+    expect(retriedRead.staleBuild).toBe(false);
+
+    const readingSources = harnessEnvToRow(
+      env({
+        status: "reading_sources",
+        stage: "reading_sources",
+        last_updated: staleIso,
+      }),
+    );
+    expect(readingSources.status).toBe(ENV_STATUS.READING_SOURCES);
+    expect(readingSources.staleBuild).toBe(false);
+
+    const applyingSources = harnessEnvToRow(
+      env({
+        status: "applying_sources",
+        stage: "applying_sources",
+        last_updated: staleIso,
+      }),
+    );
+    expect(applyingSources.status).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(applyingSources.staleBuild).toBe(false);
+
+    const addingSources = harnessEnvToRow(
+      env({
+        status: "adding_sources",
+        stage: "awaiting_source_review",
+        last_updated: staleIso,
+      }),
+    );
+    expect(addingSources.status).toBe(ENV_STATUS.ADDING_SOURCES);
+    expect(addingSources.staleBuild).toBe(false);
+
+    const designingRow = harnessEnvToRow(
+      env({
+        status: "designing",
+        stage: "understanding_agent",
+        last_updated: staleIso,
+      }),
+    );
+    expect(designingRow.status).toBe(ENV_STATUS.BUILDING);
+    expect(designingRow.staleBuild).toBe(false);
+
+    const adaptationRow = harnessEnvToRow(
+      env({
+        source_kind: "adaptation_run",
+        status: "building",
+        stage: "finalizing",
+        last_updated: staleIso,
+      }),
+    );
+    expect(adaptationRow.status).toBe(ENV_STATUS.BUILDING);
+    expect(adaptationRow.staleBuild).toBe(false);
   });
 
   it("maps chat to the text agent type and falls back to created_at", () => {

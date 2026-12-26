@@ -61,7 +61,7 @@ def _reply(content, prompt_tokens=0, completion_tokens=0):
     return response
 
 
-def _price(model, token_usage):
+def _price(model, token_usage, *, at=None):
     prompt_price, completion_price = _PRICES[model]
     total = (
         token_usage["prompt_tokens"] * prompt_price
@@ -449,6 +449,38 @@ class TestCreditCheck:
         assert "Over budget" in result.content
         assert gateway.models == []
         billing.emit.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("old_plan", "markup"),
+        [(True, 1.2), (False, 1.0)],
+        ids=["old-plan", "new-plan"],
+    )
+    def test_the_check_counts_what_the_plan_is_billed(
+        self, monkeypatch, tool_context, billing, single_turn_trace, old_plan, markup
+    ):
+        # A plan sold before Pricing V2 pays 20% on top of model cost, which only
+        # the usage consumer adds: the check includes it, the event stays at cost.
+        consumer = pytest.importorskip("ee.cloud.billing.consumer")
+        monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+
+        with patch(f"{_TOOL}._estimated_run_cost_usd", return_value=0.5):
+            result = _evaluate(single_turn_trace, tool_context)
+
+        assert not result.is_error, result.content
+        org_id = str(tool_context.organization.id)
+        checked = pytest.approx(0.5 * _CREDITS_PER_USD * markup)
+        billing.check_usage.assert_called_once_with(
+            org_id, "falcon_ai_chat", amount=checked
+        )
+        billing.pause_budget.assert_called_once_with(org_id, "ai_credits", checked)
+        event = _the_event(billing.emit)
+        cost_usd = float(event.properties["raw_cost_usd"])
+        assert event.amount == pytest.approx(cost_usd * _CREDITS_PER_USD)
+        if old_plan:
+            booked = consumer._legacy_plan_credits(
+                event.amount, event.event_type, event.properties
+            )
+            assert booked == pytest.approx(event.amount * markup)
 
     def test_an_unanswered_check_refuses_before_any_model_call(
         self, tool_context, gateway, billing

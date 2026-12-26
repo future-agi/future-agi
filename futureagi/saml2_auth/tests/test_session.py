@@ -9,9 +9,10 @@ from django.utils import timezone
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework.test import APIClient
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import decode_token, generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.saml_credential import SamlCredentialInvalid
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -31,6 +32,21 @@ def _bearer_client(token: str) -> APIClient:
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
     return client
+
+
+def test_recent_saml_token_skips_touch_and_checks_provider(
+    idp_a, make_saml_token, saml_tenants
+):
+    row, token = make_saml_token(saml_tenants.a1, saml_tenants.org_a, idp_a)
+    issued = row.last_used_at
+    assert decode_token(token)[2].org_id == saml_tenants.org_a.pk
+    row.refresh_from_db()
+    assert row.last_used_at == issued
+
+    idp_a.is_enabled = False
+    idp_a.save(update_fields=["is_enabled"])
+    with pytest.raises(SamlCredentialInvalid):
+        decode_token(token)
 
 
 def test_saml_token_explicit_b_selector_denied(

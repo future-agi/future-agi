@@ -72,7 +72,7 @@ def test_read_trace_span_default_and_exact_preserve_output_for_model():
     )
     fake_trace = SimpleNamespace(id=trace_id, project_id=project_id)
     fake_reader = MagicMock()
-    fake_reader.__enter__.return_value.list_by_trace.return_value = [fake_span]
+    fake_reader.__enter__.return_value.get.return_value = fake_span
 
     tool = ReadTraceSpanTool()
     cm = ContextManager()

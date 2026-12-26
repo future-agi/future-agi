@@ -1,4 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  clearAWSOnboardingAttempt,
+  prepareAWSOnboarding,
+} from "src/auth/aws-onboarding";
 import {
   clearPendingAuthMethod,
   markAuthMethodPending,
@@ -39,6 +43,7 @@ import {
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
@@ -57,15 +62,18 @@ import {
   rememberSocialProvider,
   signInSearch,
 } from "./social-signup";
-import RecaptchaAlert, {
-  RECAPTCHA_UNAVAILABLE_MESSAGE,
-} from "./recaptcha-alert";
+import RecaptchaAlert from "./recaptcha-alert";
+import { useAuthTranslate } from "src/locales/use-locales";
 
 // Why a sign-up submit did not go through. Sent with no email, name or
 // server text.
 const SIGNUP_FAILURE = {
   recaptchaFailed: "recaptcha_failed",
   workEmailRequired: "work_email_required",
+  validationError: "validation_error",
+  rateLimited: "rate_limited",
+  signupClosed: "signup_closed",
+  networkError: "network_error",
   serverError: "server_error",
 };
 
@@ -74,14 +82,65 @@ const SIGNUP_FAILURE = {
 const RECAPTCHA_REJECTED_MESSAGE = "reCAPTCHA verification failed";
 const WORK_EMAIL_SERVER_MESSAGE =
   "Please sign up with your work email address.";
+const SIGNUP_NETWORK_ERROR_MESSAGE =
+  "Unable to reach the server. Check your connection and try again.";
+const SIGNUP_GENERIC_ERROR_MESSAGE =
+  "Unable to create your account right now. Please try again.";
 
-const trackSignupFailed = (reason, statusCode) => {
+const SIGNUP_RATE_LIMIT_CODES = new Set([
+  "SIGNUP_IP_RATE_LIMITED",
+  "SIGNUP_DOMAIN_RATE_LIMITED",
+]);
+
+const trackSignupFailed = (reason, statusCode, field) => {
+  const includeStatus =
+    (reason === SIGNUP_FAILURE.serverError ||
+      reason === SIGNUP_FAILURE.rateLimited ||
+      reason === SIGNUP_FAILURE.signupClosed) &&
+    Number.isFinite(statusCode);
   trackEvent(Events.signupSubmitFailed, {
     reason,
-    ...(reason === SIGNUP_FAILURE.serverError && Number.isFinite(statusCode)
-      ? { [PropertyName.status]: statusCode }
-      : {}),
+    ...(includeStatus ? { [PropertyName.status]: statusCode } : {}),
+    ...(reason === SIGNUP_FAILURE.validationError && field ? { field } : {}),
   });
+};
+
+const isNetworkSignupError = (error) =>
+  Boolean(
+    error &&
+      typeof error === "object" &&
+      (error.transportCode === "ERR_NETWORK" ||
+        error.transportCode === "ECONNABORTED" ||
+        error.transportCode === "ETIMEDOUT" ||
+        (!Number.isFinite(error.statusCode) &&
+          !error.error &&
+          !error.detail &&
+          !error.result)),
+  );
+
+const resolveSignupErrorMessage = (error) => {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed && !/<[a-z][\s\S]*>/i.test(trimmed)
+      ? trimmed
+      : SIGNUP_GENERIC_ERROR_MESSAGE;
+  }
+  if (isNetworkSignupError(error)) {
+    return SIGNUP_NETWORK_ERROR_MESSAGE;
+  }
+  const candidates = [
+    error?.error,
+    error?.detail,
+    typeof error?.result === "string" ? error.result : error?.result?.error,
+    error?.message,
+  ];
+  const matched = candidates.find(
+    (value) =>
+      typeof value === "string" &&
+      value.trim().length > 0 &&
+      !/<[a-z][\s\S]*>/i.test(value),
+  );
+  return matched ? matched.trim() : SIGNUP_GENERIC_ERROR_MESSAGE;
 };
 
 const isRecaptchaRejection = (error) =>
@@ -115,7 +174,31 @@ const readMarketplaceDenial = () => {
   return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
 };
 
+const OAUTH_DENIAL_TRANSLATION_KEYS = {
+  [OAUTH_DENIAL.workEmailRequired]: "auth.oauthDenialWorkEmailRequired",
+  [OAUTH_DENIAL.callbackFailed]: "auth.oauthDenialCallbackFailed",
+  [OAUTH_DENIAL.cancelled]: "auth.oauthDenialCancelled",
+  [OAUTH_DENIAL.codeRejected]: "auth.oauthDenialCodeRejected",
+  [OAUTH_DENIAL.emailUnverified]: "auth.oauthDenialEmailUnverified",
+  [OAUTH_DENIAL.accountInactive]: "auth.oauthDenialAccountInactive",
+  [OAUTH_DENIAL.accountExists]: "auth.oauthDenialAccountExists",
+  [OAUTH_DENIAL.accountAmbiguous]: "auth.oauthDenialAccountAmbiguous",
+  [OAUTH_DENIAL.marketplaceExpired]: "auth.oauthDenialMarketplaceExpired",
+};
+
+const REGISTER_ERROR_TRANSLATION_KEYS = {
+  [SIGNUP_NETWORK_ERROR_MESSAGE]: "auth.signupNetworkError",
+  [SIGNUP_GENERIC_ERROR_MESSAGE]: "auth.signupGenericError",
+};
+
+const MARKETPLACE_NOTICE_TRANSLATION_KEYS = {
+  [MARKETPLACE_RESUME_NOTICE]: "auth.marketplaceResumeNotice",
+  [MARKETPLACE_OTHER_ACCOUNT_NOTICE]: "auth.marketplaceOtherAccountNotice",
+  [MARKETPLACE_UNVERIFIED_NOTICE]: "auth.marketplaceUnverifiedNotice",
+};
+
 export default function JwtRegisterView() {
+  const { t } = useAuthTranslate();
   const { register, login, marketplaceRegister } = useAuthContext();
   const [marketplaceDenial] = useState(readMarketplaceDenial);
   const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
@@ -128,6 +211,7 @@ export default function JwtRegisterView() {
     isOSS: ossMode,
     accountExists,
     publicSignupOpen,
+    oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
@@ -151,6 +235,21 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const awsExchangeFailedCodeRef = useRef(null);
+
+  useEffect(() => {
+    if (!onboarding_token || onboarding_gcp_token) return undefined;
+    let active = true;
+    awsExchangeFailedCodeRef.current = null;
+    prepareAWSOnboarding(onboarding_token).catch(() => {
+      if (active) {
+        awsExchangeFailedCodeRef.current = onboarding_token;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [onboarding_token, onboarding_gcp_token]);
   const selfHostedSignupClosed =
     isOSS &&
     accountExists &&
@@ -164,27 +263,69 @@ export default function JwtRegisterView() {
       ? marketplaceDenial.kind
       : null;
 
+  const translateRegisterError = (msg) => {
+    if (!msg) return msg;
+    if (
+      shownMarketplaceDenial &&
+      OAUTH_DENIAL_TRANSLATION_KEYS[shownMarketplaceDenial]
+    ) {
+      return t(OAUTH_DENIAL_TRANSLATION_KEYS[shownMarketplaceDenial], {
+        defaultValue: msg,
+      });
+    }
+    if (Object.hasOwn(REGISTER_ERROR_TRANSLATION_KEYS, msg)) {
+      return t(REGISTER_ERROR_TRANSLATION_KEYS[msg], { defaultValue: msg });
+    }
+    return msg;
+  };
+
+  const translateMarketplaceStep = (kind) => {
+    const fallback = marketplaceNextStep(kind);
+    const key = MARKETPLACE_NOTICE_TRANSLATION_KEYS[fallback];
+    return key ? t(key, { defaultValue: fallback }) : fallback;
+  };
+
   const RegisterSchema = Yup.object().shape({
-    fullName: Yup.string().required("Full name required"),
+    fullName: Yup.string()
+      .transform((value) => (typeof value === "string" ? value.trim() : value))
+      .required(
+        t("auth.fullNameRequired", { defaultValue: "Full name required" }),
+      ),
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
-      .required("Email is required")
-      .email("Email must be a valid email address"),
+      .required(t("auth.emailRequired", { defaultValue: "Email is required" }))
+      .email(
+        t("auth.emailInvalid", {
+          defaultValue: "Email must be a valid email address",
+        }),
+      ),
     // OSS sets the password here at sign-up (name → email → password →
     // confirm, one screen). Cloud still sets it via an emailed link.
     password: isOSS
       ? Yup.string()
-          .required("Password is required")
-          .min(8, "Password must be at least 8 characters")
-      : Yup.string().when("$registerSuccess", {
-          is: true,
-          then: (schema) => schema.required("Password is required"),
-          otherwise: (schema) => schema.notRequired(),
-        }),
+          .required(
+            t("auth.passwordRequired", { defaultValue: "Password is required" }),
+          )
+          .min(
+            8,
+            t("auth.passwordMinLength", {
+              defaultValue: "Password must be at least 8 characters",
+            }),
+          )
+      : Yup.string().notRequired(),
     confirmPassword: isOSS
       ? Yup.string()
-          .required("Please confirm your password")
-          .oneOf([Yup.ref("password")], "Passwords do not match")
+          .required(
+            t("auth.confirmPasswordRequired", {
+              defaultValue: "Please confirm your password",
+            }),
+          )
+          .oneOf(
+            [Yup.ref("password")],
+            t("auth.passwordsDoNotMatch", {
+              defaultValue: "Passwords do not match",
+            }),
+          )
       : Yup.string().notRequired(),
   });
 
@@ -224,7 +365,10 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = safeInAppPath(new URLSearchParams(search).get("returnTo"));
+    const returnTo = resolvePostLoginTarget(
+      new URLSearchParams(search).get("returnTo"),
+      { isOSS: ossMode },
+    );
     if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
@@ -246,7 +390,6 @@ export default function JwtRegisterView() {
   const methods = useForm({
     resolver: yupResolver(RegisterSchema),
     defaultValues,
-    context: { registerSuccess },
   });
 
   const {
@@ -291,6 +434,18 @@ export default function JwtRegisterView() {
       let response;
       const marketplaceToken = onboarding_gcp_token || onboarding_token;
       if (marketplaceToken) {
+        let submittedMarketplaceToken = marketplaceToken;
+        if (onboarding_token && !onboarding_gcp_token) {
+          if (awsExchangeFailedCodeRef.current !== onboarding_token) {
+            try {
+              submittedMarketplaceToken =
+                await prepareAWSOnboarding(onboarding_token);
+            } catch {
+              awsExchangeFailedCodeRef.current = onboarding_token;
+              submittedMarketplaceToken = onboarding_token;
+            }
+          }
+        }
         response = await marketplaceRegister(
           onboarding_gcp_token
             ? endpoints.auth.gcpSignUp
@@ -299,7 +454,7 @@ export default function JwtRegisterView() {
           // three they declare. company_name, recaptcha and allow_email are
           // meaningless here: the onboarding token is the proof of purchase.
           {
-            onboarding_token: marketplaceToken,
+            onboarding_token: submittedMarketplaceToken,
             email: payload.email,
             full_name: payload.full_name,
           },
@@ -308,6 +463,9 @@ export default function JwtRegisterView() {
         response = await register(payload);
       }
       if (response?.result) {
+        if (onboarding_token && !onboarding_gcp_token) {
+          clearAWSOnboardingAttempt(onboarding_token);
+        }
         if (!isOSS) {
           // Cloud: the password is set via an emailed link.
           enqueueSnackbar({
@@ -356,8 +514,9 @@ export default function JwtRegisterView() {
             if (response.result.new_org) {
               navigate(paths.auth.jwt.setup_org + search);
             } else {
-              const returnTo = safeInAppPath(
+              const returnTo = resolvePostLoginTarget(
                 new URLSearchParams(search).get("returnTo"),
+                { isOSS: ossMode },
               );
               if (returnTo) localStorage.setItem("initial-render", "done");
               navigate(returnTo || postLoginPath);
@@ -375,6 +534,9 @@ export default function JwtRegisterView() {
           setLoading(false);
           return;
         }
+      } else {
+        trackSignupFailed(SIGNUP_FAILURE.serverError);
+        setErrorMsg(SIGNUP_GENERIC_ERROR_MESSAGE);
       }
       setLoading(false);
     } catch (error) {
@@ -402,103 +564,59 @@ export default function JwtRegisterView() {
         trackSignupFailed(
           workEmail
             ? SIGNUP_FAILURE.workEmailRequired
-            : SIGNUP_FAILURE.serverError,
+            : SIGNUP_FAILURE.validationError,
           error?.statusCode,
+          workEmail ? undefined : signupErrors.fields[0]?.name,
         );
         signupErrors.fields.forEach(({ name, message }) =>
           setError(name, { type: "server", message }, { shouldFocus: true }),
         );
-        setErrorMsg(signupErrors.message);
+        setErrorMsg(
+          signupErrors.message ||
+            (signupErrors.fields.length === 0
+              ? SIGNUP_GENERIC_ERROR_MESSAGE
+              : ""),
+        );
         return;
       }
 
-      trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
-      setErrorMsg(
-        typeof error === "string"
-          ? error
-          : error.error ||
-              error.detail ||
-              // An object `result` would throw inside the Alert.
-              (typeof error.result === "string"
-                ? error.result
-                : error.result?.error),
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogin = async (data) => {
-    persistReturnTo();
-    // Progress shows at once: reCAPTCHA can take seconds to load.
-    setLoading(true);
-    let token;
-    try {
-      token = await getRecaptchaToken("login");
-    } catch (err) {
-      setLoading(false);
-      // This step's form has no place for an inline message.
-      enqueueSnackbar({
-        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
-        variant: "error",
-      });
-      return;
-    }
-
-    trackEvent(Events.loginClicked, {
-      [PropertyName.status]: true,
-    });
-    try {
-      setLoading(true);
-      const response = await axios.post(endpoints.auth.login, {
-        email: data.email,
-        password: data.password,
-        recaptcha_response: token,
-      });
-      if (response.status === 200) {
-        await login(response);
-        localStorage.setItem("signupProvider", "email");
-        navigate(paths.auth.jwt.setup_org + search);
-        trackEvent(Events.loginClicked, {
-          [PropertyName.status]: true,
-        });
-      }
-      setLoading(false);
-    } catch (error) {
-      clearPendingAuthMethod();
-      setLoading(false);
-      if (error?.detail === "User not found") {
-        // setError("email", {message: "No account found with this email. Please sign up to create one.", type: "focus"}, { shouldFocus: true })
-        setErrorMsg(
-          "No account found with this email. Please sign up to create one",
-        );
-      } else if (error?.result?.error === "Invalid credentials") {
-        // setError("password", {message: "Check your password and try again", type: "focus"}, { shouldFocus: true })
-        setErrorMsg("Enter a valid Email and password combination");
-      } else {
-        setErrorMsg(
-          typeof error === "string"
-            ? error
-            : error?.detail || error?.result?.error,
-        );
-      }
+      const errorCode = error?.result?.error_code || error?.code;
       if (
-        (error?.statusCode >= 400 && error?.statusCode < 500) ||
-        error?.name === "NotAllowedError"
+        error?.statusCode === 429 ||
+        SIGNUP_RATE_LIMIT_CODES.has(errorCode)
       ) {
-        logger.info("Login failed (expected)", error);
+        trackSignupFailed(SIGNUP_FAILURE.rateLimited, error?.statusCode);
+      } else if (errorCode === "SIGNUP_CLOSED") {
+        trackSignupFailed(SIGNUP_FAILURE.signupClosed, error?.statusCode);
+      } else if (isNetworkSignupError(error)) {
+        trackSignupFailed(SIGNUP_FAILURE.networkError);
       } else {
-        logger.error("Login failed", error);
+        trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
       }
+      setErrorMsg(resolveSignupErrorMessage(error));
     } finally {
       setLoading(false);
     }
   };
 
-  const onSubmit = handleSubmit(async (data) => {
-    markAuthMethodPending("email");
-    (await registerSuccess) ? handleLogin(data) : handleSignup(data);
-  });
+  const onSubmit = handleSubmit(
+    async (data) => {
+      if (registerSuccess) return;
+      markAuthMethodPending("email");
+      await handleSignup(data);
+    },
+    (formErrors) => {
+      if (registerSuccess) return;
+      const firstField = Object.keys(formErrors || {})[0];
+      if (firstField) {
+        trackSignupFailed(
+          SIGNUP_FAILURE.validationError,
+          undefined,
+          firstField,
+        );
+      }
+    },
+  );
 
   const handleServiceProvider = async (provider) => {
     if (socialLoading) return;
@@ -564,76 +682,114 @@ export default function JwtRegisterView() {
   const renderForm = (
     <>
       <div>
-        <h1 className="sg-title">Create your account</h1>
+        <h1 className="sg-title">
+          {t("auth.registerTitle", { defaultValue: "Create your account" })}
+        </h1>
         <div className="sg-sub">
           {isOSS
-            ? "Create an account on this server."
-            : "Use your email to get started."}
+            ? t("auth.registerSubtitleOss", {
+                defaultValue: "Create an account on this server.",
+              })
+            : t("auth.registerSubtitle", {
+                defaultValue: "Use your email to get started.",
+              })}
         </div>
       </div>
       <RegionSelect />
       {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
           are hidden entirely — only local email/password auth works. */}
-      {!isOSS && (
-        <>
-          <div className={onboarding_gcp_token ? "sg-grid2" : "sg-grid3"}>
-            <Provider
-              icon={Ic.google(16)}
-              label="Google"
-              ariaLabel="Continue with Google"
-              busy={socialLoading === "google"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("google")}
-            />
-            <Provider
-              icon={Ic.github(16)}
-              label="GitHub"
-              ariaLabel="Continue with GitHub"
-              busy={socialLoading === "github"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("github")}
-            />
-            {!onboarding_gcp_token && (
-              <Provider
-                icon={Ic.sso(16)}
-                label="SSO"
-                ariaLabel="Continue with SSO/SAML"
-                disabled={!!socialLoading}
-                onClick={handleSsoLogin}
-              />
-            )}
-          </div>
-          <Or />
-        </>
-      )}
+      {!isOSS &&
+        (oauthProviders.google ||
+          oauthProviders.github ||
+          !onboarding_gcp_token) && (
+          <>
+            <div
+              className={(() => {
+                const count =
+                  (oauthProviders.google ? 1 : 0) +
+                  (oauthProviders.github ? 1 : 0) +
+                  (onboarding_gcp_token ? 0 : 1);
+                if (count === 3) return "sg-grid3";
+                return count > 1 ? "sg-grid2" : undefined;
+              })()}
+            >
+              {oauthProviders.google && (
+                <Provider
+                  icon={Ic.google(16)}
+                  label="Google"
+                  ariaLabel={t("auth.continueWithGoogle", {
+                    defaultValue: "Continue with Google",
+                  })}
+                  busy={socialLoading === "google"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("google")}
+                />
+              )}
+              {oauthProviders.github && (
+                <Provider
+                  icon={Ic.github(16)}
+                  label="GitHub"
+                  ariaLabel={t("auth.continueWithGithub", {
+                    defaultValue: "Continue with GitHub",
+                  })}
+                  busy={socialLoading === "github"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("github")}
+                />
+              )}
+              {!onboarding_gcp_token && (
+                <Provider
+                  icon={Ic.sso(16)}
+                  label="SSO"
+                  ariaLabel={t("auth.continueWithSso", {
+                    defaultValue: "Continue with SSO/SAML",
+                  })}
+                  disabled={!!socialLoading}
+                  onClick={handleSsoLogin}
+                />
+              )}
+            </div>
+            <Or label={t("auth.or", { defaultValue: "or" })} />
+          </>
+        )}
       <RHFField
         name="fullName"
-        label="Full name"
-        placeholder="Jane Cooper"
+        label={t("auth.fullNameLabel", { defaultValue: "Full name" })}
+        placeholder={t("auth.fullNamePlaceholder", {
+          defaultValue: "Jane Cooper",
+        })}
         autoComplete="name"
       />
       <RHFField
         name="email"
-        label="Email address"
-        placeholder="you@company.com"
+        label={t("auth.emailLabel", { defaultValue: "Email address" })}
+        placeholder={t("auth.emailPlaceholder", {
+          defaultValue: "you@company.com",
+        })}
         autoComplete="email"
         help={
-          isOSS ? undefined : "We’ll email you a password to finish signing up."
+          isOSS
+            ? undefined
+            : t("auth.emailPasswordHelp", {
+                defaultValue: "We’ll email you a link to set your password.",
+              })
         }
         error={
           workEmailRejected ? (
             <>
               <span className="sg-help-line">{errors.email?.message}</span>
               <span className="sg-help-line">
-                Personal addresses such as Gmail or Outlook can&apos;t be used
-                to create an account. No work email?{" "}
+                {t("auth.workEmailNoticePrefix", {
+                  defaultValue:
+                    "Personal addresses such as Gmail or Outlook can't be used to create an account. No work email?",
+                })}{" "}
                 <a
                   className="sg-link"
                   href={CONTACT_US_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Contact us
+                  {t("auth.contactUs", { defaultValue: "Contact us" })}
                 </a>
                 .
               </span>
@@ -645,18 +801,38 @@ export default function JwtRegisterView() {
         <>
           <RHFField
             name="password"
-            label="Set password"
-            placeholder="Enter password"
+            label={t("auth.setPasswordLabel", { defaultValue: "Set password" })}
+            placeholder={t("auth.setPasswordPlaceholder", {
+              defaultValue: "Enter password",
+            })}
             autoComplete="new-password"
             eye
-            help="At least 8 characters."
+            showPasswordLabel={t("auth.showPassword", {
+              defaultValue: "Show password",
+            })}
+            hidePasswordLabel={t("auth.hidePassword", {
+              defaultValue: "Hide password",
+            })}
+            help={t("auth.passwordMinLengthHelp", {
+              defaultValue: "At least 8 characters.",
+            })}
           />
           <RHFField
             name="confirmPassword"
-            label="Confirm password"
-            placeholder="Re-enter password"
+            label={t("auth.confirmPasswordLabel", {
+              defaultValue: "Confirm password",
+            })}
+            placeholder={t("auth.confirmPasswordPlaceholder", {
+              defaultValue: "Re-enter password",
+            })}
             autoComplete="new-password"
             eye
+            showPasswordLabel={t("auth.showPassword", {
+              defaultValue: "Show password",
+            })}
+            hidePasswordLabel={t("auth.hidePassword", {
+              defaultValue: "Hide password",
+            })}
           />
         </>
       )}
@@ -664,17 +840,19 @@ export default function JwtRegisterView() {
         <Alert>
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
-          <span className="sg-alert-line">{errorMsg}</span>
+          <span className="sg-alert-line">
+            {translateRegisterError(errorMsg)}
+          </span>
           {shownMarketplaceDenial && (
             <span className="sg-alert-line">
-              {marketplaceNextStep(shownMarketplaceDenial)}
+              {translateMarketplaceStep(shownMarketplaceDenial)}
             </span>
           )}
           {/already exists/i.test(errorMsg) && (
             <>
               {" "}
               <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-                Log in instead
+                {t("auth.logInInstead", { defaultValue: "Log in instead" })}
               </LinkBtn>
             </>
           )}
@@ -687,19 +865,27 @@ export default function JwtRegisterView() {
         type="submit"
         disabled={registerSuccess}
         busy={loading}
-        busyLabel="Creating account"
+        busyLabel={t("auth.creatingAccount", {
+          defaultValue: "Creating account",
+        })}
       >
-        Create account
+        {t("auth.createAccount", { defaultValue: "Create account" })}
       </Button>
       {/* The sign-in link leaves a Google Marketplace onboarding token
           behind, so leaving this page for it is never silent. */}
       {onboarding_gcp_token && (
-        <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
+        <p className="sg-foot">
+          {t("auth.marketplaceSignInNotice", {
+            defaultValue: MARKETPLACE_SIGN_IN_NOTICE,
+          })}
+        </p>
       )}
       <p className="sg-foot">
-        Already have an account?{" "}
+        {t("auth.alreadyHaveAccount", {
+          defaultValue: "Already have an account?",
+        })}{" "}
         <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-          Log in
+          {t("auth.logIn", { defaultValue: "Log in" })}
         </LinkBtn>
       </p>
     </>
@@ -714,26 +900,32 @@ export default function JwtRegisterView() {
         wide={isOSS}
         legal={!registerSuccess}
         stepKey={registerSuccess ? "sent" : "form"}
+        showLanguageSwitcher
       >
         <FormProvider methods={methods} onSubmit={onSubmit}>
           <div className="sg-body" style={{ animation: "none" }}>
             {registerSuccess ? (
               <PasswordSentView
                 email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
                 setRegisterSuccess={setRegisterSuccess}
               />
             ) : selfHostedSignupClosed ? (
               <>
                 <Head
-                  title="Sign-up is closed"
-                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                  title={t("auth.signupClosedTitle", {
+                    defaultValue: "Sign-up is closed",
+                  })}
+                  sub={t("auth.signupClosedSub", {
+                    defaultValue:
+                      "This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account.",
+                  })}
                 />
                 <p className="sg-foot">
-                  Already have an account?{" "}
+                  {t("auth.alreadyHaveAccount", {
+                    defaultValue: "Already have an account?",
+                  })}{" "}
                   <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-                    Log in
+                    {t("auth.logIn", { defaultValue: "Log in" })}
                   </LinkBtn>
                 </p>
               </>

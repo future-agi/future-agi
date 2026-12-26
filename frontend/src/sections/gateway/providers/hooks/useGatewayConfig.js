@@ -36,14 +36,19 @@ export function asRequestError(err, action) {
 // update a connector save makes (markMCPOnFromSave).
 export { GATEWAY_CONFIG_QUERY_KEY } from "./gatewayConfigCache";
 
+// The stored org config (useOrgConfig). Guardrail, cache and routing saves post
+// every section of it, so a copy read before another write would undo that one.
+const ORG_CONFIG_QUERY_KEY = "agentcc-org-config";
+
 // Returned from every config mutation's onSuccess, so the mutation (and the
 // dialog that closes on it) settles only once the config has been re-read:
 // otherwise Edit, clicked straight after Save, opens on the cached config from
 // before the save. The other keys are refreshed without waiting.
 export function refreshGatewayConfig(queryClient, ...alsoStaleKeys) {
-  alsoStaleKeys.forEach((queryKey) =>
-    queryClient.invalidateQueries({ queryKey }),
-  );
+  [
+    [ORG_CONFIG_QUERY_KEY],
+    ...alsoStaleKeys.filter(([name]) => name !== ORG_CONFIG_QUERY_KEY),
+  ].forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
   return queryClient.invalidateQueries({
     queryKey: [GATEWAY_CONFIG_QUERY_KEY],
   });
@@ -167,8 +172,6 @@ export function useProviderHealth(gatewayId) {
 
 const refreshWithProviderHealth = (queryClient) =>
   refreshGatewayConfig(queryClient, ["agentcc-provider-health"]);
-const refreshWithOrgConfig = (queryClient) =>
-  refreshGatewayConfig(queryClient, ["agentcc-org-config"]);
 
 async function postForResult(url, body) {
   const { data } = await axios.post(url, body, REQUEST_CONFIG);
@@ -179,10 +182,13 @@ export function useUpdateProvider() {
   return useGatewayConfigWrite(
     async ({ gatewayId, name, config }) => {
       try {
-        return await postForResult(endpoints.gateway.updateProvider(gatewayId), {
-          name,
-          config,
-        });
+        return await postForResult(
+          endpoints.gateway.updateProvider(gatewayId),
+          {
+            name,
+            config,
+          },
+        );
       } catch (err) {
         throw asRequestError(err, "Saving the provider");
       }
@@ -209,7 +215,7 @@ export function useToggleGuardrail() {
         name,
         enabled,
       }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 
@@ -220,7 +226,7 @@ export function useUpdateGuardrail() {
         name,
         config,
       }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 
@@ -228,7 +234,7 @@ export function useSetBudget() {
   return useGatewayConfigWrite(
     ({ gatewayId, level, config }) =>
       postForResult(endpoints.gateway.setBudget(gatewayId), { level, config }),
-    (queryClient) => refreshGatewayConfig(queryClient),
+    refreshGatewayConfig,
   );
 }
 
@@ -236,16 +242,65 @@ export function useRemoveBudget() {
   return useGatewayConfigWrite(
     ({ gatewayId, level }) =>
       postForResult(endpoints.gateway.removeBudget(gatewayId), { level }),
-    refreshWithOrgConfig,
+    refreshGatewayConfig,
   );
 }
 
-export function useUpdateConfig() {
+// `mutationOptions` lets a form that shows a refused save itself keep the
+// app-wide error toast off it: { meta: { errorHandled: true } }.
+export function useUpdateConfig(mutationOptions) {
   return useGatewayConfigWrite(
     ({ gatewayId, config }) =>
       postForResult(endpoints.gateway.updateConfig(gatewayId), config),
     refreshWithProviderHealth,
+    mutationOptions,
   );
+}
+
+// Edit one alert channel in place: `name` is its current name, `channel` its
+// new name, type, url and headers. A URL or header value sent back as the
+// config read shows it keeps the stored value; a rename follows into the
+// rules that notify the channel (agentcc update-alert-channel).
+export function useUpdateAlertChannel() {
+  return useGatewayConfigWrite(
+    async ({ gatewayId, name, channel }) => {
+      try {
+        return await postForResult(
+          endpoints.gateway.updateAlertChannel(gatewayId),
+          { name, channel },
+        );
+      } catch (err) {
+        throw asRequestError(err, "Saving the channel");
+      }
+    },
+    refreshWithProviderHealth,
+    // The dialog shows a refused save itself.
+    { meta: { errorHandled: true } },
+  );
+}
+
+// The gateway sends one sample alert through a saved channel and answers
+// { delivered, status_code, refused, error, response_body }. A destination's
+// error is an answer, not a failed request; the mutation fails only when the
+// platform refuses the request (an unknown or switched-off channel).
+const TEST_ALERT_CHANNEL_CONFIG = { timeout: 45000 };
+
+export function useTestAlertChannel() {
+  return useMutation({
+    mutationFn: async ({ gatewayId, name }) => {
+      try {
+        const { data } = await axios.post(
+          endpoints.gateway.testAlertChannel(gatewayId),
+          { name },
+          TEST_ALERT_CHANNEL_CONFIG,
+        );
+        return data.result;
+      } catch (err) {
+        throw asRequestError(err, "Sending the test");
+      }
+    },
+    meta: { errorHandled: true },
+  });
 }
 
 export function useReloadConfig() {

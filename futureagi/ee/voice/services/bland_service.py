@@ -284,23 +284,11 @@ class BlandService(VoiceServiceBlueprint):
     # ------------------------------------------------------------------
     # Blueprint: provider-agnostic transcript data (metrics)
     # ------------------------------------------------------------------
-    async def get_normalized_transcript_data(
-        self, call_execution_id: str
+    @staticmethod
+    def normalize_transcript_data(
+        bland_data: dict[str, Any],
     ) -> NormalizedTranscriptData:
-        """Provider-agnostic transcript for ConversationMetricsCalculator.
-
-        Reads the raw ``provider_call_data["bland"]["transcripts"]`` rows
-        (``{"user", "text", "created_at"?}``) — the raw rows, not
-        ``normalize_bland_data`` output, because the normalizer drops
-        ``created_at``. Times are in MILLISECONDS (the calculator only
-        sec→ms-converts LiveKit). Bland exposes no per-message duration and no
-        token usage, so ``duration`` stays None (WPM / talk-ratio are
-        intentionally unset) and ``token_usage`` is empty.
-        """
-        from simulate.models.test_execution import CallExecution
-
-        call = await CallExecution.objects.aget(id=call_execution_id)
-        bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
+        """Normalize a stored Bland payload dict into ``NormalizedTranscriptData``."""
         rows = bland_data.get("transcripts") or []
 
         messages: list[TranscriptMessage] = []
@@ -332,6 +320,27 @@ class BlandService(VoiceServiceBlueprint):
             )
         return NormalizedTranscriptData(messages=messages, token_usage={})
 
+    async def get_normalized_transcript_data(
+        self, call_execution_id: str
+    ) -> NormalizedTranscriptData:
+        """Provider-agnostic transcript for ConversationMetricsCalculator.
+
+        Reads the raw ``provider_call_data["bland"]["transcripts"]`` rows
+        (``{"user", "text", "created_at"?}``) — the raw rows, not
+        ``normalize_bland_data`` output, because the normalizer drops
+        ``created_at``. Times are in MILLISECONDS (the calculator only
+        sec→ms-converts LiveKit). Bland exposes no per-message duration and no
+        token usage, so ``duration`` stays None (WPM / talk-ratio are
+        intentionally unset) and ``token_usage`` is empty.
+        """
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
+        if not isinstance(bland_data, dict):
+            return NormalizedTranscriptData(messages=[], token_usage={})
+        return self.normalize_transcript_data(bland_data)
+
     # ------------------------------------------------------------------
     # Blueprint: fetch + store (fetch_and_persist_call_result)
     # ------------------------------------------------------------------
@@ -343,6 +352,8 @@ class BlandService(VoiceServiceBlueprint):
         duration_seconds: float | None = None,
         end_reason: str | None = None,
         provider_data: dict | None = None,
+        *,
+        require_verified: bool = False,
     ) -> tuple[int, bool, bool]:
         """Fetch the call from Bland, store to CallExecution, save transcripts.
 
@@ -352,6 +363,13 @@ class BlandService(VoiceServiceBlueprint):
         """
         from django.utils import timezone
 
+        from ee.voice.exceptions import (
+            CallDataFetchError,
+            PermanentCallDataFetchError,
+        )
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
         from simulate.models.test_execution import CallExecution, CallTranscript
 
         call = await CallExecution.objects.aget(id=call_execution_id)
@@ -361,13 +379,40 @@ class BlandService(VoiceServiceBlueprint):
         if provider_call_id:
             try:
                 loop = asyncio.get_running_loop()
-                raw = await loop.run_in_executor(None, self._get_call, provider_call_id)
+                fetched = await loop.run_in_executor(
+                    None, self._get_call, provider_call_id
+                )
             except Exception as e:
                 logger.warning(
                     "bland_fetch_call_data_failed",
                     call_id=call_execution_id,
                     error=str(e),
                 )
+                if require_verified:
+                    resp = getattr(e, "response", None)
+                    status_code = getattr(resp, "status_code", None)
+                    if status_code in {400, 401, 403, 404}:
+                        raise PermanentCallDataFetchError(
+                            "Bland call data unavailable."
+                        ) from None
+                    raise CallDataFetchError("Bland call data unavailable.") from None
+            else:
+                if provider_payload_matches_call_id(
+                    self.PROVIDER_KEY, fetched, provider_call_id
+                ):
+                    raw = fetched
+                else:
+                    logger.warning(
+                        "bland_call_id_mismatch",
+                        call_id=call_execution_id,
+                        expected_provider_call_id=provider_call_id,
+                    )
+                    if require_verified:
+                        raise PermanentCallDataFetchError(
+                            "Bland call data did not match the initiated call."
+                        )
+        elif require_verified:
+            raise PermanentCallDataFetchError("Bland call data unavailable.")
 
         message_count = 0
         has_agent_message = False
@@ -503,7 +548,10 @@ class BlandService(VoiceServiceBlueprint):
         return None
 
     async def extract_and_persist_recordings(
-        self, call_execution_id: str
+        self,
+        call_execution_id: str,
+        *,
+        expected_provider_call_id: str | None = None,
     ) -> RecordingUrls:
         """Rehost Bland's recording URL to S3 and meter the stored bytes.
 
@@ -516,6 +564,9 @@ class BlandService(VoiceServiceBlueprint):
         bytes if the download fails, so a failed rehost bills nothing and falls
         back to the raw URL.
         """
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
         from simulate.models.test_execution import CallExecution
         from simulate.temporal.utils.async_storage import (
             convert_audio_url_to_s3_async_with_size,
@@ -526,9 +577,19 @@ class BlandService(VoiceServiceBlueprint):
             "test_execution__run_test",
         ).aget(id=call_execution_id)
         bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
-        recording_url = bland_data.get("recording_url")
-
         result = RecordingUrls()
+        if (
+            expected_provider_call_id is not None
+            and not provider_payload_matches_call_id(
+                self.PROVIDER_KEY, bland_data, expected_provider_call_id
+            )
+        ):
+            logger.warning(
+                "bland_recordings_skipped_for_other_call",
+                call_id=str(call_execution_id),
+            )
+            return result
+        recording_url = bland_data.get("recording_url")
 
         raw_provider_call_id = (
             bland_data.get("call_id") or call.service_provider_call_id
@@ -619,7 +680,37 @@ class BlandService(VoiceServiceBlueprint):
         call = await CallExecution.objects.aget(id=call_execution_id)
         bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY, {})
         price = bland_data.get("price")
-        total = float(price) if price not in (None, "") else 0.0
+        total = (
+            float(price)
+            if isinstance(price, int | float | str) and price != ""
+            else 0.0
+        )
+        return CostBreakdown(total=total)
+
+    async def extract_verified_costs(
+        self, call_execution_id: str, expected_provider_call_id: str
+    ) -> CostBreakdown | None:
+        """Costs from the stored Bland payload of ``expected_provider_call_id``."""
+        from ee.voice.services.result_verification import (
+            provider_payload_matches_call_id,
+        )
+        from simulate.models.test_execution import CallExecution
+
+        call = await CallExecution.objects.aget(id=call_execution_id)
+        bland_data = (call.provider_call_data or {}).get(self.PROVIDER_KEY)
+        if not isinstance(bland_data, dict) or not provider_payload_matches_call_id(
+            self.PROVIDER_KEY, bland_data, expected_provider_call_id
+        ):
+            logger.warning(
+                "bland_costs_skipped_for_other_call", call_id=str(call_execution_id)
+            )
+            return None
+        price = bland_data.get("price")
+        total = (
+            float(price)
+            if isinstance(price, int | float | str) and price != ""
+            else 0.0
+        )
         return CostBreakdown(total=total)
 
     # ------------------------------------------------------------------

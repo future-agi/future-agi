@@ -16,9 +16,39 @@ import {
 import { LoadingButton } from "@mui/lab";
 import Iconify from "src/components/iconify";
 import { useCreateConnection } from "src/api/integrations";
-import { SYNC_INTERVALS } from "../constants";
+import { EXPORT_PLATFORMS, SYNC_INTERVALS } from "../constants";
 import { backButtonSx } from "../styles";
 import { getErrorMessage, unwrapResponse } from "../utils";
+
+const IMPORT_START = {
+  title: "Historical Data",
+  options: [
+    {
+      value: "all",
+      label: "Import all traces",
+      detail: "All historical data",
+    },
+    { value: "from_date", label: "Import from a specific date" },
+    { value: "new_only", label: "Only import new traces going forward" },
+  ],
+};
+
+// An export's first run sends recent request logs, or those since a date
+// (_sync_locked_export_integration); it has no "everything" and no end date.
+const exportStart = (platform) => ({
+  title: "Request logs to send first",
+  options: [
+    {
+      value: "all",
+      label: "Recent request logs",
+      detail:
+        platform === "datadog"
+          ? "The last 18 hours, the oldest logs Datadog accepts, then new ones as they arrive"
+          : "The last 24 hours, then new ones as they arrive",
+    },
+    { value: "from_date", label: "Request logs since a specific date" },
+  ],
+});
 
 export default function StepSyncSettings({
   data,
@@ -27,9 +57,15 @@ export default function StepSyncSettings({
   onSuccess,
 }) {
   const theme = useTheme();
+  const isExport = EXPORT_PLATFORMS.includes(data.platform);
+  const start = isExport ? exportStart(data.platform) : IMPORT_START;
   const { mutate: createConnection, isPending, error } = useCreateConnection();
+  // The wizard starts on "new_only", which an export does not offer: taken over
+  // as it is, it would leave every choice empty.
   const [backfillOption, setBackfillOption] = useState(
-    data.backfillOption || "all",
+    start.options.some(({ value }) => value === data.backfillOption)
+      ? data.backfillOption
+      : "all",
   );
 
   const [validationError, setValidationError] = useState(null);
@@ -42,6 +78,7 @@ export default function StepSyncSettings({
       return;
     }
     if (
+      !isExport &&
       backfillOption === "from_date" &&
       data.backfillFromDate &&
       data.backfillToDate &&
@@ -85,7 +122,7 @@ export default function StepSyncSettings({
         data.backfillFromDate,
       ).toISOString();
     }
-    if (backfillOption === "from_date" && data.backfillToDate) {
+    if (backfillOption === "from_date" && data.backfillToDate && !isExport) {
       payload.backfill_to_date = new Date(data.backfillToDate).toISOString();
     }
 
@@ -150,7 +187,7 @@ export default function StepSyncSettings({
             mb: theme.spacing(1),
           }}
         >
-          Historical Data
+          {start.title}
         </Typography>
         <RadioGroup
           value={backfillOption}
@@ -159,43 +196,30 @@ export default function StepSyncSettings({
             onUpdate({ backfillOption: e.target.value });
           }}
         >
-          <FormControlLabel
-            value="all"
-            control={<Radio size="small" />}
-            sx={{ ml: 0, alignItems: "flex-start" }}
-            label={
-              <Box sx={{ pt: 0.25 }}>
-                <Typography sx={{ typography: "s1", color: "text.primary" }}>
-                  Import all traces
-                </Typography>
-                <Typography sx={{ typography: "s2", color: "text.disabled" }}>
-                  {data.totalTraces > 0
-                    ? `~${data.totalTraces.toLocaleString()} traces`
-                    : "All historical data"}
-                </Typography>
-              </Box>
-            }
-          />
-          <FormControlLabel
-            value="from_date"
-            control={<Radio size="small" />}
-            sx={{ ml: 0 }}
-            label={
-              <Typography sx={{ typography: "s1", color: "text.primary" }}>
-                Import from a specific date
-              </Typography>
-            }
-          />
-          <FormControlLabel
-            value="new_only"
-            control={<Radio size="small" />}
-            sx={{ ml: 0 }}
-            label={
-              <Typography sx={{ typography: "s1", color: "text.primary" }}>
-                Only import new traces going forward
-              </Typography>
-            }
-          />
+          {start.options.map(({ value, label, detail }) => (
+            <FormControlLabel
+              key={value}
+              value={value}
+              control={<Radio size="small" />}
+              sx={{ ml: 0, ...(detail && { alignItems: "flex-start" }) }}
+              label={
+                <Box sx={detail && { pt: 0.25 }}>
+                  <Typography sx={{ typography: "s1", color: "text.primary" }}>
+                    {label}
+                  </Typography>
+                  {detail && (
+                    <Typography
+                      sx={{ typography: "s2", color: "text.disabled" }}
+                    >
+                      {data.totalTraces > 0 && !isExport
+                        ? `~${data.totalTraces.toLocaleString()} traces`
+                        : detail}
+                    </Typography>
+                  )}
+                </Box>
+              }
+            />
+          ))}
         </RadioGroup>
       </FormControl>
 
@@ -210,15 +234,17 @@ export default function StepSyncSettings({
             InputLabelProps={{ shrink: true }}
             fullWidth
           />
-          <TextField
-            label="End Date & Time"
-            type="datetime-local"
-            size="small"
-            value={data.backfillToDate || ""}
-            onChange={(e) => onUpdate({ backfillToDate: e.target.value })}
-            InputLabelProps={{ shrink: true }}
-            fullWidth
-          />
+          {!isExport && (
+            <TextField
+              label="End Date & Time"
+              type="datetime-local"
+              size="small"
+              value={data.backfillToDate || ""}
+              onChange={(e) => onUpdate({ backfillToDate: e.target.value })}
+              InputLabelProps={{ shrink: true }}
+              fullWidth
+            />
+          )}
         </Stack>
       )}
 
@@ -236,7 +262,7 @@ export default function StepSyncSettings({
           variant="outlined"
           onClick={onBack}
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           sx={backButtonSx}
         >

@@ -108,8 +108,18 @@ export default function PagedScenarioViews({
     enabled: Boolean(env?.versioning?.enabled),
   });
   const batch = scenarioBatch(versions.data?.suite);
-  const { rows, total, pageCount, limit, pageGroups, pageIds, loading } =
-    pageData;
+  const {
+    rows,
+    total,
+    pageCount,
+    limit,
+    pageGroups,
+    pageIds,
+    loading,
+    switching,
+  } = pageData;
+  // No rows for this search, filter or suite yet: show the spinner over an empty body, never the last answer.
+  const pending = loading || switching;
 
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
@@ -151,13 +161,20 @@ export default function PagedScenarioViews({
     groupBy === "batch" ||
     hasImportedProvenance;
   const batchedGroups = hasPerScenarioBatches
-    ? groupScenariosByBatch(
-        shownGroups.flatMap((section) => section.rows || []),
-      )
+    ? groupScenariosByBatch([
+        // Grouping by a list field (sub-goals, tags) repeats a row in each of its groups; a batch counts it once.
+        ...new Map(
+          shownGroups
+            .flatMap((section) => section.rows || [])
+            .map((row) => [row.id, row]),
+        ).values(),
+      ])
     : [];
 
+  // No rows yet (first load, failed or empty page) means no version header: its count would read 0.
+  const shownBatch = rows.length > 0 ? batch : null;
   const versionLevelBatch =
-    !hasPerScenarioBatches && batch?.version
+    !hasPerScenarioBatches && shownBatch?.version
       ? {
           id: String(batch.version.id),
           label: batch.version.summary ?? "",
@@ -184,7 +201,14 @@ export default function PagedScenarioViews({
   }, [page, bounded]);
   // This box is the ONE scroll container for the table — both axes — so the
   // sticky column/group headers pin to it.
-  const scrollSx = { flex: 1, minHeight: 0, overflow: "auto" };
+  const scrollSx = {
+    flex: 1,
+    minHeight: 0,
+    overflow: "auto",
+    containerType: "inline-size",
+  };
+  // As wide as the table, so batch rows and their lines span every column.
+  const batchStackSx = { p: 0, width: "max-content", minWidth: "100%" };
 
   // Header checkbox toggles the whole page. When the page is already fully
   // selected via an escalated "all matching", un-checking clears the predicate.
@@ -224,7 +248,7 @@ export default function PagedScenarioViews({
           never shifts this table down. */}
 
       {/* Loading veil — a page fetch is a real round trip in the seam. */}
-      {loading && (
+      {pending && (
         <Box
           sx={{
             position: "absolute",
@@ -240,14 +264,26 @@ export default function PagedScenarioViews({
       )}
 
       <Box ref={scrollRef} sx={scrollSx}>
-        {isEmpty ? (
+        {pending && view === "table" ? (
+          <ScenarioTable
+            rows={[]}
+            selection={selection}
+            pageIds={[]}
+            onTogglePage={onTogglePage}
+            locked={locked}
+            rowHeight={rowHeight}
+            columnWidths={columnWidths}
+          />
+        ) : pending ? (
+          <Box sx={{ minHeight: 160 }} />
+        ) : isEmpty ? (
           <Box sx={{ px: 3, py: 6, textAlign: "center" }}>
             <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
               {allHidden ? SCENARIOS_COPY.allHidden : SCENARIOS_COPY.noMatch}
             </Typography>
           </Box>
         ) : view === "table" && hasPerScenarioBatches ? (
-          <Stack spacing={0} sx={{ p: 0 }}>
+          <Stack spacing={0} sx={batchStackSx}>
             <Box
               sx={{
                 position: "sticky",
@@ -257,6 +293,7 @@ export default function PagedScenarioViews({
               }}
             >
               <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                 headerOnly
                 rows={rows}
                 selection={selection}
@@ -284,19 +321,20 @@ export default function PagedScenarioViews({
               const hasFullBatchSlice =
                 pageCount === 1 ||
                 (typeof serverBatchCount === "number" &&
-                  batchGroup.rows.length === serverBatchCount);
+                  batchGroup.rows.length >= serverBatchCount);
               const batchScenarioCount =
                 typeof serverBatchCount === "number"
-                  ? serverBatchCount
+                  ? Math.max(serverBatchCount, batchGroup.rows.length)
                   : batchGroup.rows.length;
               const showLatest =
                 (isServerBatchGrouped || pageCount === 1) &&
                 page === 0 &&
                 index === 0 &&
                 batchGroup.batch.id !== UNBATCHED_GROUP_ID;
-              const yieldSummary = hasFullBatchSlice
-                ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
-                : null;
+              const yieldSummary =
+                hasFullBatchSlice && !env?.benchmarkRelease
+                  ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
+                  : null;
               const batchOpen = !collapsedBatchIds.has(batchGroup.batch.id);
               return (
                 <ScenarioBatchContainer
@@ -312,6 +350,7 @@ export default function PagedScenarioViews({
                   onToggle={() => toggleBatchOpen(batchGroup.batch.id)}
                 >
                   <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                     rows={batchGroup.rows}
                     groups={innerGroups}
                     onEdit={onEdit}
@@ -343,7 +382,7 @@ export default function PagedScenarioViews({
           </Stack>
         ) : view === "table" ? (
           versionLevelBatch ? (
-            <Stack spacing={0} sx={{ p: 0 }}>
+            <Stack spacing={0} sx={batchStackSx}>
               <Box
                 sx={{
                   position: "sticky",
@@ -353,6 +392,7 @@ export default function PagedScenarioViews({
                 }}
               >
                 <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                   headerOnly
                   rows={rows}
                   selection={selection}
@@ -364,15 +404,18 @@ export default function PagedScenarioViews({
               </Box>
               <ScenarioBatchContainer
                 batch={versionLevelBatch}
-                scenarioCount={total}
+                scenarioCount={Math.max(total ?? 0, rows.length)}
+                // `total` counts the listed rows, not what this version added (its label says that).
+                countIsPartial
                 latest={Boolean(batch?.latest)}
                 yieldSummary={
-                  pageCount === 1
+                  pageCount === 1 && !env?.benchmarkRelease
                     ? buildYieldSummary(rows, onFilterNotProved)
                     : null
                 }
               >
                 <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                   rows={rows}
                   groups={shownGroups}
                   onEdit={onEdit}
@@ -404,6 +447,7 @@ export default function PagedScenarioViews({
             </Stack>
           ) : (
             <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
               rows={rows}
               groups={shownGroups}
               onEdit={onEdit}
@@ -423,7 +467,7 @@ export default function PagedScenarioViews({
               rowHeight={rowHeight}
               envId={env?.id}
               worldSurface={env?.worldSurface || null}
-              batch={batch}
+              batch={shownBatch}
               total={total}
               isValidating={isValidating}
             />
@@ -463,8 +507,8 @@ export default function PagedScenarioViews({
             flexShrink: 0,
           }}
         >
-          {readout && <FilterReadout {...readout} />}
-          {pageCount > 1 && (
+          {readout && <FilterReadout {...readout} pending={pending} />}
+          {!pending && pageCount > 1 && (
             <Typography
               sx={{
                 typography: "s3",
@@ -476,7 +520,7 @@ export default function PagedScenarioViews({
               of {total.toLocaleString()}
             </Typography>
           )}
-          {pageCount > 1 && (
+          {!pending && pageCount > 1 && (
             <Pagination
               sx={{ ml: "auto" }}
               size="small"
@@ -506,7 +550,7 @@ export default function PagedScenarioViews({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={14}
+                width={13}
               />
             }
           >
@@ -607,23 +651,32 @@ PagedScenarioViews.propTypes = {
 };
 
 // Restore hidden groups without changing the active search or filters.
-function FilterReadout({ shown, total, hiddenCount = 0, onShowAll, onClear }) {
+function FilterReadout({
+  shown,
+  total,
+  hiddenCount = 0,
+  onShowAll,
+  onClear,
+  pending = false,
+}) {
   const hiddenSuffix =
     hiddenCount > 0
       ? ` · ${hiddenCount} group${hiddenCount === 1 ? "" : "s"} hidden`
       : "";
   return (
     <Stack direction="row" alignItems="center" spacing={0.5}>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: "text.subtitle",
-          whiteSpace: "nowrap",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
-      </Typography>
+      {!pending && (
+        <Typography
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            whiteSpace: "nowrap",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
+        </Typography>
+      )}
       {hiddenCount > 0 && (
         <Button
           size="small"
@@ -653,4 +706,5 @@ FilterReadout.propTypes = {
   hiddenCount: PropTypes.number,
   onShowAll: PropTypes.func.isRequired,
   onClear: PropTypes.func,
+  pending: PropTypes.bool,
 };

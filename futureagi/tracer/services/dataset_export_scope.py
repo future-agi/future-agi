@@ -134,12 +134,47 @@ def _actor_holds_scope(
     return bool(user.can_write_to_workspace(workspace))
 
 
-def _lock_dataset_then_project(dataset_id: Any, project_id: Any) -> None:
-    # Every chunk locks in this order: the dataset first, then the project.
+def _lock_export_scope_rows(
+    dataset_id: Any,
+    project_id: Any,
+    *,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    user_id: uuid.UUID,
+) -> None:
+    # Every chunk locks in a fixed order: dataset, project, the actor's
+    # organization membership, then workspace and workspace membership (when
+    # scoped) — matching ``WorkspaceManagementView.delete`` (which locks
+    # OrganizationMembership before Workspace) so concurrent workspace
+    # deactivation or membership revocation serializes without deadlocking.
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
     datasets = Dataset.no_workspace_objects.using("default")
     projects = Project.no_workspace_objects.using("default")
     list(datasets.select_for_update(no_key=True).filter(pk=dataset_id).values("pk"))
     list(projects.select_for_update(no_key=True).filter(pk=project_id).values("pk"))
+    org_memberships = OrganizationMembership._base_manager.using("default")
+    list(
+        org_memberships.select_for_update(no_key=True)
+        .filter(user_id=user_id, organization_id=organization_id)
+        .order_by("pk")
+        .values("pk")
+    )
+    if workspace_id is not None:
+        workspaces = Workspace.no_workspace_objects.using("default")
+        list(
+            workspaces.select_for_update(no_key=True)
+            .filter(pk=workspace_id)
+            .values("pk")
+        )
+        ws_memberships = WorkspaceMembership._base_manager.using("default")
+        list(
+            ws_memberships.select_for_update(no_key=True)
+            .filter(user_id=user_id, workspace_id=workspace_id)
+            .order_by("pk")
+            .values("pk")
+        )
 
 
 def verify_export_scope(
@@ -160,9 +195,11 @@ def verify_export_scope(
     the organization and inside the scope's workspace rule. A payload with no
     scope is refused: no scope is derived from the dataset in its place.
 
-    With ``lock`` (inside the caller's transaction) the dataset row and then
-    the project row are locked FOR NO KEY UPDATE before the check, so neither
-    can leave the scope before the caller's writes commit.
+    With ``lock`` (inside the caller's transaction) the dataset, project,
+    organization membership, and (when workspace-scoped) workspace and
+    workspace membership rows are locked FOR NO KEY UPDATE in canonical order
+    before the check, so neither the target nor the actor's membership can
+    leave the scope before the caller's writes commit.
     """
     parsed = _parse_scope(scope, org_id)
     if parsed is None:
@@ -172,7 +209,13 @@ def verify_export_scope(
     organization_id, workspace_id, user_id = parsed
 
     if lock:
-        _lock_dataset_then_project(dataset_id, project_id)
+        _lock_export_scope_rows(
+            dataset_id,
+            project_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+        )
 
     with force_primary():
         organizations = Organization.objects.using("default")

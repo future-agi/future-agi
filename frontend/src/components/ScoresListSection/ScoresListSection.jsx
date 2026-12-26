@@ -296,7 +296,7 @@ export default function ScoresListSection({
             <>
               <Iconify
                 icon="solar:clipboard-list-linear"
-                width={20}
+                width={18}
                 color="text.secondary"
               />
               <Typography variant="subtitle2" fontWeight={600}>
@@ -338,7 +338,7 @@ export default function ScoresListSection({
                   <TableCell
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                       textTransform: "none",
                       letterSpacing: 0,
@@ -359,7 +359,7 @@ export default function ScoresListSection({
                   <TableCell
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                       textTransform: "none",
                       letterSpacing: 0,
@@ -375,7 +375,7 @@ export default function ScoresListSection({
                   <TableCell
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                       textTransform: "none",
                       letterSpacing: 0,
@@ -390,7 +390,7 @@ export default function ScoresListSection({
                   <TableCell
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                       textTransform: "none",
                       letterSpacing: 0,
@@ -408,7 +408,7 @@ export default function ScoresListSection({
                   <TableCell
                     sx={{
                       fontWeight: 600,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                       textTransform: "none",
                       letterSpacing: 0,
@@ -437,7 +437,7 @@ export default function ScoresListSection({
                     <TableCell sx={{ py: 1 }}>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           fontWeight: 500,
                           color: "text.primary",
                         }}
@@ -455,7 +455,7 @@ export default function ScoresListSection({
                         <Typography
                           component="span"
                           sx={{
-                            fontSize: 12,
+                            fontSize: 11,
                             color: "text.primary",
                             fontVariantNumeric: "tabular-nums",
                           }}
@@ -484,12 +484,12 @@ export default function ScoresListSection({
                                 ? "solar:user-linear"
                                 : "solar:plug-circle-linear"
                             }
-                            width={12}
+                            width={11}
                             color="text.secondary"
                           />
                         </Box>
                         <Typography
-                          sx={{ fontSize: 12, color: "text.secondary" }}
+                          sx={{ fontSize: 11, color: "text.secondary" }}
                           noWrap
                         >
                           {row.annotatorName}
@@ -499,7 +499,7 @@ export default function ScoresListSection({
                     <TableCell sx={{ py: 1 }}>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.secondary",
                           // Two even lines (date, then time) rather than
                           // the time's "AM" alone on a second line.
@@ -512,7 +512,7 @@ export default function ScoresListSection({
                     <TableCell sx={{ py: 1 }}>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: row.notes ? "text.primary" : "text.disabled",
                         }}
                       >
@@ -548,7 +548,7 @@ export default function ScoresListSection({
                       key={header}
                       sx={{
                         fontWeight: 600,
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.secondary",
                         textTransform: "none",
                         letterSpacing: 0,
@@ -574,7 +574,7 @@ export default function ScoresListSection({
                     <TableCell sx={{ py: 1.5, maxWidth: 480 }}>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.primary",
                           whiteSpace: "pre-wrap",
                         }}
@@ -598,12 +598,12 @@ export default function ScoresListSection({
                         >
                           <Iconify
                             icon="solar:user-linear"
-                            width={12}
+                            width={11}
                             color="text.secondary"
                           />
                         </Box>
                         <Typography
-                          sx={{ fontSize: 12, color: "text.secondary" }}
+                          sx={{ fontSize: 11, color: "text.secondary" }}
                           noWrap
                         >
                           {note.annotator || "—"}

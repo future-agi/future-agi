@@ -1,10 +1,10 @@
-import { Box, Chip, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import { fDate } from "src/utils/format-time";
 import ActionMenu from "./ActionMenu";
+import KeyAccessChip from "./KeyAccessChip";
 import { KeyStatusChip } from "./KeyExpiryStatus";
-import { keyAccessLabel } from "./keyScopes";
 
 const createdOn = (value) => {
   if (!value) return "";
@@ -47,21 +47,14 @@ function KeyCard({ row, onRefresh }) {
             {row.key_name}
           </Typography>
           <KeyStatusChip row={row} />
-          {row.scope === "observe:read" && (
-            <Chip
-              label="Read-only"
-              title={keyAccessLabel(row.scope)}
-              variant="outlined"
-              size="small"
-            />
-          )}
+          <KeyAccessChip scope={row.scope} type={row.type} />
         </Box>
         <Typography
           variant="body2"
           sx={{
             mt: 0.5,
             fontFamily: "Menlo, Consolas, monospace",
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             wordBreak: "break-all",
           }}

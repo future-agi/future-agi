@@ -11,7 +11,7 @@ const colorAllowed = ["Evaluation Metrics", "Annotation Metrics"];
 const IgnoredQuickFilters = ["run_name"];
 
 const ProjectCustomCellRenderer = (params) => {
-  const column = params.colDef.col;
+  const column = params.colDef?.context?.col ?? params.colDef.col;
   const outputType = column?.outputType;
   const shouldReverse = column?.reverseOutput;
   const formattedValue = shouldReverse

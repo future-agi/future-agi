@@ -5,6 +5,7 @@
     "palette.runs",
     "palette.glossary",
     "falcon.dsx",
+    "errors.requestId",
     "shell.notFound",
     "shell.notFound.page",
     "list.real",

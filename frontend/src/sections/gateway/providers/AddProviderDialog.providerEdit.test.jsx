@@ -6,13 +6,17 @@ import AddProviderDialog from "./AddProviderDialog";
 import { PROVIDER_PRESETS } from "./byok-presets";
 
 vi.mock("./providerDiscovery", () => ({ PROVIDER_MODEL_DISCOVERY_ENABLED: false }));
-const { updateMutate, savedModels } = vi.hoisted(() => ({
+const { updateMutate, updatePending, savedModels } = vi.hoisted(() => ({
   updateMutate: vi.fn(),
+  updatePending: { value: false },
   savedModels: { value: ["saved-model"], fail: false, calls: [] },
 }));
 vi.mock("./hooks/useGatewayConfig", () => ({
   gatewayConfigRefreshFailed: () => false,
-  useUpdateProvider: () => ({ mutate: updateMutate, isPending: false }),
+  useUpdateProvider: () => ({
+    mutate: updateMutate,
+    isPending: updatePending.value,
+  }),
   useFetchProviderModels: () => ({
     isPending: false,
     mutate: (vars, opts) => {
@@ -55,6 +59,7 @@ const save = (name = "Add provider") => {
 
 beforeEach(() => {
   updateMutate.mockReset();
+  updatePending.value = false;
   savedModels.value = ["saved-model"];
   savedModels.fail = false;
   savedModels.calls = [];
@@ -211,5 +216,41 @@ describe("WALK3 Bedrock edit preservation", () => {
       aws_region: "eu-west-1",
     });
     expect(config).not.toHaveProperty("aws_session_token");
+  });
+
+  it("blocks closing the dialog while a provider save is in flight", () => {
+    updatePending.value = true;
+    const onClose = vi.fn();
+    renderDialog({
+      onClose,
+      provider: {
+        name: "openai",
+        config: { base_url: "https://api.openai.com", models: ["saved-model"] },
+      },
+    });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    fireEvent.keyDown(screen.getByRole("dialog"), {
+      key: "Escape",
+      code: "Escape",
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("closes cleanly when an in-flight save succeeds without dropped models", () => {
+    const onClose = vi.fn();
+    renderDialog({
+      onClose,
+      provider: {
+        name: "openai",
+        config: { base_url: "https://api.openai.com", models: ["saved-model"] },
+      },
+    });
+    save("Save changes");
+    const callbacks = updateMutate.mock.calls[0][1];
+    updatePending.value = true;
+    callbacks.onSuccess({ dropped_model_count: 0 });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

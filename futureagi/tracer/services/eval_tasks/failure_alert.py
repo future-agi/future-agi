@@ -190,6 +190,7 @@ def build_failure_alert(task, workflow_id: str, reason: FailureReason | None):
     project = task.project
     org = project.organization
     org_name = org.name or "(no name)"
+    workspace = project.workspace
     entries = EvalLogger.objects.filter(eval_task_id=str(task.id))
     stranded = entries.filter(
         status__in=[EvalEntryStatus.PENDING, EvalEntryStatus.RUNNING]
@@ -217,7 +218,7 @@ def build_failure_alert(task, workflow_id: str, reason: FailureReason | None):
         [
             f"*Customer:* {_esc(org_name)} · tier *{_esc(tier)}* · {_esc(owner)}",
             f"*Org:* `{org.id}`",
-            f"*Workspace:* {_esc(project.workspace.name) if project.workspace else '—'}",
+            f"*Workspace:* {_esc(workspace.display_name or workspace.name) if workspace else '—'}",
             f"*Project:* {_esc(project.name)} (`{project.id}`)",
             f"*Task:* {task_label} (`{task.id}`)",
         ]

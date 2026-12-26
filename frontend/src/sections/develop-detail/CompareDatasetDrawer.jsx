@@ -1,19 +1,14 @@
 import React, { useState, useEffect } from "react";
-import {
-  Box,
-  Button,
-  Checkbox,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Checkbox, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useParams } from "react-router";
 import CompareDrawerSkeleton from "./Common/CompareDrawerSkeleton";
 import Tooltip from "@mui/material/Tooltip";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerPaperWidth } from "src/utils/drawerLayer";
 
 const CompareDatasetDrawer = ({
   onCompareDatasetDrawerClose,
@@ -49,8 +44,10 @@ const CompareDatasetDrawer = ({
         }
       } else {
         // If there are already selected datasets, ensure current dataset is included
-        const values = datasetOptions
-          .filter((option) => alreadySelectedDatasets.includes(option.label))
+        // The ids stay in the order of the names, which pair by position.
+        const values = alreadySelectedDatasets
+          .map((name) => datasetOptions.find((option) => option.label === name))
+          .filter(Boolean)
           .map((option) => option.value);
         // Add current dataset if not already included
         if (currentDataset && !values.includes(datasetId)) {
@@ -119,15 +116,25 @@ const CompareDatasetDrawer = ({
 
   const covered = useDrawerCovered(compareDatasetDrawerVisible);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={compareDatasetDrawerVisible}
-      sx={coveredDrawerSx(covered)}
+      // This drawer tracks its own cover below, so SideDrawer must not hide
+      // it with visibility: hidden as well.
+      overlay
+      // The active modal hides this drawer from assistive technology and
+      // traps Tab above it. Keep the Open button focusable during dismissal
+      // so the focus trap can restore focus before the cover is removed.
+      sx={covered ? { opacity: 0, pointerEvents: "none" } : undefined}
       onClose={onCompareDatasetDrawerClose}
-      variant="persistent"
+      variant="temporary"
       PaperProps={{
+        role: "dialog",
+        "aria-modal": true,
+        "aria-label": "Compare datasets",
         sx: {
-          width: "35%",
+          // The whole screen on a phone, 35% from sm up.
+          width: rightDrawerPaperWidth("35%"),
           height: "100vh",
           position: "fixed",
           zIndex: 20,
@@ -153,7 +160,9 @@ const CompareDatasetDrawer = ({
         >
           {/* Design system: drawer title 15/600, the current dataset as one quiet line. */}
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}>
+            <Typography
+              sx={{ typography: "m1", fontWeight: 600, color: "text.primary" }}
+            >
               Compare datasets
             </Typography>
             <Tooltip title={currentDataset?.label}>
@@ -197,7 +206,7 @@ const CompareDatasetDrawer = ({
           onChange={(e) => setSearchQuery(e.target.value)}
         />
         <Typography
-          sx={{ fontWeight: 400, fontSize: "12px", color: "text.primary" }}
+          sx={{ fontWeight: 400, fontSize: "11px", color: "text.primary" }}
         >
           Select datasets to compare with:
         </Typography>
@@ -222,6 +231,7 @@ const CompareDatasetDrawer = ({
                   onClick={() => handleCheckboxChange(val?.value, val?.label)}
                 >
                   <Checkbox
+                    inputProps={{ "aria-label": val.label }}
                     sx={{
                       paddingX: 1.5,
                       "&:hover": { backgroundColor: "transparent" },
@@ -233,7 +243,7 @@ const CompareDatasetDrawer = ({
                       sx={{
                         color: "text.primary",
                         fontWeight: 400,
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     >
                       {val?.label?.length > 68
@@ -301,7 +311,7 @@ const CompareDatasetDrawer = ({
       ) : (
         <CompareDrawerSkeleton />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

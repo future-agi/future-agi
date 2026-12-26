@@ -538,6 +538,81 @@ class TestProvisionRunTest:
         )
         assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
 
+    def test_grouped_binding_survives_deleting_the_first_execution(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": "Shared"},
+                {"name": "Sam", "scenario_name": "Shared"},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, _ = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        first = SimTestExecution.objects.get(id=first_id)
+        assert first.execution_metadata.get("alk_grouped_binding") is True
+        first.deleted = True
+        first.save(update_fields=["deleted"])
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[1]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[1].id
+
+    def test_grouped_opaque_folder_keys_sharing_persona_distinguished_after_reorder(
+        self, auth_client
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-alpha",
+                    "scenario_name": "Refund flow",
+                },
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-beta",
+                    "scenario_name": "Refund flow",
+                },
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
     def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
         resp = self._provision(
             auth_client,
@@ -768,6 +843,106 @@ class TestProvisionRunTest:
         )
         assert resp.status_code == 400, resp.content
 
+    def test_provision_reusing_an_agent_moves_it_up_the_agents_list(
+        self, organization, workspace
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services import alk_simulate_ingestion as ingestion
+
+        text_agent = AgentDefinition.objects.create(
+            agent_name="Reused text agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="reused",
+            organization=organization,
+            workspace=workspace,
+        )
+        long_ago = timezone.now() - timedelta(days=30)
+        AgentDefinition.no_workspace_objects.filter(id=text_agent.id).update(
+            updated_at=long_ago
+        )
+
+        found = ingestion._provision_agent_definition(
+            organization, str(text_agent.id), None, "", workspace=workspace
+        )
+
+        assert found.id == text_agent.id
+        text_agent.refresh_from_db()
+        assert text_agent.updated_at > long_ago
+
+    def test_provision_with_a_supplied_agent_moves_it_up_the_agents_list(
+        self, organization, workspace
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services import alk_simulate_ingestion as ingestion
+
+        text_agent = AgentDefinition.objects.create(
+            agent_name="Supplied text agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="supplied",
+            organization=organization,
+            workspace=workspace,
+        )
+        long_ago = timezone.now() - timedelta(days=30)
+        AgentDefinition.no_workspace_objects.filter(id=text_agent.id).update(
+            updated_at=long_ago
+        )
+
+        _run_test, _scenarios, agent = ingestion.provision_alk_sim_run_test(
+            organization,
+            workspace=workspace,
+            name="supplied-agent-run",
+            personas=[{"name": "Caller", "situation": "Asks", "outcome": "Answered"}],
+            agent_definition=text_agent,
+            modality="text",
+        )
+
+        assert agent.id == text_agent.id
+        text_agent.refresh_from_db()
+        assert text_agent.updated_at > long_ago
+
+    def test_provision_refusing_a_wrong_modality_leaves_the_agent_where_it_was(
+        self, organization, workspace
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.services import alk_simulate_ingestion as ingestion
+
+        text_agent = AgentDefinition.objects.create(
+            agent_name="Text agent",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="text",
+            organization=organization,
+            workspace=workspace,
+        )
+        long_ago = timezone.now() - timedelta(days=30)
+        AgentDefinition.no_workspace_objects.filter(id=text_agent.id).update(
+            updated_at=long_ago
+        )
+
+        with pytest.raises(ingestion.ALKSimulateIngestionError):
+            ingestion._provision_agent_definition(
+                organization,
+                str(text_agent.id),
+                None,
+                "",
+                modality="voice",
+                workspace=workspace,
+            )
+
+        text_agent.refresh_from_db()
+        assert text_agent.updated_at == long_ago
+
     def test_provisioned_run_test_defaults_tool_evaluation_off(self, auth_client):
         """A caller who says nothing gets the tool-call judge off by default."""
         resp = self._provision(
@@ -935,6 +1110,85 @@ class TestStartTestExecution:
             str(second.id),
             str(scenario.id),
         ]
+
+    @pytest.mark.requires_ee
+    def test_at_the_plan_limit_creates_no_execution(
+        self, auth_client, run_test, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        checked = []
+
+        def refuse(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="voice_sim_minutes",
+                reason="Free plan limit reached",
+            )
+
+        monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", refuse)
+
+        resp = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {},
+            format="json",
+        )
+
+        assert resp.status_code == 402, resp.content
+        assert resp.json()["error_code"] == "FREE_TIER_LIMIT"
+        assert checked == ["voice_call"]
+        assert not SimTestExecution.objects.filter(run_test=run_test).exists()
+
+    @pytest.mark.requires_ee
+    def test_a_replayed_start_is_not_refused_at_the_plan_limit(
+        self, auth_client, run_test, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        checked = []
+        at_cap = False
+
+        def check(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            if not at_cap:
+                return CheckResult(allowed=True)
+            return CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="voice_sim_minutes",
+                reason="Free plan limit reached",
+            )
+
+        monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", check)
+        url = f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/"
+
+        first = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-retry"
+        )
+        assert first.status_code == 200, first.content
+        assert checked == ["voice_call"]
+
+        at_cap = True
+        replay = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-retry"
+        )
+
+        assert replay.status_code == 200, replay.content
+        assert replay.json()["result"] == first.json()["result"]
+        assert checked == ["voice_call"]
+        assert SimTestExecution.objects.filter(run_test=run_test).count() == 1
+
+        fresh = auth_client.post(
+            url, {}, format="json", HTTP_IDEMPOTENCY_KEY="sdk-start-new"
+        )
+        assert fresh.status_code == 402, fresh.content
+        assert SimTestExecution.objects.filter(run_test=run_test).count() == 1
 
     def test_scenario_not_on_run_test_returns_400(self, auth_client, run_test):
         other = "11111111-1111-4111-8111-111111111111"
@@ -3021,6 +3275,364 @@ class TestTextModeIngestion:
             ("assistant", started + timedelta(seconds=6)),
             ("user", started + timedelta(seconds=12)),
         ]
+
+    @pytest.mark.parametrize("ambient", ["other_workspace", "no_workspace"])
+    def test_chat_times_are_written_back_whatever_the_workspace_context(
+        self, auth_client, text_run_test, organization, user, ambient
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from accounts.models.workspace import Workspace
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.services.alk_simulate_ingestion import (
+            _store_alk_chat_messages,
+        )
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            workspace_context,
+        )
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        CallExecution.objects.filter(id=call_ids[0]).update(
+            started_at=started, ended_at=started + timedelta(seconds=15)
+        )
+        call = CallExecution.objects.get(id=call_ids[0])
+        other = Workspace.objects.create(
+            name="Another Workspace",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+        # Even a pre-existing row on this same call is outside the write-back.
+        existing = ChatMessageModel.objects.create(
+            role="user",
+            session_id="existing",
+            call_execution=call,
+            workspace=text_run_test.workspace,
+            organization=organization,
+        )
+
+        # A worker ingesting under another workspace's context, or none, must
+        # still write the transcript's times onto the rows it just created.
+        if ambient == "other_workspace":
+            with workspace_context(other, organization=organization):
+                _store_alk_chat_messages(call, _transcript_payload())
+        else:
+            clear_workspace_context()
+            _store_alk_chat_messages(call, _transcript_payload())
+
+        rows = ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id=call.id
+        ).order_by("created_at")
+        assert rows.get(pk=existing.pk).created_at == existing.created_at
+        assert [
+            (r.role, r.workspace_id, r.created_at) for r in rows.exclude(pk=existing.pk)
+        ] == [
+            ("user", text_run_test.workspace_id, started),
+            ("assistant", text_run_test.workspace_id, started + timedelta(seconds=6)),
+            ("user", text_run_test.workspace_id, started + timedelta(seconds=12)),
+        ]
+
+    def test_text_result_ingest_keeps_chat_messages_inside_the_call(
+        self, auth_client, text_run_test
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.models.chat_message import ChatMessageModel
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": (started + timedelta(seconds=6)).isoformat(),
+                "duration_seconds": 6,
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert (call.started_at, call.ended_at, call.duration_seconds) == (
+            started,
+            started + timedelta(seconds=6),
+            6,
+        )
+        rows = ChatMessageModel.objects.filter(call_execution=call).order_by(
+            "created_at"
+        )
+        # The final turn exceeds the end. Reserve the preceding microsecond
+        # for its neighbor, so readers ordering by created_at see both in order.
+        assert [(r.role, r.created_at) for r in rows] == [
+            ("user", started),
+            ("assistant", started + timedelta(seconds=6) - timedelta.resolution),
+            ("user", started + timedelta(seconds=6)),
+        ]
+
+    @pytest.mark.parametrize(
+        ("offsets", "stored_us", "display_ms"),
+        [
+            ([10**17, 10**17], [9_999_999, 10_000_000], [10000, 10000]),
+            ([1000, None, 8000], [1_000_000, 1_000_000, 8_000_000], [1000, None, 8000]),
+        ],
+    )
+    def test_result_preserves_bounded_anchors(
+        self, auth_client, text_run_test, offsets, stored_us, display_ms
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.serializers.chat_message import ChatMessageSerializer
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        ended = started + timedelta(seconds=10)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        response = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": ended.isoformat(),
+                "duration_seconds": 7,
+                "transcript": [
+                    {
+                        "speaker_role": "assistant" if i % 2 else "user",
+                        "content": f"turn {i}",
+                        **({"start_time_ms": ms} if ms is not None else {}),
+                    }
+                    for i, ms in enumerate(offsets)
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        call = CallExecution.objects.get(pk=call_ids[0])
+        assert call.duration_seconds == 7
+        rows = call.chat_messages.order_by("receipt_ordinal")
+        assert [r.created_at - started for r in rows] == [
+            timedelta(microseconds=us) for us in stored_us
+        ]
+        detail = ChatMessageSerializer(rows, many=True).data
+        assert [row["start_time_ms"] for row in detail] == display_ms
+
+    @pytest.fixture
+    def result_detail(self, auth_client, text_run_test):
+        def submit(payload):
+            _, (call_id,) = _start_and_batch(auth_client, text_run_test)
+            csat = "simulate.utils.chat_simulation._calculate_csat_score"
+            with patch(csat, return_value=8):
+                response = auth_client.patch(
+                    f"{ALK_BASE}/call-executions/{call_id}/result/",
+                    {"status": "completed", **payload},
+                    format="json",
+                )
+            assert response.status_code == 200, response.content
+            response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+            assert response.status_code == 200, response.content
+            data = response.json()
+            return call_id, data.get("result", data)
+
+        return submit
+
+    def test_direct_result_detail_timeline(self, result_detail):
+        from pathlib import Path
+
+        from simulate.selectors.agent_fix import _reply_latencies
+
+        provider = {
+            "tool_calls": [
+                {"id": "after", "actor_id": "worker", "start_time_ms": 12000},
+                {
+                    "id": "lookup",
+                    "started_at_seconds": "10.5",
+                    "completed_at_seconds": 10.9,
+                },
+            ]
+        }
+        transcript = [
+            {"speaker_role": "assistant", "content": "start", "start_time_ms": 0},
+            {"speaker_role": "user", "content": "question", "start_time_ms": 9000},
+            {
+                "speaker_role": "tool_calls",
+                "content": "planning",
+                "start_time_ms": 10200,
+            },
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 11000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "duration_seconds": 11,
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                "provider_call_data": provider,
+            }
+        )
+        # Normalize only generated IDs and unrelated fields. The drawer test reads
+        # this same view of the response, including any competing timing aliases.
+        fixture_path = Path(__file__).with_name("text_receipt_timeline.json")
+        fixture = json.loads(fixture_path.read_text())["directAlk"]
+        timing = {
+            "start_time_ms",
+            "end_time_ms",
+            "start_time_seconds",
+            "end_time_seconds",
+            "started_at_seconds",
+            "completed_at_seconds",
+            "observed_start_time_ms",
+        }
+        nested = {"transcript", "function_calls"}
+        projected = {k: detail[k] for k in fixture if k not in nested}
+        projected["transcript"] = [
+            {
+                "id": row["messages"][0],
+                **{k: row[k] for k in timing & row.keys()},
+                **({"content": row["content"]} if len(row["content"]) > 1 else {}),
+            }
+            for row in detail["transcript"]
+        ]
+        projected["function_calls"] = [
+            {k: row[k] for k in (timing | {"id", "kind"}) & row.keys()}
+            for row in detail["function_calls"]
+        ]
+        assert projected == fixture
+        stored = CallExecution.objects.get(pk=call_id)
+        assert stored.provider_call_data["livekit"] == provider
+        assert _reply_latencies([stored])[stored.pk] == 2000
+
+    @pytest.mark.parametrize("duration", [None, 0])
+    def test_direct_elapsed_span_is_not_reported_duration(
+        self, result_detail, duration
+    ):
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 200},
+        ]
+        _, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:05.400Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                **({"duration_seconds": duration} if duration is not None else {}),
+            }
+        )
+        assert detail["duration_seconds"] == 0
+        # The call's window (0.4 s) when no duration was reported; an explicit
+        # zero is a reported duration, so the message span (0.2 s) is kept.
+        assert detail["duration"] == (0.4 if duration is None else 0.2)
+        assert detail["reported_duration_ms"] == duration
+        assert detail["text_timeline_source"] == "alk_result"
+
+    def test_pending_rerun_is_not_read_as_a_direct_result(
+        self, result_detail, auth_client
+    ):
+        from datetime import UTC, datetime
+
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.services.alk_simulate_ingestion import (
+            PREALLOCATED_CALL_METADATA_KEYS,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.utils.chat_timeline import text_timeline_source
+
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 12000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+            }
+        )
+        assert detail["text_timeline_source"] == "alk_result"
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        call = CallExecution.objects.get(pk=call_id)
+        prior_messages = [
+            {
+                "role": row.role,
+                "messages": row.messages,
+                "content": row.content,
+                "session_id": row.session_id,
+                "organization_id": row.organization_id,
+                "workspace_id": row.workspace_id,
+                "receipt_ordinal": row.receipt_ordinal,
+                "created_at": row.created_at,
+            }
+            for row in call.chat_messages.order_by("receipt_ordinal", "pk")
+        ]
+        assert len(prior_messages) == 2
+        clear_call_for_rerun(call, keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS)
+        call.refresh_from_db()
+        # The call keeps its runner marker and clears earlier chat rows, with no
+        # result, receipt or times until the new attempt reports.
+        assert call.call_metadata.get("external_runner") == "alk"
+        assert call.ended_at is None
+        assert call.chat_messages.count() == 0
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
+        assert detail["transcript"] == []
+        # Even if stored chat rows are present while ended_at is None, the open
+        # call is read as stored and not projected again over an open-ended window.
+        for saved in prior_messages:
+            created_at = saved.pop("created_at")
+            row = ChatMessageModel.no_workspace_objects.create(
+                call_execution=call, **saved
+            )
+            ChatMessageModel.no_workspace_objects.filter(pk=row.pk).update(
+                created_at=created_at
+            )
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        # An older finished result with only the runner marker is still direct.
+        finished = SimpleNamespace(
+            simulation_call_type="text",
+            call_metadata={"external_runner": "alk"},
+            ended_at=datetime(2026, 1, 2, 3, 4, 15, tzinfo=UTC),
+        )
+        assert text_timeline_source(finished) == "alk_result"
+
+    def test_unavailable_receipt_duration_keeps_detail_readable(
+        self, result_detail, auth_client
+    ):
+        metadata = {
+            "harness_outcome_status": "passed",
+            "hosted_harness_receipt": {"call": {"duration_ms": "unavailable"}},
+        }
+        call_id, detail = result_detail(
+            {
+                "duration_seconds": 11,
+                "transcript": [{"speaker_role": "user", "content": "Still readable"}],
+                "call_metadata": metadata,
+            }
+        )
+        # A direct result uses the explicit PATCH duration, not receipt metadata.
+        assert detail["reported_duration_ms"] == 11000
+        # A stored hosted receipt with an invalid duration has no exact measurement.
+        CallExecution.objects.filter(pk=call_id).update(call_metadata=metadata)
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] == "hosted_receipt"
+        assert detail["reported_duration_ms"] is None
+        assert detail["duration_seconds"] == 11
+        assert detail["transcript"][0]["messages"] == ["Still readable"]
 
     def test_text_result_ingest_folds_tool_calls_into_agent_turn(
         self, auth_client, text_run_test
@@ -6252,6 +6864,92 @@ class TestBuildVoiceRunnerJob:
         assert t["sip_trunk_id"] == "ST_trunk"
         assert t["sip_number"] == "+15550009999"
         assert t["sip_call_to"] == "+15551230000"
+        # Unset TELEPHONY_PROVIDER keeps the default carrier.
+        assert job["metadata"]["telephony_provider"] == "twilio"
+
+    def test_sip_outbound_telnyx_uses_only_carrier_scoped_settings(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        with override_settings(
+            TELEPHONY_PROVIDER=" Telnyx ",
+            LIVEKIT_OUTBOUND_TRUNK_ID="ST_twilio",
+            PSTN_CALLER_NUMBER="+15550009999",
+            LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX="ST_telnyx",
+            PSTN_CALLER_NUMBER_TELNYX="+15550008888",
+        ):
+            job, mode = self._build(organization, workspace, simulator_agent, agent)
+        assert mode == "voice_sip"
+        t = job["voice"]["agent_definition"]["transport"]
+        assert t["sip_trunk_id"] == "ST_telnyx"
+        assert t["sip_number"] == "+15550008888"
+        assert job["metadata"]["telephony_provider"] == "telnyx"
+
+    def test_sip_outbound_telnyx_never_falls_back_to_default_carrier(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        with (
+            override_settings(
+                TELEPHONY_PROVIDER="telnyx",
+                LIVEKIT_OUTBOUND_TRUNK_ID="ST_twilio",
+                PSTN_CALLER_NUMBER="+15550009999",
+                LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX="",
+                PSTN_CALLER_NUMBER_TELNYX="",
+            ),
+            pytest.raises(
+                HostedRunnerBuildError, match="LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX"
+            ),
+        ):
+            self._build(organization, workspace, simulator_agent, agent)
+
+    def test_unknown_telephony_provider_fails_phone_builds_only(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        phone_agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        web_agent = self._voice_agent(
+            organization, workspace, provider="vapi", phone="", assistant_id="asst_123"
+        )
+        with override_settings(
+            TELEPHONY_PROVIDER="bogus",
+            LIVEKIT_OUTBOUND_TRUNK_ID="ST_trunk",
+            PSTN_CALLER_NUMBER="+15550009999",
+        ):
+            with pytest.raises(
+                HostedRunnerBuildError, match="unsupported telephony provider"
+            ):
+                self._build(organization, workspace, simulator_agent, phone_agent)
+            job, mode = self._build(organization, workspace, simulator_agent, web_agent)
+        assert mode == "voice_webrtc"
+        assert "telephony_provider" not in job["metadata"]
 
     @pytest.mark.parametrize(
         "bad_phone",
@@ -7330,6 +8028,74 @@ class TestHostedRunnerActivityHelpers:
 
     """The DID pool is touched only for sip_inbound (mirrors _needs_phone)."""
 
+    def test_inject_did_slot_pins_pool_trunk_only_for_non_default_carrier(self):
+        from simulate.temporal.activities.hosted_runner import _inject_did_slot
+
+        def _job():
+            return {
+                "voice": {
+                    "agent_definition": {"transport": {"kind": "sip_inbound"}},
+                    "params": {},
+                },
+                "metadata": {},
+            }
+
+        slot = {
+            "did": "+15557654321",
+            "dispatch_rule_name": "rule-1",
+            "slot_id": "s1",
+            "pool_trunk_id": " ST_pool ",
+        }
+        telnyx = _job()
+        _inject_did_slot(telnyx, {**slot, "provider": "telnyx"})
+        t = telnyx["voice"]["agent_definition"]["transport"]
+        assert t["sip_inbound_trunk_id"] == "ST_pool"
+        assert t["dispatch_rule_name"] == "rule-1"
+        # The DID still goes to metadata only, never voice.params.
+        assert telnyx["metadata"]["leased_did"] == "+15557654321"
+        assert "inbound_did" not in telnyx["voice"]["params"]
+
+        # The default carrier's lease also reports its pool trunk; its job
+        # stays exactly as before.
+        default = _job()
+        _inject_did_slot(default, slot)
+        assert (
+            "sip_inbound_trunk_id"
+            not in default["voice"]["agent_definition"]["transport"]
+        )
+
+        # sip_outbound never takes a leased trunk.
+        outbound = {
+            "voice": {"agent_definition": {"transport": {"kind": "sip_outbound"}}},
+            "metadata": {},
+        }
+        _inject_did_slot(outbound, {**slot, "provider": "telnyx"})
+        assert (
+            "sip_inbound_trunk_id"
+            not in outbound["voice"]["agent_definition"]["transport"]
+        )
+
+    def test_job_telephony_provider_defaults_and_refuses_unknown(self):
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import (
+            _job_telephony_provider,
+        )
+
+        assert _job_telephony_provider({}) == "twilio"
+        assert _job_telephony_provider({"metadata": None}) == "twilio"
+        assert _job_telephony_provider({"metadata": {"telephony_provider": ""}}) == (
+            "twilio"
+        )
+        assert (
+            _job_telephony_provider({"metadata": {"telephony_provider": " TELNYX "}})
+            == "telnyx"
+        )
+        with pytest.raises(ApplicationError) as excinfo:
+            _job_telephony_provider({"metadata": {"telephony_provider": "--store"}})
+        assert excinfo.value.type == "unsupported_telephony_provider"
+        assert excinfo.value.non_retryable is True
+
     def test_inject_did_slot_only_for_sip_inbound(self):
         from simulate.temporal.activities.hosted_runner import (
             _child_environment,
@@ -8099,24 +8865,38 @@ class TestHostedRunnerActivityHelpers:
         )
 
     def test_child_environment_maps_internal_sink_secret(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "shared-service-secret")
         job = {
+            "organization_id": str(org_id),
             "sink": {
+                "test_execution_id": str(exec_id),
                 "secret_refs": {
                     "internal_api_secret": {
                         "manager": "env",
                         "key": "INTERNAL_API_SECRET",
                         "purpose": "internal_api_secret",
                     }
-                }
-            }
+                },
+            },
         }
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "shared-service-secret"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "shared-service-secret"
+        verified = verify_execution_submit_token(
+            submit_token, secret="shared-service-secret"
+        )
+        assert verified == (exec_id, org_id)
 
     def test_child_environment_denies_customer_provider_api_keys(self, monkeypatch):
         # A chat job declares no secret_env ref at all, so the ref-scoped
@@ -8257,6 +9037,133 @@ class TestHostedRunnerActivityHelpers:
 
         assert "waiting_for_child_slot" in heartbeats
 
+    @pytest.mark.parametrize("waiter_name", ["try_acquire", "acquire"])
+    def test_child_slot_wait_propagates_same_tick_cancel_without_leaking_permit(
+        self,
+        monkeypatch,
+        waiter_name,
+    ):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        semaphore = asyncio.Semaphore(0)
+        monkeypatch.setattr(hr, "_child_semaphore", semaphore)
+        monkeypatch.setattr(hr, "_CHILD_SLOT_HEARTBEAT_SECONDS", 5.0)
+        monkeypatch.setattr(hr.activity, "heartbeat", lambda *_args, **_kwargs: None)
+
+        def _make_coro():
+            if waiter_name == "try_acquire":
+                return hr._try_acquire_child_slot(timeout=5.0)
+            return hr._acquire_child_slot()
+
+        async def exercise():
+            task = asyncio.create_task(_make_coro())
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            semaphore.release()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            async with asyncio.timeout(0.05):
+                await semaphore.acquire()
+
+        asyncio.run(exercise())
+
+    @pytest.mark.parametrize("waiter_name", ["try_acquire", "acquire"])
+    def test_child_slot_wait_does_not_rely_on_py311_cancel_swallowing_wait_for(
+        self,
+        monkeypatch,
+        waiter_name,
+    ):
+        import asyncio
+        import contextlib
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        class _Py311WaitForAsyncioProxy:
+            def __init__(self) -> None:
+                self.wait_for_calls = 0
+
+            def __getattr__(self, name: str):
+                return getattr(asyncio, name)
+
+            async def wait_for(self, fut, timeout):
+                self.wait_for_calls += 1
+                loop = asyncio.get_running_loop()
+                if timeout is None:
+                    return await fut
+                if timeout <= 0:
+                    task = asyncio.ensure_future(fut)
+                    if task.done():
+                        return task.result()
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                    try:
+                        return task.result()
+                    except asyncio.CancelledError as exc:
+                        raise TimeoutError from exc
+
+                waiter = loop.create_future()
+
+                def _release_waiter(*_args) -> None:
+                    if not waiter.done():
+                        waiter.set_result(None)
+
+                timeout_handle = loop.call_later(timeout, _release_waiter)
+                task = asyncio.ensure_future(fut)
+                task.add_done_callback(_release_waiter)
+                try:
+                    try:
+                        await waiter
+                    except asyncio.CancelledError:
+                        if task.done():
+                            return task.result()
+                        task.remove_done_callback(_release_waiter)
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
+                        raise
+                    if task.done():
+                        return task.result()
+                    task.remove_done_callback(_release_waiter)
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                    try:
+                        return task.result()
+                    except asyncio.CancelledError as exc:
+                        raise TimeoutError from exc
+                finally:
+                    timeout_handle.cancel()
+
+        proxy = _Py311WaitForAsyncioProxy()
+        semaphore = asyncio.Semaphore(0)
+        monkeypatch.setattr(hr, "_child_semaphore", semaphore)
+        monkeypatch.setattr(hr, "_CHILD_SLOT_HEARTBEAT_SECONDS", 5.0)
+        monkeypatch.setattr(hr.activity, "heartbeat", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(hr, "asyncio", proxy)
+
+        def _make_coro():
+            if waiter_name == "try_acquire":
+                return hr._try_acquire_child_slot(timeout=5.0)
+            return hr._acquire_child_slot()
+
+        async def exercise():
+            task = asyncio.create_task(_make_coro())
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            semaphore.release()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            async with asyncio.timeout(0.05):
+                await semaphore.acquire()
+
+        asyncio.run(exercise())
+        assert proxy.wait_for_calls == 0
+
     def test_acquire_did_slot_uses_livekit_infra_contract(self, monkeypatch):
         import asyncio
 
@@ -8377,6 +9284,7 @@ class TestHostedRunnerActivityHelpers:
         # the two agree.
         helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
         helper_names.add("SIM_SLOT_LEASE_STORE")
+        helper_names.add("SIM_SLOT_LEASE_STORE_TELNYX")
         extra = {
             name
             for name in hr._DID_LEASE_ENV_ALLOW_EXACT
@@ -8429,6 +9337,117 @@ class TestHostedRunnerActivityHelpers:
                 "07",
             )
         ]
+
+    def test_lease_argv_adds_carrier_only_for_non_default_provider(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+        from simulate.temporal.constants import HOSTED_RUNNER_PARENT_SLACK_SECONDS
+
+        calls = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01",\n  "phone_number": "+15550001111"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            calls.append(args)
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+        ttl = str(60 + HOSTED_RUNNER_PARENT_SLACK_SECONDS)
+
+        default_slot = asyncio.run(hr._acquire_did_slot("job-1", 60))
+        telnyx_slot = asyncio.run(hr._acquire_did_slot("job-2", 60, provider="telnyx"))
+
+        # Default carrier: the same argv as before carriers existed.
+        assert calls[0] == (
+            "/venv/bin/python",
+            "/infra/lease_sim_slot.py",
+            "acquire",
+            "--run-id",
+            "job-1",
+            "--ttl",
+            ttl,
+        )
+        assert "provider" not in default_slot
+        # Telnyx: --provider goes before the subcommand.
+        assert calls[1] == (
+            "/venv/bin/python",
+            "/infra/lease_sim_slot.py",
+            "--provider",
+            "telnyx",
+            "acquire",
+            "--run-id",
+            "job-2",
+            "--ttl",
+            ttl,
+        )
+        assert telnyx_slot["provider"] == "telnyx"
+
+        calls.clear()
+        asyncio.run(hr._release_did_slot(telnyx_slot))
+        asyncio.run(hr._release_did_slot(default_slot))
+        assert calls == [
+            (
+                "/venv/bin/python",
+                "/infra/lease_sim_slot.py",
+                "--provider",
+                "telnyx",
+                "release",
+                "--slot",
+                "01",
+                "--run-id",
+                "job-2",
+            ),
+            (
+                "/venv/bin/python",
+                "/infra/lease_sim_slot.py",
+                "release",
+                "--slot",
+                "01",
+                "--run-id",
+                "job-1",
+            ),
+        ]
+
+    def test_lease_helper_gets_telnyx_store_but_no_carrier_keys(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        envs = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            envs.append(kwargs.get("env"))
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("SIM_SLOT_LEASE_STORE_TELNYX", "/infra/leases-telnyx")
+        monkeypatch.setenv("TELNYX_API_KEY", "carrier-key")
+        monkeypatch.setenv("TELNYX_SIP_PASSWORD", "carrier-password")
+        monkeypatch.setenv("TWILIO_AUTH_TOKEN", "carrier-token")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+
+        slot = asyncio.run(hr._acquire_did_slot("job-1", 60, provider="telnyx"))
+        asyncio.run(hr._release_did_slot(slot))
+
+        assert len(envs) == 2
+        for env in envs:
+            assert env["SIM_SLOT_LEASE_STORE_TELNYX"] == "/infra/leases-telnyx"
+            assert "TELNYX_API_KEY" not in env
+            assert "TELNYX_SIP_PASSWORD" not in env
+            assert "TWILIO_AUTH_TOKEN" not in env
 
     def test_release_did_slot_logs_warning_on_non_owner_error(self, monkeypatch):
         import asyncio
@@ -8901,6 +9920,133 @@ class TestRunHostedSdkJob:
         assert out.phase == "completed"
         # The leased slot was released in finally.
         assert released_slots == ["s9"]
+
+    @staticmethod
+    def _carrier_sip_job(provider, kind="sip_inbound"):
+        metadata = {"run_id": "run-x", "secret_env": []}
+        if provider is not None:
+            metadata["telephony_provider"] = provider
+        return {
+            "mode": "voice_sip",
+            "voice": {
+                "agent_definition": {"transport": {"kind": kind}},
+                "params": {},
+            },
+            "sink": {"api_url": "http://localhost:8000"},
+            "metadata": metadata,
+        }
+
+    def test_voice_sip_threads_carrier_to_lease_and_release(self, monkeypatch):
+        leased = []
+        released = []
+
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            leased.append(provider)
+            return {
+                "did": "+15557654321",
+                "dispatch_rule_name": "rule-9",
+                "room_name": "sim-slot-01",
+                "slot_id": "s9",
+                "pool_trunk_id": "ST_pool",
+                "provider": provider,
+            }
+
+        async def _release(slot):
+            released.append((slot["slot_id"], slot.get("provider")))
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job("telnyx"),
+            status_lines=lines,
+            acquire=_acquire,
+            released=_release,
+        )
+        assert out.phase == "completed"
+        assert leased == ["telnyx"]
+        assert released == [("s9", "telnyx")]
+
+    def test_voice_sip_non_default_carrier_fails_closed_without_lease(
+        self, monkeypatch
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            return None
+
+        with pytest.raises(ApplicationError) as excinfo:
+            self._run(
+                monkeypatch,
+                mode="voice_sip",
+                job=self._carrier_sip_job("telnyx"),
+                status_lines=[],
+                acquire=_acquire,
+            )
+        assert excinfo.value.type == "did_lease_required"
+        assert excinfo.value.non_retryable is True
+
+    def test_voice_sip_non_default_carrier_outbound_runs_without_lease(
+        self, monkeypatch
+    ):
+        # sip_outbound dials over the carrier's own outbound trunk and never
+        # consumes a leased number, so a missing lease is not an error.
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            return None
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job("telnyx", kind="sip_outbound"),
+            status_lines=lines,
+            acquire=_acquire,
+        )
+        assert out.phase == "completed"
+
+    @pytest.mark.parametrize("provider", [None, "twilio"])
+    def test_voice_sip_default_carrier_without_lease_still_runs(
+        self, monkeypatch, provider
+    ):
+        calls = []
+
+        async def _acquire(job_id, run_seconds):
+            calls.append((job_id, run_seconds))
+            return None
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job(provider),
+            status_lines=lines,
+            acquire=_acquire,
+        )
+        assert out.phase == "completed"
+        # The default carrier calls the lease exactly as before (no kwarg).
+        assert calls == [("job-x", 900)]
+
+    def test_voice_sip_unknown_carrier_is_refused_before_lease(self, monkeypatch):
+        from temporalio.exceptions import ApplicationError
+
+        async def _acquire(*args, **kwargs):  # pragma: no cover - must not run
+            raise AssertionError("an unknown carrier must not lease")
+
+        with pytest.raises(ApplicationError) as excinfo:
+            self._run(
+                monkeypatch,
+                mode="voice_sip",
+                job=self._carrier_sip_job("bogus"),
+                status_lines=[],
+                acquire=_acquire,
+            )
+        assert excinfo.value.type == "unsupported_telephony_provider"
 
     def test_web_voice_never_leases(self, monkeypatch):
         async def _acquire(  # pragma: no cover - must not be called
@@ -10162,7 +11308,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 
@@ -10255,11 +11403,19 @@ class TestHostedChatTargetKey:
         assert "FI_INTERNAL_SUBMIT_SECRET" not in child_env
 
     def test_sink_submit_secret_still_set_from_sink_ref(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "sink-ref-value")
         monkeypatch.setenv("FI_INTERNAL_SUBMIT_SECRET", "worker-submit-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -10270,7 +11426,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token not in ("sink-ref-value", "worker-submit-value")
+        verified = verify_execution_submit_token(submit_token, secret="sink-ref-value")
+        assert verified == (exec_id, org_id)
         assert "INTERNAL_API_SECRET" not in child_env
 
     @pytest.mark.parametrize(
@@ -10391,11 +11551,19 @@ class TestHostedChatTargetKey:
         ]
 
     def test_runner_set_values_are_added_after_filtering(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "test-sink-value")
         monkeypatch.setenv("FI_BASE_URL", "http://worker.example.test")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -10406,7 +11574,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "test-sink-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "test-sink-value"
+        verified = verify_execution_submit_token(submit_token, secret="test-sink-value")
+        assert verified == (exec_id, org_id)
         assert child_env["FI_BASE_URL"] == "http://localhost:8000"
         assert "INTERNAL_API_SECRET" not in child_env
 
@@ -10456,6 +11628,13 @@ class TestHostedChatTargetKey:
     def test_hosted_chat_job_starts_with_the_env_the_child_needs(
         self, monkeypatch, tmp_path
     ):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
+
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("AGENTCC_API_KEY", "synthetic-gateway-key")
         monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
         monkeypatch.setenv("ALK_UNSAFE_INPROCESS_CODE_ACTORS", "1")
@@ -10465,6 +11644,7 @@ class TestHostedChatTargetKey:
         monkeypatch.setenv("PG_PASSWORD", "synthetic-db-value")
         monkeypatch.setenv("CH_PASSWORD", "synthetic-ch-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
         # The backend emits a callable target for hosted chat today.
         job["spec"]["target"] = {
             "adapter": "callable",
@@ -10474,7 +11654,7 @@ class TestHostedChatTargetKey:
             "required_capabilities": ["text"],
         }
         job["sink"]["run_test_id"] = "run-test-x"
-        job["sink"]["test_execution_id"] = "test-execution-x"
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -10490,10 +11670,16 @@ class TestHostedChatTargetKey:
         assert seen_env["AGENTCC_API_KEY"] == "synthetic-gateway-key"
         assert seen_env["AGENTCC_BASE_URL"] == "https://gateway.example.test"
         assert seen_env["ALK_UNSAFE_INPROCESS_CODE_ACTORS"] == "1"
-        assert seen_env["FI_INTERNAL_SUBMIT_SECRET"] == "synthetic-sink-value"
+        submit_token = seen_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "synthetic-sink-value"
+        verified = verify_execution_submit_token(
+            submit_token, secret="synthetic-sink-value"
+        )
+        assert verified == (exec_id, org_id)
         assert seen_env["FI_BASE_URL"] == "http://localhost:8000"
         assert seen_env["FI_RUN_TEST_ID"] == "run-test-x"
-        assert seen_env["FI_TEST_EXECUTION_ID"] == "test-execution-x"
+        assert seen_env["FI_TEST_EXECUTION_ID"] == str(exec_id)
         assert seen_env["FI_RUN_ROOT"] == str(tmp_path / "job-x")
         for name in (
             "INTERNAL_API_SECRET",
@@ -12571,3 +13757,791 @@ class TestViewGatesReadVersionSnapshot:
         results_by_id = {r["test_execution_id"]: r for r in response.data["results"]}
         assert results_by_id[str(native_execution.id)]["failure_count"] == 0
         assert results_by_id[str(hosted_execution.id)]["failure_count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Unanswered calls receive no passing harness eval
+# ---------------------------------------------------------------------------
+
+
+def _customer_only_transcript():
+    return [
+        {
+            "speaker_role": "user",
+            "content": "Hello? Is anyone there?",
+            "start_time_ms": 0,
+            "end_time_ms": 3000,
+        },
+        {
+            "speaker_role": "user",
+            "content": "Hello?",
+            "start_time_ms": 5000,
+            "end_time_ms": 6000,
+        },
+    ]
+
+
+def _answered_transcript():
+    return _customer_only_transcript() + [
+        {
+            "speaker_role": "assistant",
+            "content": "Sorry, I am here now. How can I help?",
+            "start_time_ms": 7000,
+            "end_time_ms": 10000,
+        }
+    ]
+
+
+def _tool_calls_only_transcript():
+    return [
+        {
+            "speaker_role": "user",
+            "content": "Please transfer me to billing.",
+            "start_time_ms": 0,
+            "end_time_ms": 3000,
+        },
+        {
+            "speaker_role": "tool_calls",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "name": "transfer_call",
+                    "arguments": {"department": "billing"},
+                }
+            ],
+            "start_time_ms": 3500,
+            "end_time_ms": 4000,
+        },
+    ]
+
+
+def _ingest_with_harness_evals(auth_client, run_test, transcript, evaluations=None):
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    resp = auth_client.patch(
+        f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+        {
+            "status": "completed",
+            "transcript": transcript,
+            "call_metadata": {
+                "harness_evaluations": (
+                    evaluations
+                    if evaluations is not None
+                    else [{"name": "ride_booked", "passed": True}]
+                ),
+            },
+        },
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+    return CallExecution.objects.get(id=call_ids[0])
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSilentAgentHarnessEvals:
+    @pytest.mark.parametrize("fixture_name", ["text_run_test", "run_test"])
+    def test_customer_only_call_gets_a_skipped_eval_and_no_pass(
+        self, auth_client, request, fixture_name
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+
+        call = _ingest_with_harness_evals(
+            auth_client,
+            request.getfixturevalue(fixture_name),
+            _customer_only_transcript(),
+        )
+
+        (output,) = call.eval_outputs.values()
+        assert output["status"] == "skipped"
+        assert output["skipped"] is True
+        assert output["output"] is None
+        assert output["reason"] == SILENT_AGENT_SKIP_REASON
+        assert output["name"] == "ride_booked"
+        assert output["source"] == "harness"
+        assert call.call_metadata["processing_skipped"] is True
+        assert call.call_metadata["processing_skip_reason"] == SILENT_AGENT_SKIP_REASON
+        assert call.call_metadata[HARNESS_VERDICT_WITHHELD_KEY] is True
+        assert call_outcome(call, {}) == "inconclusive"
+
+    @pytest.mark.parametrize("fixture_name", ["text_run_test", "run_test"])
+    def test_customer_only_call_preserves_explicit_failing_harness_eval_and_worker_keys(
+        self, auth_client, request, fixture_name
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.utils.processing_outcomes import SILENT_AGENT_SKIP_REASON
+
+        call = _ingest_with_harness_evals(
+            auth_client,
+            request.getfixturevalue(fixture_name),
+            _customer_only_transcript(),
+            evaluations=[
+                {
+                    "name": "ride_booked",
+                    "passed": True,
+                    "kind": "checkpoint",
+                    "subject": "worker:dispatch",
+                },
+                {
+                    "name": "policy_breach",
+                    "passed": False,
+                    "reason": "Policy violated",
+                },
+            ],
+        )
+
+        by_name = {entry["name"]: entry for entry in call.eval_outputs.values()}
+        assert by_name["ride_booked"]["status"] == "skipped"
+        assert by_name["ride_booked"]["output"] is None
+        assert by_name["ride_booked"]["reason"] == SILENT_AGENT_SKIP_REASON
+        assert by_name["ride_booked"]["subject"] == "worker:dispatch"
+        assert by_name["ride_booked"]["kind"] == "checkpoint"
+        assert by_name["policy_breach"]["status"] == "completed"
+        assert by_name["policy_breach"]["output"] == "Failed"
+        assert call_outcome(call, {}) == "failed"
+
+    def test_customer_only_call_preserves_failing_numeric_score_below_threshold(
+        self, auth_client, text_run_test
+    ):
+        from simulate.utils.processing_outcomes import SILENT_AGENT_SKIP_REASON
+
+        template = EvalTemplate.objects.create(
+            name="alk-numeric-quality-check",
+            organization=text_run_test.organization,
+            workspace=text_run_test.workspace,
+            owner="user",
+            eval_type="llm",
+            output_type_normalized="percentage",
+            pass_threshold=0.7,
+        )
+        passing_template = EvalTemplate.objects.create(
+            name="alk-numeric-passing-check",
+            organization=text_run_test.organization,
+            workspace=text_run_test.workspace,
+            owner="user",
+            eval_type="llm",
+            output_type_normalized="percentage",
+            pass_threshold=0.7,
+        )
+        call = _ingest_with_harness_evals(
+            auth_client,
+            text_run_test,
+            _customer_only_transcript(),
+            evaluations=[
+                {
+                    "name": "low_score",
+                    "kind": "eval",
+                    "score": 0.2,
+                    "platform_template": template.name,
+                },
+                {
+                    "name": "high_score",
+                    "kind": "eval",
+                    "score": 0.9,
+                    "platform_template": passing_template.name,
+                },
+            ],
+        )
+
+        by_name = {entry["name"]: entry for entry in call.eval_outputs.values()}
+        assert by_name["low_score"]["status"] == "completed"
+        assert by_name["low_score"]["output"] == 0.2
+        assert by_name["high_score"]["status"] == "skipped"
+        assert by_name["high_score"]["output"] is None
+        assert by_name["high_score"]["reason"] == SILENT_AGENT_SKIP_REASON
+        assert by_name["high_score"]["platform_template"] == passing_template.name
+
+    @pytest.mark.parametrize("fixture_name", ["text_run_test", "run_test"])
+    def test_call_the_agent_answered_keeps_its_pass(
+        self, auth_client, request, fixture_name
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+
+        call = _ingest_with_harness_evals(
+            auth_client,
+            request.getfixturevalue(fixture_name),
+            _answered_transcript(),
+        )
+
+        (output,) = call.eval_outputs.values()
+        assert output["output"] == "Passed"
+        assert output["status"] == "completed"
+        assert not call.call_metadata.get("processing_skipped")
+        assert call_outcome(call, {}) == "passed"
+
+    @pytest.mark.parametrize("fixture_name", ["text_run_test", "run_test"])
+    def test_agent_that_only_acted_keeps_its_pass(
+        self, auth_client, request, fixture_name
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+
+        call = _ingest_with_harness_evals(
+            auth_client,
+            request.getfixturevalue(fixture_name),
+            _tool_calls_only_transcript(),
+        )
+
+        (output,) = call.eval_outputs.values()
+        assert output["output"] == "Passed"
+        assert output["status"] == "completed"
+        assert not call.call_metadata.get("processing_skipped")
+        assert not call.call_metadata.get("harness_verdict_withheld")
+        assert call_outcome(call, {}) == "passed"
+
+    def test_only_acted_chat_agent_turn_counts_as_an_agent_message(
+        self, auth_client, text_run_test
+    ):
+        from simulate.services.test_executor import conversation_presence_signals
+
+        call = _ingest_with_harness_evals(
+            auth_client, text_run_test, _tool_calls_only_transcript()
+        )
+
+        _, has_agent_message, has_customer_message = conversation_presence_signals(call)
+        assert (has_agent_message, has_customer_message) == (True, True)
+
+    @pytest.mark.parametrize("kind", ["system", "tool_call_result"])
+    def test_chat_system_or_tool_call_result_only_does_not_count_as_agent_message(
+        self, auth_client, text_run_test, kind
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.services.test_executor import conversation_presence_signals
+
+        transcript = [
+            {
+                "speaker_role": "user",
+                "content": "Hello?",
+                "start_time_ms": 0,
+                "end_time_ms": 1000,
+            },
+            {
+                "speaker_role": kind,
+                "content": "System note or tool result payload",
+                "start_time_ms": 1500,
+                "end_time_ms": 2000,
+            },
+        ]
+        call = _ingest_with_harness_evals(auth_client, text_run_test, transcript)
+
+        _, has_agent_message, has_customer_message = conversation_presence_signals(call)
+        assert (has_agent_message, has_customer_message) == (False, True)
+        (output,) = call.eval_outputs.values()
+        assert output["status"] == "skipped"
+        assert call.call_metadata["harness_verdict_withheld"] is True
+        assert call_outcome(call, {}) == "inconclusive"
+
+    def test_unstructured_chat_messages_fall_back_to_messages_field(
+        self, text_run_test
+    ):
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.pydantic_schemas.chat import ChatRole
+        from simulate.services.test_executor import conversation_presence_signals
+
+        execution = SimTestExecution.objects.create(
+            run_test=text_run_test, status=SimTestExecution.ExecutionStatus.COMPLETED
+        )
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=text_run_test.scenarios.first(),
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
+        ChatMessageModel.objects.create(
+            role=ChatRole.ASSISTANT,
+            call_execution=call,
+            messages=["Hello from legacy chat row"],
+            content=[],
+            session_id=f"legacy-{call.id}",
+            organization=text_run_test.organization,
+            workspace=text_run_test.workspace,
+        )
+
+        _, has_agent_message, _ = conversation_presence_signals(call)
+        assert has_agent_message is True
+
+    def test_call_with_no_transcript_at_all_gets_no_pass(
+        self, auth_client, text_run_test
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+
+        call = _ingest_with_harness_evals(auth_client, text_run_test, [])
+
+        (output,) = call.eval_outputs.values()
+        assert output["status"] == "skipped"
+        assert call.call_metadata["processing_skipped"] is True
+        assert call_outcome(call, {}) == "inconclusive"
+
+    def test_entries_from_other_sources_are_left_alone(self):
+        from simulate.services.alk_simulate_ingestion import (
+            _skip_harness_evals_without_agent,
+        )
+
+        native = {"name": "tone", "output": "Passed", "status": "completed"}
+        call = SimpleNamespace(
+            call_metadata={},
+            eval_outputs={
+                "native-id": native,
+                "harness-id": {
+                    "name": "ride_booked",
+                    "output": "Passed",
+                    "status": "completed",
+                    "source": "harness",
+                },
+            },
+        )
+        with patch(
+            "simulate.services.test_executor.conversation_presence_signals",
+            return_value=(2, False, True),
+        ):
+            assert _skip_harness_evals_without_agent(call) is True
+        assert call.eval_outputs["native-id"] == native
+        assert call.eval_outputs["harness-id"]["status"] == "skipped"
+        assert call.eval_outputs["harness-id"]["source"] == "harness"
+
+
+def _agent_answers_later(call, *, voice):
+    from simulate.services.alk_simulate_ingestion import _store_alk_chat_messages
+
+    turn = {
+        "speaker_role": "assistant",
+        "content": "Sorry, I am here now. How can I help?",
+        "start_time_ms": 7000,
+        "end_time_ms": 10000,
+    }
+    if voice:
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role="assistant",
+            content=turn["content"],
+            start_time_ms=turn["start_time_ms"],
+            end_time_ms=turn["end_time_ms"],
+        )
+    else:
+        _store_alk_chat_messages(call, [turn])
+
+
+def _reapply_harness_verdicts(call):
+    from simulate.services.alk_simulate_ingestion import (
+        _apply_harness_evaluation_outputs,
+        _skip_harness_evals_without_agent,
+    )
+
+    _apply_harness_evaluation_outputs(call)
+    _skip_harness_evals_without_agent(call)
+    call.save(update_fields=["eval_outputs", "call_metadata"])
+    call.refresh_from_db()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSilentAgentMarkFollowsTheTranscript:
+    @pytest.mark.parametrize(
+        ("fixture_name", "voice"), [("text_run_test", False), ("run_test", True)]
+    )
+    def test_a_later_agent_turn_restores_the_pass(
+        self, auth_client, request, fixture_name, voice
+    ):
+        from simulate.services.run_results_v3 import call_outcome
+
+        call = _ingest_with_harness_evals(
+            auth_client,
+            request.getfixturevalue(fixture_name),
+            _customer_only_transcript(),
+        )
+        assert call.call_metadata["processing_skipped"] is True
+        assert call_outcome(call, {}) == "inconclusive"
+
+        _agent_answers_later(call, voice=voice)
+        _reapply_harness_verdicts(call)
+
+        (output,) = call.eval_outputs.values()
+        assert output["output"] == "Passed"
+        assert output["status"] == "completed"
+        assert call.call_metadata["processing_skipped"] is False
+        assert call.call_metadata["processing_skip_reason"] is None
+        assert "harness_verdict_withheld" not in call.call_metadata
+        assert call_outcome(call, {}) == "passed"
+
+    def test_an_executor_skip_is_left_alone_when_the_agent_spoke(
+        self, auth_client, text_run_test
+    ):
+        from simulate.utils.processing_outcomes import set_processing_skip_metadata
+
+        call = _ingest_with_harness_evals(
+            auth_client, text_run_test, _answered_transcript()
+        )
+        call.call_metadata = set_processing_skip_metadata(
+            call.call_metadata, skipped=True, reason="Call too short to process."
+        )
+        call.save(update_fields=["call_metadata"])
+
+        _reapply_harness_verdicts(call)
+
+        assert call.call_metadata["processing_skipped"] is True
+        assert call.call_metadata["processing_skip_reason"] == (
+            "Call too short to process."
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSilentAgentSkipsTheErrorLocalizer:
+    @pytest.mark.parametrize("fixture_name", ["text_run_test", "run_test"])
+    @pytest.mark.parametrize(
+        ("transcript", "localized"),
+        [(_customer_only_transcript, False), (_answered_transcript, True)],
+    )
+    @patch("model_hub.tasks.user_evaluation.trigger_error_localization_for_simulate")
+    def test_localizer_runs_only_on_a_verdict_that_is_kept(
+        self,
+        trigger_localizer,
+        auth_client,
+        request,
+        fixture_name,
+        transcript,
+        localized,
+    ):
+        run_test = request.getfixturevalue(fixture_name)
+        template = EvalTemplate.objects.create(
+            name=f"alk-platform-check-{fixture_name}",
+            organization=run_test.organization,
+            workspace=run_test.workspace,
+            owner="user",
+            eval_type="llm",
+            output_type_normalized="pass_fail",
+        )
+        _, call_ids = _start_and_batch(auth_client, run_test)
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": transcript(),
+                "call_metadata": {
+                    "harness_evaluations": [
+                        {
+                            "name": "response_wording",
+                            "kind": "eval",
+                            "passed": True,
+                            "platform_template": template.name,
+                        }
+                    ]
+                },
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        (output,) = call.eval_outputs.values()
+        assert (output["status"] == "completed") is localized
+        assert trigger_localizer.called is localized
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSilentTextRerunAndErroredAlkIngestion:
+    @pytest.mark.parametrize("rerun_mode", ["single", "batched", "bulk"])
+    def test_silent_text_rerun_clears_old_chat_messages_and_withholds_pass(
+        self, auth_client, api_client, text_run_test, rerun_mode
+    ):
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.models.test_execution import CallExecutionSnapshot
+        from simulate.services.call_rerun import (
+            clear_call_for_rerun,
+            clear_calls_for_rerun,
+        )
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+        from simulate.views.run_test import TestExecutionRerunView
+
+        # Attempt 1: agent answered, so ChatMessageModel holds all 3 turns.
+        call = _ingest_with_harness_evals(
+            auth_client, text_run_test, _answered_transcript()
+        )
+        assert call_outcome(call, {}) == "passed"
+        assert ChatMessageModel.objects.filter(call_execution=call).count() == len(
+            _answered_transcript()
+        )
+
+        if rerun_mode == "single":
+            clear_call_for_rerun(call, clear_metadata=False)
+        elif rerun_mode == "batched":
+            # The hosted rerun and resume paths reset their calls together.
+            clear_calls_for_rerun([call], clear_metadata=False)
+        else:
+            view = TestExecutionRerunView()
+            ok, failed = view._prepare_call_executions_for_rerun_bulk(
+                CallExecution.objects.filter(id=call.id), "call_and_eval"
+            )
+            assert ok == [str(call.id)]
+            assert failed == []
+
+        # Old chat rows are snapshotted and removed before the rerun ingests.
+        assert ChatMessageModel.objects.filter(call_execution=call).count() == 0
+        snap = CallExecutionSnapshot.objects.filter(call_execution=call).latest(
+            "snapshot_timestamp"
+        )
+        assert any(row.get("speaker_role") == "assistant" for row in snap.transcripts)
+
+        # Attempt 2: agent never answers; harness still reports a pass.
+        retry_payload = {
+            "status": "completed",
+            "transcript": _customer_only_transcript(),
+            "call_metadata": {
+                "harness_evaluations": [{"name": "ride_booked", "passed": True}],
+            },
+        }
+        if rerun_mode in ("single", "batched"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                retry_payload,
+                format="json",
+            )
+            assert resp.status_code == 200, resp.content
+        else:
+            from django.test import override_settings
+
+            # Bulk rerun registers a platform CreateCallExecution, so the route
+            # accepts the result under internal-service auth rather than SDK auth.
+            api_client.credentials(HTTP_AUTHORIZATION="Bearer hosted-runner-secret")
+            with override_settings(INTERNAL_API_SECRET="hosted-runner-secret"):
+                resp = api_client.patch(
+                    f"{ALK_BASE}/call-executions/{call.id}/result/",
+                    retry_payload,
+                    format="json",
+                )
+            assert resp.status_code == 200, resp.content
+        call.refresh_from_db()
+
+        (output,) = call.eval_outputs.values()
+        assert output["status"] == "skipped"
+        assert output["reason"] == SILENT_AGENT_SKIP_REASON
+        assert call.call_metadata[HARNESS_VERDICT_WITHHELD_KEY] is True
+        assert call.call_metadata["processing_skip_reason"] == SILENT_AGENT_SKIP_REASON
+        assert call_outcome(call, {}) == "inconclusive"
+
+    @pytest.mark.parametrize(
+        ("payload_status", "seeded_meta"),
+        [
+            ("failed", {}),
+            ("cancelled", {}),
+            (
+                "completed",
+                {
+                    "harness_outcome_status": "passed",
+                    "hosted_harness_receipt": {
+                        "status": "passed",
+                        "call": {"turns": 4},
+                    },
+                },
+            ),
+        ],
+    )
+    def test_alk_errored_skipped_and_lost_transcript_calls_skip_silent_stamp(
+        self, auth_client, text_run_test, payload_status, seeded_meta
+    ):
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        if seeded_meta:
+            call = CallExecution.objects.get(id=call_ids[0])
+            call.call_metadata = {**(call.call_metadata or {}), **seeded_meta}
+            call.save(update_fields=["call_metadata"])
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": payload_status,
+                "transcript": [],
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert not call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY)
+        assert (
+            call.call_metadata.get("processing_skip_reason") != SILENT_AGENT_SKIP_REASON
+        )
+
+    def test_alk_followup_patch_keeps_silent_withhold_with_transcript(
+        self, auth_client, api_client, text_run_test
+    ):
+        from django.test import override_settings
+
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        call.call_metadata = {
+            **(call.call_metadata or {}),
+            "harness_outcome_status": "passed",
+            "hosted_harness_receipt": {
+                "status": "passed",
+                "call": {"turns": 1},
+            },
+        }
+        call.save(update_fields=["call_metadata"])
+
+        first_resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": _customer_only_transcript(),
+                "call_metadata": {
+                    "harness_evaluations": [{"name": "ride_booked", "passed": True}],
+                },
+            },
+            format="json",
+        )
+        assert first_resp.status_code == 200, first_resp.content
+        call.refresh_from_db()
+        assert call.transcript_available is True
+        assert call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+        assert (
+            call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+        )
+
+        # Follow-up patches on finished calls are accepted only from the trusted
+        # internal runner, which must not drop the silent-agent withhold when a
+        # customer-only transcript is already persisted.
+        api_client.credentials(HTTP_AUTHORIZATION="Bearer hosted-runner-secret")
+        with override_settings(INTERNAL_API_SECRET="hosted-runner-secret"):
+            followup_resp = api_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {
+                    "status": "completed",
+                    "transcript": [],
+                },
+                format="json",
+            )
+        assert followup_resp.status_code == 200, followup_resp.content
+        call.refresh_from_db()
+        assert call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+        assert (
+            call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
+    auth_client, run_test, monkeypatch
+):
+    """ALK-ingested 30s voice results with caller-supplied costs (5000c = $50)
+    and a spoofed system_engine_costs_verified marker must strip the marker and
+    bill strictly at the 30s duration floor ($0.015 / 15,000 micros) across
+    native_voice_call_provider_cost_usd, native_sim_usage, and _deduct_call_cost."""
+    import sys
+    import types
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from simulate.services import harness_usage, voice_billing
+
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            )
+        }
+    )
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+    consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_mod._org_uses_v2_first = lambda _org_id: True
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_mod
+    billing_pkg.consumer = consumer_mod
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    # The plan limit needs the real billing package; this test is about costs.
+    monkeypatch.setattr(
+        harness_usage,
+        "check_harness_action",
+        lambda *_args, **_kwargs: {"allowed": True},
+    )
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    call_id = call_ids[0]
+
+    resp = auth_client.patch(
+        f"{ALK_BASE}/call-executions/{call_id}/result/",
+        {
+            "status": "completed",
+            "duration_seconds": 30,
+            "transcript": _transcript_payload(),
+            "costs": {
+                "cost_cents": 5000,
+                "stt_cost_cents": 1000,
+                "llm_cost_cents": 2000,
+                "tts_cost_cents": 2000,
+            },
+            "call_metadata": {
+                voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True,
+                "caller_note": "ok",
+            },
+        },
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+
+    call = CallExecution.objects.get(id=call_id)
+    assert call.cost_cents == 5000
+    assert voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY not in (
+        call.call_metadata or {}
+    )
+    assert (call.call_metadata or {}).get("caller_note") == "ok"
+    assert voice_billing.has_verified_system_engine_costs(call.call_metadata) is False
+    assert voice_billing.native_voice_call_provider_cost_usd(call) == Decimal(
+        "0.015000"
+    )
+
+    usage = harness_usage.native_sim_usage(call.test_execution_id)
+    assert usage["rl_environment_model_usd"] == Decimal("0.015000")
+
+    model_events = [
+        ev for ev in emitted if ev.event_type == "rl_environment_model_micros"
+    ]
+    assert len(model_events) == 1
+    assert model_events[0].amount == 15_000
+
+
+@pytest.mark.parametrize("field", ["start_time_ms", "end_time_ms"])
+def test_a_transcript_time_past_the_column_limit_is_a_400(field):
+    from simulate.serializers.alk_simulate_ingestion import (
+        ALKSimulateTranscriptSegmentSerializer as Segment,
+    )
+
+    segment = {"speaker_role": CallTranscript.SpeakerRole.values[0], "content": "hi"}
+    assert Segment(data={**segment, field: 10**17}).is_valid()
+    oversized = Segment(data={**segment, field: 2**63})
+    assert not oversized.is_valid()
+    assert field in oversized.errors

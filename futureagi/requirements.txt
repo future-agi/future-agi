@@ -47,8 +47,6 @@ asgiref==3.11.0
     #   opentelemetry-instrumentation-asgi
 asn1crypto==1.5.1
     # via webauthn
-async-timeout==5.0.1 ; python_full_version < '3.11.3'
-    # via redis
 attrs==25.4.0
     # via
     #   aiohttp
@@ -89,7 +87,11 @@ certifi==2026.10.23
     #   minio
     #   requests
     #   sentry-sdk
-cffi==2.0.0
+cffi==2.0.0 ; python_full_version < '3.15' or platform_python_implementation == 'PyPy'
+    # via
+    #   argon2-cffi-bindings
+    #   cryptography
+cffi==2.1.1 ; python_full_version >= '3.15' and platform_python_implementation != 'PyPy'
     # via
     #   argon2-cffi-bindings
     #   cryptography
@@ -134,8 +136,9 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   tqdm
 cron-descriptor==2.0.6
     # via django-celery-beat
-cryptography==46.0.5
+cryptography==51.0.1
     # via
+    #   core-backend
     #   pdfminer-six
     #   pyjwt
     #   pyopenssl
@@ -191,7 +194,7 @@ django-structlog==10.0.0
     # via core-backend
 django-timezone-field==7.2.1
     # via django-celery-beat
-djangorestframework==3.16.1
+djangorestframework==3.18.3
     # via
     #   core-backend
     #   django-socio-grpc
@@ -216,8 +219,9 @@ fi-instrumentation-otel==0.1.16
     #   traceai-google-genai
     #   traceai-litellm
     #   traceai-openai
-filelock==3.20.3
+filelock==4.6.1
     # via
+    #   core-backend
     #   huggingface-hub
     #   tldextract
 filetype==1.2.0
@@ -226,7 +230,7 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-fsspec==2025.10.0
+fsspec==2026.6.0
     # via huggingface-hub
 google-api-core==2.29.0
     # via
@@ -276,7 +280,7 @@ granian==2.8.3
     # via core-backend
 grpc-google-iam-v1==0.14.3
     # via google-cloud-pubsub
-grpcio==1.76.0
+grpcio==1.80.1
     # via
     #   google-api-core
     #   google-cloud-pubsub
@@ -313,6 +317,7 @@ httpx==0.28.1
     # via
     #   anthropic
     #   google-genai
+    #   langchain-core
     #   langfuse
     #   langsmith
     #   litellm
@@ -332,6 +337,7 @@ humanize==4.15.0
 idna==3.22
     # via
     #   anyio
+    #   core-backend
     #   django-anymail
     #   httpx
     #   httpx2
@@ -377,9 +383,11 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kombu==5.6.2
     # via celery
-langchain-core==0.3.86
+langchain-core==1.6.10
     # via langchain-text-splitters
-langchain-text-splitters==0.3.11
+langchain-protocol==0.0.22
+    # via langchain-core
+langchain-text-splitters==1.2.0
     # via core-backend
 langfuse==3.1.3
     # via core-backend
@@ -416,7 +424,7 @@ minio==7.2.20
     # via core-backend
 msgpack==1.2.4
     # via channels-redis
-multidict==6.7.0
+multidict==7.3.0
     # via
     #   aiohttp
     #   core-backend
@@ -696,7 +704,7 @@ pyjwt==2.15.1
     #   djangorestframework-simplejwt
     #   livekit-api
     #   mcp
-pyopenssl==26.0.0
+pyopenssl==26.5.1
     # via
     #   pysaml2
     #   webauthn
@@ -704,7 +712,7 @@ pyotp==2.9.0
     # via core-backend
 pyparsing==3.3.2
     # via httplib2
-pypdf==6.21.4
+pypdf==7.4.2
     # via core-backend
 pypdfium2==5.14.0
     # via pdfplumber
@@ -761,8 +769,9 @@ regex==2026.1.15
     # via
     #   nltk
     #   tiktoken
-requests==2.32.5
+requests==2.34.2
     # via
+    #   core-backend
     #   django-anymail
     #   fi-instrumentation-otel
     #   google-api-core
@@ -807,7 +816,7 @@ scipy==1.17.0
     #   scikit-learn
 sentry-sdk==2.49.0
     # via core-backend
-setuptools==81.0.0
+setuptools==84.2.1
     # via grpcio-tools
 six==1.17.0
     # via
@@ -822,8 +831,10 @@ sniffio==1.3.1
     #   google-genai
     #   openai
     #   retell-sdk
-soupsieve==2.10
-    # via beautifulsoup4
+soupsieve==4.1.5
+    # via
+    #   beautifulsoup4
+    #   core-backend
 sqlglot==28.10.1
     # via core-backend
 sqlparse==0.6.1
@@ -896,6 +907,7 @@ typing-extensions==4.16.0
     #   httpx2
     #   huggingface-hub
     #   langchain-core
+    #   langchain-protocol
     #   mcp
     #   minio
     #   nexus-rpc

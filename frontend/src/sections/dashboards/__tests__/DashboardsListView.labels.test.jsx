@@ -73,13 +73,12 @@ describe("DashboardsListView — hovercard and page labels", () => {
     render(<DashboardsListView />);
 
     const row = screen.getByRole("button", { name: "Open dashboard Alpha" });
-    await user.hover(within(row).getByText("BL"));
+    await user.hover(within(row).getByText("AP"));
 
     const card = await screen.findByRole("tooltip");
-    expect(card).toHaveTextContent("Created and last edited by:");
+    expect(card).toHaveTextContent("Created by Alice Park");
+    expect(card).toHaveTextContent("Last edited by Bob Lee");
     expect(card).not.toHaveTextContent(/viewed/i);
-    expect(within(card).getByText("Bob Lee")).toBeInTheDocument();
-    expect(within(card).getByText("Alice Park")).toBeInTheDocument();
   });
 
   it("titles the page Dashboards, as the sidebar does", () => {

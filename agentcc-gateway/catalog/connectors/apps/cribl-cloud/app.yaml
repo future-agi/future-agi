@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cribl-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cribl Stream"
 description: "Manage Cribl Stream worker groups, telemetry routes, data pipelines, sources, and destinations."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.cribl.io/stream/api-tutorials/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.cribl.io/stream/api-tutorials/"

@@ -85,14 +85,42 @@ type orgFailover struct {
 // its providers serve the model. A request whose org configured none of
 // these allocates nothing here; its model fallback chains run as before
 // (runNonStream, the stream's tryModelFallbacks).
+func orgProviderRateLimitsOn(rl *tenant.RateLimitConfig) bool {
+	if rl == nil || !rl.Enabled {
+		return false
+	}
+	if len(rl.Providers) > 0 {
+		for _, b := range rl.Providers {
+			if b != nil && !b.IsZero() {
+				return true
+			}
+		}
+	}
+	return rl.Defaults != nil && rl.Defaults.Provider != nil && !rl.Defaults.Provider.IsZero()
+}
+
 func (h *Handlers) customerFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig) (*orgFailover, string) {
-	if orgCfg == nil || orgCfg.Routing == nil || !customerRoutingOn(orgCfg.Routing) || h.orgProviderCache == nil {
+	if orgCfg == nil || h.orgProviderCache == nil {
+		return nil, ""
+	}
+	routingOn := orgCfg.Routing != nil && customerRoutingOn(orgCfg.Routing)
+	if !routingOn && !orgProviderRateLimitsOn(orgCfg.RateLimiting) {
 		return nil, ""
 	}
 	key := rc.Metadata["org_provider_model_match"]
 	orgID := rc.Metadata["org_id"]
 	if key == "" || orgID == "" || !h.orgProvidersOnly(ctx, rc) {
 		return nil, ""
+	}
+	// Routing passes over the provider that model_map names for key when the
+	// org's rules or the key's provider list leave it out. The provider it chose
+	// instead then runs the request, under its own id for the model.
+	if mapped, _, ok := orgMappedRoute(orgCfg, key); ok && mapped != rc.Provider {
+		if own := orgCfg.Providers[rc.Provider]; orgProviderUsable(own) {
+			if listed, ok := orgProviderListing(own, rc.Provider, key); ok {
+				key = rc.Provider + "/" + listed
+			}
+		}
 	}
 	of := h.orgFailoverFor(orgID, orgCfg)
 	if of.router.TargetCount(key) == 0 {
@@ -143,6 +171,9 @@ func (h *Handlers) orgFailoverFor(orgID string, orgCfg *tenant.OrgConfig) *orgFa
 // refused.
 func (h *Handlers) buildOrgFailover(orgID string, orgCfg *tenant.OrgConfig, deps *InjectedDeps) *orgFailover {
 	r := orgCfg.Routing
+	if r == nil {
+		r = &tenant.RoutingConfig{}
+	}
 	of := &orgFailover{orgID: orgID, cfg: orgCfg, deps: deps, ids: make(map[string]string), latency: routing.NewLatencyTracker(0.3)}
 	of.health = routing.NewHealthMonitor(of.latency, nil)
 
@@ -255,10 +286,10 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 
 // record records an attempt on targetID that started at started and ended
 // with err, for the org's least-latency and adaptive strategies: a served
-// attempt's latency and success, or a failure. An attempt the client
-// cancelled (ctx) records nothing.
+// attempt's latency and success, or a failure. An attempt its caller ended
+// (ctx) records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if clientCancelled(ctx) {
+	if models.CallEndedByCaller(ctx, err) {
 		return
 	}
 	if err != nil {

@@ -224,6 +224,16 @@ if [[ "$OSS_VARIANT" == standard ]]; then
 else
   check_absent "No uv in the runtime image" image_test "$OSS_IMAGE" sh -c "command -v uv"
   check_absent "No git in the runtime image" image_test "$OSS_IMAGE" sh -c "command -v git"
+  check "Slim runtime refuses git-dependent patching with typed 501 git_unavailable" image_python "$OSS_IMAGE" -c \
+    "import django; django.setup()
+from simulate.services.agent_fix_engine import candidate_patch
+from simulate.services.hosted_harness import HostedHarnessError
+try:
+    candidate_patch({}, {'notes.txt': b'plain text\\n'}, [])
+except HostedHarnessError as exc:
+    assert exc.code == 'git_unavailable' and exc.status_code == 501 and exc.retryable is False, (exc.code, exc.status_code, exc.retryable)
+else:
+    raise AssertionError('expected HostedHarnessError(git_unavailable)')"
 fi
 check "Django boots without cloud-private code" image_python "$OSS_IMAGE" -c "import django; django.setup()"
 check "Django boots as uid 1000 and can write where the app writes" docker run --rm \

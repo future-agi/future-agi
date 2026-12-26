@@ -346,8 +346,8 @@ export default function AnimatedEdge({
                 <SvgColor
                   src="/assets/icons/ic_add.svg"
                   sx={{
-                    width: 14,
-                    height: 14,
+                    width: 13,
+                    height: 13,
                     bgcolor: "status.info.solid",
                   }}
                 />
@@ -375,8 +375,8 @@ export default function AnimatedEdge({
                 <SvgColor
                   src="/assets/icons/ic_delete.svg"
                   sx={{
-                    width: 14,
-                    height: 14,
+                    width: 13,
+                    height: 13,
                     color: "status.danger.fg",
                   }}
                 />

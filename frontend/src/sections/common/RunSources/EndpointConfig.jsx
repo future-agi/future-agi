@@ -76,8 +76,8 @@ function TestResult({ result }) {
         flexWrap="wrap"
       >
         <Iconify
-          icon={ok ? "mdi:check-circle" : "mdi:alert-circle-outline"}
-          width={16}
+          icon={ok ? "solar:check-circle-bold" : "solar:danger-circle-linear"}
+          width={14}
           sx={{ color: ok ? "success.main" : "error.main" }}
         />
         <Typography typography="s2" fontWeight="fontWeightMedium">
@@ -270,7 +270,7 @@ export default function EndpointConfig({
               // Keep focus in the URL field: its blur shows R3's localhost
               // hint, which would move this button under the pointer.
               onMouseDown={(e) => e.preventDefault()}
-              startIcon={<Iconify icon="mdi:play-outline" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               data-testid="endpoint-test"
               sx={{ typography: "s2" }}
             >

@@ -6,10 +6,18 @@ import pytest
 from django.contrib.auth import get_user_model
 
 from accounts.models.organization_membership import OrganizationMembership
+from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from conftest import WorkspaceAwareAPIClient
-from model_hub.models.choices import DataTypeChoices, QueueItemSourceType, SourceChoices
+from model_hub.models.choices import (
+    CellStatus,
+    DataTypeChoices,
+    QueueItemSourceType,
+    SourceChoices,
+    StatusType,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.run_prompt import RunPrompter
 from model_hub.models.score import Score
 from tfc.constants.roles import OrganizationRoles
@@ -50,8 +58,8 @@ def test_get_prompt_stats_reconciles_legacy_seconds_and_excludes_untimed_cells(
     organization, workspace, user, monkeypatch
 ):
     monkeypatch.setattr(
-        "tfc.utils.functions.calculate_total_cost",
-        lambda *_a, **_kw: {"total_cost": 0.01},
+        "tfc.utils.functions.run_prompt_cells_cost",
+        lambda *_a, **_kw: 0.01,
     )
     dataset = _make_dataset(organization, workspace, user, name="timing-ds")
     rp = RunPrompter.objects.create(
@@ -83,6 +91,189 @@ def test_get_prompt_stats_reconciles_legacy_seconds_and_excludes_untimed_cells(
 
     stats = get_prompt_stats([rp], dataset.id)
     assert stats["avg_time"] == 2000.0
+
+    # Save version deletes the row and leaves its cells live.
+    r2.delete()
+    assert Cell.objects.filter(row_id=r2.id, deleted=False).exists()
+    assert get_prompt_stats([rp], dataset.id)["avg_time"] == 1500.0
+
+
+def test_grid_prompt_averages_skip_cells_of_deleted_rows(
+    auth_client, organization, workspace, user
+):
+    dataset = _make_dataset(organization, workspace, user, name="grid-averages-ds")
+    rp = RunPrompter.objects.create(
+        name="Prompt A",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        model="gpt-4o-mini",
+        status=StatusType.COMPLETED.value,
+    )
+    col = Column.objects.create(
+        name="Prompt A",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(rp.id),
+    )
+    kept = Row.objects.create(dataset=dataset, order=1)
+    removed = Row.objects.create(dataset=dataset, order=2)
+    kept_tokens = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000}
+    Cell.objects.create(
+        dataset=dataset, row=kept, column=col, response_time=1000.0, **kept_tokens
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=removed,
+        column=col,
+        response_time=3000.0,
+        prompt_tokens=3_000_000,
+        completion_tokens=600_000,
+    )
+
+    def grid_averages():
+        resp = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get-dataset-table/",
+            {"column_config_only": "true"},
+        )
+        assert resp.status_code == 200, resp.content
+        config = next(
+            c for c in resp.json()["result"]["column_config"] if c["id"] == str(col.id)
+        )
+        return config["metadata"]
+
+    kept_cost = calculate_total_cost("gpt-4o-mini", dict(kept_tokens))["total_cost"]
+    assert kept_cost > 0
+
+    both = grid_averages()
+    assert both["average_latency"] == 2000.0
+    assert both["average_tokens"] == 2_400_000
+    assert both["average_cost"] == pytest.approx(kept_cost * 2)
+
+    # Save version deletes the row and leaves its cells live.
+    removed.delete()
+    assert Cell.objects.filter(row_id=removed.id, deleted=False).exists()
+
+    after = grid_averages()
+    assert after["average_latency"] == 1000.0
+    assert after["average_tokens"] == 1_200_000
+    assert after["average_cost"] == pytest.approx(kept_cost)
+
+
+def test_grid_prompt_latency_is_in_milliseconds_for_old_and_new_cells(
+    auth_client, organization, workspace, user
+):
+    dataset = _make_dataset(organization, workspace, user, name="grid-latency-ds")
+    rp = RunPrompter.objects.create(
+        name="Prompt A",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        model="gpt-4o-mini",
+        status=StatusType.COMPLETED.value,
+    )
+    col = Column.objects.create(
+        name="Prompt A",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(rp.id),
+    )
+    cells = [
+        Cell.objects.create(
+            dataset=dataset,
+            row=Row.objects.create(dataset=dataset, order=order),
+            column=col,
+            prompt_tokens=10,
+            completion_tokens=5,
+        )
+        for order in range(3)
+    ]
+
+    def average_latency():
+        resp = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get-dataset-table/",
+            {"column_config_only": "true"},
+        )
+        assert resp.status_code == 200, resp.content
+        config = next(
+            c for c in resp.json()["result"]["column_config"] if c["id"] == str(col.id)
+        )
+        return config["metadata"]["average_latency"]
+
+    assert average_latency() is None
+
+    # An old cell holds seconds, a new one milliseconds, the third no latency.
+    cells[0].response_time = 1.5
+    cells[1].response_time = 2500.0
+    for cell in cells[:2]:
+        cell.save(update_fields=["response_time"])
+    assert average_latency() == 2000.0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_eval_stats_answer_holds_only_evals_with_figures(
+    auth_client, organization, workspace, user
+):
+    """The Summary page refuses an answer with a null entry, so one numeric
+    eval would hide the figures of every other one."""
+    dataset = _make_dataset(organization, workspace, user, name="eval-kinds-ds")
+    rows = [Row.objects.create(dataset=dataset, order=order) for order in range(3)]
+    templates = {}
+    for output, values in {
+        "Pass/Fail": ("Passed", "Passed", "Failed"),
+        "score": ("0.5", "0.7", "0.9"),
+        "numeric": ("12.5", "20", "31"),
+    }.items():
+        template = EvalTemplate.objects.create(
+            name=f"kind-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            config={"output": output},
+        )
+        metric = UserEvalMetric.objects.create(
+            name=output,
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=template,
+            config={"mapping": {}},
+            user=user,
+        )
+        col = Column.objects.create(
+            name=output,
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        for row, value in zip(rows, values, strict=True):
+            Cell.objects.create(
+                dataset=dataset,
+                row=row,
+                column=col,
+                value=value,
+                status=CellStatus.PASS.value,
+            )
+        templates[output] = str(template.id)
+
+    resp = auth_client.get(f"/model-hub/dataset/{dataset.id}/eval-stats/")
+    assert resp.status_code == 200, resp.content
+    result = resp.json()["result"]
+    by_id = {entry["id"]: entry for entry in result}
+    assert set(by_id) == {templates["Pass/Fail"], templates["score"]}
+
+    # The names and numbers the web tests use (summary-server-shapes.test.jsx).
+    pass_fail = by_id[templates["Pass/Fail"]]
+    assert pass_fail["total_pass_rate"] == 66.67
+    assert set(pass_fail["result"][0]) == {"name", "id", "total_cells", "output"}
+    assert pass_fail["result"][0]["output"]["pass"] == 66.67
+    assert pass_fail["result"][0]["output"]["pass_count"] == 2
+    score = by_id[templates["score"]]
+    assert score["total_avg"] == 70.0
+    assert set(score["result"][0]) == {"name", "id", "total_cells", "output"}
+    assert score["result"][0]["output"]["p50"] == 0.7
 
 
 def test_eval_stats_and_annotation_summary_return_500_on_unexpected_error(

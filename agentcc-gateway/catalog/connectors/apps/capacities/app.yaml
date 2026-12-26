@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "capacities"
-version: "1.0.0"
+version: "1.0.1"
 name: "Capacities"
 description: "Object-based personal studio linking typed notes, media, weblinks, and daily logs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.capacities.io/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.capacities.io/docs"

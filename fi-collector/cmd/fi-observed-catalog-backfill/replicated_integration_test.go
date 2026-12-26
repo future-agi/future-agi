@@ -200,6 +200,11 @@ func TestReplicatedObservedSinkUsesSameRowsAndMajorityWrites(t *testing.T) {
 		t.Fatal("acknowledged without majority replication")
 	}
 	restore()
+	// Wait until the recovered replicas have fetched the earlier partial quorum
+	// write, so the replay runs against replicas that are serving again.
+	for _, origin := range origins[1:] {
+		localSQL(t, origin, "SYSTEM SYNC REPLICA "+database+"."+observedcatalog.KeyTable)
+	}
 	if err := sink.Insert(context.Background(), retry); err != nil {
 		t.Fatal("quorum replay failed after recovery", err)
 	}

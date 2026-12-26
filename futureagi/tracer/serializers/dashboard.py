@@ -864,6 +864,9 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     series_truncated = serializers.BooleanField(required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
+    # Groups left out because their label holds a link that could not be
+    # checked for a private call recording. Absent where none was.
+    breakdown_values_omitted = serializers.IntegerField(min_value=1, required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(
@@ -1520,3 +1523,130 @@ class DashboardFilterValuesResultSerializer(serializers.Serializer):
 class DashboardFilterValuesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = DashboardFilterValuesResultSerializer()
+
+
+class DashboardResolveWorkspaceSerializer(serializers.Serializer):
+    """The workspace that owns a dashboard, used by cross-workspace links."""
+
+    workspace_id = serializers.UUIDField()
+    workspace_name = serializers.CharField(allow_blank=True)
+
+
+class DashboardResolveWorkspaceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardResolveWorkspaceSerializer()
+
+
+DASHBOARD_EXPORT_SCHEMA_VERSION = 1
+DASHBOARD_IMPORT_MAX_WIDGETS = 100
+
+
+class DashboardWidgetExportSerializer(StrictInputSerializer):
+    """Portable widget definition used by dashboard JSON export/import."""
+
+    name = serializers.CharField(max_length=255, allow_blank=False)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    position = serializers.IntegerField(required=False, default=0, min_value=0)
+    width = serializers.IntegerField(
+        required=False, default=12, min_value=1, max_value=12
+    )
+    height = serializers.IntegerField(
+        required=False, default=4, min_value=1, max_value=100
+    )
+    query_config = serializers.JSONField(required=False, default=dict)
+    chart_config = serializers.JSONField(required=False, default=dict)
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_name(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Widget name cannot be empty.")
+        return value.strip()
+
+    def validate_query_config(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("query_config must be a JSON object.")
+        if value.get("metrics"):
+            serializer = DashboardQuerySerializer(data=value)
+            if not serializer.is_valid():
+                raise serializers.ValidationError(serializer.errors)
+        return value
+
+    def validate_chart_config(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("chart_config must be a JSON object.")
+        if "chart_type" in value and value["chart_type"] not in DASHBOARD_CHART_TYPES:
+            raise serializers.ValidationError(
+                f"chart_type must be one of: {', '.join(DASHBOARD_CHART_TYPES)}"
+            )
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        chart_config = attrs.get("chart_config") or {}
+        query_config = attrs.get("query_config") or {}
+        chart_type = (
+            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        )
+        query_mode = (
+            query_config.get("query_mode") if isinstance(query_config, dict) else None
+        )
+        if chart_type == "distribution" and query_mode != "distribution":
+            raise serializers.ValidationError(
+                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
+            )
+        return attrs
+
+
+class DashboardExportDashboardSerializer(StrictInputSerializer):
+    """Portable dashboard body inside a versioned export/import envelope."""
+
+    name = serializers.CharField(max_length=255, allow_blank=False)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    widgets = DashboardWidgetExportSerializer(many=True, required=False, default=list)
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_name(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Dashboard name cannot be empty.")
+        return value.strip()
+
+    def validate_widgets(self, value):
+        if len(value) > DASHBOARD_IMPORT_MAX_WIDGETS:
+            raise serializers.ValidationError(
+                f"A dashboard import may contain at most "
+                f"{DASHBOARD_IMPORT_MAX_WIDGETS} widgets."
+            )
+        return value
+
+
+class DashboardExportPayloadSerializer(StrictInputSerializer):
+    """Versioned JSON envelope for exporting and importing a dashboard."""
+
+    schema_version = serializers.IntegerField()
+    exported_at = serializers.DateTimeField(required=False, allow_null=True)
+    dashboard = DashboardExportDashboardSerializer()
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_schema_version(self, value):
+        if value != DASHBOARD_EXPORT_SCHEMA_VERSION:
+            raise serializers.ValidationError(
+                f"Unsupported schema_version: {value}. "
+                f"Supported version: {DASHBOARD_EXPORT_SCHEMA_VERSION}."
+            )
+        return value
+
+
+class DashboardExportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardExportPayloadSerializer()
+
+
+class DashboardDetailResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardDetailSerializer()

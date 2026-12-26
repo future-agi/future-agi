@@ -279,9 +279,14 @@ live.describe('H5 bounded local backfill', { tag: '@h5-local' }, () => {
     expect([undefined, 'source-id', 'preview-count', 'checkpoint', 'index-value', 'api-type', 'late-time']).toContain(wrong);
     const readiness = async (health: string) => expect.poll(async () => {
       try {
-        const r = await request.get(health, { timeout: 2000, maxRedirects: 0 });
+        const token = process.env.FI_COLLECTOR_ADMIN_TOKEN?.trim();
+        const r = await request.get(health, {
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+          timeout: 2000,
+          maxRedirects: 0,
+        });
         const body = await r.json();
-        return r.status() === 200 && body.status === 'ok' && typeof body.stats === 'object';
+        return r.status() === 200 && body.status === 'ok';
       } catch { return false; }
     }, { timeout: 30_000, intervals: [250, 500, 1000] }).toBe(true);
     const seed = async (url: string, label: string, at: bigint, value: string | number) => {

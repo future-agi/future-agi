@@ -8,14 +8,24 @@ IMPORTANT: Each activity calls close_old_connections() at the start to prevent
 connection pool exhaustion when using PgBouncer.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections, transaction
 from temporalio import activity
 
-from simulate.services.call_rerun import has_active_eval_only_claim
-from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
+from simulate.services.call_rerun import (
+    EVAL_ONLY_CLAIM_KEY,
+    EVAL_ONLY_PRIOR_STATUS_KEY,
+    EVAL_ONLY_RERUN_ID_KEY,
+    EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX,
+    clear_eval_only_rerun_stamps,
+    extract_eval_only_coordinator_rerun_id,
+    has_active_eval_only_claim,
+    is_eval_only_coordinator_workflow_id,
+    resolve_eval_only_prior_status,
+)
 from simulate.temporal.retry_policies import DB_RETRY_POLICY
 from simulate.temporal.types.rerun import (
     CancelRerunCallsInput,
@@ -25,7 +35,57 @@ from tfc.logging.temporal import get_logger
 
 logger = get_logger(__name__)
 
-EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX = f"{RERUN_COORDINATOR_WORKFLOW_ID_PREFIX}-eval-"
+__all__ = [
+    "EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX",
+    "cancel_rerun_calls",
+    "finalize_rerun_execution",
+]
+
+
+def _recover_and_strip_eval_only_calls_locked(
+    test_execution_id: Any,
+    coord_rerun_id: str | None,
+    *,
+    run_cancelled: bool,
+) -> int:
+    if coord_rerun_id is None:
+        return 0
+    from simulate.models.test_execution import CallExecution
+
+    owned_calls = list(
+        CallExecution.objects.select_for_update()
+        .filter(
+            test_execution_id=test_execution_id,
+            call_metadata__eval_only_rerun_id=coord_rerun_id,
+        )
+        .order_by("id")
+    )
+    if not owned_calls:
+        return 0
+    recovered = 0
+    for call in owned_calls:
+        meta = dict(call.call_metadata) if isinstance(call.call_metadata, dict) else {}
+        meta.pop(EVAL_ONLY_RERUN_ID_KEY, None)
+        prior = meta.pop(EVAL_ONLY_PRIOR_STATUS_KEY, None)
+        call.call_metadata = meta
+        if call.status == CallExecution.CallStatus.ANALYZING:
+            call.status = (
+                CallExecution.CallStatus.CANCELLED
+                if run_cancelled
+                else resolve_eval_only_prior_status(None, fallback_status=prior)
+            )
+            recovered += 1
+            logger.info(
+                "rerun_recovered_analyzing_call",
+                test_execution_id=str(test_execution_id),
+                call_execution_id=str(call.id),
+                rerun_id=coord_rerun_id,
+                restored_status=call.status,
+            )
+    CallExecution.objects.bulk_update(
+        owned_calls, ["call_metadata", "status"], batch_size=500
+    )
+    return recovered
 
 
 class _EvalOnlyRerunClaimInFlight(RuntimeError):
@@ -52,8 +112,13 @@ def _apply_finalize_rerun_updates(
     test_execution_id: Any, updates: dict[str, Any]
 ) -> None:
     from simulate.models.test_execution import TestExecution
+    from simulate.utils.websocket_notifications import schedule_test_execution_update
 
-    TestExecution.objects.filter(id=test_execution_id).update(**updates)
+    updated = TestExecution.objects.filter(id=test_execution_id).update(**updates)
+    if updated and (
+        "status" in updates or "completed_calls" in updates or "failed_calls" in updates
+    ):
+        schedule_test_execution_update(test_execution_id, state=updates.get("status"))
 
 
 @activity.defn(name="finalize_rerun_execution")
@@ -86,76 +151,15 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
         from django.utils import timezone
 
         from simulate.models.test_execution import CallExecution, TestExecution
-
-        # Aggregate counts from CallExecution statuses
-        counts = await CallExecution.objects.filter(
-            test_execution_id=input.test_execution_id
-        ).aaggregate(
-            completed=Count("id", filter=Q(status=CallExecution.CallStatus.COMPLETED)),
-            failed=Count(
-                "id",
-                filter=Q(
-                    status__in=[
-                        CallExecution.CallStatus.FAILED,
-                        CallExecution.CallStatus.CANCELLED,
-                    ]
-                ),
-            ),
-            # Count calls still in progress (call execution phase)
-            in_progress=Count(
-                "id",
-                filter=Q(
-                    status__in=[
-                        CallExecution.CallStatus.PENDING,
-                        CallExecution.CallStatus.REGISTERED,
-                        CallExecution.CallStatus.ONGOING,
-                    ]
-                ),
-            ),
-            # Count calls still being analyzed (evaluation phase)
-            analyzing=Count(
-                "id",
-                filter=Q(status=CallExecution.CallStatus.ANALYZING),
-            ),
-        )
-
-        completed_count = counts.get("completed", 0)
-        failed_count = counts.get("failed", 0)
-        in_progress_count = counts.get("in_progress", 0)
-        analyzing_count = counts.get("analyzing", 0)
-
-        # Determine final status based on what's still running
-        if in_progress_count > 0:
-            # Still have calls in progress - set to RUNNING
-            final_status = TestExecution.ExecutionStatus.RUNNING
-            logger.info(
-                "rerun_has_calls_in_progress",
-                test_execution_id=input.test_execution_id,
-                in_progress=in_progress_count,
-            )
-        elif analyzing_count > 0:
-            # Calls done but evals still running - set to EVALUATING
-            final_status = TestExecution.ExecutionStatus.EVALUATING
-            logger.info(
-                "rerun_has_calls_analyzing",
-                test_execution_id=input.test_execution_id,
-                analyzing=analyzing_count,
-            )
-        elif failed_count > 0 and completed_count == 0:
-            # All finished, all failed
-            final_status = TestExecution.ExecutionStatus.FAILED
-        else:
-            # All finished with at least some success
-            final_status = TestExecution.ExecutionStatus.COMPLETED
-
         from simulate.services.scoring_status import (
             SETTLE_FROM_STATUSES,
             summary_status_once_graded,
         )
 
         current_wf_id, attempt = _current_activity_context()
+        coord_rerun_id = extract_eval_only_coordinator_rerun_id(current_wf_id)
 
-        def _finalize_locked() -> bool:
+        def _finalize_locked() -> tuple[bool, dict[str, Any]]:
             with transaction.atomic():
                 test_execution = (
                     TestExecution.objects.select_for_update()
@@ -171,46 +175,131 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
                 raw_meta = test_execution.execution_metadata
                 metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
                 active_wf = metadata.get("active_rerun_workflow_id")
+                claim = metadata.get(EVAL_ONLY_CLAIM_KEY)
+                claim_rid = (
+                    claim.get("rerun_id") if isinstance(claim, Mapping) else None
+                )
                 claim_active = has_active_eval_only_claim(metadata, now=now)
+                run_cancelled = test_execution.status in (
+                    TestExecution.ExecutionStatus.CANCELLING,
+                    TestExecution.ExecutionStatus.CANCELLED,
+                )
+
+                def _recover_on_permanent_non_owner() -> None:
+                    if input.clear_active_rerun and coord_rerun_id is not None:
+                        _recover_and_strip_eval_only_calls_locked(
+                            test_execution.id,
+                            coord_rerun_id,
+                            run_cancelled=run_cancelled,
+                        )
 
                 if current_wf_id is not None:
                     if active_wf and active_wf != current_wf_id:
+                        _recover_on_permanent_non_owner()
                         logger.info(
                             "finalize_rerun_execution_skipped_stale_owner",
                             test_execution_id=input.test_execution_id,
                             workflow_id=current_wf_id,
                             active_workflow_id=active_wf,
                         )
-                        return False
+                        return False, {}
                     if not active_wf:
                         if claim_active:
                             if (
                                 attempt is not None
                                 and attempt < DB_RETRY_POLICY.maximum_attempts
+                                and (
+                                    coord_rerun_id is None
+                                    or claim_rid in (None, coord_rerun_id)
+                                )
                             ):
                                 raise _EvalOnlyRerunClaimInFlight(
                                     "eval_only_rerun_claim_in_flight"
                                 )
+                            _recover_on_permanent_non_owner()
                             logger.info(
                                 "finalize_rerun_execution_skipped_claim_active",
                                 test_execution_id=input.test_execution_id,
                                 workflow_id=current_wf_id,
                                 attempt=attempt,
                             )
-                            return False
-                        if current_wf_id.startswith(EVAL_ONLY_RERUN_WORKFLOW_ID_PREFIX):
+                            return False, {}
+                        if is_eval_only_coordinator_workflow_id(current_wf_id):
+                            _recover_on_permanent_non_owner()
                             logger.info(
                                 "finalize_rerun_execution_skipped_no_active_owner",
                                 test_execution_id=input.test_execution_id,
                                 workflow_id=current_wf_id,
                             )
-                            return False
+                            return False, {}
                 elif claim_active:
                     logger.info(
                         "finalize_rerun_execution_skipped_claim_active",
                         test_execution_id=input.test_execution_id,
                     )
-                    return False
+                    return False, {}
+
+                if coord_rerun_id is not None:
+                    _recover_and_strip_eval_only_calls_locked(
+                        test_execution.id,
+                        coord_rerun_id,
+                        run_cancelled=run_cancelled,
+                    )
+
+                counts = CallExecution.objects.filter(
+                    test_execution_id=input.test_execution_id
+                ).aggregate(
+                    completed=Count(
+                        "id", filter=Q(status=CallExecution.CallStatus.COMPLETED)
+                    ),
+                    failed=Count(
+                        "id",
+                        filter=Q(
+                            status__in=[
+                                CallExecution.CallStatus.FAILED,
+                                CallExecution.CallStatus.CANCELLED,
+                            ]
+                        ),
+                    ),
+                    in_progress=Count(
+                        "id",
+                        filter=Q(
+                            status__in=[
+                                CallExecution.CallStatus.PENDING,
+                                CallExecution.CallStatus.REGISTERED,
+                                CallExecution.CallStatus.ONGOING,
+                            ]
+                        ),
+                    ),
+                    analyzing=Count(
+                        "id",
+                        filter=Q(status=CallExecution.CallStatus.ANALYZING),
+                    ),
+                )
+
+                completed_count = counts.get("completed", 0)
+                failed_count = counts.get("failed", 0)
+                in_progress_count = counts.get("in_progress", 0)
+                analyzing_count = counts.get("analyzing", 0)
+
+                if in_progress_count > 0:
+                    final_status = TestExecution.ExecutionStatus.RUNNING
+                    logger.info(
+                        "rerun_has_calls_in_progress",
+                        test_execution_id=input.test_execution_id,
+                        in_progress=in_progress_count,
+                    )
+                elif analyzing_count > 0:
+                    final_status = TestExecution.ExecutionStatus.EVALUATING
+                    logger.info(
+                        "rerun_has_calls_analyzing",
+                        test_execution_id=input.test_execution_id,
+                        analyzing=analyzing_count,
+                    )
+                elif failed_count > 0 and completed_count == 0:
+                    final_status = TestExecution.ExecutionStatus.FAILED
+                else:
+                    final_status = TestExecution.ExecutionStatus.COMPLETED
 
                 updates: dict[str, Any] = {}
                 if input.clear_active_rerun and "active_rerun_workflow_id" in metadata:
@@ -240,20 +329,26 @@ async def finalize_rerun_execution(input: FinalizeRerunInput) -> None:
 
                 if updates:
                     _apply_finalize_rerun_updates(test_execution.id, updates)
-                return True
+                return True, {
+                    "completed": completed_count,
+                    "failed": failed_count,
+                    "in_progress": in_progress_count,
+                    "analyzing": analyzing_count,
+                    "status": final_status,
+                }
 
-        applied = await sync_to_async(_finalize_locked)()
+        applied, summary = await sync_to_async(_finalize_locked)()
         if not applied:
             return
 
         logger.info(
             "finalized_rerun_execution",
             test_execution_id=input.test_execution_id,
-            completed=completed_count,
-            failed=failed_count,
-            in_progress=in_progress_count,
-            analyzing=analyzing_count,
-            status=final_status,
+            completed=summary["completed"],
+            failed=summary["failed"],
+            in_progress=summary["in_progress"],
+            analyzing=summary["analyzing"],
+            status=summary["status"],
         )
 
     except _EvalOnlyRerunClaimInFlight:
@@ -323,18 +418,24 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
 
             client = await get_client()
             cancelled_workflows = 0
-
+            workflow_ids_to_cancel: list[str] = []
+            seen_wf_ids: set[str] = set()
+            for wf_id in input.child_workflow_ids:
+                if wf_id and wf_id not in seen_wf_ids:
+                    seen_wf_ids.add(wf_id)
+                    workflow_ids_to_cancel.append(wf_id)
             for call_id in input.call_execution_ids:
-                workflow_id = f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}-{input.rerun_id}"
+                base_wf_id = (
+                    f"{RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX}-"
+                    f"{call_id}-{input.rerun_id}"
+                )
+                if base_wf_id not in seen_wf_ids:
+                    seen_wf_ids.add(base_wf_id)
+                    workflow_ids_to_cancel.append(base_wf_id)
 
+            for workflow_id in workflow_ids_to_cancel:
                 try:
                     handle = client.get_workflow_handle(workflow_id)
-                    # TODO: Re-evaluate cooperative signal for outbound call flow.
-                    # Previously sent handle.signal(SIGNAL_CANCEL_CALL) here to
-                    # set _cancelled=True and unblock wait_condition, but sending
-                    # both signal + handle.cancel() caused a double-CancelledError
-                    # that aborted _handle_cancellation cleanup (room not deleted,
-                    # DB status not updated).  Using handle.cancel() alone for now.
                     await handle.cancel()
                     cancelled_workflows += 1
                     logger.debug(
@@ -367,7 +468,8 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 test_execution_id=input.test_execution_id,
             )
 
-        current_wf_id, _ = _current_activity_context()
+        current_wf_id, attempt = _current_activity_context()
+        coord_rerun_id = extract_eval_only_coordinator_rerun_id(current_wf_id)
 
         def _cancel_locked() -> int | None:
             with transaction.atomic():
@@ -384,10 +486,33 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                 raw_meta = test_execution.execution_metadata
                 metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
                 active_wf = metadata.get("active_rerun_workflow_id")
+                claim = metadata.get(EVAL_ONLY_CLAIM_KEY)
+                claim_rid = (
+                    claim.get("rerun_id") if isinstance(claim, Mapping) else None
+                )
                 claim_active = has_active_eval_only_claim(metadata, now=timezone.now())
+                if (
+                    not active_wf
+                    and claim_active
+                    and is_eval_only_coordinator_workflow_id(current_wf_id)
+                    and attempt is not None
+                    and attempt < DB_RETRY_POLICY.maximum_attempts
+                    and (coord_rerun_id is None or claim_rid in (None, coord_rerun_id))
+                ):
+                    raise _EvalOnlyRerunClaimInFlight("eval_only_rerun_claim_in_flight")
                 if claim_active or (
                     current_wf_id is not None and active_wf != current_wf_id
                 ):
+                    if coord_rerun_id is not None:
+                        _recover_and_strip_eval_only_calls_locked(
+                            test_execution.id,
+                            coord_rerun_id,
+                            run_cancelled=test_execution.status
+                            in (
+                                TestExecution.ExecutionStatus.CANCELLING,
+                                TestExecution.ExecutionStatus.CANCELLED,
+                            ),
+                        )
                     logger.info(
                         "cancel_rerun_calls_skipped_stale_owner",
                         test_execution_id=input.test_execution_id,
@@ -397,13 +522,27 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                     )
                     return None
 
-                cancelled = CallExecution.objects.filter(
-                    id__in=input.call_execution_ids,
-                    status__in=non_final_statuses,
-                ).update(
-                    status=CallExecution.CallStatus.CANCELLED,
-                    ended_reason=input.reason,
+                locked_call_ids = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(id__in=input.call_execution_ids)
+                    .order_by("id")
+                    .values_list("id", flat=True)
                 )
+                cancelled = (
+                    CallExecution.objects.filter(
+                        id__in=locked_call_ids,
+                        status__in=non_final_statuses,
+                    ).update(
+                        status=CallExecution.CallStatus.CANCELLED,
+                        ended_reason=input.reason,
+                    )
+                    if locked_call_ids
+                    else 0
+                )
+                if locked_call_ids:
+                    clear_eval_only_rerun_stamps(
+                        CallExecution.objects.filter(id__in=locked_call_ids)
+                    )
                 CreateCallExecution.objects.filter(
                     call_execution_id__in=input.call_execution_ids,
                     status__in=non_final_statuses,
@@ -423,6 +562,14 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                         test_execution_id=input.test_execution_id,
                     )
                 test_execution.save(update_fields=update_fields)
+                from simulate.utils.websocket_notifications import (
+                    schedule_test_execution_update,
+                )
+
+                schedule_test_execution_update(
+                    test_execution.id,
+                    state=test_execution.status,
+                )
                 return cancelled
 
         cancelled_count = await sync_to_async(_cancel_locked)()
@@ -439,6 +586,15 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
             test_execution_id=input.test_execution_id,
             cancelled_count=cancelled_count,
         )
+
+    except _EvalOnlyRerunClaimInFlight:
+        logger.info(
+            "cancel_rerun_calls_waiting_for_claim",
+            test_execution_id=input.test_execution_id,
+            workflow_id=current_wf_id,
+            attempt=attempt,
+        )
+        raise
 
     except Exception as e:
         logger.error(

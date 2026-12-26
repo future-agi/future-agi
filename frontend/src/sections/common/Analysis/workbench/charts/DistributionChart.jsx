@@ -137,7 +137,7 @@ const DistributionChart = ({
                     position: "insideBottom",
                     offset: -2,
                     fill: t.axis,
-                    fontSize: 12,
+                    fontSize: 11,
                   }
                 : undefined
             }
@@ -154,7 +154,7 @@ const DistributionChart = ({
               angle: -90,
               position: "insideLeft",
               fill: t.axis,
-              fontSize: 12,
+              fontSize: 11,
               dy: 30,
             }}
           />
@@ -188,7 +188,7 @@ const DistributionChart = ({
                 value: thresholdLabel,
                 position: "top",
                 fill: t.ink,
-                fontSize: 12,
+                fontSize: 11,
               }}
             />
           )}

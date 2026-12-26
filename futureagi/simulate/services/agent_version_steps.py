@@ -31,6 +31,7 @@ from simulate.services.harness_agent_versions import (
     preflight_agent_version,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.utils.websocket_notifications import schedule_agent_runtime_update
 
 logger = structlog.get_logger(__name__)
 
@@ -104,9 +105,11 @@ def _note(version_id: Any, **changes: Any) -> None:
         if runtime is None:
             return
         report = {**(runtime.preflight_report or {}), **changes}
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-            preflight_report=report, updated_at=timezone.now()
-        )
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id
+        ).update(preflight_report=report, updated_at=timezone.now())
+        if updated:
+            schedule_agent_runtime_update(runtime, stage=changes.get("step"))
 
 
 def supersede(version_id: Any) -> list[str]:
@@ -149,11 +152,15 @@ def supersede(version_id: Any) -> list[str]:
                     "by_version_id": str(version_id),
                 },
             }
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
+            updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                id=locked.id
+            ).update(
                 preflight_status=Status.DISCARDED,
                 preflight_report=report,
                 updated_at=timezone.now(),
             )
+            if updated:
+                schedule_agent_runtime_update(locked, state=Status.DISCARDED)
             from simulate.services.harness_held_builds import release_on_commit
 
             release_on_commit(older_id)
@@ -446,12 +453,16 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
             },
         }
         now = timezone.now()
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id
+        ).update(
             preflight_status=Status.FAILED,
             preflight_report=report,
             preflighted_at=now,
             updated_at=now,
         )
+        if updated:
+            schedule_agent_runtime_update(runtime, state=Status.FAILED)
         from simulate.services.harness_held_builds import release_on_commit
 
         release_on_commit(version_id)
@@ -533,6 +544,13 @@ _SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
     ),
 }
 
+_GITHUB_SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "source_archive_too_large": (
+        "The GitHub repository exceeds the hosted source size limit."
+        " Upload only the agent's folder as an archive."
+    ),
+}
+
 _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
     {
         *CONNECTION_ERRORS,
@@ -604,12 +622,18 @@ def preflight_failure_message(
     report: Mapping[str, Any] | None,
     *,
     failed_check: Mapping[str, Any] | None = None,
+    source_kind: str = "",
 ) -> str:
     """Human-readable failure message for a failed preflight report, using only
     secret-safe fields (never echoing positive check labels like 'Provider agent reachable')."""
     data = report or {}
     error_code = str(data.get("error") or "")
     if error_code:
+        if (
+            source_kind == SourceKind.GITHUB
+            and error_code in _GITHUB_SOURCE_REPORT_ERROR_MESSAGES
+        ):
+            return _GITHUB_SOURCE_REPORT_ERROR_MESSAGES[error_code]
         return _REPORT_ERROR_MESSAGES.get(
             error_code, "The agent check couldn't complete. Retry the check."
         )
@@ -725,9 +749,10 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
 def reading_provider_failure(reading: Mapping[str, Any] | None) -> dict[str, str]:
     if not isinstance(reading, Mapping) or reading.get("code") != MODEL_ERROR:
         return {}
-    details = reading.get("details")
-    status = details.get("status") if isinstance(details, Mapping) else None
-    kind = gateway_failure_kind(status)
+    raw_details = reading.get("details")
+    details = raw_details if isinstance(raw_details, Mapping) else None
+    status = details.get("status") if details is not None else None
+    kind = gateway_failure_kind(status, details=details)
     return {"provider_failure": kind} if kind else {}
 
 
@@ -786,7 +811,9 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
         error_code = str(report["error"])
         return {
             "code": error_code,
-            "message": preflight_failure_message(report),
+            "message": preflight_failure_message(
+                report, source_kind=str(runtime.source_kind or "")
+            ),
             "retryable": error_code not in _NON_RETRYABLE_REPORT_ERRORS,
         }
     missing = sorted(str(name) for name in report.get("missing") or [])

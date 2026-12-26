@@ -8,6 +8,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     FIT_PROGRESS_ID_PATTERN,
 )
+from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
 )
@@ -135,6 +136,7 @@ class HarnessReleaseSerializer(serializers.Serializer):
     digest = serializers.CharField()
     name = serializers.CharField()
     system = serializers.BooleanField()
+    visibility = serializers.CharField(required=False)
     parent = HarnessReleaseParentSerializer(allow_null=True)
     provenance = HarnessReleaseProvenanceSerializer(many=True)
     tools = HarnessReleaseToolSerializer(many=True)
@@ -221,6 +223,12 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
             "the binding is drafted and checked without a session, then the measurable cases run."
         ),
     )
+
+    def validate_credential_values(self, value):
+        problems = check_credential_values(value)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return value
 
     def validate(self, attrs):
         if not attrs.get("suite_id") and not attrs.get("environment_id"):
@@ -593,6 +601,21 @@ class HarnessCatalogueEntrySerializer(serializers.Serializer):
     system = serializers.BooleanField()
     created_at = serializers.DateTimeField(allow_null=True)
     release = HarnessReleaseSerializer(allow_null=True)
+    license_spdx = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    license_label = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    commercial_use = serializers.BooleanField(required=False, allow_null=True)
+    backed_task_count = serializers.IntegerField(required=False, allow_null=True)
+    upstream_total_tasks = serializers.IntegerField(required=False, allow_null=True)
+    evaluation_only = serializers.BooleanField(required=False, allow_null=True)
+    domain = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    module = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    attribution = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
 
 
 class HarnessCatalogueListResponseSerializer(serializers.Serializer):

@@ -162,7 +162,7 @@ func principalOf(cc *CallContext) vserver.Principal {
 	if cc.Agent.IdentitySource == models.IdentitySourceRuntimeToken {
 		agentID = cc.Agent.AgentID
 	}
-	return vserver.Principal{KeyID: cc.Principal.KeyID, AgentID: agentID, UserID: cc.Principal.UserID}
+	return vserver.Principal{KeyID: cc.Principal.KeyID, AgentID: agentID, UserID: cc.Principal.UserID, Groups: cc.Principal.Groups}
 }
 
 func virtualServerNotFound() *Denial {

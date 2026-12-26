@@ -31,7 +31,7 @@ export default function CopyButton({ text, label = "Copy", onCopied }) {
           src={
             copied ? "/assets/icons/ic_check.svg" : "/assets/icons/ic_copy.svg"
           }
-          sx={{ width: 16, height: 16 }}
+          sx={{ width: 14, height: 14 }}
         />
       </IconButton>
     </Tooltip>

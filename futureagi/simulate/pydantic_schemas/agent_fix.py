@@ -2,7 +2,7 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -11,7 +11,7 @@ from simulate.pydantic_schemas.evidence_import import ImportKind
 
 # What one fix may ask for; the launch form shows the same limits.
 SCENARIOS_MAX = 200
-BUDGET_CREDITS_MAX = 50_000
+BUDGET_CREDITS_MAX = 500
 MAX_MINUTES_MAX = 24 * 60
 # Held-back cases a fix needs to count as verified. On a failure that fails every baseline
 # run, 4 pass a large real fix 87% of the time and 2 only 56%.
@@ -32,8 +32,50 @@ ALLOWED_MODELS_MAX = 50
 # counts attempts on the run, however they are linked.
 OUTSIDE_ATTEMPTS_MAX = 4
 OUTSIDE_SUMMARY_MAX = 2000
-DEFAULT_AGENT_BUDGET_CREDITS = 1500
+DEFAULT_AGENT_BUDGET_CREDITS = 15
 LOCKED_PATHS_MAX = 200
+
+# Stored Epoch budgets (AgentEpochConstraint.constraints, AgentFixIssueJob.launch)
+# carry this key once their budget_credits is in $1.00 credits. A stored dict
+# without it was written when 1 credit was $0.01 (simulate migration 0175
+# converts those; the readers convert any written later by older code).
+BUDGET_CREDIT_UNIT_KEY = "budget_credit_unit"
+BUDGET_CREDIT_UNIT_USD = "usd_1"
+LEGACY_CENTS_PER_CREDIT = 100
+# The request maximum when 1 credit was $0.01. A request budget above
+# BUDGET_CREDITS_MAX and up to this can only be in those units.
+LEGACY_BUDGET_CREDITS_MAX = 50_000
+
+
+def legacy_cent_credits_to_usd_credits(value: Any) -> int:
+    """Convert a stored $0.01-unit credit amount to whole $1.00 credits.
+
+    Rounds down so a stored cap never grows, but a positive amount keeps at
+    least 1 credit so it does not turn into a block. Negative (unlimited)
+    and zero pass through.
+    """
+    cents = int(value)
+    if cents <= 0:
+        return cents
+    return max(1, cents // LEGACY_CENTS_PER_CREDIT)
+
+
+def stored_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
+    """Return a stored Epoch dict with ``budget_credits`` in $1.00 credits."""
+    if raw.get(BUDGET_CREDIT_UNIT_KEY) == BUDGET_CREDIT_UNIT_USD:
+        return raw
+    upgraded = dict(raw)
+    if upgraded.get("budget_credits") is not None:
+        upgraded["budget_credits"] = legacy_cent_credits_to_usd_credits(
+            upgraded["budget_credits"]
+        )
+    upgraded[BUDGET_CREDIT_UNIT_KEY] = BUDGET_CREDIT_UNIT_USD
+    return upgraded
+
+
+def mark_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
+    """Tag a dict about to be stored: its ``budget_credits`` is in $1.00 credits."""
+    return {**raw, BUDGET_CREDIT_UNIT_KEY: BUDGET_CREDIT_UNIT_USD}
 
 
 class Surface(StrEnum):
@@ -261,7 +303,7 @@ class FixRequest(BaseModel):
     failing_sub_goals: list[str] = Field(min_length=1)
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
-    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
+    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX)
     # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
     max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes
@@ -322,6 +364,20 @@ class FixRequest(BaseModel):
     # inventory, baseline, and candidate check runs grade against one consistent set.
     # None on runs created before this field existed (readers fall back to the live proof).
     excused_sub_goals: dict[str, list[str]] | None = None
+
+    def validate_disjoint_scenario_keys(self) -> Self:
+        """Enforce disjoint target and protected scenario keys on new request intake."""
+        if self.target_scenario_keys and self.protected_scenario_keys:
+            overlap = sorted(
+                set(self.target_scenario_keys) & set(self.protected_scenario_keys)
+            )
+            if overlap:
+                joined = ", ".join(overlap)
+                raise ValueError(
+                    "target_scenario_keys and protected_scenario_keys must be disjoint"
+                    f" (overlapping: {joined})"
+                )
+        return self
 
 
 class InventoryScenario(BaseModel):

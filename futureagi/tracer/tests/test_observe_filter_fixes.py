@@ -237,7 +237,8 @@ def test_v2_environment_and_release_filters_read_column_then_attributes():
         _trace_filter("environment", "equals", "prod")
     )
     assert ENVIRONMENT_READ_SQL in env_sql
-    assert "environment NOT IN ('', 'default')" in env_sql
+    assert "trimBoth(toString(environment)," in env_sql
+    assert "NOT IN ('', 'default')" in env_sql
     assert "deployment.environment" in env_sql
     assert "prod" in env_params.values()
 
@@ -246,7 +247,8 @@ def test_v2_environment_and_release_filters_read_column_then_attributes():
         _trace_filter("release", "equals", "r1")
     )
     assert RELEASE_READ_SQL in rel_sql
-    assert "release != ''" in rel_sql
+    assert "trimBoth(toString(release)," in rel_sql
+    assert "!= ''" in rel_sql
     assert "service.version" in rel_sql
     assert "r1" in rel_params.values()
 
@@ -260,13 +262,31 @@ def test_v2_environment_and_release_filters_read_column_then_attributes():
 )
 def test_read_fallback_computes_what_the_039_default_computes(column, fallback):
     # A row stored with the 028 constant must read as the value 039 computes
-    # for a new row, so the fallback is the 039 DEFAULT expression itself.
-    # 039 spells resource reads with getSubcolumn (INSERT-safe); the read
-    # expression uses the equivalent subcolumn syntax.
+    # for a new row, preserving 039's key order and span-before-resource
+    # precedence while trimming full ASCII whitespace and reading Date32 /
+    # DateTime / DateTime64(9) resource subcolumns as text.
+    assert r", ' \t\n\r\v\f')" in fallback
+    assert ".:Date32)" in fallback
+    assert ".:DateTime)" in fallback
+    assert ".:`DateTime64(9)`)" in fallback
+    assert not re.search(r"toString\(resource_attrs\.(?:`[^`]+`|\w+)\)", fallback)
+
+    # Projecting away the extra whitespace trim argument and extra typed
+    # date/datetime arms must match the 039 DEFAULT expression token-for-token.
+    projected = fallback.replace(r", ' \t\n\r\v\f')", ")")
+    extra_date_expr = (
+        r"ifNull\(toString\(resource_attrs\.(?:`[^`]+`|\w+)\."
+        r":(?:Date32|DateTime|`DateTime64\(9\)`)\), ''\)"
+    )
+    projected = re.sub(
+        rf"{extra_date_expr} != '', {extra_date_expr}, ",
+        "",
+        projected,
+    )
     as_default = re.sub(
         r"resource_attrs\.(`[^`]+`|\w+)\.:(String|Date)",
         lambda m: f"getSubcolumn(resource_attrs, '{m[1].strip('`')}.:`{m[2]}`')",
-        fallback,
+        projected,
     )
     assert "resource_attrs." not in as_default
     declared = oss_cdc_bootstrap._column(

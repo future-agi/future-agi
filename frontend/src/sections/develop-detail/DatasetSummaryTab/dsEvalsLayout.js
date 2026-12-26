@@ -1,0 +1,67 @@
+// The dataset Summary evals table's columns (one view, A1-37): the catalog,
+// its default set and the shared layout hook (the table and the card
+// header's Columns menu use the same per-dataset layout).
+import useColumnLayout from "src/sections/common/ux/oneview/useColumnLayout";
+
+export const DS_EVALS_SURFACE = "dsEvals";
+
+export const DS_EVALS_TIPS = {
+  direction: "Direction: whether a higher score is better or worse.",
+  passRate:
+    "Share of scored rows that pass the eval's threshold. Lowest first.",
+  mean: "Average score. Pass/Fail evals have no mean.",
+  scored: "Rows with a result, of all rows in view.",
+  errors: "Rows where the eval errored (not part of the pass rate).",
+  agreement:
+    "How often the eval agrees with your reviewers' labels, and Cohen's kappa.",
+};
+
+/**
+ * The catalog, in table order; widths drive the table's minWidth. Mean,
+ * Distribution, Version, Dir. and Judge vs human are left out: neither
+ * eval-stats nor annotation-summary sends them, so they stay blank.
+ */
+export const DS_EVALS_COLUMNS = Object.freeze([
+  { id: "name", label: "Eval", locked: true, sortable: true, width: 200 },
+  {
+    id: "passRate",
+    label: "Pass rate",
+    sortable: true,
+    align: "right",
+    width: 128,
+  },
+  {
+    id: "scored",
+    label: "Scored",
+    sortable: true,
+    align: "right",
+    description: DS_EVALS_TIPS.scored,
+    width: 92,
+  },
+  {
+    id: "errors",
+    label: "Errors",
+    sortable: true,
+    align: "right",
+    description: DS_EVALS_TIPS.errors,
+    width: 72,
+  },
+  { id: "failing", label: "Failing rows", sortable: true, width: 176 },
+]);
+
+/** The table's min width = what its visible columns need (A1-37). */
+export const dsEvalsMinWidth = (visibleIds) =>
+  DS_EVALS_COLUMNS.filter((c) => visibleIds.includes(c.id)).reduce(
+    (s, c) => s + (c.width ?? 100),
+    0,
+  );
+
+/** The dataset Summary evals layout (table + the card's Columns menu). */
+export function useDsEvalsLayout(datasetId, { commands = true } = {}) {
+  return useColumnLayout({
+    surface: DS_EVALS_SURFACE,
+    scopeId: datasetId,
+    columns: DS_EVALS_COLUMNS,
+    commands,
+  });
+}

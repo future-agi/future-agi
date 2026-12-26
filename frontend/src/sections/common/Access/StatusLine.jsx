@@ -23,7 +23,7 @@ export default function StatusLine({ status, testId }) {
     >
       <Iconify
         icon={error ? "solar:danger-circle-bold" : "solar:check-circle-bold"}
-        width={14}
+        width={13}
         sx={{ color: error ? "error.main" : "success.main", flexShrink: 0 }}
       />
       <Typography variant="s3" color={error ? "error.main" : "text.secondary"}>

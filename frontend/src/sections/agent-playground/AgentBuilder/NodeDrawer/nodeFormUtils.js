@@ -23,7 +23,19 @@ export function extractResponseSchema(rf) {
   return null;
 }
 
-export const KNOWN_FORMAT_VALUES = ["text", "json", "none", ""];
+export function resolveResponseSchema(responseFormat, responseSchema) {
+  return responseSchema ?? extractResponseSchema(responseFormat);
+}
+
+export const KNOWN_FORMAT_VALUES = [
+  "text",
+  "json",
+  "json_schema",
+  "json_object",
+  "string",
+  "none",
+  "",
+];
 
 /**
  * Resolve responseFormat for API payloads.
@@ -113,12 +125,15 @@ export function getDefaultValues(nodeData) {
           mergedConfig.outputFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.outputFormat ||
+          mergedConfig.payload?.promptConfig?.[0]?.configuration
+            ?.output_format ||
           "string",
         templateFormat:
           mergedConfig.templateFormat ||
           mergedConfig.payload?.promptConfig?.[0]?.configuration
             ?.template_format ||
           "mustache",
+        payload: mergedConfig.payload,
         modelConfig: mergedConfig.modelConfig || PROMPT_DEFAULT_MODEL_CONFIG,
         messages: mergedConfig.messages || [
           {
@@ -178,6 +193,24 @@ export function getDefaultValues(nodeData) {
     return {
       ...baseValues,
       evaluators: mergedConfig?.evaluators || [],
+    };
+  }
+
+  if (nodeData?.type === NODE_TYPES.HTTP_REQUEST) {
+    // A JSON body is stored parsed; the form edits it as text.
+    const body = mergedConfig?.body ?? "";
+    return {
+      ...baseValues,
+      method: mergedConfig?.method || "GET",
+      url: mergedConfig?.url || "",
+      headers: mergedConfig?.headers || {},
+      body: typeof body === "string" ? body : JSON.stringify(body, null, 2),
+      authType: mergedConfig?.auth?.type || "none",
+      authToken: mergedConfig?.auth?.token || "",
+      authUsername: mergedConfig?.auth?.username || "",
+      authPassword: mergedConfig?.auth?.password || "",
+      timeout: mergedConfig?.timeout ?? 30,
+      retries: mergedConfig?.retries ?? 0,
     };
   }
 
@@ -243,7 +276,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
             existingConfig?.modelConfig?.modelDetail ||
             {},
           responseFormat: normalizeResponseFormat(responseFormat),
-          responseSchema: extractResponseSchema(responseFormat),
+          responseSchema: resolveResponseSchema(
+            responseFormat,
+            firstDefined(pt.responseSchema, pt.response_schema),
+          ),
           toolChoice:
             firstDefined(pt.toolChoice, pt.tool_choice) ??
             existingConfig?.modelConfig?.toolChoice ??
@@ -295,6 +331,10 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
                 ),
                 tools: pt.tools || [],
                 toolChoice: firstDefined(pt.toolChoice, pt.tool_choice),
+                response_schema: firstDefined(
+                  pt.responseSchema,
+                  pt.response_schema,
+                ),
                 template_format:
                   firstDefined(pt.templateFormat, pt.template_format) ||
                   "mustache",
@@ -364,6 +404,9 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
       ...existingNode?.data,
       label: apiNode.name || existingNode?.data?.label,
       ports: apiNode.ports || existingNode?.data?.ports || [],
+      // Changed only through the API, so the server's copy is the current one.
+      ...(nodeType === NODE_TYPES.API_STEP &&
+        apiNode.config && { config: apiNode.config }),
     },
   };
 }

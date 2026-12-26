@@ -570,10 +570,6 @@ class TestHostedHarnessStageOutputRegistrationGate:
                 return_value=storage,
             ),
             patch(
-                "simulate.services.hosted_harness_gateway.ensure_bucket",
-                return_value=None,
-            ),
-            patch(
                 "simulate.services.harness_scenarios.index_scenarios",
                 side_effect=DatabaseError("archive index outage"),
             ),
@@ -588,15 +584,9 @@ class TestHostedHarnessStageOutputRegistrationGate:
         assert "scenarios" not in before_kinds
         assert "SECRET-ARCHIVE-PROMPT-601" not in raw_before
 
-        with (
-            patch(
-                "simulate.services.hosted_harness_gateway.get_storage_client",
-                return_value=storage,
-            ),
-            patch(
-                "simulate.services.hosted_harness_gateway.ensure_bucket",
-                return_value=None,
-            ),
+        with patch(
+            "simulate.services.hosted_harness_gateway.get_storage_client",
+            return_value=storage,
         ):
             store_authoring_archive(job, archive, advance_lifecycle=True)
 

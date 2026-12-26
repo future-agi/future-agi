@@ -2,6 +2,7 @@ import ast
 import json
 import traceback
 import uuid
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, NotFound
+from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -42,6 +43,7 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.annotation import AnnotationTaskSerializer
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_annotations import (
     AnnotateRowQuerySerializer,
     AnnotationActionMessageResponseSerializer,
@@ -60,6 +62,7 @@ from model_hub.serializers.develop_annotations import (
     UpdateAnnotationCellsRequestSerializer,
     UserSerializer,
 )
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
 from tfc.ee_gating import FeatureUnavailable
@@ -87,10 +90,16 @@ ERROR_RESPONSES = {
 }
 
 
+class _AnnotationListPagination(ExtendedPageNumberPagination):
+    """The query serializers accept ``limit`` up to 500; keep that cap."""
+
+    max_page_size = 500
+
+
 class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = AnnotationTaskSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = _AnnotationListPagination
 
     @swagger_auto_schema(
         manual_parameters=[
@@ -157,7 +166,7 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
 class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsLabelsSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = _AnnotationListPagination
     _gm = GeneralMethods()
 
     def _get_validated_query_params(self):
@@ -488,10 +497,30 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         return self._gm.success_response(serializer.data)
 
 
+def _is_uuid(value):
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
 class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Annotation and dataset ids are UUIDs. Check them here, before any
+        # handler runs, so a malformed id is answered as not found (path) or
+        # as a bad request (query) by every action alike.
+        lookup = self.lookup_url_kwarg or self.lookup_field
+        if lookup in kwargs and not _is_uuid(kwargs[lookup]):
+            raise NotFound(get_error_message("ANNOTATION_ID_NOT_EXIST"))
+        dataset_id = request.query_params.get("dataset")
+        if dataset_id and not _is_uuid(dataset_id):
+            raise serializers.ValidationError({"dataset": ["Must be a valid UUID."]})
 
     def _request_organization(self):
         return (
@@ -1883,6 +1912,10 @@ class UserViewSet(viewsets.ModelViewSet):
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
+            # Organization ids are UUIDs: any other value names no
+            # organization, so it is answered like an unknown one.
+            if not _is_uuid(organization_id):
+                raise NotFound(detail="No users found for the specified organization.")
             self._resolve_org_access(organization_id)
             is_active_param = self.request.query_params.get("is_active")
             active_org_member_ids = OrganizationMembership.no_workspace_objects.filter(
@@ -2139,12 +2172,15 @@ class AnnotationSummaryView(APIView):
                         counts[row_idx, cat_index[label]] += 1
         return counts
 
-    def build_corpus(self, dataset_id, label, texts):
+    def build_corpus(self, dataset_id, label, texts, persist=True):
         sentences = texts["value"].tolist()
         vocab, top_20, min_len, max_len, avg_len = (
             corpus_builder.build_annotation_corpus(sentences)
         )
-        existing_metadata = label.metadata
+        if not persist:
+            # A scoped read (e.g. one split) must not overwrite the
+            # dataset-wide cache kept on the label.
+            return vocab, top_20, min_len, max_len, avg_len
         existing_metadata = label.metadata or {}
         existing_metadata[str(dataset_id)] = {
             "vocab": vocab,
@@ -2168,8 +2204,14 @@ class AnnotationSummaryView(APIView):
             return [self.nan_to_none(x) for x in obj]
         return obj
 
-    @swagger_auto_schema(
-        responses={200: AnnotationSummaryResponseSerializer, **ERROR_RESPONSES},
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: AnnotationSummaryResponseSerializer,
+            **ERROR_RESPONSES,
+            404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -2192,7 +2234,12 @@ class AnnotationSummaryView(APIView):
             except ImportError:
                 pass
 
-            get_object_or_404(Dataset, id=dataset_id, organization=organization)
+            dataset = get_object_or_404(
+                Dataset, id=dataset_id, organization=organization
+            )
+            # None summarizes every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Score-only data path. Reads the unified Score model
             # (`source_type='dataset_row'`) instead of the legacy
@@ -2204,7 +2251,7 @@ class AnnotationSummaryView(APIView):
             )
 
             summary_data = get_annotation_summary_data(
-                dataset_id, organization_id=organization.id
+                dataset_id, organization_id=organization.id, row_ids=row_ids
             )
             header_df = summary_data["header_data"]
             metric_df = summary_data["metric_calc"]
@@ -2212,18 +2259,15 @@ class AnnotationSummaryView(APIView):
             heatmap_df = summary_data["heatmap"]
             annotator_performance_df = summary_data["annotator_performance"]
             dataset_coverage_df = summary_data["dataset_annot_summary"]
-            dataset_coverage = round(
-                (
-                    dataset_coverage_df["fully_annotated_rows"].iloc[0]
-                    / dataset_coverage_df["not_deleted_rows"].iloc[0]
-                )
-                * 100,
-                2,
-            )
-
             total_rows = int(dataset_coverage_df["not_deleted_rows"].iloc[0])
             fully_annotated_rows = int(
                 dataset_coverage_df["fully_annotated_rows"].iloc[0]
+            )
+            # An empty population (empty dataset or split) has no coverage.
+            dataset_coverage = (
+                round(fully_annotated_rows / total_rows * 100, 2)
+                if total_rows
+                else None
             )
 
             dataset_coverage_df = dataset_coverage_df.map(
@@ -2244,7 +2288,7 @@ class AnnotationSummaryView(APIView):
                 completion_eta_seconds = remaining_rows / total_throughput
 
             records = header_df.to_dict(orient="records")
-            result = {"labels": []}
+            result: dict[str, Any] = {"labels": []}
 
             agreements = []
             for r in records:
@@ -2337,10 +2381,22 @@ class AnnotationSummaryView(APIView):
                             continue
 
                         text_metrics = metric_df[metric_df["label_id"] == r["label_id"]]
-                        corpus = label.metadata.get(str(dataset_id))
+                        # The cached corpus is dataset-wide; a scoped read
+                        # computes its own and leaves the cache alone.
+                        scoped = row_ids is not None
+                        corpus = (
+                            None
+                            if scoped
+                            else (label.metadata or {}).get(str(dataset_id))
+                        )
                         if not corpus:
                             vocab, top_20, min_len, max_len, avg_len = (
-                                self.build_corpus(dataset_id, label, text_metrics)
+                                self.build_corpus(
+                                    dataset_id,
+                                    label,
+                                    text_metrics,
+                                    persist=not scoped,
+                                )
                             )
                         else:
                             vocab = corpus.get("vocab")
@@ -2379,9 +2435,7 @@ class AnnotationSummaryView(APIView):
             )
             result["annotators"] = annotator_performance_df.to_dict(orient="records")
             result["header"] = {
-                "dataset_coverage": (
-                    dataset_coverage.item() if dataset_coverage is not None else None
-                ),
+                "dataset_coverage": dataset_coverage,
                 "completion_eta": (
                     round(completion_eta_seconds.item(), 2)
                     if completion_eta_seconds is not None
@@ -2394,6 +2448,10 @@ class AnnotationSummaryView(APIView):
             return self._gm.success_response(self.nan_to_none(result))
         except Http404:
             raise
+        except APIException as e:
+            # Scope refusals: unknown split or version (404), or a saved
+            # version whose historical scores are not kept (409).
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

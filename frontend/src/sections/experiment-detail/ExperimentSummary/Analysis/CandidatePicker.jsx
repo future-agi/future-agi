@@ -47,7 +47,7 @@ export default function CandidatePicker({
       group: "Actions",
       label: `Candidate: ${i.run.label}`,
       keywords: ["candidate", "judge", shortRunName(i.run.name) ?? ""],
-      icon: "mdi:target",
+      icon: "solar:target-linear",
       run: () => onChange?.(i.run.run_id),
       when: () => i.run.run_id !== current?.run.run_id,
     })),
@@ -75,7 +75,7 @@ export default function CandidatePicker({
           variant="outlined"
           size="small"
           onClick={() => setOpen(true)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           aria-haspopup="menu"
           aria-label={`Candidate ${current.run.label}. Change candidate`}
           data-testid="candidate-picker"
@@ -168,8 +168,8 @@ export default function CandidatePicker({
             />
             {i.run.run_id === current.run.run_id ? (
               <Iconify
-                icon="mdi:check"
-                width={16}
+                icon="solar:check-linear"
+                width={14}
                 sx={{ color: "primary.main", ml: 1 }}
               />
             ) : null}

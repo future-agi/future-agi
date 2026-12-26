@@ -1,0 +1,43 @@
+# Hand-curated REST tool overlay for ghost-cms/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://ghost.org/docs/admin-api/.
+schema: connector-gen/rest-overlay/v1
+server: https://your-publication.ghost.io
+serverSource: https://ghost.org/docs/admin-api/
+tools:
+  - name: list_posts
+    title: "List Ghost CMS posts"
+    description: "List published and draft posts in Ghost CMS."
+    operation: { method: GET, path: "/ghost/api/admin/posts/" }
+    params:
+      describe:
+        limit: "Page size"
+        filter: "NQL filter expression"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_post
+    title: "Create Ghost CMS post"
+    description: "Create a new blog post or newsletter draft in Ghost CMS."
+    operation: { method: POST, path: "/ghost/api/admin/posts/" }
+    body:
+      fields: ["posts"]
+      required: ["posts"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_members
+    title: "List Ghost members"
+    description: "List newsletter subscribers and paid members in Ghost."
+    operation: { method: GET, path: "/ghost/api/admin/members/" }
+    params:
+      describe:
+        limit: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_tags
+    title: "List Ghost tags"
+    description: "List content tags configured in Ghost CMS."
+    operation: { method: GET, path: "/ghost/api/admin/tags/" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

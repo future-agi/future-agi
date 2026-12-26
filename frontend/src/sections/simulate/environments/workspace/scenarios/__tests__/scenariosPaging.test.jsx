@@ -106,6 +106,48 @@ describe("ScenariosStep — pagination", () => {
     expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
   });
 
+  it("shows a spinner over an empty body, not the last answer, while a new search loads", async () => {
+    renderStep();
+    await screen.findByText(/Showing 1–25 of 60/);
+    listScenarios.mockImplementation((jobId, params) =>
+      params.search
+        ? new Promise(() => {})
+        : queryScenarioFixture(params, PAGING_ROWS),
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Search scenarios/i), {
+      target: { value: "injection" },
+    });
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(tableCheckboxes()).toHaveLength(1);
+    expect(screen.queryAllByTestId("scenario-skeleton-row")).toHaveLength(0);
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+    expect(screen.queryByText(/Showing 1–25 of 60/)).toBeNull();
+  });
+
+  it("shows a spinner without skeletons or stale rows in list view while a new search loads", async () => {
+    renderStep();
+    await screen.findByText(/Showing 1–25 of 60/);
+    fireEvent.click(screen.getByRole("button", { name: /^Display$/i }));
+    const listTab = await screen.findByRole("tab", { name: "List" });
+    fireEvent.click(listTab);
+    fireEvent.keyDown(listTab, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "List" })).toBeNull(),
+    );
+    listScenarios.mockImplementation((jobId, params) =>
+      params.search
+        ? new Promise(() => {})
+        : queryScenarioFixture(params, PAGING_ROWS),
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Search scenarios/i), {
+      target: { value: "injection" },
+    });
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryAllByTestId("scenario-skeleton-row")).toHaveLength(0);
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+    expect(screen.queryByText(/Showing 1–25 of 60/)).toBeNull();
+  });
+
   it("shows an error state, not the empty placeholder, when the list request fails", async () => {
     listScenarios.mockRejectedValue(new Error("boom"));
     renderStep();
@@ -160,6 +202,34 @@ describe("ScenariosStep — pagination", () => {
     // The suite is now 40 rows (2 pages); page 3 is gone, so it clamps to page 2
     // rather than requesting a 404'd page 3 forever.
     expect(await screen.findByText(/Showing 26–40 of 40/)).toBeInTheDocument();
+  });
+
+  it("goes back to the first page when the server no longer has the current one", async () => {
+    let rowCount = 60;
+    listScenarios.mockImplementation((jobId, params) => {
+      if ((params.page - 1) * params.limit >= rowCount)
+        return Promise.reject(
+          Object.assign(new Error("Invalid page."), { statusCode: 404 }),
+        );
+      return queryScenarioFixture(params, makeServerRows(rowCount));
+    });
+    amendScenarios.mockImplementation(async () => {
+      rowCount = 40;
+      return { receipts: [] };
+    });
+    renderStep(makeServerRows(60));
+
+    fireEvent.click(await screen.findByLabelText("Go to page 3"));
+    expect(await screen.findByText(/Showing 51–60 of 60/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText(/Showing 1–25 of 40/)).toBeInTheDocument();
   });
 });
 
@@ -383,11 +453,14 @@ describe("ScenariosStep — background refetch failure", () => {
       await screen.findByText(/Couldn't refresh the scenarios/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load scenarios/)).toBeNull();
+    expect(screen.getByText(/Showing 1–25 of 60/)).toBeInTheDocument();
+    expect(tableCheckboxes()).toHaveLength(PAGE_SIZE + 1);
 
     listScenarios.mockImplementation((jobId, params) =>
       queryScenarioFixture(params, PAGING_ROWS),
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByText(/Couldn't refresh the scenarios/)).toBeNull(),
     );

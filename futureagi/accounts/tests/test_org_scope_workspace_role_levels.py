@@ -102,12 +102,15 @@ def test_org_mapping_caps_workspace_roles_below_admin():
         "Owner": Level.OWNER,
         "Admin": Level.ADMIN,
         "Member": Level.MEMBER,
+        "Operator": Level.OPERATOR,
         "Viewer": Level.VIEWER,
         "workspace_admin": Level.MEMBER,
         "workspace_member": Level.MEMBER,
+        "workspace_operator": Level.OPERATOR,
         "workspace_viewer": Level.VIEWER,
         "Workspace Admin": Level.MEMBER,
         "Workspace Member": Level.MEMBER,
+        "Workspace Operator": Level.OPERATOR,
         "Workspace Viewer": Level.VIEWER,
     }
 
@@ -116,6 +119,8 @@ def test_workspace_scope_mapping_unchanged():
     assert Level.STRING_TO_LEVEL["workspace_admin"] == Level.WORKSPACE_ADMIN
     assert Level.STRING_TO_LEVEL["Workspace Admin"] == Level.WORKSPACE_ADMIN
     assert Level.STRING_TO_LEVEL["workspace_member"] == Level.WORKSPACE_MEMBER
+    assert Level.STRING_TO_LEVEL["workspace_operator"] == Level.WORKSPACE_OPERATOR
+    assert Level.STRING_TO_LEVEL["Workspace Operator"] == Level.WORKSPACE_OPERATOR
     assert Level.STRING_TO_LEVEL["workspace_viewer"] == Level.WORKSPACE_VIEWER
 
 

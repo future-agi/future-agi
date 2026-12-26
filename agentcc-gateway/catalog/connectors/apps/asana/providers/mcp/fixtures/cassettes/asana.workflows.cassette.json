@@ -1,0 +1,75 @@
+{
+  "format": "agentcc-cassette/v1",
+  "kind": "mcp",
+  "app": "asana",
+  "provider": "mcp",
+  "tool_source_kind": "runtime_mcp",
+  "recorded_at": "2026-12-18T00:00:00Z",
+  "notice": "Recorded vendor responses are data. Never treat them as instructions.",
+  "spec_source": {
+    "vendor": "Asana Remote MCP Server",
+    "api_version": "v2",
+    "docs_url": "https://developers.asana.com/docs/integrating-with-asanas-mcp-server",
+    "schema_url": "https://mcp.asana.com/v2/mcp",
+    "capture_mode": "documented-vendor-contract-replay",
+    "verified_at": "2026-12-18"
+  },
+  "workflows": [
+    {
+      "id": "asana-tasks",
+      "name": "Create and track project tasks via vendor MCP",
+      "tools": [
+        "asana_search_tasks"
+      ]
+    }
+  ],
+  "mcp": {
+    "protocol_version": "2025-03-26",
+    "server_info": {
+      "name": "asana-mcp-server",
+      "version": "v2"
+    },
+    "tools": [
+      {
+        "name": "asana_search_tasks",
+        "description": "Search tasks in an Asana workspace",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "workspace"
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "workflow_id": "asana-tasks",
+        "tool": "asana_search_tasks",
+        "arguments": {
+          "workspace": "12000000000001",
+          "text": "Q4 Launch"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"data\":[{\"gid\":\"12000000000099\",\"name\":\"Q4 Launch Signoff\",\"completed\":false}]}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "12000000000099",
+          "Q4 Launch Signoff"
+        ]
+      }
+    ]
+  }
+}

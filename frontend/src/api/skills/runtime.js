@@ -91,8 +91,10 @@ export function runtimeErrorKind(error) {
  * rows. A row with `agent: null` is the version row; it carries its own
  * cohort numbers, which are never the sum of its agent rows.
  */
-export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
+export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], versionIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
   const projects = projectParam(projectIds);
+  // No ids means every version. The file breakdown passes the one version in view.
+  const versions = projectParam(versionIds);
   // A paused read holds no window. Enabling it starts one, which then stays
   // fixed for the first read, the panel that shows it and every cursor page.
   const bounds = useMemo(() => {
@@ -100,11 +102,11 @@ export function useSkillRuntime(skillId, { window: windowValue = '7d', projectId
     return runtimeWindow(windowValue);
   }, [enabled, windowValue]);
   return useSkillV11Query({
-    parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', groupBy, ...bounds, cursor: cursor || null }],
+    parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', versions: versions || 'all', groupBy, ...bounds, cursor: cursor || null }],
     load: runtimeRead({
       route: 'skillUsage',
       path: { skill_id: skillId },
-      params: () => ({ ...bounds, resource_id: skillId, project_ids: projects, group_by: groupBy, cursor }),
+      params: () => ({ ...bounds, resource_id: skillId, project_ids: projects, version_ids: versions, group_by: groupBy, cursor }),
       mapper: (value) => {
         const data = camelizeRuntime(value);
         return data && { ...data, rows: (data.rows || []).flatMap((row) => [row, ...(row.agentRows || [])]) };

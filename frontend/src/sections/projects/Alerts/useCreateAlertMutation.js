@@ -3,52 +3,6 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
-// Saved credentials stay on the server unless replaced or explicitly cleared.
-export const buildNotificationPayload = (
-  notification = {},
-  { saved = false } = {},
-) => {
-  const { method, slack, webhook, pagerduty, dynatrace } = notification;
-  const savedMethod = dynatrace?.configured
-    ? "dynatrace"
-    : pagerduty?.configured
-      ? "pagerduty"
-      : webhook?.configured
-        ? "webhook"
-        : slack?.configured
-          ? "slack"
-          : "email";
-  const payload = {
-    notification_emails: method === "email" ? notification.emails ?? [] : [],
-    slack_notes: method === "slack" ? slack?.notes ?? "" : "",
-    dynatrace_environment_url:
-      method === "dynatrace" ? dynatrace?.environmentUrl ?? "" : "",
-    // An empty edit keeps the stored token; switching channels clears it.
-    ...(method !== "dynatrace"
-      ? { dynatrace_api_token: "" }
-      : dynatrace?.apiToken
-        ? { dynatrace_api_token: dynatrace.apiToken }
-        : {}),
-  };
-  for (const [channel, field, value] of [
-    ["slack", "slack_webhook_url", slack?.webhookUrl],
-    ["webhook", "webhook_url", webhook?.url],
-    ["pagerduty", "pagerduty_routing_key", pagerduty?.routingKey],
-  ]) {
-    const state = notification[channel];
-    if (method === channel && value) payload[field] = value;
-    else if (
-      state?.clear ||
-      (method !== savedMethod && method !== channel && state?.configured)
-    ) {
-      // Choosing another channel explicitly disables the saved destination.
-      payload[field] = "";
-    } else if (!saved) payload[field] = "";
-    // An untouched blank field on edit (or server-side copy) keeps its secret.
-  }
-  return payload;
-};
-
 // Fields sent with the alert saved event: the alert's kind, frequency and
 // notification channel. Webhook URLs, notes, names and filters are not part
 // of the event.
@@ -97,6 +51,9 @@ const SERVER_TO_FORM_FIELD = Object.freeze({
   notification_emails: "notification.emails",
   slack_webhook_url: "notification.slack.webhookUrl",
   webhook_url: "notification.webhook.url",
+  pagerduty_routing_key: "notification.pagerduty.routingKey",
+  dynatrace_environment_url: "notification.dynatrace.environmentUrl",
+  dynatrace_api_token: "notification.dynatrace.apiToken",
 });
 
 function formatErrorValue(value) {

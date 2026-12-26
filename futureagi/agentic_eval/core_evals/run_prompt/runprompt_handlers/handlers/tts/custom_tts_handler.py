@@ -120,12 +120,18 @@ class CustomTTSHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
-            self.logger.exception(f"Custom TTS execution failed: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
+            self.logger.error(
+                "Custom TTS execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None)
+                or getattr(getattr(e, "response", None), "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -172,10 +178,16 @@ class CustomTTSHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
-            self.logger.exception(f"Custom TTS async execution failed: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
+            self.logger.error(
+                "Custom TTS async execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None)
+                or getattr(getattr(e, "response", None), "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )

@@ -19,6 +19,7 @@ import SvgColor from "src/components/svg-color";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { RESPONSE_CODES } from "src/utils/constants";
 import UseInEnvironmentDialog from "../UseInEnvironmentDialog";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const getKnowledgeRows = (payload) =>
   payload?.table_data ?? payload?.tableData ?? [];
@@ -27,10 +28,17 @@ const getKnowledgeTotal = (payload) =>
   payload?.total_rows ?? payload?.totalRows ?? 0;
 
 const KnowledgeBaseData = React.forwardRef(
-  ({ setHasData, setShowHelp, setCreateKnowledgeBase }, _ref) => {
+  (
+    { isVisible = true, setHasData, setShowHelp, setCreateKnowledgeBase },
+    _ref,
+  ) => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { role } = useAuthContext();
+    // A role not known yet holds nothing back: the server has the last word.
+    const canWrite = role
+      ? Boolean(RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role])
+      : true;
     const [selected, setSelected] = useState([]);
     const [rowSelection, setRowSelection] = useState({});
     const { mutate: retryKnowledgeBase, isPending: isRetryingKb } =
@@ -167,7 +175,7 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {formatNumberWithCommas(getValue())}
             </Typography>
           ),
@@ -182,7 +190,7 @@ const KnowledgeBaseData = React.forwardRef(
             <ProcessingStatusCell
               value={getValue()}
               data={row.original}
-              onRetry={handleRetryRow}
+              onRetry={canWrite ? handleRetryRow : undefined}
               retrying={isRetryingKb}
             />
           ),
@@ -198,7 +206,7 @@ const KnowledgeBaseData = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" sx={{ fontSize: 12 }}>
+                <Typography variant="body2" sx={{ fontSize: 11 }}>
                   {format(new Date(val), "dd/MM/yyyy, h:mm aaa")}
                 </Typography>
               );
@@ -214,13 +222,13 @@ const KnowledgeBaseData = React.forwardRef(
           meta: { flex: 1 },
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),
         },
       ],
-      [handleRetryRow, isRetryingKb],
+      [canWrite, handleRetryRow, isRetryingKb],
     );
 
     const handleRowClick = useCallback(
@@ -246,6 +254,9 @@ const KnowledgeBaseData = React.forwardRef(
         <Box
           sx={{
             display: "flex",
+            // On a phone the buttons take their own line below the search.
+            flexWrap: "wrap",
+            gap: 1,
             justifyContent: "space-between",
             alignItems: "center",
           }}
@@ -278,21 +289,21 @@ const KnowledgeBaseData = React.forwardRef(
                     tooltip:
                       selectedItems.length !== 1
                         ? "Select exactly one Knowledge Base"
-                        : selectedItems[0]?.status !== "Completed"
-                          ? "Wait for processing to finish"
-                          : "",
+                        : selectedItems[0]?.status === "NotStarted"
+                          ? "Add files to it first"
+                          : selectedItems[0]?.status !== "Completed"
+                            ? "Wait for processing to finish"
+                            : "",
                     onClick: () => setOpenEnvironmentChooser(true),
                   },
                   {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
-                    onClick: () => {
-                      if (
-                        RolePermission.KNOWLEDGE_BASE[PERMISSIONS.DELETE][role]
-                      ) {
-                        setOpenDelete(true);
-                      }
-                    },
+                    disabled: !canWrite,
+                    tooltip: canWrite
+                      ? ""
+                      : "Viewers can't delete knowledge bases. Ask a workspace admin for Member access.",
+                    onClick: () => setOpenDelete(true),
                   },
                 ]}
               />
@@ -312,20 +323,19 @@ const KnowledgeBaseData = React.forwardRef(
                 >
                   View Docs
                 </Button>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  disabled={isEntitlementBlocked}
-                  onClick={() => {
-                    if (
-                      RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role]
-                    ) {
-                      setCreateKnowledgeBase(true);
-                    }
-                  }}
+                <ViewerLock
+                  locked={!canWrite}
+                  title="Viewers can't create knowledge bases. Ask a workspace admin for Member access."
                 >
-                  Create Knowledge Base
-                </Button>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    disabled={isEntitlementBlocked || !canWrite}
+                    onClick={() => setCreateKnowledgeBase(true)}
+                  >
+                    Create Knowledge Base
+                  </Button>
+                </ViewerLock>
               </Box>
             )}
           </Box>
@@ -337,22 +347,24 @@ const KnowledgeBaseData = React.forwardRef(
           </Alert>
         )}
 
-        <DataTable
-          columns={columns}
-          data={items}
-          isLoading={isLoading}
-          rowCount={total}
-          rowSelection={rowSelection}
-          onRowSelectionChange={handleRowSelectionChange}
-          onRowClick={handleRowClick}
-          getRowId={(row) => row.id}
-          enableSelection
-          emptyMessage={
-            isEntitlementBlocked
-              ? "Knowledge Base requires an EE license key"
-              : "No knowledge bases found"
-          }
-        />
+        {isVisible && (
+          <DataTable
+            columns={columns}
+            data={items}
+            isLoading={isLoading}
+            rowCount={total}
+            rowSelection={rowSelection}
+            onRowSelectionChange={handleRowSelectionChange}
+            onRowClick={handleRowClick}
+            getRowId={(row) => row.id}
+            enableSelection
+            emptyMessage={
+              isEntitlementBlocked
+                ? "Knowledge Base requires an EE license key"
+                : "No knowledge bases found"
+            }
+          />
+        )}
 
         <DataTablePagination
           page={page}
@@ -390,6 +402,7 @@ export default KnowledgeBaseData;
 KnowledgeBaseData.displayName = "KnowledgeBaseData";
 
 KnowledgeBaseData.propTypes = {
+  isVisible: PropTypes.bool,
   setHasData: PropTypes.func,
   setShowHelp: PropTypes.func,
   setCreateKnowledgeBase: PropTypes.func,

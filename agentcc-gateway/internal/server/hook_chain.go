@@ -186,6 +186,7 @@ func (h *Handlers) chatPreRoute(w http.ResponseWriter, r *http.Request, rc *mode
 // A provider's failure is answered naming that provider (providerFailure).
 func (h *Handlers) failChat(w http.ResponseWriter, rc *models.RequestContext, err error) {
 	err = providerFailure(rc, err)
+	setAutoDiagnosticHeaders(w.Header(), rc)
 	setFailedChargeEvidenceHeaders(w, rc)
 	h.idempotencyFinish(rc, errorStatus(err), w.Header(), nil)
 	models.WriteErrorFromError(w, err)
@@ -221,6 +222,12 @@ func (h *Handlers) writeChatResponse(w http.ResponseWriter, rc *models.RequestCo
 	}
 	if apiErr := h.checkToolCalls(rc, rc.Response); apiErr != nil {
 		h.failChat(w, rc, apiErr)
+		return
+	}
+	// An edge revalidation the cache matched gets 304 Not Modified, after the
+	// same answer checks as a full cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
 		return
 	}
 	// The body is rendered up front only when the idempotency hook keeps it.

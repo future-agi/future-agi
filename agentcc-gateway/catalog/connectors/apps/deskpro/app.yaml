@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "deskpro"
-version: "1.0.0"
+version: "1.0.1"
 name: "Deskpro"
 description: "Multi-brand helpdesk supporting omnichannel ticketing, snippets, and self-service portals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.deskpro.com/developers/api-v2"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.deskpro.com/developers/api-v2"

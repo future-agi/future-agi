@@ -14,8 +14,10 @@ from simulate.serializers.run_policy import (
     SimulationRunPolicySerializer,
     SimulationRunPolicyWriteSerializer,
 )
+from simulate.services.credit_cap_migration import effective_dollar_cap
 from simulate.services.harness_usage import is_cloud_billing_active
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -83,9 +85,17 @@ class SimulationRunPolicyView(APIView):
         policy = SimulationRunPolicy.no_workspace_objects.filter(
             workspace=workspace
         ).first()
+        # The ceiling runs are held to: a row still in $0.01 credits reads converted.
+        max_run_credits = (
+            effective_dollar_cap(
+                policy.max_run_credits, migrated=policy.credit_unit_migrated
+            )
+            if policy
+            else None
+        )
         return Response(
             {
-                "max_run_credits": policy.max_run_credits if policy else None,
+                "max_run_credits": max_run_credits,
                 "updated_at": policy.updated_at if policy else None,
                 "can_edit": can_edit,
                 "billing_active": True,
@@ -115,11 +125,14 @@ class SimulationRunPolicyView(APIView):
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
         max_run_credits = request.validated_data["max_run_credits"]
+        refuse_limit_from_outdated_page(request, max_run_credits)
         policy, _ = SimulationRunPolicy.no_workspace_objects.update_or_create(
             workspace=workspace,
             defaults={
                 "organization": organization,
                 "max_run_credits": max_run_credits,
+                # The request is in $1.00 credits, whatever the row held before.
+                "credit_unit_migrated": True,
                 "updated_by": request.user,
             },
         )

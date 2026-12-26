@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cast-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "CAST AI"
 description: "Optimize Kubernetes costs with CAST AI autoscaling policies, node templates, and rebalancing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.cast.ai/v1/spec/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.cast.ai/v1/spec/"

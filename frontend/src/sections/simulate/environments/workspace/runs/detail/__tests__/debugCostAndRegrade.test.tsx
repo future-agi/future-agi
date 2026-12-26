@@ -6,7 +6,8 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import type { ReactNode } from "react";
 
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
-import { debugFailuresTooltip, formatCredits } from "../debugCostTooltip";
+import { mapDebugAnalysis } from "src/api/simulate-environments/runDetail";
+import { debugFailuresTooltip } from "../debugCostTooltip";
 
 const runEvaluationsAgain = vi.fn();
 vi.mock(
@@ -66,10 +67,33 @@ beforeEach(() => {
 });
 
 describe("debugFailuresTooltip (A2)", () => {
-  it("formats whole and fractional credits cleanly", () => {
-    expect(formatCredits(0.5)).toBe("0.5");
-    expect(formatCredits(24)).toBe("24");
-    expect(formatCredits(1240.4)).toBe("1,240");
+  // calculate_ai_credits (server) counts 100 a dollar; the run beside this
+  // button counts credits of $1.
+  it("shows the API's estimate, in cents, in the run's $1 credits", () => {
+    const tooltip = (cost: Record<string, unknown>) =>
+      debugFailuresTooltip({
+        canRun: true,
+        live: false,
+        debugBlocked: null,
+        analysis: mapDebugAnalysis({
+          status: "not_started",
+          cost: {
+            status: "estimated",
+            calls_count: 1,
+            already_run: false,
+            ...cost,
+          },
+        }) as never,
+      });
+    expect(tooltip({ credits: 24, credits_max: null })).toBe(
+      "Estimated 0.24 credits · 1 call",
+    );
+    expect(tooltip({ credits: 100, credits_max: 100 })).toBe(
+      "Estimated 1 credit · 1 call",
+    );
+    expect(tooltip({ credits: 0.4, credits_max: 130 })).toBe(
+      "Estimated 0.004–1.3 credits · 1 call",
+    );
   });
 
   it("shows refusal reason ahead of cost estimate", () => {
@@ -108,7 +132,7 @@ describe("debugFailuresTooltip (A2)", () => {
           },
         },
       }),
-    ).toBe("Estimated 8–24 credits · 16 calls");
+    ).toBe("Estimated 0.08–0.24 credits · 16 calls");
 
     expect(
       debugFailuresTooltip({
@@ -198,7 +222,8 @@ describe("TestRepairedBanner (A6)", () => {
           toolEvaluationAdded: false,
           regradeCallCount: 12,
           scenarioCount: 4,
-          estimatedCredits: 24,
+          // estimate_regrade_credits: 12 calls of one judged eval, $1 credits.
+          estimatedCredits: 0.24,
         }}
       />,
     );
@@ -213,12 +238,32 @@ describe("TestRepairedBanner (A6)", () => {
     ).toBeInTheDocument();
 
     const btn = screen.getByTestId("test-repaired-regrade-btn");
-    expect(btn).toHaveTextContent("Re-grade · ≈ 24 credits");
+    expect(btn).toHaveTextContent("Re-grade · ≈ 0.24 credits");
     await user.click(btn);
 
     expect(runEvaluationsAgain).toHaveBeenCalledWith("env-1", "ex-1", [
       "eval-1",
     ]);
+  });
+
+  it("never rounds a small price to 0: five calls of one code eval", () => {
+    renderWithProviders(
+      <TestRepairedBanner
+        envId="env-1"
+        executionId="ex-1"
+        canRegrade
+        regradeAvailable={{
+          changedEvals: [{ id: "eval-1", name: "Valid JSON" }],
+          toolEvaluationAdded: false,
+          regradeCallCount: 5,
+          scenarioCount: 5,
+          estimatedCredits: 0.0025,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("test-repaired-regrade-btn")).toHaveTextContent(
+      "Re-grade · ≈ 0.0025 credits",
+    );
   });
 
   it("triggers tool-only re-grade when only tool-call evaluation was turned on", async () => {
@@ -287,7 +332,7 @@ describe("ToolCheckWarningNote (A4)", () => {
     affectedCallCount: 2,
     affectedGoals: ["issue_refund"],
     message: "2 calls passed their checks, but may not have done the work.",
-    estimatedRegradeCredits: 20,
+    estimatedRegradeCredits: 0.2,
     regradeCallCount: 10,
   };
 
@@ -313,7 +358,7 @@ describe("ToolCheckWarningNote (A4)", () => {
 
     const regradeBtn = screen.getByTestId("tool-check-regrade-btn");
     expect(regradeBtn).toHaveTextContent(
-      "Turn on tool-call checks and re-grade · ≈ 20 credits",
+      "Turn on tool-call checks and re-grade · ≈ 0.2 credits",
     );
 
     await user.click(screen.getByTestId("tool-check-view-calls-btn"));

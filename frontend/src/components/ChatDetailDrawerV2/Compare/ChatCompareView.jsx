@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 
 import { transformToConversations } from "src/sections/test-detail/TestDetailDrawer/BasLineCompare/common";
+import CompareError from "src/sections/test-detail/TestDetailDrawer/BasLineCompare/CompareError";
 
 import CompareHeaderBar from "./CompareHeaderBar";
 import ChatCompareMetrics from "./ChatCompareMetrics";
@@ -15,18 +16,25 @@ import CompareScenarioSummary from "./CompareScenarioSummary";
 const ChatCompareView = ({ data, onBack }) => {
   const callExecutionId = data?.id;
 
-  const { data: compareData, isLoading } = useQuery({
+  const {
+    data: compareData,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ["chat-baseline-vs-replay", callExecutionId],
     queryFn: () =>
       axios.get(endpoints.testExecutions.compareExecutions(callExecutionId)),
     select: (response) => response?.data?.result,
     enabled: !!callExecutionId,
+    meta: { errorHandled: true },
   });
 
   const transcripts = useMemo(() => {
-    if (!compareData?.comparisonTranscripts) return null;
-    return transformToConversations(compareData.comparisonTranscripts);
-  }, [compareData?.comparisonTranscripts]);
+    if (!compareData?.comparison_transcripts) return null;
+    return transformToConversations(compareData.comparison_transcripts);
+  }, [compareData?.comparison_transcripts]);
 
   return (
     <Box
@@ -59,7 +67,11 @@ const ChatCompareView = ({ data, onBack }) => {
             than dominating the page. */}
         <CompareScenarioSummary data={data} />
 
-        <ChatCompareTranscript data={transcripts} isLoading={isLoading} />
+        {error && !compareData ? (
+          <CompareError error={error} onRetry={refetch} retrying={isFetching} />
+        ) : (
+          <ChatCompareTranscript data={transcripts} isLoading={isLoading} />
+        )}
       </Stack>
     </Box>
   );

@@ -33,6 +33,7 @@ const VapiPublicKeyField = ({ control, setValue }) => {
       />
       {saved ? (
         <Button
+          variant="outlined"
           size="small"
           color="error"
           onClick={() => {

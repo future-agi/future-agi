@@ -2,6 +2,7 @@
 // sheet narrows the grid to them (`New (6)`, the `system:row_ids` view
 // filter) and asks for a one-time reveal; the grid's datasource takes the
 // request after it renders those rows and scrolls to + flashes them.
+import { remapRowIds } from "../Versions/unsavedSelection";
 import { useDataGridViewStore } from "./useDataGridView";
 
 export const NEW_ROWS_LABEL = "New";
@@ -22,6 +23,18 @@ export function takeReveal(datasetId) {
   const ids = requests.get(datasetId) ?? null;
   requests.delete(datasetId);
   return ids;
+}
+
+/**
+ * A save turned temp ids (`imp-…`) into saved row ids: the `New (6)` view
+ * filter follows them, so the grid keeps showing the same rows.
+ */
+export function followSavedRows(datasetId, rowIdMap) {
+  const store = useDataGridViewStore.getState();
+  const view = store.view(datasetId);
+  if (!view.rowIds?.length || !rowIdMap) return;
+  if (!view.rowIds.some((id) => rowIdMap[id])) return;
+  store.patch(datasetId, { rowIds: remapRowIds(view.rowIds, rowIdMap) });
 }
 
 /** Scroll to and flash the rendered rows with these ids (AG Grid api). */

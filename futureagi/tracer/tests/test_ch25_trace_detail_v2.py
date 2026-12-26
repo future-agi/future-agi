@@ -507,13 +507,20 @@ class _FakeAnalytics:
 
 
 class _SequenceAnalytics:
-    """Return explicit per-query rows so the span-anchor phases stay visible."""
+    """Return explicit per-query rows so the span-anchor phases stay visible.
+
+    The header's read of the tags on the trace's own row is no such phase: it
+    is counted apart and finds no row, as for a trace nobody tagged."""
 
     def __init__(self, responses):
         self.responses = list(responses)
         self.query_calls = []
+        self.tag_reads = []
 
     def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
+        if "tag_trace_id" in (params or {}):
+            self.tag_reads.append(params)
+            return _FakeResult([])
         self.query_calls.append((query, params or {}, timeout_ms, kwargs))
         if not self.responses:
             raise AssertionError("unexpected ClickHouse query")
@@ -754,7 +761,48 @@ class TestV2TenantGate:
             )
 
         assert len(analytics.queries) == 1
-        assert "LIMIT 1001" in analytics.queries[0]
+        assert "LIMIT 10001" in analytics.queries[0]
+
+    def test_span_bound_counts_only_the_live_spans_of_the_project_served(self):
+        started = datetime(2026, 1, 1, tzinfo=UTC)
+
+        def identity(span_id, project_id="P2", deleted=0, version=20):
+            return {
+                "project_id": project_id,
+                "trace_id": "T1",
+                "span_id": span_id,
+                "start_time": started,
+                "latest_is_deleted": deleted,
+                "latest_version": version,
+                "has_superseded_rows": 0,
+            }
+
+        analytics = _SequenceAnalytics(
+            [
+                [
+                    *(identity(f"gone-{index}", deleted=1) for index in range(1000)),
+                    *(
+                        identity(f"copy-{index}", project_id="P1", version=10)
+                        for index in range(1000)
+                    ),
+                    identity("S1"),
+                ],
+                [_root_span_row(project_id="P2", start_time=started)],
+                [],
+            ]
+        )
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1", "P2"],
+            trace_id="T1",
+            deadline_ms=1000,
+        )
+
+        assert detail.project_id == "P2"
+        assert [span["id"] for span in detail.spans] == ["S1"]
+        # The deleted spans are not served, yet the recording gate knows of them.
+        assert detail.has_unserved_span_rows
 
     def test_cross_project_trace_collision_serves_newest_copy(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -976,8 +1024,15 @@ class TestV2TenantGate:
             "ev_leaf_overflow": "throw",
             "ev_timeout_overflow": "throw",
             "ev_timeout_leaf_overflow": "throw",
+            "ev_set_overflow": "throw",
+            "ev_group_by_overflow": "throw",
+            "ev_result_overflow": "throw",
+            "ev_distinct_overflow": "throw",
             "ev_final": 0,
             "ev_table_filters": "{}",
+            "ev_limit": 0,
+            "ev_offset": 0,
+            "ev_result_filter": "",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:
@@ -1003,7 +1058,9 @@ class TestV2TenantGate:
         assert len(analytics.query_calls) == 4
         probe_call = analytics.query_calls[3]
         probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
-        assert probe_sql == simulation_recordings.capped_candidate_probe_statement()
+        assert probe_sql == (
+            simulation_recordings.capped_candidate_probe_statement(provider_ids=False)
+        )
         assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
         assert probe_kwargs["settings"]["max_result_rows"] == 2
         # The server is asked to stop the probe at what is left of the wall.

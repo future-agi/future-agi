@@ -53,7 +53,7 @@ const RequestRoutesCard = () => {
             endIcon={
               <Iconify
                 icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-                width={18}
+                width={16}
               />
             }
             sx={{ flexShrink: 0 }}

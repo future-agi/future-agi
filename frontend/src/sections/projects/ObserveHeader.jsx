@@ -35,13 +35,27 @@ import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { PROJECT_SOURCE } from "src/utils/constants";
 import {
+  canRunPassiveListRefresh,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The rule form brings the filter panels with it; people who may only read
+// the workspace never load it (the server refuses them the rules too).
+const ProjectAutomationRules = lazyWithRetry(
+  () => import("./project-automation-rules"),
+);
 
 const parseUrlFilterArray = (raw) => {
   if (!raw) return [];
@@ -78,6 +92,8 @@ const ObserveHeader = ({
   const [isAggregationRefreshing, setIsAggregationRefreshing] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
+  const currentPageRef = useRef(1);
+  const lastInteractionAtRef = useRef(0);
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
   );
@@ -90,8 +106,10 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
+  const { canEdit } = useObserveProjectPermissions();
 
-  const { data: projectDetail } = useGetProjectDetails(observeId, false);
+  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
+    useGetProjectDetails(observeId, false);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
@@ -106,6 +124,19 @@ const ObserveHeader = ({
   const isLLMTracingTab = currentPath.includes("/llm-tracing");
   const isSessionsTab = currentPath.includes("/sessions");
   const isUsersTab = currentPath.includes("/users");
+  const activeObserveTab =
+    selectedTab ??
+    headerConfig?.selectedTab ??
+    new URLSearchParams(location.search || "").get("selectedTab") ??
+    "trace";
+  const isConfirmedNonSimulatorProject =
+    Boolean(projectDetail) &&
+    !projectDetailIsPlaceholder &&
+    projectDetail.source !== PROJECT_SOURCE.SIMULATOR;
+  const passiveTraceRefreshEnabled =
+    isLLMTracingTab &&
+    isConfirmedNonSimulatorProject &&
+    (activeObserveTab === "trace" || activeObserveTab === "traces");
 
   const handleBack = () => {
     if (window.history.length > 2) {
@@ -124,6 +155,36 @@ const ObserveHeader = ({
 
   useEffect(() => {
     let intervalId;
+    const dispatchPassiveRefresh = (reason) => {
+      if (currentPageRef.current > 1) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      if (
+        reason === "interval" &&
+        lastInteractionAtRef.current > 0 &&
+        Date.now() - lastInteractionAtRef.current <
+          PASSIVE_LIST_REFRESH_INTERVAL_MS
+      ) {
+        return;
+      }
+      if (
+        reason !== "interval" &&
+        !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+      ) {
+        return;
+      }
+      markPassiveListRefresh();
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId, passive: true, target: "trace", reason },
+        }),
+      );
+    };
+
     if (autoRefresh) {
       intervalId = setInterval(() => {
         // Keep the current rows painted while their same-query replacement is
@@ -139,17 +200,59 @@ const ObserveHeader = ({
           }),
         );
       }, 10000);
+      return () => {
+        if (intervalId) {
+          clearInterval(intervalId);
+        }
+      };
     }
+
+    // Passive trace freshness applies only to non-simulator Trace lists.
+    // Simulator voice calls, Users, Sessions, and Spans must not receive
+    // unsolicited background refreshes when auto-refresh is off.
+    if (!passiveTraceRefreshEnabled) {
+      return undefined;
+    }
+
+    const markUserInteraction = () => {
+      lastInteractionAtRef.current = Date.now();
+    };
+    // Even when 10s polling is off, keep page 1 fresh for newly ingested traces
+    // on a lower-frequency passive cadence (when idle) and when the tab regains focus.
+    intervalId = setInterval(
+      () => dispatchPassiveRefresh("interval"),
+      PASSIVE_LIST_REFRESH_INTERVAL_MS,
+    );
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        dispatchPassiveRefresh("visibility");
+      }
+    };
+    const handleWindowFocus = () => dispatchPassiveRefresh("focus");
+    window.addEventListener("pointerdown", markUserInteraction, {
+      passive: true,
+    });
+    window.addEventListener("keydown", markUserInteraction, { passive: true });
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
     return () => {
       if (intervalId) {
         clearInterval(intervalId);
       }
+      window.removeEventListener("pointerdown", markUserInteraction);
+      window.removeEventListener("keydown", markUserInteraction);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
     };
-  }, [autoRefresh, observeId]);
+  }, [autoRefresh, observeId, passiveTraceRefreshEnabled]);
 
   useEffect(() => {
     const handlePageChanged = (event) => {
-      if (Number(event?.detail?.page) > 1) setAutoRefresh(false);
+      const nextPage = Number(event?.detail?.page);
+      if (Number.isFinite(nextPage) && nextPage >= 1) {
+        currentPageRef.current = nextPage;
+      }
+      if (nextPage > 1) setAutoRefresh(false);
     };
     window.addEventListener(OBSERVE_PAGE_CHANGED_EVENT, handlePageChanged);
     return () =>
@@ -157,6 +260,7 @@ const ObserveHeader = ({
   }, [setAutoRefresh]);
 
   useEffect(() => {
+    currentPageRef.current = 1;
     setLastUpdated(null);
     aggregationRefreshSourcesRef.current.clear();
     setIsAggregationRefreshing(false);
@@ -307,24 +411,35 @@ const ObserveHeader = ({
   const handleBoundedCsvExport = useCallback(async () => {
     if (!observeId || isExportingCsv) return;
     const isSessionsExport = text === "Sessions";
+    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    // A voice project lists its calls, whichever of Trace and Spans is pressed.
+    const isSpansExport =
+      !isSessionsExport &&
+      activeTab === "spans" &&
+      projectDetail?.source !== PROJECT_SOURCE.SIMULATOR;
     const endpoint = isSessionsExport
       ? endpoints.project.projectSessionListExport
-      : endpoints.project.getTraceForObserveExport;
+      : isSpansExport
+        ? endpoints.project.getSpansForObserveExport
+        : endpoints.project.getTraceForObserveExport;
     if (!endpoint) return;
 
     const searchParams = new URLSearchParams(
       location.search || window.location.search,
     );
-    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
     const localFilters = isSessionsExport
-      ? (filterSession ?? headerConfig?.filterSession)
-      : activeTab === "span"
-        ? (filterSpan ?? headerConfig?.filterSpan)
-        : (filterTrace ?? headerConfig?.filterTrace);
+      ? filterSession ?? headerConfig?.filterSession
+      : isSpansExport
+        ? filterSpan ?? headerConfig?.filterSpan
+        : filterTrace ?? headerConfig?.filterTrace;
+    // The Spans tab hands over every filter of its list, so nothing is added.
+    const hasListFilters = isSpansExport && Array.isArray(localFilters);
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
-      typeof getViewConfig === "function" ? getViewConfig() : null;
+      !hasListFilters && typeof getViewConfig === "function"
+        ? getViewConfig()
+        : null;
     if (
       combinedFilters.length === 0 &&
       Array.isArray(viewConfig?.filters) &&
@@ -339,11 +454,11 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
     }
-    if (combinedFilters.length === 0) {
+    if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
-        : activeTab === "span"
-          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+        : isSpansExport
+          ? ["primarySpanFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
         const parsed = parseUrlFilterArray(searchParams.get(key));
@@ -375,7 +490,11 @@ const ObserveHeader = ({
           .trim()
           .replace(/[^a-zA-Z0-9._-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "project";
-      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const fileSlug = isSessionsExport
+        ? "sessions"
+        : isSpansExport
+          ? "spans"
+          : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -414,6 +533,7 @@ const ObserveHeader = ({
     location.search,
     observeId,
     projectDetail?.name,
+    projectDetail?.source,
     selectedTab,
     text,
   ]);
@@ -430,14 +550,19 @@ const ObserveHeader = ({
         sx={{ minHeight: 38 }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
-        <Box display="flex" alignItems="center" gap={1.5}>
+        <Box
+          display="flex"
+          alignItems="center"
+          gap={1.5}
+          flexWrap={isLLMTracingTab || canEdit ? "wrap" : undefined}
+        >
           {/* Back button */}
           <Button
             variant="outlined"
             size="small"
             onClick={handleBack}
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
             /* Never squeezed by the row: the icon and label stay inside its border. */
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -503,7 +628,7 @@ const ObserveHeader = ({
                 sx={{
                   paddingX: theme.spacing(1),
                   paddingBottom: theme.spacing(0.5),
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                 }}
@@ -579,7 +704,18 @@ const ObserveHeader = ({
               linkedAgent={projectDetail.linked_agent ?? null}
             />
           )}
+          {observeId && projectDetail && canEdit && (
+            <React.Suspense fallback={null}>
+              <ProjectAutomationRules
+                key={`automation-rules-${observeId}`}
+                projectId={observeId}
+              />
+            </React.Suspense>
+          )}
 
+          {isLLMTracingTab && observeId && projectDetail && (
+            <ProjectChangesLink projectId={observeId} origin="observe" />
+          )}
           {/* Show simulation calls toggle — moved to Display panel */}
         </Box>
 
@@ -598,12 +734,12 @@ const ObserveHeader = ({
             >
               <Iconify
                 icon="solar:clock-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   whiteSpace: "nowrap",
@@ -658,7 +794,7 @@ const ObserveHeader = ({
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   color: "text.primary",
@@ -740,7 +876,7 @@ const ObserveHeader = ({
                 {isAggregationRefreshing ? (
                   <CircularProgress size={14} />
                 ) : (
-                  <Iconify icon="solar:refresh-linear" width={16} />
+                  <Iconify icon="solar:refresh-linear" width={14} />
                 )}
               </ObserveIconButton>
             </CustomTooltip>
@@ -770,7 +906,7 @@ const ObserveHeader = ({
                     ) : (
                       <Iconify
                         icon="solar:download-minimalistic-linear"
-                        width={16}
+                        width={14}
                       />
                     )}
                   </ObserveIconButton>
@@ -792,7 +928,7 @@ const ObserveHeader = ({
                   window.open(handleDocLink(), "_blank", "noopener,noreferrer")
                 }
               >
-                <Iconify icon="solar:document-text-linear" width={16} />
+                <Iconify icon="solar:document-text-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
@@ -805,7 +941,7 @@ const ObserveHeader = ({
               type="black"
             >
               <ObserveIconButton size="small" onClick={handleProjectSelect}>
-                <Iconify icon="solar:settings-linear" width={16} />
+                <Iconify icon="solar:settings-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
@@ -815,7 +951,7 @@ const ObserveHeader = ({
                 size="small"
                 onClick={() => setOpenShareUrl(true)}
               >
-                <Iconify icon="solar:share-linear" width={16} />
+                <Iconify icon="solar:share-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
           </Box>

@@ -6,8 +6,11 @@ import {
   ListItemText,
   Menu,
   MenuItem,
+  Tooltip,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 export const VOICE_ACTIONS = [
   { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
@@ -25,9 +28,19 @@ export const VOICE_ACTIONS = [
   },
 ];
 
+// The actions that write, which the server refuses a Viewer: they stay
+// listed, switched off, and say why, as in the trace window. Annotate also
+// reads what others noted, so it opens for everyone.
+const VIEWER_OFF_ACTIONS = {
+  queue: "add to an annotation queue",
+  dataset: "add to a dataset",
+  tags: "add tags",
+};
+
 const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef(null);
+  const isViewer = !useCanStartRuns();
 
   return (
     <>
@@ -45,7 +58,7 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
           borderColor: "divider",
           borderRadius: "4px",
           bgcolor: "background.paper",
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 500,
           fontFamily: "'Inter', sans-serif",
           color: "text.primary",
@@ -57,9 +70,9 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
           },
         }}
       >
-        <Iconify icon="solar:bolt-linear" width={14} />
+        <Iconify icon="solar:bolt-linear" width={13} />
         <span>Actions</span>
-        <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={11} />
       </ButtonBase>
 
       <Menu
@@ -74,30 +87,60 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
               minWidth: 240,
               mt: 0.5,
               borderRadius: "8px",
-              "& .MuiMenuItem-root": { fontSize: 12, py: 0.75, px: 1.25 },
+              "& .MuiMenuItem-root": { fontSize: 11, py: 0.75, px: 1.25 },
             },
           },
         }}
+        // Arrow keys reach a Viewer's switched-off items and their reason.
+        MenuListProps={{ disabledItemsFocusable: isViewer }}
       >
-        {actions.map((a) => (
-          <MenuItem
-            key={a.id}
-            onClick={() => {
-              setOpen(false);
-              onAction?.(a.id);
-            }}
-            dense
-          >
-            <ListItemIcon sx={{ minWidth: 0, mr: 1 }}>
-              <Iconify icon={a.icon} width={16} />
-            </ListItemIcon>
-            <ListItemText
-              primaryTypographyProps={{ fontSize: 12, fontWeight: 500 }}
+        {actions.map((a) => {
+          const off = isViewer && VIEWER_OFF_ACTIONS[a.id];
+          // aria-disabled keeps the item focusable and under the pointer, so
+          // its reason can be read; a click or Enter does nothing.
+          const item = (
+            <MenuItem
+              key={a.id}
+              aria-disabled={off ? true : undefined}
+              disableRipple={Boolean(off)}
+              onClick={() => {
+                if (off) return;
+                setOpen(false);
+                onAction?.(a.id);
+              }}
+              dense
+              sx={
+                off
+                  ? {
+                      opacity: (theme) => theme.palette.action.disabledOpacity,
+                      cursor: "default",
+                      "&:hover": { backgroundColor: "transparent" },
+                    }
+                  : undefined
+              }
             >
-              {a.label}
-            </ListItemText>
-          </MenuItem>
-        ))}
+              <ListItemIcon>
+                <Iconify icon={a.icon} width={14} />
+              </ListItemIcon>
+              <ListItemText
+                primaryTypographyProps={{ fontSize: 11, fontWeight: 500 }}
+              >
+                {a.label}
+              </ListItemText>
+            </MenuItem>
+          );
+          if (!off) return item;
+          return (
+            <Tooltip
+              key={a.id}
+              title={viewerCant(off)}
+              placement="left"
+              describeChild
+            >
+              {item}
+            </Tooltip>
+          );
+        })}
       </Menu>
     </>
   );

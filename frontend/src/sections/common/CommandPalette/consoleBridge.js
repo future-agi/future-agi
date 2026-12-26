@@ -95,7 +95,7 @@ export const consoleLinks = ({ viewer = false } = {}) =>
     label,
     keywords: ["console", "omega", "chat", "agents", href],
     ...(viewer ? { hint: VIEWER_SWITCHER_DETAIL } : {}),
-    icon: "mdi:robot-outline",
+    icon: "solar:bot-linear",
     href,
     // Listed in Recent only while the Console is still offered.
     requiresLiveRegistration: true,
@@ -173,7 +173,7 @@ export function useConsolePaletteBridge({
           label: c.title,
           keywords: c.keywords ?? [],
           hint: c.group,
-          icon: "mdi:robot-outline",
+          icon: "solar:bot-linear",
           requiresLiveRegistration: true,
           run: () => runInConsole(c.id),
         })),

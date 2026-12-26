@@ -29,7 +29,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { useAddQueueItems } from "src/api/annotation-queues/annotation-queues";
@@ -87,7 +87,6 @@ import DateRangePill, {
 import FilterChips from "src/sections/projects/LLMTracing/FilterChips";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import { apiPath } from "src/api/contracts/api-surface";
-import { ModelHubDevelopsGetDatasetTableListResponse } from "src/generated/api-contracts/api.zod";
 import { useDashboardFilterValues } from "src/hooks/useDashboards";
 import {
   getPickerOptionLabel,
@@ -120,7 +119,11 @@ import {
   SESSION_DATE_FILTER_COLUMN,
 } from "./add-items-session-utils";
 import "src/styles/clean-data-table.css";
+import { isPairwiseQueue } from "../constants";
 import { summarizeAddResults, addResultToast } from "./add-items-results";
+import AddPairDialog from "./add-pair-dialog";
+import PairSelectionFooter from "./pair-selection-footer";
+import { pairSourceLabel, toPairSource } from "./pair-sources";
 import {
   ExactSelectorContinuationNotice,
   useExactSelectorDataSource,
@@ -188,7 +191,7 @@ function hasAppliedAnnotatorFilter(filters) {
   );
 }
 
-export function SelectionCheckboxNudge({ selectionCount }) {
+export function SelectionCheckboxNudge({ selectionCount, isPairwise = false }) {
   if (selectionCount > 0) return null;
 
   return (
@@ -203,7 +206,9 @@ export function SelectionCheckboxNudge({ selectionCount }) {
       }}
     >
       <Typography variant="body2" fontWeight={600}>
-        Use the checkbox column to select rows before adding them to this queue.
+        {isPairwise
+          ? "Use the checkbox column to tick the two rows to compare."
+          : "Use the checkbox column to select rows before adding them to this queue."}
       </Typography>
     </Alert>
   );
@@ -211,6 +216,7 @@ export function SelectionCheckboxNudge({ selectionCount }) {
 
 SelectionCheckboxNudge.propTypes = {
   selectionCount: PropTypes.number.isRequired,
+  isPairwise: PropTypes.bool,
 };
 
 export function buildAnnotatorFilterChipLabelMap(annotatorOptions = []) {
@@ -584,25 +590,23 @@ export const assertExactEnumerationComplete = ({ hasMore, sourceLabel }) => {
   );
 };
 
+// The most rows the dataset table answers in one page. It cuts a larger
+// request, so the page count follows the server's `has_more`.
+const DATASET_ENUMERATION_ROWS = 500;
+
 const parseDatasetEnumerationPage = (response) => {
-  const parsed = ModelHubDevelopsGetDatasetTableListResponse.parse(
-    response?.data,
-  );
-  if (parsed.status !== true) {
-    throw new Error("Dataset list response was not successful");
+  // Only what the enumeration needs is checked. The generated schema of the
+  // whole answer also refuses values the server does send, such as the null
+  // `failure_reason` of every dataset that has not failed.
+  const { status, result } = response?.data ?? {};
+  if (status !== true || !Array.isArray(result?.table)) {
+    throw new Error("Could not read the rows of this dataset. Try again.");
   }
-  const result = parsed.result;
-  if (!Array.isArray(result.table)) {
-    throw new Error("Dataset list response is missing table rows");
+  const { total_rows: totalRows, has_more: hasMore } = result.metadata ?? {};
+  if (!Number.isInteger(totalRows) || totalRows < 0) {
+    throw new Error("Could not count the rows of this dataset. Try again.");
   }
-  if (
-    !result.metadata ||
-    !Number.isInteger(result.metadata.total_rows) ||
-    result.metadata.total_rows < 0
-  ) {
-    throw new Error("Dataset list response is missing an exact row count");
-  }
-  return { rows: result.table, totalRows: result.metadata.total_rows };
+  return { rows: result.table, totalRows, hasMore };
 };
 
 async function fetchAllDatasetRowIds(
@@ -615,8 +619,9 @@ async function fetchAllDatasetRowIds(
   const validFilters = (filters || [])
     .filter(validateFilter)
     .map(transformFilter);
-  const allIds = [];
+  const allIds = new Set();
   let page = 0;
+  let readRows = 0;
   let hasMore = true;
 
   while (hasMore && page < MAX_PAGINATION_PAGES) {
@@ -626,29 +631,41 @@ async function fetchAllDatasetRowIds(
       validFilters,
       [],
       search || "",
-      { enabled: true, staleTime: 30000, pageSize: DATASET_ROWS_LIMIT },
+      { enabled: true, staleTime: 0, pageSize: DATASET_ENUMERATION_ROWS },
     );
-    const data = await queryClient.fetchQuery(queryOptions);
-    const { rows, totalRows } = parseDatasetEnumerationPage(data);
+    const data = await queryClient.fetchQuery({
+      ...queryOptions,
+      // The grid caches pages of another size under the same key.
+      queryKey: [...queryOptions.queryKey, "all-row-ids"],
+    });
+    const {
+      rows,
+      totalRows,
+      hasMore: moreOnServer,
+    } = parseDatasetEnumerationPage(data);
 
     rows.forEach((row) => {
       if (typeof row?.row_id !== "string" || row.row_id.length === 0) {
         throw new Error("Dataset list returned a row without an identity");
       }
       if (!excludedIds.has(row.row_id)) {
-        allIds.push(row.row_id);
+        allIds.add(row.row_id);
       }
     });
 
     page += 1;
-    hasMore = page * DATASET_ROWS_LIMIT < totalRows;
+    readRows += rows.length;
+    hasMore =
+      typeof moreOnServer === "boolean" ? moreOnServer : readRows < totalRows;
     if (hasMore && rows.length === 0) {
       throw new Error("Dataset list pagination did not make progress");
     }
+    // Too many rows for the page limit: say so now, not after every page.
+    if (page === 1 && totalRows > MAX_PAGINATION_PAGES * rows.length) break;
   }
 
   assertExactEnumerationComplete({ hasMore, sourceLabel: "dataset rows" });
-  return allIds;
+  return Array.from(allIds);
 }
 
 const SPAN_ROWS_LIMIT = 20;
@@ -675,6 +692,11 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
   const { mutate: addItems, isPending } = useAddQueueItems();
   const queryClient = useQueryClient();
   const isDefaultQueue = !!queue?.is_default;
+  // A pairwise queue takes the same rows two by two. The first one can be kept
+  // as A, so that B may come from another dataset, project or run.
+  const isPairwise = isPairwiseQueue(queue);
+  const [keptPairSource, setKeptPairSource] = useState(null);
+  const [pairByIdOpen, setPairByIdOpen] = useState(false);
 
   const selectionCountIsLowerBound =
     selectionMode === "selectAll" &&
@@ -887,7 +909,26 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
   const handleClose = () => {
     setSourceType(null);
     resetSelection();
+    setKeptPairSource(null);
+    setPairByIdOpen(false);
     onClose();
+  };
+
+  const tickedPairSources = () => {
+    let sourceIds = Array.from(selectedIds);
+    if (sourceType === "observation_span") {
+      try {
+        sourceIds = spanSourceIdsFromPhysicalRowIds(sourceIds);
+      } catch (error) {
+        // Two ticked rows that the server could not tell apart.
+        return { sources: [], problem: error.message };
+      }
+    }
+    return {
+      sources: sourceIds.map((sourceId) =>
+        toPairSource({ sourceType, sourceId, projectId: selectedProjectId }),
+      ),
+    };
   };
 
   const sourceLabel =
@@ -931,6 +972,17 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
           onClose={handleClose}
           onSelect={setSourceType}
           isDefaultQueue={isDefaultQueue}
+          isPairwise={isPairwise}
+          keptPairSource={keptPairSource}
+          onAddPairById={() => setPairByIdOpen(true)}
+        />
+      )}
+      {pairByIdOpen && (
+        <AddPairDialog
+          queueId={queueId}
+          queue={queue}
+          onAdded={handleClose}
+          onClose={() => setPairByIdOpen(false)}
         />
       )}
 
@@ -973,7 +1025,7 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
                 aria-label="Back to sources"
                 onClick={handleBack}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
               </IconButton>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h6" noWrap sx={{ minWidth: 0 }}>
@@ -986,7 +1038,7 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
             </Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <IconButton aria-label="Close" onClick={handleClose}>
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             </Box>
           </Box>
@@ -1007,7 +1059,10 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
                 automatically, and you can add items from any selected source.
               </Alert>
             )}
-            <SelectionCheckboxNudge selectionCount={selectionCount} />
+            <SelectionCheckboxNudge
+              selectionCount={selectionCount}
+              isPairwise={isPairwise}
+            />
             {sourceType === "dataset_row" && (
               <DatasetRowSelector
                 onSetSelection={handleSetSelection}
@@ -1056,40 +1111,54 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
               flexShrink: 0,
             }}
           >
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ flex: "1 1 220px", minWidth: 0 }}
-            >
-              {selectionCount === 0
-                ? "No rows selected"
-                : `${selectionCountLabel} selected`}
-            </Typography>
-            <Button
-              variant="outlined"
-              color="primary"
-              onClick={handleClose}
-              disabled={isPending || isResolving}
-              sx={{ minWidth: 140, flexShrink: 0 }}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="contained"
-              color="primary"
-              onClick={handleSubmit}
-              disabled={selectionCount === 0 || isPending || isResolving}
-              startIcon={
-                isPending || isResolving ? (
-                  <CircularProgress size={16} />
-                ) : undefined
-              }
-              sx={{ minWidth: 140, flexShrink: 0 }}
-            >
-              {selectionCount > 0
-                ? `(${selectionCountLabel}) Add to queue`
-                : "Add to queue"}
-            </Button>
+            {isPairwise ? (
+              <PairSelectionFooter
+                queueId={queueId}
+                {...tickedPairSources()}
+                selectedAll={selectionMode === "selectAll"}
+                keptSource={keptPairSource}
+                onKeepSource={setKeptPairSource}
+                onAdded={handleClose}
+                onCancel={handleClose}
+              />
+            ) : (
+              <>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ flex: "1 1 220px", minWidth: 0 }}
+                >
+                  {selectionCount === 0
+                    ? "No rows selected"
+                    : `${selectionCountLabel} selected`}
+                </Typography>
+                <Button
+                  variant="outlined"
+                  color="primary"
+                  onClick={handleClose}
+                  disabled={isPending || isResolving}
+                  sx={{ minWidth: 140, flexShrink: 0 }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={handleSubmit}
+                  disabled={selectionCount === 0 || isPending || isResolving}
+                  startIcon={
+                    isPending || isResolving ? (
+                      <CircularProgress size={16} />
+                    ) : undefined
+                  }
+                  sx={{ minWidth: 140, flexShrink: 0 }}
+                >
+                  {selectionCount > 0
+                    ? `(${selectionCountLabel}) Add to queue`
+                    : "Add to queue"}
+                </Button>
+              </>
+            )}
           </Box>
         </Box>
       )}
@@ -1107,7 +1176,14 @@ AddItemsDialog.propTypes = {
 // ---------------------------------------------------------------------------
 // Source Type Selection (Step 1)
 // ---------------------------------------------------------------------------
-function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
+function SourceTypeSelection({
+  onSelect,
+  onClose,
+  isDefaultQueue,
+  isPairwise,
+  keptPairSource,
+  onAddPairById,
+}) {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", flex: 1 }}>
       <Box
@@ -1128,8 +1204,8 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
             }}
             src="/assets/icons/ic_close.svg"
           />
@@ -1146,15 +1222,16 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
         }}
       >
         <Typography variant="h5" sx={{ mb: 1 }}>
-          Add items to this queue
+          {isPairwise ? "Add a pair to this queue" : "Add items to this queue"}
         </Typography>
         <Typography
           variant="body2"
           color="text.secondary"
           sx={{ mb: 4, textAlign: "center" }}
         >
-          Pick where items come from: datasets, traces, spans, sessions or
-          simulations. Items you add wait here for people to annotate.{" "}
+          {isPairwise
+            ? "Pick where the two sources come from: datasets, traces, spans, sessions or simulations. People compare them as A and B."
+            : "Pick where items come from: datasets, traces, spans, sessions or simulations. Items you add wait here for people to annotate."}{" "}
           <Typography
             component="a"
             variant="body2"
@@ -1174,6 +1251,15 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
           >
             This default queue auto-receives direct annotations for its default
             source, but you can add items from any source here.
+          </Alert>
+        )}
+        {keptPairSource && (
+          <Alert
+            severity="info"
+            variant="outlined"
+            sx={{ width: "100%", maxWidth: 560, mb: 2 }}
+          >
+            A is {pairSourceLabel(keptPairSource)}. Pick where B comes from.
           </Alert>
         )}
 
@@ -1233,19 +1319,19 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
                   <SvgColor
                     src={src.icon}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: "primary.main",
                     }}
                   />
                 ) : (
-                  <Iconify icon={src.icon} width={16} color="primary.main" />
+                  <Iconify icon={src.icon} width={14} color="primary.main" />
                 )}
               </Box>
               <Box component="span" sx={{ flex: 1 }}>
                 <Typography
                   component="span"
-                  sx={{ display: "block", fontSize: 12, fontWeight: 600 }}
+                  sx={{ display: "block", fontSize: 11, fontWeight: 600 }}
                 >
                   {src.label}
                 </Typography>
@@ -1256,12 +1342,17 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
               {src.enabled && (
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
               )}
             </ButtonBase>
           ))}
+          {isPairwise && !keptPairSource && (
+            <Button onClick={onAddPairById} sx={{ alignSelf: "center" }}>
+              Enter two IDs instead
+            </Button>
+          )}
         </Box>
       </Box>
     </Box>
@@ -1272,6 +1363,9 @@ SourceTypeSelection.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
   isDefaultQueue: PropTypes.bool,
+  isPairwise: PropTypes.bool,
+  keptPairSource: PropTypes.object,
+  onAddPairById: PropTypes.func,
 };
 
 // ---------------------------------------------------------------------------
@@ -1401,7 +1495,7 @@ function StatusBar({ api }) {
   }, [api]);
 
   return (
-    <Box sx={{ px: 2, py: 1, fontSize: 12, color: "text.secondary" }}>
+    <Box sx={{ px: 2, py: 1, fontSize: 11, color: "text.secondary" }}>
       Showing Rows: {loadedRows} /{" "}
       {totalRowsIsLowerBound ? "Matching Rows: at least" : "Total Rows:"}{" "}
       {totalRows}
@@ -1879,7 +1973,7 @@ export function DatasetRowSelector({
                     <Iconify
                       icon="solar:magnifier-linear"
                       sx={{ color: "text.disabled" }}
-                      width={16}
+                      width={14}
                     />
                   </InputAdornment>
                 ),
@@ -2514,8 +2608,8 @@ function TraceSelector({
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -2641,7 +2735,11 @@ function TraceSelector({
             visible={
               simCallMeta.isAllOnPageSelected && voiceSelectAllState.hasMore
             }
-            visibleCount={simCallMeta.currentPageSize}
+            // The calls that are added: one without a trace id is not.
+            visibleCount={
+              simCallMeta.selectedCount ?? simCallMeta.currentPageSize
+            }
+            pageRowCount={simCallMeta.currentPageSize}
             totalMatching={voiceSelectAllState.totalCount}
             totalMatchingIsLowerBound={
               voiceSelectAllState.totalCountIsLowerBound
@@ -2658,6 +2756,12 @@ function TraceSelector({
                 projectVersionId: versionId || undefined,
                 filters: stripUiFilterKeys(validatedFilters || []),
               });
+              // Every call is selected now, not those "on this page": the
+              // banner goes, as it does over the other tables.
+              setSimCallMeta((meta) => ({
+                ...meta,
+                isAllOnPageSelected: false,
+              }));
             }}
           />
           <CallLogsGrid
@@ -3215,8 +3319,8 @@ function SpanSelector({ onSetSelection, onSelectAll, onProjectChange }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -3596,7 +3700,7 @@ function SessionSelector({ onSetSelection, onSelectAll, onProjectChange }) {
       suppressSizeToFit: false,
       cellStyle: {
         padding: "0px 20px",
-        fontSize: "12px",
+        fontSize: "11px",
         height: "100%",
       },
     }),
@@ -3847,8 +3951,8 @@ function SessionSelector({ onSetSelection, onSelectAll, onProjectChange }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -4954,8 +5058,8 @@ function SimulationSelector({ onSetSelection }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />

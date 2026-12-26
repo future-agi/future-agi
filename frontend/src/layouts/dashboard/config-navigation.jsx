@@ -7,19 +7,40 @@ import {
   useWorkspacesList,
 } from "src/api/workspaces/list";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { SKILLS_NAV_ICON } from "src/sections/skills/components/skillIcons";
 import { agentsSidebarPath } from "src/sections/agent-playground/agentsTabs";
 import { usePathname } from "src/routes/hooks";
 import { HELP_LINK } from "src/config-global";
 import SvgColor from "src/components/svg-color";
+import { addIcon } from "@iconify/react";
 import Iconify from "src/components/iconify";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
+import { isAuditLogConfigured } from "src/api/develop/dataset-access";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { useMCPStatus } from "src/sections/gateway/mcp/hooks/useMCPConfig";
+import { releaseSwitchesOff } from "src/sections/gateway/mcp/hooks/useMCPReleaseFeatures";
+import { gatewayNavIcon } from "src/sections/gateway/shell/gateway-icons";
+import { gatewayRailGroups } from "src/sections/gateway/shell/gateway-rail";
+import { useManagedModelsStatus } from "src/sections/gateway/models/hooks/useManagedModels";
+import { isGatewayPath } from "src/sections/omega/shell/products";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
-import { withAgentInfrastructure } from "src/sections/omega/shell/agent-infrastructure-nav";
+import {
+  OMEGA_SWITCH,
+  omegaConsoleSwitch,
+} from "src/sections/omega/shell/flags";
+import {
+  agentInfrastructureOffPath,
+  withAgentInfrastructure,
+} from "src/sections/omega/shell/agent-infrastructure-nav";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
+import { ROLLOUT_STALE_MS } from "src/sections/omega/shell/rollout";
+import {
+  hasRequestable,
+  useEarlyAccess,
+} from "src/sections/omega/shell/useEarlyAccess";
 import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
@@ -31,6 +52,7 @@ import {
 } from "src/hooks/useCapabilities";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   ROLES,
   showRoleSpecific,
@@ -110,15 +132,23 @@ const ICONS = {
   test: icon("ic_evaluate"),
   feed: icon("ic_feed"),
   agents: icon("ic_agents"),
+  // The AI Gateway's mark, as the product switcher draws it.
+  gateway: gatewayNavIcon("gateway"),
+  // Gateway rail glyphs, so the sidebar entry and the rail item match.
+  connectors: gatewayNavIcon("integrations"),
+  models: gatewayNavIcon("catalog"),
 };
 
 // ----------------------------------------------------------------------
 
 export function useNavData() {
-  const omegaProducts = useOmegaProducts();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const omegaProducts = useOmegaProducts({ workspaceId: currentWorkspaceId });
   const { enabled: omegaEnabled } = useOmegaConsole();
+  const pathname = usePathname();
+  const omegaOff = !omegaEnabled && omegaConsoleSwitch() === OMEGA_SWITCH.OFF;
+  const omegaOffPath = omegaOff ? agentInfrastructureOffPath(pathname) : null;
   const { user } = useAuthContext();
-  const { currentWorkspaceRole } = useWorkspace();
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = userOrgRole === "Owner";
@@ -127,7 +157,7 @@ export function useNavData() {
     userOrgRole === "Admin" || effectiveWsRole === "workspace_admin";
   // Orgs created after the cutoff see only Environments in Simulate.
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
-  const agentsPath = agentsSidebarPath(usePathname());
+  const agentsPath = agentsSidebarPath(pathname);
   const { enabled: metricsEnabled } = useMetricsEnabled();
   // Fails closed: hidden while capabilities load, as Metrics is.
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -136,6 +166,8 @@ export function useNavData() {
   // Instant eval, Reports needs Insights): never while capabilities load or
   // after a failed read, and not when one of them still works.
   const insightsHubEnabled = useInsightsHubEnabled();
+  // Its hover text names the hub's tabs, so Topics only with its flag on.
+  const topicsTabEnabled = useTopicsTabEnabled();
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsHubLocked = insightsDenied && instantEvalDenied;
@@ -146,6 +178,7 @@ export function useNavData() {
       {
         title: "Dataset",
         path: paths.dashboard.develop,
+        activeExcludes: [paths.dashboard.leaderboards],
         icon: ICONS.develop,
         eventTrigger: () => {
           trackEvent(Events.navigationDatasetClicked, {
@@ -153,6 +186,15 @@ export function useNavData() {
           });
         },
       },
+      ...(isSurfaceShown("exp.leaderboards")
+        ? [
+            {
+              title: "Leaderboards",
+              path: paths.dashboard.leaderboards,
+              icon: <Iconify icon="solar:cup-star-linear" />,
+            },
+          ]
+        : []),
       {
         title: "Prompts",
         path: paths.dashboard.workbench,
@@ -217,6 +259,22 @@ export function useNavData() {
         icon: ICONS.keys,
       });
     }
+    // The AI Gateway's connector and model catalogs, otherwise reached through
+    // the product switcher. Their names and icons match the gateway rail.
+    buildItems.push(
+      {
+        title: "Connectors",
+        path: paths.dashboard.gateway.integrations,
+        icon: ICONS.connectors,
+        ...OPENS_AI_GATEWAY_INFO,
+      },
+      {
+        title: "Models",
+        path: paths.dashboard.gateway.models,
+        icon: ICONS.models,
+        ...OPENS_AI_GATEWAY_INFO,
+      },
+    );
     const sections = [
       {
         subheader: "BUILD",
@@ -247,6 +305,9 @@ export function useNavData() {
                   title: "Insights",
                   path: paths.dashboard.insightsHub.root,
                   icon: <Iconify icon="solar:chart-2-linear" />,
+                  tooltip: topicsTabEnabled
+                    ? "Topics, Ask and Reports for every project"
+                    : "Ask and Reports for every project",
                   ...(insightsHubLocked && { info: <EnterpriseMark /> }),
                 },
               ]
@@ -293,17 +354,6 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "GATEWAY",
-        items: [
-          {
-            title: "Gateway",
-            path: paths.dashboard.gateway.root,
-            icon: <Iconify icon="solar:routing-2-linear" />,
-            hasChildren: true,
-          },
-        ],
-      },
-      {
         subheader: "Environments",
         items: [
           {
@@ -325,6 +375,12 @@ export function useNavData() {
                 },
               ]
             : []),
+          // Same gate as Environment: RL trains on environments.
+          {
+            title: "RL training",
+            path: paths.dashboard.simulate.rlTraining,
+            icon: <Iconify icon="solar:tuning-2-linear" />,
+          },
           ...(restrictSimulateToEnvironments
             ? []
             : [
@@ -382,7 +438,11 @@ export function useNavData() {
       sections,
       omegaEnabled,
       omegaProducts.listed,
-      { hostedWithheld: omegaProducts.hostedWithheld },
+      {
+        hostedWithheld: omegaProducts.hostedWithheld,
+        offPath: omegaOffPath,
+        needsSetup: omegaProducts.needsSetup,
+      },
     );
   }, [
     isOwner,
@@ -393,11 +453,14 @@ export function useNavData() {
     epochsAllowed,
     insightsHubEnabled,
     insightsHubLocked,
+    topicsTabEnabled,
     errorFeedDenied,
     falconAIDenied,
     omegaEnabled,
+    omegaOffPath,
     omegaProducts.listed,
     omegaProducts.hostedWithheld,
+    omegaProducts.needsSetup,
   ]);
   return data;
 }
@@ -452,17 +515,35 @@ export function useNavUpgradeData() {
 const settingsIcon = (name) => (
   <SvgColor
     src={`/assets/icons/settings/${name}.svg`}
-    sx={{ width: "20px", height: "20px" }}
+    sx={{ width: "18px", height: "18px" }}
   />
 );
+
+addIcon("solar:arrow-right-up-linear", {
+  body: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6m0 0H9m9 0v9"/>',
+  width: 24,
+  height: 24,
+});
 
 export const OPENS_AI_GATEWAY_TEXT = "Opens AI Gateway";
 export const AI_GATEWAY_CUE = "In AI Gateway";
 
+// Settings paths whose route redirects into AI Gateway (routes/sections/
+// dashboard.jsx: LegacyConnectorsRedirect sends both to Gateway Connectors).
+// An item linking to one of them lands in AI Gateway, so it carries the cue
+// as a direct /dashboard/gateway link does.
+export const SETTINGS_PATHS_OPENING_AI_GATEWAY = [
+  "/dashboard/settings/connectors",
+  "/dashboard/settings/falcon-ai-connectors",
+];
+
 export function isGatewaySettingsPath(path) {
+  if (typeof path !== "string") return false;
+  const pathname = path.split(/[?#]/)[0].replace(/\/+$/, "");
   return (
-    typeof path === "string" &&
-    (path === "/dashboard/gateway" || path.startsWith("/dashboard/gateway/"))
+    pathname === "/dashboard/gateway" ||
+    pathname.startsWith("/dashboard/gateway/") ||
+    SETTINGS_PATHS_OPENING_AI_GATEWAY.includes(pathname)
   );
 }
 
@@ -485,19 +566,29 @@ export const OPENS_AI_GATEWAY = (
     {AI_GATEWAY_CUE}
     <Iconify
       icon="solar:arrow-right-up-linear"
-      width={12}
+      width={11}
       sx={{ flexShrink: 0 }}
     />
   </Box>
 );
 
+// The visible cue is decorative (aria-hidden) so the link keeps its title as
+// its name; `infoDescription` gives the link the accessible description
+// "Opens AI Gateway" (nav-section/vertical/nav-item.jsx).
+export const OPENS_AI_GATEWAY_INFO = {
+  info: OPENS_AI_GATEWAY,
+  infoDescription: OPENS_AI_GATEWAY_TEXT,
+};
+
+// Every Settings item that leads into AI Gateway carries the cue, whatever
+// other mark it had: where the user lands matters more.
 export function annotateGatewaySettingsItem(item) {
-  if (!item || !isGatewaySettingsPath(item.path) || item.info) {
+  if (!item || !isGatewaySettingsPath(item.path)) {
     return item;
   }
   return {
     ...item,
-    info: OPENS_AI_GATEWAY,
+    ...OPENS_AI_GATEWAY_INFO,
   };
 }
 
@@ -543,7 +634,6 @@ export function useNavSettingsData() {
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
   const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
-  const connectorsDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -557,6 +647,9 @@ export function useNavSettingsData() {
   const isWsAdmin =
     isOrgAdminPlus || currentWorkspaceRole === ROLES.WORKSPACE_ADMIN;
   const wsEnabled = user?.ws_enabled;
+  const { enabled: omegaEnabled } = useOmegaConsole();
+  const { data: earlyAccess } = useEarlyAccess({ staleTime: ROLLOUT_STALE_MS });
+  const showEarlyAccess = omegaEnabled && hasRequestable(earlyAccess);
 
   const sections = useMemo(() => {
     // Wait for user role to be loaded before rendering tabs
@@ -566,9 +659,11 @@ export function useNavSettingsData() {
       ROLES.OWNER,
       ROLES.ADMIN,
       ROLES.MEMBER,
+      ROLES.OPERATOR,
       ROLES.VIEWER,
       ROLES.WORKSPACE_ADMIN,
       ROLES.WORKSPACE_MEMBER,
+      ROLES.WORKSPACE_OPERATOR,
       ROLES.WORKSPACE_VIEWER,
     ];
     if (!user || !effectiveRole || !validRoles.includes(effectiveRole)) {
@@ -595,7 +690,7 @@ export function useNavSettingsData() {
           {
             title: "Developer",
             path: paths.dashboard.settings.developer,
-            icon: <Iconify icon="solar:code-linear" width={20} />,
+            icon: <Iconify icon="solar:code-linear" width={18} />,
           },
         ],
       });
@@ -618,13 +713,13 @@ export function useNavSettingsData() {
         icon: SettingsIcons.Providers,
       });
     }
-    // Connectors (tools for Chat) — same access as integrations
+    // Connectors: the route redirects to AI Gateway Connectors, so
+    // annotateGatewaySettingsItem gives this item the "In AI Gateway" cue.
     if (canAccess(RoutesName.integrations)) {
       wsSettingsItems.push({
         title: "Connectors",
         path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
-        ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });
     }
     if (wsSettingsItems.length > 0) {
@@ -679,6 +774,16 @@ export function useNavSettingsData() {
         path: "/dashboard/settings/org-settings",
         icon: SettingsIcons.Security,
       });
+      orgItems.push({
+        title: "Audit Log",
+        path: "/dashboard/settings/audit-log",
+        icon: <Iconify icon="solar:history-linear" />,
+      });
+      orgItems.push({
+        title: "Deployment health",
+        path: paths.dashboard.settings.deploymentHealth,
+        icon: <Iconify icon="solar:heart-pulse-linear" />,
+      });
     }
     if (!isCloud && isOrgAdminPlus) {
       orgItems.push({
@@ -699,6 +804,13 @@ export function useNavSettingsData() {
         title: "Workspaces",
         path: "/dashboard/settings/workspace",
         icon: SettingsIcons.Workspaces,
+      });
+    }
+    if (showEarlyAccess) {
+      orgItems.push({
+        title: "Early access",
+        path: "/dashboard/settings/early-access",
+        icon: SettingsIcons.General,
       });
     }
     if (orgItems.length > 0) {
@@ -738,7 +850,7 @@ export function useNavSettingsData() {
     workspaces,
     isCloud,
     hostUpdatesAllowed,
-    connectorsDenied,
+    showEarlyAccess,
   ]);
 
   return sections;
@@ -781,6 +893,13 @@ export function useWorkspaceSettingsNav(workspaceId) {
       path: `/dashboard/settings/workspace/${workspaceId}/members`,
       icon: SettingsIcons.Management,
     });
+    if (isAuditLogConfigured()) {
+      items.push({
+        title: "Audit Log",
+        path: `/dashboard/settings/workspace/${workspaceId}/audit-log`,
+        icon: <Iconify icon="solar:history-linear" />,
+      });
+    }
   }
 
   if (!isWsViewer) {
@@ -804,103 +923,26 @@ export function useWorkspaceSettingsNav(workspaceId) {
   };
 }
 
+// The AI Gateway's rail (sections/gateway/shell/gateway-rail.js): the
+// sidebar shows it instead of the Future AGI nav once the AI Gateway is the
+// product chosen in the switcher. The Future AGI nav links Connectors and
+// Models from Build; the rest are in the rail only.
+// Optional managed-model and MCP status reads filter their own offers, not
+// the whole rail. Core pages remain reachable while either read is pending
+// or fails; a managed offer still needs an affirmative availability response.
 export function useNavGatewayData() {
-  return [
-    {
-      items: [
-        {
-          title: "Overview",
-          path: paths.dashboard.gateway.overview,
-          iconName: "solar:widget-4-linear",
-        },
-      ],
-    },
-    {
-      subheader: "Configure",
-      items: [
-        {
-          title: "Providers",
-          path: paths.dashboard.gateway.providers,
-          iconName: "solar:cloud-linear",
-        },
-        {
-          title: "API Keys",
-          path: paths.dashboard.gateway.keys,
-          iconName: "solar:key-linear",
-        },
-        {
-          title: "Guardrails",
-          path: paths.dashboard.gateway.guardrails.root,
-          iconName: "solar:shield-check-linear",
-        },
-        {
-          title: "Fallbacks",
-          path: paths.dashboard.gateway.fallbacks,
-          iconName: "solar:transfer-horizontal-linear",
-        },
-      ],
-    },
-    {
-      subheader: "Insights",
-      items: [
-        {
-          title: "Request Logs",
-          path: paths.dashboard.gateway.logs,
-          iconName: "solar:file-search-linear",
-        },
-        {
-          title: "Analytics",
-          path: paths.dashboard.gateway.analytics,
-          iconName: "solar:graph-up-linear",
-        },
-        {
-          title: "Monitoring",
-          path: paths.dashboard.gateway.monitoring,
-          iconName: "solar:bell-ring-linear",
-        },
-        {
-          title: "Sessions",
-          path: paths.dashboard.gateway.sessions,
-          iconName: "solar:chat-round-line-linear",
-        },
-        // {
-        //   title: "Experiments",
-        //   path: paths.dashboard.gateway.experiments,
-        //   iconName: "solar:test-tube-linear",
-        // },
-      ],
-    },
-    {
-      subheader: "Manage",
-      items: [
-        {
-          title: "Budgets",
-          path: paths.dashboard.gateway.budgets,
-          iconName: "solar:wallet-linear",
-        },
-        {
-          title: "Webhooks",
-          path: paths.dashboard.gateway.webhooks,
-          iconName: "solar:link-circle-linear",
-        },
-        {
-          title: "Custom Properties",
-          path: paths.dashboard.gateway.customProperties,
-          iconName: "solar:tag-price-linear",
-        },
-        {
-          title: "MCP Tools",
-          path: paths.dashboard.gateway.mcp,
-          iconName: "solar:toolbox-linear",
-        },
-        {
-          title: "Settings",
-          path: paths.dashboard.gateway.settings,
-          iconName: "solar:settings-linear",
-        },
-      ],
-    },
-  ];
+  const pathname = usePathname();
+  const status = useManagedModelsStatus({ enabled: isGatewayPath(pathname) });
+  const mcp = useMCPStatus(isGatewayPath(pathname) ? "default" : null);
+  const integrationsOff =
+    releaseSwitchesOff(mcp).catalog &&
+    mcp.data?.features?.upstream_oauth !== true;
+  const integrations = !integrationsOff;
+  const noManagedModels = status.data?.available !== true;
+  return useMemo(
+    () => gatewayRailGroups({ noManagedModels, integrations, integrationsOff }),
+    [noManagedModels, integrations, integrationsOff],
+  );
 }
 
 export function useNavDashBoardData() {

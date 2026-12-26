@@ -91,7 +91,7 @@ export default function AgentAttachAction({ projectId, fullWidth = false }) {
         >
           <Iconify
             icon="solar:cpu-bolt-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Link
@@ -100,7 +100,7 @@ export default function AgentAttachAction({ projectId, fullWidth = false }) {
             underline="hover"
             color="text.primary"
             noWrap
-            sx={{ fontSize: 12, fontWeight: 500, minWidth: 0, flex: 1 }}
+            sx={{ fontSize: 11, fontWeight: 500, minWidth: 0, flex: 1 }}
           >
             {label}
           </Link>
@@ -114,7 +114,7 @@ export default function AgentAttachAction({ projectId, fullWidth = false }) {
                 aria-expanded={Boolean(menuAnchor)}
                 onClick={(event) => setMenuAnchor(event.currentTarget)}
               >
-                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={13} />
               </IconButton>
               <Menu
                 id={menuId}
@@ -159,7 +159,7 @@ export default function AgentAttachAction({ projectId, fullWidth = false }) {
             size="small"
             variant="outlined"
             onClick={() => setDialog({ mode: "add", current: null })}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={16} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             fullWidth={fullWidth}
           >

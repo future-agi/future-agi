@@ -42,8 +42,13 @@ import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import { useEvalPickerData } from "./hooks/useEvalPickerData";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
-import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
+import {
+  OWN_PAGE_EVAL_TYPES,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 
 function getInitials(name) {
   if (!name) return "?";
@@ -80,11 +85,11 @@ const LabeledValue = ({ label, value }) => (
     <Typography
       variant="caption"
       color="text.disabled"
-      sx={{ fontSize: "12px" }}
+      sx={{ fontSize: "11px" }}
     >
       {label}
     </Typography>
-    <Typography variant="body2" sx={{ fontSize: "12px" }}>
+    <Typography variant="body2" sx={{ fontSize: "11px" }}>
       {value || "—"}
     </Typography>
   </Box>
@@ -98,7 +103,7 @@ const SectionLabel = ({ children }) => (
   <Typography
     variant="caption"
     color="text.disabled"
-    sx={{ fontSize: "12px", mb: 0.5, display: "block" }}
+    sx={{ fontSize: "11px", mb: 0.5, display: "block" }}
   >
     {children}
   </Typography>
@@ -120,7 +125,7 @@ const CodeBlock = ({ content }) => (
     <Typography
       variant="body2"
       sx={{
-        fontSize: "12px",
+        fontSize: "11px",
         fontFamily: "monospace",
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
@@ -251,7 +256,10 @@ const EvalDetailPanel = ({ evalData }) => {
     const aggregation =
       compositeDetail?.aggregation_function ||
       compositeDetail?.aggregationFunction ||
-      "weighted_average";
+      "weighted_avg";
+    const showChildWeights =
+      compositeDetail?.aggregation_enabled !== false &&
+      (aggregation === "weighted_average" || usesWeights(aggregation));
     return (
       <Box sx={panelSx}>
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
@@ -267,7 +275,7 @@ const EvalDetailPanel = ({ evalData }) => {
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {description}
           </Typography>
@@ -305,21 +313,23 @@ const EvalDetailPanel = ({ evalData }) => {
                 >
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "12px", fontWeight: 500 }}
+                    sx={{ fontSize: "11px", fontWeight: 500 }}
                     noWrap
                   >
                     {c.name || c.child_name || c.child_id}
                   </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontSize: "12px",
-                      color: "text.tertiary",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {`weight ${c.weight ?? 1}`}
-                  </Typography>
+                  {showChildWeights && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: "11px",
+                        color: "text.tertiary",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {`weight ${c.weight ?? 1}`}
+                    </Typography>
+                  )}
                 </Box>
               ))
             )}
@@ -353,7 +363,7 @@ const EvalDetailPanel = ({ evalData }) => {
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {description}
           </Typography>
@@ -400,7 +410,7 @@ const EvalDetailPanel = ({ evalData }) => {
         <Typography
           variant="body2"
           color="text.secondary"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {description}
         </Typography>
@@ -536,7 +546,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.secondary",
             transition: "transform 150ms",
@@ -545,15 +555,15 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
         />
         <Iconify
           icon="solar:check-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
-        <Typography sx={{ fontSize: "12px", fontWeight: 600 }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: 600 }}>
           Added evaluations
         </Typography>
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 400,
             color: "text.tertiary",
             fontVariantNumeric: "tabular-nums",
@@ -576,7 +586,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
               sx={{
                 px: 1.5,
                 py: 1.25,
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.secondary",
               }}
             >
@@ -598,12 +608,12 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
               >
                 <Iconify
                   icon="solar:check-read-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "success.main", flexShrink: 0 }}
                 />
                 <Typography
                   noWrap
-                  sx={{ fontSize: "12px", fontWeight: 500, minWidth: 0 }}
+                  sx={{ fontSize: "11px", fontWeight: 500, minWidth: 0 }}
                 >
                   {e.name}
                 </Typography>
@@ -612,7 +622,7 @@ const AddedEvalsSection = ({ addedEvals, searchQuery, action }) => {
                   <Typography
                     noWrap
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.tertiary",
                       flexShrink: 0,
                     }}
@@ -688,6 +698,21 @@ const EvalPickerList = ({ onSelectEval }) => {
     formatEvalName,
   } = useEvalPickerContext();
   const useScopedEvals = source === "dataset" || source === "experiment";
+  // No host of this picker can run a decision tree or a remote scorer: the runs
+  // of datasets, experiments, tasks and simulations have no evaluator for it,
+  // so an added one would fail on every row. It runs from its own page.
+  const listFilters = useMemo(
+    () => ({
+      ...lockedFilters,
+      eval_type_not: [
+        ...new Set([
+          ...(lockedFilters?.eval_type_not ?? []),
+          ...OWN_PAGE_EVAL_TYPES,
+        ]),
+      ],
+    }),
+    [lockedFilters],
+  );
   const {
     items,
     total,
@@ -706,7 +731,7 @@ const EvalPickerList = ({ onSelectEval }) => {
   } = useEvalPickerData({
     sourceId: useScopedEvals ? sourceId : null,
     enabled: true,
-    lockedFilters,
+    lockedFilters: listFilters,
   });
 
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
@@ -774,7 +799,7 @@ const EvalPickerList = ({ onSelectEval }) => {
   );
 
   const headerCellSx = {
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 600,
     color: "text.secondary",
     py: 1,
@@ -784,7 +809,7 @@ const EvalPickerList = ({ onSelectEval }) => {
     borderColor: "divider",
   };
   const bodyCellSx = {
-    fontSize: "12px",
+    fontSize: "11px",
     py: 0.75,
     px: 1,
     borderBottom: "1px solid",
@@ -845,7 +870,7 @@ const EvalPickerList = ({ onSelectEval }) => {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+            startIcon={<Iconify icon="solar:filter-linear" width={13} />}
             onClick={(e) => setFilterAnchorEl(e.currentTarget)}
             sx={{
               borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
@@ -874,7 +899,7 @@ const EvalPickerList = ({ onSelectEval }) => {
           return (
             <Chip
               key={tag.value}
-              icon={<Iconify icon={tag.icon} width={14} />}
+              icon={<Iconify icon={tag.icon} width={13} />}
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
@@ -1002,6 +1027,19 @@ const EvalPickerList = ({ onSelectEval }) => {
                   {items.length > 0
                     ? "Every matching evaluation on this page is already added."
                     : "No evaluations found"}
+                  {/* Someone who looks for their own tree learns why. */}
+                  {items.length === 0 &&
+                  searchQuery.trim() &&
+                  isSurfaceShown("evals.dag") ? (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mt: 0.5 }}
+                    >
+                      Decision trees can&apos;t be added here. Open the tree in
+                      Evals to run it on a dataset.
+                    </Typography>
+                  ) : null}
                 </TableCell>
               </TableRow>
             ) : (
@@ -1052,7 +1090,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                               ? "solar:alt-arrow-down-bold"
                               : "solar:alt-arrow-right-bold"
                           }
-                          width={14}
+                          width={13}
                           sx={{
                             color: isExpanded
                               ? "primary.main"
@@ -1099,7 +1137,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                           title={shownName}
                           sx={(theme) => ({
                             fontWeight: 500,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             [theme.breakpoints.down("sm")]: { minWidth: 0 },
                           })}
                         >
@@ -1128,7 +1166,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                       <Typography
                         variant="body2"
                         noWrap
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {OUTPUT_TYPE_LABELS[evalItem.output_type] ||
                           evalItem.output_type}
@@ -1149,14 +1187,14 @@ const EvalPickerList = ({ onSelectEval }) => {
                             sx={{
                               width: 20,
                               height: 20,
-                              fontSize: "12px",
+                              fontSize: "11px",
                               fontWeight: 600,
                             }}
                           >
                             {isSystem ? (
                               <Iconify
                                 icon="solar:shield-check-bold"
-                                width={12}
+                                width={11}
                               />
                             ) : (
                               getInitials(createdBy)
@@ -1165,7 +1203,7 @@ const EvalPickerList = ({ onSelectEval }) => {
                           <Typography
                             variant="body2"
                             noWrap
-                            sx={{ fontSize: "12px" }}
+                            sx={{ fontSize: "11px" }}
                           >
                             {createdBy}
                           </Typography>
@@ -1218,7 +1256,7 @@ const EvalPickerList = ({ onSelectEval }) => {
         open={Boolean(filterAnchorEl)}
         onClose={() => setFilterAnchorEl(null)}
         currentFilters={filters}
-        lockedFilters={lockedFilters}
+        lockedFilters={listFilters}
         onApply={(newFilters) => {
           setFilters(newFilters);
           setPage(0);

@@ -81,7 +81,12 @@ test(
     const row = (id: string) => strip.getByTestId(`draft-import-${id}`);
 
     await test.step('read the Draft imports strip', async () => {
+      const importsLoaded = page.waitForResponse(
+        (r) => r.url().endsWith(imports(env)) && r.request().method() === 'GET' && r.ok(),
+        { timeout: UI_READY },
+      );
       await page.goto(`/dashboard/simulate/environments/${env}?tab=scenarios`);
+      await importsLoaded;
       await expect(rows).toHaveCount(2, { timeout: UI_READY });
       // Check 1.
       expect(await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-testid'))))

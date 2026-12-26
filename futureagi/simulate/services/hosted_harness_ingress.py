@@ -3,18 +3,21 @@
 Daytona can mint a no-header signed preview URL. E2B instead protects its public
 host with a traffic-access-token header, so customer/provider traffic goes through
 this platform URL. The relay signs only the attempt and port; it resolves the
-sandbox and provider header server-side on every request.
+sandbox and provider header server-side, reusing a recent lookup for a short time.
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from time import monotonic, time
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import requests
+import urllib3
 from django.conf import settings
 from django.core import signing
 from django.core.signing import BadSignature, SignatureExpired
@@ -22,14 +25,15 @@ from django.http import HttpResponse
 from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, attempt_displaced
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
-    RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    apply_relayed_response_headers,
+    invalidate_sandbox_preview,
     read_bounded_response,
     relay_deadline_guard,
     sandbox_preview,
@@ -52,6 +56,34 @@ _CLOSED_STATES = frozenset(
         HostedHarnessAttempt.State.CANCELED,
     }
 )
+
+
+# Agent modes whose voice provider calls back into the sandbox: the provider's webhooks and
+# tool calls reach the run through a public URL the guest asks the ingress endpoint for.
+CALLBACK_AGENT_MODES = frozenset({"environment_backed", "provider_import"})
+
+
+def refuse_callbacks_without_ingress(payload: Mapping[str, Any]) -> None:
+    """Refuse a hosted job that needs provider callbacks into its sandbox when the selected
+    sandbox provider has no public ingress. Admission and launch call this before anything is
+    stored or any sandbox starts, so such a job never waits for a sandbox it cannot use."""
+    agent = payload.get("agent")
+    mode = agent.get("mode") if isinstance(agent, Mapping) else None
+    if mode not in CALLBACK_AGENT_MODES:
+        return
+    from simulate.services.hosted_sandbox import (
+        sandbox_provider_name,
+        sandbox_supports_public_ingress,
+    )
+
+    if sandbox_supports_public_ingress():
+        return
+    raise HostedHarnessError(
+        "ingress_unsupported",
+        f"{mode} agents need provider callbacks into the sandbox, and public "
+        f"callbacks are not supported on {sandbox_provider_name()} sandboxes",
+        status_code=422,
+    )
 
 
 @dataclass(frozen=True)
@@ -134,6 +166,11 @@ def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
                 or str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "").strip()
             )
         )
+    elif provider == "boxd":
+        from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+        sdk_installed = importlib.util.find_spec("boxd") is not None
+        configured = configuration_problem() is None
     else:
         sdk_installed = True
         configured = False
@@ -176,6 +213,8 @@ def _simulator_model_configured() -> bool:
         return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
 
     gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
+    # The worker launches the sandbox and refuses without the harness key. This
+    # check runs in the API process, which may hold only the internal key.
     gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
     if gateway_url and gateway_key:
         return True
@@ -334,13 +373,18 @@ def _grant_from_token(token: str) -> IngressGrant:
 
 def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
     try:
-        attempt = HostedHarnessAttempt.no_workspace_objects.get(id=grant.attempt_id)
+        attempt: HostedHarnessAttempt = (
+            HostedHarnessAttempt.no_workspace_objects.using("default")
+            .select_related("job")
+            .get(id=grant.attempt_id)
+        )
     except HostedHarnessAttempt.DoesNotExist as exc:
         raise HostedHarnessError(
             "ingress_not_found", "the hosted callback URL is invalid", status_code=404
         ) from exc
     if (
         attempt.state in _CLOSED_STATES
+        or attempt_displaced(attempt, attempt.job)
         or attempt.cleanup_verified_at is not None
         or timezone.now() >= attempt.expires_at
     ):
@@ -355,15 +399,47 @@ def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
 
 
 def _request_headers(request, provider_headers) -> dict[str, str]:
+    # Authorization and X-Api-Key pass on: the signed URL is what this route trusts,
+    # so they are the secret the customer's agent told its voice provider to send.
+    # A cookie can only be a browser's session with this platform.
     headers = {
         name: value
         for name, value in request.headers.items()
         if name.lower() not in HOP_BY_HOP_HEADERS
-        and name.lower() not in {"host", "content-length", "accept-encoding"}
+        and name.lower() not in {"cookie", "host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
     headers.update(provider_headers)
     return headers
+
+
+def _request_never_sent(exc: BaseException) -> bool:
+    """Whether a relay failure happened before any request bytes reached the sandbox.
+
+    True for a connect timeout or a connection that could not be opened (refused,
+    unreachable, DNS failure). Everything else is False, including read timeouts, TLS
+    errors and connections dropped mid-exchange: requests raises those while reading the
+    response too, when the sandbox may already have received and acted on the body.
+    """
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    if not isinstance(exc, requests.ConnectionError):
+        return False
+    seen: set[int] = set()
+    pending: list[object] = [exc]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, urllib3.exceptions.NewConnectionError):
+            return True
+        if isinstance(current, BaseException):
+            pending.extend(current.args)
+            pending.append(getattr(current, "reason", None))
+            pending.append(current.__cause__)
+            pending.append(current.__context__)
+    return False
 
 
 def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
@@ -376,73 +452,114 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
 
     upstream = None
     try:
-        preview = sandbox_preview(
-            str(attempt.provider_ref),
-            grant.port,
-            expires_in_seconds=max(60, int(grant.expires_at - time())),
-        )
         deadline = monotonic() + _RELAY_DEADLINE_SECONDS
-        dest_url = target_url(
-            preview.url,
-            target_path,
-            request.META.get("QUERY_STRING", ""),
-        )
-        headers = _request_headers(request, preview.headers)
-        if requests.request is _DEFAULT_REQUESTS_REQUEST:
-            with (
-                requests.Session() as http,
-                relay_deadline_guard(http, deadline, clock=monotonic) as aborted,
-            ):
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise RelayDeadlineExceededError("upstream response timed out")
-                connect_to = min(_RELAY_TIMEOUT[0], remaining)
-                read_to = min(_RELAY_TIMEOUT[1], remaining)
-                try:
-                    upstream = http.request(
+        preview_ttl = max(60, int(grant.expires_at - time()))
+        for relay_attempt in range(2):
+            if relay_attempt == 0:
+                preview = sandbox_preview(
+                    str(attempt.provider_ref),
+                    grant.port,
+                    expires_in_seconds=preview_ttl,
+                )
+            else:
+                invalidate_sandbox_preview(str(attempt.provider_ref), grant.port)
+                preview = sandbox_preview(
+                    str(attempt.provider_ref),
+                    grant.port,
+                    expires_in_seconds=preview_ttl,
+                    bypass_cache=True,
+                )
+            dest_url = target_url(
+                preview.url,
+                target_path,
+                request.META.get("QUERY_STRING", ""),
+            )
+            headers = _request_headers(request, preview.headers)
+            try:
+                if requests.request is _DEFAULT_REQUESTS_REQUEST:
+                    with (
+                        requests.Session() as http,
+                        relay_deadline_guard(
+                            http, deadline, clock=monotonic
+                        ) as aborted,
+                    ):
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            raise RelayDeadlineExceededError(
+                                "upstream response timed out"
+                            )
+                        connect_to = min(_RELAY_TIMEOUT[0], remaining)
+                        read_to = min(_RELAY_TIMEOUT[1], remaining)
+                        try:
+                            upstream = http.request(
+                                request.method,
+                                dest_url,
+                                headers=headers,
+                                data=body,
+                                timeout=(connect_to, read_to),
+                                allow_redirects=False,
+                                stream=True,
+                            )
+                        except (requests.RequestException, OSError) as exc:
+                            if aborted.is_set() or monotonic() >= deadline:
+                                raise RelayDeadlineExceededError(
+                                    "upstream response timed out"
+                                ) from exc
+                            raise
+                        if relay_attempt == 0 and upstream.status_code in (401, 403):
+                            if callable(getattr(upstream, "close", None)):
+                                upstream.close()
+                            upstream = None
+                            continue
+                        content = read_bounded_response(
+                            upstream,
+                            method=request.method,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                            deadline=deadline,
+                            aborted=aborted,
+                            clock=monotonic,
+                        )
+                        status_code = upstream.status_code
+                        upstream_headers = upstream.headers
+                else:
+                    upstream = requests.request(
                         request.method,
                         dest_url,
                         headers=headers,
                         data=body,
-                        timeout=(connect_to, read_to),
+                        timeout=_RELAY_TIMEOUT,
                         allow_redirects=False,
                         stream=True,
                     )
-                except (requests.RequestException, OSError) as exc:
-                    if aborted.is_set() or monotonic() >= deadline:
-                        raise RelayDeadlineExceededError(
-                            "upstream response timed out"
-                        ) from exc
-                    raise
-                content = read_bounded_response(
-                    upstream,
-                    method=request.method,
-                    max_bytes=MAX_RESPONSE_BYTES,
-                    deadline=deadline,
-                    aborted=aborted,
-                    clock=monotonic,
-                )
-                status_code = upstream.status_code
-                upstream_headers = upstream.headers
-        else:
-            upstream = requests.request(
-                request.method,
-                dest_url,
-                headers=headers,
-                data=body,
-                timeout=_RELAY_TIMEOUT,
-                allow_redirects=False,
-                stream=True,
-            )
-            content = read_bounded_response(
-                upstream,
-                method=request.method,
-                max_bytes=MAX_RESPONSE_BYTES,
-                deadline=deadline,
-                clock=monotonic,
-            )
-            status_code = upstream.status_code
-            upstream_headers = upstream.headers
+                    if relay_attempt == 0 and upstream.status_code in (401, 403):
+                        if callable(getattr(upstream, "close", None)):
+                            upstream.close()
+                        upstream = None
+                        continue
+                    content = read_bounded_response(
+                        upstream,
+                        method=request.method,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                        deadline=deadline,
+                        clock=monotonic,
+                    )
+                    status_code = upstream.status_code
+                    upstream_headers = upstream.headers
+                break
+            except requests.RequestException as exc:
+                if upstream is not None and callable(getattr(upstream, "close", None)):
+                    upstream.close()
+                    upstream = None
+                # Retry only when the request provably never reached the sandbox. A read
+                # timeout or a connection dropped after sending may mean the sandbox already
+                # handled the body, and sending it again could make the agent act twice.
+                if (
+                    relay_attempt == 0
+                    and _request_never_sent(exc)
+                    and monotonic() < deadline
+                ):
+                    continue
+                raise
     except RelayResponseTooLargeError:
         return HttpResponse("upstream response is too large", status=502)
     except RelayDeadlineExceededError:
@@ -481,7 +598,5 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             upstream.close()
 
     response = HttpResponse(content, status=status_code)
-    for name, value in upstream_headers.items():
-        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
-            response[name] = value
+    apply_relayed_response_headers(response, upstream_headers)
     return response

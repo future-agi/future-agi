@@ -114,8 +114,8 @@ const StartReviewButton = ({
         variant="outlined"
         size="medium"
         onClick={() => setMenuOpen(true)}
-        startIcon={<Iconify icon="solar:user-check-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        startIcon={<Iconify icon="solar:user-check-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{ padding: "8px 12px" }}
         disabled={!runA}
         aria-haspopup="menu"
@@ -158,7 +158,7 @@ const StartReviewButton = ({
                     ? "solar:refresh-linear"
                     : "solar:download-square-linear"
                 }
-                width={18}
+                width={16}
                 sx={{ color: "primary.main" }}
               />
             </ListItemIcon>
@@ -190,7 +190,7 @@ const StartReviewButton = ({
         {pairwiseOk ? (
           <MenuItem onClick={() => open("pairwise")}>
             <ListItemIcon>
-              <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Pairwise…"
@@ -207,7 +207,7 @@ const StartReviewButton = ({
         {rubricOk ? (
           <MenuItem onClick={() => open("rubric")}>
             <ListItemIcon>
-              <Iconify icon="solar:star-linear" width={18} />
+              <Iconify icon="solar:star-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Rubric…"
@@ -229,7 +229,7 @@ const StartReviewButton = ({
             <ListItemIcon sx={{ mt: 0.25 }}>
               <Iconify
                 icon="solar:user-check-linear"
-                width={18}
+                width={16}
                 sx={{ color: "text.disabled" }}
               />
             </ListItemIcon>
@@ -260,7 +260,7 @@ const StartReviewButton = ({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:play-circle-linear" width={18} />
+              <Iconify icon="solar:play-circle-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Continue my review"

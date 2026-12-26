@@ -15,10 +15,13 @@
 // Ticket discovery: diff the previous stable tag against this one (paged: a big
 // release has thousands of commits), harvest PR
 // numbers from the commit messages (squash `(#123)` and `Merge pull request #123`),
-// and union TH- ids from the release body, commit messages, and each PR's title +
-// body — so a ticket referenced only in a PR description is still caught, and one
-// PR can close several tickets. Branch names are NOT used (repo convention
-// `type/short-description` carries no ticket id).
+// and collect candidate TH- ids from the release body, commit messages, and each
+// PR's title + body + branch.
+//
+// A candidate is only acted on when Linear shows one of THIS release's PRs
+// attached to it (the GitHub integration's PR link). A ticket that is merely
+// mentioned — "pre-existing, see TH-123", a follow-up, a sub-issue named in a
+// parent's PR — has no such attachment and is left alone: not closed, not nudged.
 //
 // Scope: Tech team only. Customer (CSR-) tickets are intentionally left alone.
 //
@@ -56,6 +59,9 @@ const DRY = DRY_RUN === 'true'
 // Linear team prefixes to look for. Tech only by design; add keys to widen scope.
 const TEAM_PREFIXES = ['TH']
 const ID_RE = new RegExp(`\\b(${TEAM_PREFIXES.join('|')})-\\d+\\b`, 'gi')
+// A Linear attachment pointing at a PR in this repo (what the GitHub integration
+// adds when a PR is linked to the ticket).
+const PR_URL_RE = new RegExp(`^https://github\\.com/${OWNER}/${REPO}/pull/(\\d+)(?:[/?#]|$)`, 'i')
 
 // State whose tickets are auto-closed to Done (clearly shipped + approved).
 const CLOSE_STATES = new Set(['Ready to Merge'])
@@ -91,6 +97,11 @@ async function linearQuery(query, variables = {}, { notFoundIsNull = false } = {
 // (deleted, mistyped) is simply absent from the answer, so it maps to null and is
 // listed in the Slack message instead of stopping the whole sync.
 const LINEAR_BATCH = 50
+// Attachments read per ticket (the PR links). Linear rejects a query above 10,000
+// complexity points and a connection multiplies its children by `first`, so a
+// batch of LINEAR_BATCH tickets × this many attachments must stay well under it
+// (50 × 50 ≈ 2,750 points on top of the ~3,500 the rest of the batch costs).
+const LINEAR_ATTACHMENTS = 50
 async function resolveIssues(identifiers) {
   const out = new Map(identifiers.map(id => [id, null]))
   const byTeam = new Map()
@@ -113,6 +124,7 @@ async function resolveIssues(identifiers) {
               state { id name type }
               assignee { displayName }
               team { key states { nodes { id name type } } }
+              attachments(first: ${LINEAR_ATTACHMENTS}) { nodes { url } }
             }
           }
         }
@@ -131,6 +143,7 @@ async function resolveIssues(identifiers) {
           state { id name type }
           assignee { displayName }
           team { key states { nodes { id name type } } }
+          attachments(first: ${LINEAR_ATTACHMENTS}) { nodes { url } }
         }
       }
     `, { id }, { notFoundIsNull: true })
@@ -140,6 +153,11 @@ async function resolveIssues(identifiers) {
 }
 
 function toIssue(issue) {
+  const attachedPrs = new Set()
+  for (const a of issue.attachments?.nodes ?? []) {
+    const m = PR_URL_RE.exec(a.url ?? '')
+    if (m) attachedPrs.add(Number(m[1]))
+  }
   const states = issue.team?.states?.nodes ?? []
   const done =
     states.find(s => s.type === 'completed' && s.name === 'Done') ??
@@ -154,6 +172,7 @@ function toIssue(issue) {
     assigneeName: issue.assignee?.displayName ?? null,
     doneStateId:  done?.id ?? null,
     doneName:     done?.name ?? null,
+    attachedPrs,
   }
 }
 
@@ -215,21 +234,29 @@ async function ghGraphql(query, variables = {}) {
   return json.data
 }
 
-// Title + body of each PR, GH_BATCH per GraphQL query instead of one REST call
-// per PR (a big release merges hundreds). A number that isn't a PR maps to ''.
+// Title, body, branch and merge facts of each PR, GH_BATCH per GraphQL query
+// instead of one REST call per PR (a big release merges hundreds). Cached, so the
+// shipped-PR gate reuses what text harvesting already fetched. A number that
+// isn't a PR maps to null.
 const GH_BATCH = 50
-async function getPrTexts(allNumbers) {
-  const out = new Map(allNumbers.map(n => [n, '']))
+const prCache = new Map()
+async function getPrs(allNumbers) {
   // GraphQL's Int is 32-bit; a stray "#99999999999" in the release body is no PR.
-  const numbers = allNumbers.filter(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
-  for (let i = 0; i < numbers.length; i += GH_BATCH) {
-    const batch = numbers.slice(i, i + GH_BATCH)
-    const fields = batch.map(n => `p${n}: pullRequest(number: ${n}) { title body }`).join('\n')
+  const todo = [...new Set(allNumbers)].filter(n => !prCache.has(n) && Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
+  for (let i = 0; i < todo.length; i += GH_BATCH) {
+    const batch = todo.slice(i, i + GH_BATCH)
+    const fields = batch.map(n => `p${n}: pullRequest(number: ${n}) { title body headRefName merged mergeCommit { oid } }`).join('\n')
     const data = await ghGraphql(`query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { ${fields} } }`, { owner: OWNER, repo: REPO })
-    for (const n of batch) {
-      const pr = data?.repository?.[`p${n}`]
-      if (pr) out.set(n, `${pr.title ?? ''}\n${pr.body ?? ''}`)
-    }
+    for (const n of batch) prCache.set(n, data?.repository?.[`p${n}`] ?? null)
+  }
+  return new Map(allNumbers.map(n => [n, prCache.get(n) ?? null]))
+}
+
+// Title + body + branch of each PR, for ticket ids. A number that isn't a PR maps to ''.
+async function getPrTexts(allNumbers) {
+  const out = new Map()
+  for (const [n, pr] of await getPrs(allNumbers)) {
+    out.set(n, pr ? `${pr.title ?? ''}\n${pr.body ?? ''}\n${pr.headRefName ?? ''}` : '')
   }
   return out
 }
@@ -251,10 +278,10 @@ async function previousStableTag(version) {
 // Diff the previous stable tag against this one and harvest PR numbers and ticket
 // ids from every commit message. release-please writes commit-SHA links (not PR
 // refs) into the release body, so this compare — not the body — is the reliable
-// source of PRs.
+// source of PRs. The commit SHAs come back too, for the shipped-PR gate.
 async function compareData(version) {
   const prev = await previousStableTag(version)
-  if (!prev) return { prev: null, prNumbers: [], seen: [] }
+  if (!prev) return { prev: null, prNumbers: [], seen: [], shas: new Set() }
   const commits = await compareCommits(prev, version)
   const prNumbers = new Set()
   const seen = []   // [id, where it was mentioned]
@@ -272,7 +299,7 @@ async function compareData(version) {
     const where = own ? prLink(own) : `commit ${(c.sha ?? '').slice(0, 7)}`
     for (const id of extractIds(msg)) seen.push([id, where])
   }
-  return { prev, prNumbers: [...prNumbers], seen }
+  return { prev, prNumbers: [...prNumbers], seen, shas: new Set(commits.map(c => c.sha)) }
 }
 
 // Every commit between two tags. Without paging the compare API stops at 250
@@ -370,10 +397,10 @@ async function main() {
   log(`[linear-release-done] ${VERSION}${DRY ? ' (dry run)' : ''} on ${GITHUB_REPOSITORY}`)
 
   // PR numbers from the tag compare (reliable) plus any written into the release
-  // body. Ids unioned from release body, commit messages, and each PR's title +
-  // body so a ticket referenced in ANY of them is caught.
+  // body. Candidate ids unioned from release body, commit messages, and each PR's
+  // title + body + branch; each is then checked for an attached release PR below.
   const body = await getReleaseBody(VERSION)
-  const { prev, prNumbers: cmpPrNumbers, seen } = await compareData(VERSION)
+  const { prev, prNumbers: cmpPrNumbers, seen, shas } = await compareData(VERSION)
 
   const prNumbers = new Set(cmpPrNumbers)
   for (const m of body.matchAll(/#(\d+)/g)) prNumbers.add(Number(m[1]))
@@ -391,9 +418,12 @@ async function main() {
   const identifiers = [...ids.keys()].sort()
   log(`[linear-release-done] ${identifiers.length} ticket reference(s): ${identifiers.join(', ') || '(none)'}`)
 
-  const moved = [], nudged = [], skipped = [], notFound = []
+  const moved = [], nudged = [], skipped = [], notFound = [], unlinked = []
 
   const issues = await resolveIssues(identifiers)
+  // Merge facts of every PR attached to a found ticket, batched like the text
+  // lookups; most were already fetched (and cached) while harvesting ids above.
+  const prInfo = await getPrs([...issues.values()].filter(Boolean).flatMap(i => [...i.attachedPrs]))
   await mapWithConcurrency(identifiers, CONCURRENCY, async (identifier) => {
     const issue = issues.get(identifier)
     if (!issue) {
@@ -401,6 +431,21 @@ async function main() {
       log(`  ❓ ${identifier}: not found in Linear (mentioned in ${where.join(', ')})`)
       notFound.push({ identifier, where }); return
     }
+
+    // Only a ticket with one of this release's PRs attached shipped here. A bare
+    // mention in a PR, commit or the release body is not enough. An attached PR is
+    // in the release when it is merged and either its number was harvested from
+    // the commits or its merge commit is in the compare range (rebase merges and
+    // hand-written merge messages carry no `(#123)`).
+    const shippedPrs = [...issue.attachedPrs].sort((a, b) => a - b).filter((n) => {
+      const pr = prInfo.get(n)
+      return Boolean(pr?.merged) && (prNumbers.has(n) || shas.has(pr.mergeCommit?.oid))
+    })
+    if (!shippedPrs.length) {
+      log(`  ·  ${issue.identifier}: mentioned, but no PR from this release is attached — ignored`)
+      unlinked.push(issue.identifier); return
+    }
+    const via = shippedPrs.map(n => `[#${n}](https://github.com/${OWNER}/${REPO}/pull/${n})`).join(', ')
 
     // Skip terminal / not-in-flight states.
     if (SKIP_TYPES.has(issue.stateType) || SKIP_STATE_NAMES.has(issue.stateName)) {
@@ -416,19 +461,19 @@ async function main() {
       }
       const ok = await moveIssueToDone(issue)
       if (!ok) { skipped.push({ identifier: issue.identifier, reason: 'update failed' }); return }
-      await commentOnIssue(issue, `Shipped in [${VERSION}](${RELEASE_URL || ''}). Auto-closed by the release ticket-sync.`)
+      await commentOnIssue(issue, `Shipped in [${VERSION}](${RELEASE_URL || ''}) via ${via}. Auto-closed by the release ticket-sync.`)
       log(`  ✅ ${issue.identifier}: ${issue.stateName} → ${issue.doneName}`)
       moved.push({ identifier: issue.identifier }); return
     }
 
     // In-flight but not "Ready to Merge": comment on the ticket and collect it for
     // the #tech round-up so its owner closes it.
-    await commentOnIssue(issue, `Shipped in [${VERSION}](${RELEASE_URL || ''}) but this ticket is still in "${issue.stateName}". If the work is complete, please move it to Done — it wasn't auto-closed because it wasn't in "Ready to Merge".`)
+    await commentOnIssue(issue, `Shipped in [${VERSION}](${RELEASE_URL || ''}) via ${via}, but this ticket is still in "${issue.stateName}". If the work is complete, please move it to Done — it wasn't auto-closed because it wasn't in "Ready to Merge".`)
     log(`  📣 ${issue.identifier}: in "${issue.stateName}" — flagged for #tech`)
     nudged.push({ identifier: issue.identifier, stateName: issue.stateName, assigneeName: issue.assigneeName, url: issue.url })
   })
 
-  log(`[linear-release-done] done — closed ${moved.length}, flagged ${nudged.length}, skipped ${skipped.length}, not-found ${notFound.length}`)
+  log(`[linear-release-done] done — closed ${moved.length}, flagged ${nudged.length}, skipped ${skipped.length}, not-found ${notFound.length}, mentioned-only ${unlinked.length}`)
   await postSlack({ moved, nudged, skipped, notFound })
 }
 

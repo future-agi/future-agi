@@ -116,8 +116,8 @@ const SubgraphGroupNode = ({ data }) => {
           <SvgColor
             src={config.iconSrc ?? "/assets/icons/navbar/ic_agents.svg"}
             sx={{
-              width: 14,
-              height: 14,
+              width: 13,
+              height: 13,
               bgcolor: config.color ?? "status.info.solid",
             }}
           />

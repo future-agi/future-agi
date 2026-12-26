@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hostaway"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hostaway"
 description: "Sync Airbnb, Vrbo, and Booking.com listings, guest messages, and owner statements in Hostaway."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.hostaway.com/documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.hostaway.com/documentation"

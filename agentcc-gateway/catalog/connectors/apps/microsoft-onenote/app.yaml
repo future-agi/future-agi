@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-onenote"
-version: "1.0.0"
+version: "1.0.1"
 name: "Microsoft OneNote"
 description: "Read notebooks, sections, and pages, and create rich HTML notes via the Microsoft Graph OneNote."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview"

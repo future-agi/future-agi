@@ -126,8 +126,47 @@ describe("Credentials stacked cards below 640px (G-4)", () => {
     expect(card.getByText("Active")).toBeInTheDocument();
     expect(card.getByText(/API key/)).toBeInTheDocument();
     expect(card.getByText(/Created/)).toBeInTheDocument();
-    expect(card.getByText(/Never used/)).toBeInTheDocument();
+    // The vault records no use of an API key, so its empty date says nothing.
+    expect(card.queryByText(/Never used/)).toBeNull();
   });
+
+  it.each([true, false])(
+    "says when only a sign-in account was used (narrow: %s)",
+    async (narrow) => {
+      setNarrow(narrow);
+      const oauth = {
+        ...KEY,
+        id: "9d2e3c2e-1d1f-4b8e-9b1a-6f0f2b9d7a33",
+        server_id: "mail",
+        kind: "oauth",
+        header_name: "",
+        rotated_at: null,
+      };
+      const used = {
+        ...oauth,
+        id: "ad2e3c2e-1d1f-4b8e-9b1a-6f0f2b9d7a44",
+        server_id: "calendar",
+        last_used_at: "2026-10-20T08:00:00Z",
+      };
+      api.rows = [KEY, oauth, used];
+      renderMcp(<CredentialsTab gatewayId="gw-1" />);
+      if (narrow) {
+        const list = await screen.findByRole("list", { name: /credentials/i });
+        const [key, idle, busy] = within(list).getAllByRole("listitem");
+        expect(key).not.toHaveTextContent(/used/i);
+        expect(idle).toHaveTextContent("Never used");
+        expect(busy).toHaveTextContent(/Last used .*Oct 20/);
+        return;
+      }
+      expect(await screen.findByText("Not recorded")).toBeInTheDocument();
+      const cells = screen
+        .getByTestId("ag-grid")
+        .querySelectorAll('[data-col="used"]');
+      expect(cells[0]).toHaveTextContent("Not recorded");
+      expect(cells[1]).not.toHaveTextContent("Not recorded");
+      expect(cells[2]).toHaveTextContent("Oct 20");
+    },
+  );
 
   it("reaches Rotate and Revoke from one actions menu, and opens the dialogs", async () => {
     renderMcp(<CredentialsTab gatewayId="gw-1" />);

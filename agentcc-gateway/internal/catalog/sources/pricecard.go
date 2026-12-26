@@ -239,12 +239,14 @@ func (c *PriceCard) CheckCIFreshness(now time.Time, minRemainingDays int) error 
 // PriceCardExpiryStatus summarizes a price card's freshness and pre-expiry
 // warning banner/metric state for monitoring and admin inspection.
 type PriceCardExpiryStatus struct {
-	Provider          string `json:"provider"`
-	AsOf              string `json:"as_of"`
-	DaysUntilStale    int    `json:"days_until_stale"`
-	Stale             bool   `json:"stale"`
-	NearExpiryWarning bool   `json:"near_expiry_warning"`
-	WarningBanner     string `json:"warning_banner,omitempty"`
+	Provider       string `json:"provider"`
+	AsOf           string `json:"as_of"`
+	DaysUntilStale int    `json:"days_until_stale"`
+	// NearStale is true within PreExpiryWarningLead of the stale cutoff and
+	// stays true once the card is stale.
+	NearStale     bool   `json:"near_stale"`
+	Stale         bool   `json:"stale"`
+	WarningBanner string `json:"warning_banner,omitempty"`
 }
 
 // ExpiryStatus evaluates the card at now using PreExpiryWarningLead (14 days)
@@ -254,11 +256,11 @@ func (c *PriceCard) ExpiryStatus(now time.Time) PriceCardExpiryStatus {
 	stale := c.Stale(now)
 	near := c.NearStale(now, PreExpiryWarningLead)
 	status := PriceCardExpiryStatus{
-		Provider:          c.Provider,
-		AsOf:              c.AsOf,
-		DaysUntilStale:    rem,
-		Stale:             stale,
-		NearExpiryWarning: near,
+		Provider:       c.Provider,
+		AsOf:           c.AsOf,
+		DaysUntilStale: rem,
+		NearStale:      near,
+		Stale:          stale,
 	}
 	switch {
 	case stale:

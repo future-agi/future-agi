@@ -1,9 +1,9 @@
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { resumeRuns, stopRuns } from "./experiment-run-actions";
 
 const runControlPath = (experimentId) =>
-  uncontractedApiPath("/model-hub/experiments/v2/{experiment_id}/run-control/", {
+  apiPath("/model-hub/experiments/v2/{experiment_id}/run-control/", {
     experiment_id: experimentId,
   });
 

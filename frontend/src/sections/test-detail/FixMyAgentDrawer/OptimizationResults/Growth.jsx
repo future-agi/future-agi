@@ -62,14 +62,14 @@ const Growth = ({ value, getText }) => {
         <ShowComponent condition={isGrowth}>
           <SvgColor
             src="/assets/icons/ic_grow.svg"
-            sx={{ width: "14px", height: "14px" }}
+            sx={{ width: "13px", height: "13px" }}
             color={color}
           />
         </ShowComponent>
         <ShowComponent condition={!isGrowth}>
           <SvgColor
             src="/assets/icons/ic_decline.svg"
-            sx={{ width: "14px", height: "14px" }}
+            sx={{ width: "13px", height: "13px" }}
             color={color}
           />
         </ShowComponent>

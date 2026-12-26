@@ -1,0 +1,101 @@
+// Only screen-space collisions are displaced. Keep one point per exact
+// sample and retain the original projection for toggling and attribution.
+// A fixed pixel footprint bounds work per bucket even in dense maps.
+const ANGLE = Math.PI * (3 - Math.sqrt(5));
+const bin = (p) => Math.round(p.x / 5) + ":" + Math.round(p.y / 5);
+
+export function displayGroup(group, spread) {
+  if (!group.spatial || !group.points.length) return group;
+  const buckets = new Map();
+  for (const point of group.points) {
+    const id = bin(point);
+    if (!buckets.has(id)) buckets.set(id, []);
+    buckets.get(id).push(point);
+  }
+  const points = [];
+  for (const bucket of buckets.values()) {
+    const total = bucket.length;
+    const radius = Math.min(42, 4.9 * Math.sqrt(total));
+    for (let i = 0; i < total; i++) {
+      const p = bucket[i];
+      if (!spread || total === 1) {
+        points.push(p);
+        continue;
+      }
+      const theta = i * ANGLE;
+      const distance = radius * Math.sqrt((i + 0.5) / total);
+      points.push({
+        ...p,
+        x: p.x + Math.cos(theta) * distance,
+        y: p.y + Math.sin(theta) * distance,
+      });
+    }
+  }
+  // The label points at the median of the visible members. A few
+  // outliers should never move the label into a neighbouring cluster.
+  const median = (values) => {
+    values.sort((a, b) => a - b);
+    return (
+      (values[Math.floor((values.length - 1) / 2)] +
+        values[Math.floor(values.length / 2)]) /
+      2
+    );
+  };
+  const x = median(points.map((p) => p.x));
+  const y = median(points.map((p) => p.y));
+  const distances = points
+    .map((p) => Math.hypot(x - p.x, y - p.y))
+    .sort((a, b) => a - b);
+  const size = distances[Math.floor((distances.length - 1) * 0.75)];
+  return {
+    ...group,
+    points,
+    x,
+    y,
+    radius: Math.max(11, Math.min(74, size + 8)),
+    overlapping: buckets.size < points.length,
+  };
+}
+
+// Keep callouts in side lanes on wide screens and prioritize the active
+// group. Sorting by actual vertical order avoids crossed leader lines.
+export function spatialLabels(groups, width, height, selected) {
+  const desktop = width >= 700;
+  const pad = desktop ? 24 : 6;
+  const line = desktop ? 42 : 34;
+  const maxPerSide = Math.min(10, Math.floor((height - 2 * pad) / line));
+  const widthOf = desktop
+    ? Math.min(224, width * 0.235)
+    : Math.min(width * 0.37, 168);
+  const lanes = [[], []];
+  const ranked = groups
+    .filter((g) => g.x >= 0 && g.y >= 0 && g.x <= width && g.y <= height)
+    .sort(
+      (a, b) =>
+        Number(b.topic.id === selected) - Number(a.topic.id === selected) ||
+        b.points.length - a.points.length,
+    );
+  for (const group of ranked) {
+    const side = group.x < width / 2 ? 0 : 1;
+    if (lanes[side].length < maxPerSide) lanes[side].push(group);
+  }
+  return lanes.flatMap((items, side) => {
+    items.sort((a, b) => a.y - b.y);
+    const spread = Math.max(
+      line,
+      Math.min(72, (height - 2 * pad) / Math.max(1, items.length)),
+    );
+    let floor = pad;
+    return items.map((group, i) => {
+      const top = Math.min(
+        Math.max(floor, group.y - 14),
+        height - pad - spread * (items.length - i),
+      );
+      floor = top + spread;
+      const w = Math.min(widthOf, group.topic.name.length * 7 + 74);
+      const elbow = side ? width - pad - widthOf : pad + widthOf;
+      const left = side ? elbow : elbow - w;
+      return { group, left, top, w, edge: elbow, side };
+    });
+  });
+}

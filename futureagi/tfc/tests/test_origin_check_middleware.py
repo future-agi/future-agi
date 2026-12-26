@@ -1,9 +1,14 @@
 """Regression tests for OriginCheckMiddleware (CORS origin allowlist enforcement)."""
 
+import pytest
 from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
+from django.urls import resolve
 
-from tfc.middleware.cors_origin import OriginCheckMiddleware
+from tfc.middleware.cors_origin import (
+    EXTERNAL_FORM_POST_PATHS,
+    OriginCheckMiddleware,
+)
 
 
 def _ok_view(_request):
@@ -29,6 +34,37 @@ class TestOriginCheckMiddleware:
         )
         resp = self.mw(req)
         assert resp.status_code == 403
+
+    @pytest.mark.parametrize(
+        "path,view",
+        [
+            ("/saml2_auth/acs/", "acs"),
+            ("/accounts/aws-marketplace/verify-token/", "aws-marketplace-verify-token"),
+            (
+                "/accounts/aws-marketplace/launch-software/",
+                "aws-marketplace-launch-software",
+            ),
+            ("/accounts/gcp-marketplace/verify-token/", "gcp-marketplace-verify-token"),
+        ],
+    )
+    @pytest.mark.parametrize("origin", ["https://idp.customer.example", "null"])
+    @override_settings(
+        CORS_ALLOW_ALL_ORIGINS=False,
+        CORS_ALLOWED_ORIGINS=["https://app.example.com"],
+        CORS_ALLOWED_ORIGIN_REGEXES=[],
+        CORS_ORIGIN_REGEX_WHITELIST=[],
+    )
+    def test_a_form_that_another_site_posts_by_design_arrives(self, path, view, origin):
+        assert resolve(path).url_name == view
+        headers = {"HTTP_HOST": "api.example.com", "HTTP_ORIGIN": origin}
+
+        assert self.mw(self.factory.post(path, **headers)).status_code == 200
+        # Only the form post itself: no other call, and no address next to it.
+        assert self.mw(self.factory.get(path, **headers)).status_code == 403
+        assert self.mw(self.factory.post(f"{path}x/", **headers)).status_code == 403
+
+    def test_the_list_names_only_the_pages_tested_above(self):
+        assert len(EXTERNAL_FORM_POST_PATHS) == 4
 
     @override_settings(
         CORS_ALLOW_ALL_ORIGINS=False,

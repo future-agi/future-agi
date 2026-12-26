@@ -9,6 +9,7 @@ This pins the handoff in ``TraceView._list_traces_of_session_clickhouse`` (the
 ``list_traces_of_session`` endpoint named in the ticket).
 """
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -22,6 +23,8 @@ from tracer.tests.test_trace_root_physical_replay import (
     content_identity_row,
 )
 
+PRIVATE_PATH = "/Users/example/private/notes.md"
+
 
 @pytest.fixture(autouse=True)
 def _organization_without_simulation_calls(monkeypatch):
@@ -32,6 +35,17 @@ def _organization_without_simulation_calls(monkeypatch):
     monkeypatch.setattr(
         "simulate.utils.recording_visibility.organization_has_calls",
         lambda organization, memo=None: organization is None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_bookmarked_traces(monkeypatch):
+    """The trace list flags bookmarked rows from Postgres TraceOverlay.
+    These unit tests have no database behind them, so answer with no
+    bookmarked traces."""
+    monkeypatch.setattr(
+        "tracer.views.trace._bookmarked_trace_keys",
+        lambda pairs: set(),
     )
 
 
@@ -63,6 +77,7 @@ class TestTracesOfSessionPagination:
         content_complete=True,
         attribute_rows=None,
         eval_rows=None,
+        metadata="{}",
     ):
         """Return exact page-scoped enrichment rows without a ClickHouse hit."""
 
@@ -94,7 +109,7 @@ class TestTracesOfSessionPagination:
                         "attrs_number": {},
                         "attrs_bool": {},
                         "attributes_extra": "{}",
-                        "metadata": "{}",
+                        "metadata": metadata,
                         "trace_tags": [],
                     }
                     if len(identity) == 8:
@@ -408,6 +423,105 @@ class TestTracesOfSessionPagination:
         )
         assert "LIMIT" not in attr_call.args[0]
 
+    def _list_page(self, analytics, trace_rows, **validated):
+        view = self._make_view()
+        request = self._make_request(page_size=5)
+        with (
+            mock.patch("tracer.views.trace.CustomEvalConfig") as mock_cfg,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace._build_annotation_map_from_scores",
+                return_value={},
+            ),
+            mock.patch(
+                "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+                return_value=self._bounded_page(trace_rows, total=1),
+            ),
+        ):
+            mock_cfg.objects.filter.return_value.select_related.return_value = []
+            status_name, payload = view._list_traces_of_session_clickhouse(
+                request,
+                project_id=trace_rows[0]["project_id"],
+                validated_data={
+                    "filters": [],
+                    "page_number": 0,
+                    "page_size": 5,
+                    "allow_sampled": True,
+                    **validated,
+                },
+                analytics=analytics,
+                org_project_ids=None,
+                org=request.organization,
+            )
+        assert status_name == "ok"
+        return payload["table"][0], payload
+
+    def test_projected_custom_columns_do_not_carry_skill_file_evidence(self):
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        trace_rows = [{"project_id": project_id, "trace_id": trace_id}]
+        keys = ["fi", "fi.skill.files_read.name", "fi.skill.files_read", "kept"]
+
+        def projected(key, value):
+            return {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "attribute_key": key,
+                "attribute_value_json": json.dumps(value),
+            }
+
+        analytics = self._routing_analytics(
+            trace_rows=trace_rows,
+            attribute_rows=[
+                # The container key holds the evidence beside other attributes.
+                projected(
+                    "fi",
+                    {
+                        "skill": {
+                            "files_read": {"name": PRIVATE_PATH},
+                            "load": {"root_file": True},
+                        }
+                    },
+                ),
+                projected("fi.skill.files_read.name", PRIVATE_PATH),
+                projected("fi.skill.files_read", {"path": PRIVATE_PATH}),
+                projected("kept", "value"),
+            ],
+        )
+
+        row, payload = self._list_page(analytics, trace_rows, attribute_keys=keys)
+
+        assert row["fi"] == {"skill": {"load": {"root_file": True}}}
+        assert row["kept"] == "value"
+        assert "fi.skill.files_read.name" not in row
+        assert "fi.skill.files_read" not in row
+        assert PRIVATE_PATH not in json.dumps(payload, default=str)
+
+    def test_root_metadata_does_not_carry_skill_file_evidence(self):
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        trace_rows = [{"project_id": project_id, "trace_id": trace_id}]
+        # A JSON column read as object text: flat keys, and the expanded form.
+        metadata = json.dumps(
+            {
+                "kept": "value",
+                "fi.skill.files_read.name": PRIVATE_PATH,
+                "fi.skill.files_read.ordinal": [1],
+                "fi": {"skill": {"files_read": {"sha256": PRIVATE_PATH}}},
+            }
+        )
+        analytics = self._routing_analytics(trace_rows=trace_rows, metadata=metadata)
+
+        row, payload = self._list_page(analytics, trace_rows)
+
+        assert row["kept"] == "value"
+        for key in ("fi.skill.files_read.name", "fi.skill.files_read.ordinal", "fi"):
+            assert key not in row
+        assert PRIVATE_PATH not in json.dumps(payload, default=str)
+
     def test_duplicate_projected_attribute_identity_fails_closed(self):
         view = self._make_view()
         request = self._make_request(page_size=5)
@@ -513,6 +627,73 @@ class TestTracesOfSessionPagination:
         assert response[0] == "error"
         assert response[1][0] == 503
         assert response[2]["code"] == "service_unavailable"
+
+    @pytest.mark.parametrize("operation", ["starts_with", "contains"])
+    def test_filter_on_skill_file_evidence_key_is_refused_before_any_read(
+        self, operation
+    ):
+        """A prefix or substring filter would enumerate the evidence values."""
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            UnsupportedFilterShapeError,
+        )
+        from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+            ObserveTraceListQueryBuilderV2,
+        )
+
+        view = self._make_view()
+        request = self._make_request(page_size=5)
+        analytics = self._routing_analytics(trace_rows=[])
+        bounded_read = mock.MagicMock(return_value=self._bounded_page([], total=0))
+
+        with (
+            mock.patch("tracer.views.trace.CustomEvalConfig") as mock_cfg,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace._build_annotation_map_from_scores",
+                return_value={},
+            ),
+            mock.patch(
+                "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+                bounded_read,
+            ),
+            # Keep the refusal on the filter key, not on the cursor contract.
+            mock.patch.object(
+                ObserveTraceListQueryBuilderV2,
+                "requires_cursor_for_long_filtered_read",
+                return_value=False,
+            ),
+        ):
+            mock_cfg.objects.filter.return_value.select_related.return_value = []
+            with pytest.raises(UnsupportedFilterShapeError):
+                view._list_traces_of_session_clickhouse(
+                    request,
+                    project_id=str(uuid.uuid4()),
+                    validated_data={
+                        "filters": [
+                            {
+                                "column_id": "fi.skill.files_read.name",
+                                "filter_config": {
+                                    "col_type": "SPAN_ATTRIBUTE",
+                                    "filter_type": "text",
+                                    "filter_op": operation,
+                                    "filter_value": "/Users/a",
+                                },
+                            }
+                        ],
+                        "page_number": 0,
+                        "page_size": 5,
+                        "allow_sampled": True,
+                    },
+                    analytics=analytics,
+                    org_project_ids=None,
+                    org=request.organization,
+                )
+
+        analytics.execute_ch_query.assert_not_called()
+        bounded_read.assert_not_called()
 
     def test_span_trace_map_skipped_without_annotation_labels(self):
         """No annotation labels -> the annotation map is a guaranteed no-op,
@@ -726,6 +907,84 @@ class TestTracesOfSessionPagination:
             project_b: [str(label_b.id)],
         }
 
+    def test_content_hydration_keeps_the_state_its_sql_was_built_under(
+        self, monkeypatch
+    ):
+        """The read state flips to NOT_READY once the content SQL has run with
+        the pointers (an unlatched READY probed again). The rows are still
+        hydrated under the state that SQL was built under, never served as
+        their stored previews."""
+        from tracer.services.clickhouse.v2 import trajectory_hydration
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        content_sql: list[str] = []
+        monkeypatch.setattr(
+            trajectory_hydration,
+            "_base_read_state",
+            lambda _probe: (
+                TrajectoryReadState.NOT_READY
+                if content_sql
+                else TrajectoryReadState.READY
+            ),
+        )
+        view = self._make_view()
+        request = self._make_request(page_size=5)
+        project_id = str(uuid.uuid4())
+        trace_rows = [{"project_id": project_id, "trace_id": str(uuid.uuid4())}]
+        analytics = self._routing_analytics(trace_rows=trace_rows)
+        route = analytics.execute_ch_query.side_effect
+
+        def execute(query, params=None, **kwargs):
+            if params and params.get("content_trace_ids"):
+                content_sql.append(query)
+            return route(query, params, **kwargs)
+
+        analytics.execute_ch_query.side_effect = execute
+
+        with (
+            mock.patch("tracer.views.trace.CustomEvalConfig") as mock_cfg,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace._build_annotation_map_from_scores",
+                return_value={},
+            ),
+            mock.patch(
+                "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+                return_value=self._bounded_page(trace_rows, total=1),
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.query_builders.trace_list."
+                "hydrate_trace_content_rows"
+            ) as hydrate,
+        ):
+            mock_cfg.objects.filter.return_value.select_related.return_value = []
+            status_name, _payload = view._list_traces_of_session_clickhouse(
+                request,
+                project_id=project_id,
+                validated_data={
+                    "filters": [],
+                    "page_number": 0,
+                    "page_size": 5,
+                    "allow_sampled": True,
+                },
+                analytics=analytics,
+                org_project_ids=None,
+                org=request.organization,
+            )
+
+        assert status_name == "ok"
+        assert len(content_sql) == 1
+        # Built under READY: the content SQL carries the pointers ...
+        assert "payload_encoding" in content_sql[0]
+        # ... and the rows are hydrated under that READY, not the later read.
+        hydrate.assert_called_once()
+        assert hydrate.call_args.kwargs["state"] is TrajectoryReadState.READY
+
     def test_content_shortfall_returns_retryable_error(self):
         """A latest-state content replay shortfall must fail closed."""
         view = self._make_view()
@@ -769,3 +1028,114 @@ class TestTracesOfSessionPagination:
             c.args[0] for c in mock_logger.warning.call_args_list if c.args
         ]
         assert "trace_list_content_replay_incomplete" in warning_events
+
+    @pytest.mark.parametrize(
+        "request_mode",
+        ("attribute_keys", "span_attribute_filters"),
+    )
+    def test_requested_span_attributes_never_clobber_typed_core_cells(
+        self, request_mode
+    ):
+        """Requested span attributes matching typed core columns must never
+        overwrite core cells, while non-core custom attributes still pass through
+        and the response remains valid against TraceObserveListResponseSerializer."""
+        from tracer.serializers.trace import TraceObserveListResponseSerializer
+
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        trace_rows = [
+            {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "start_time": datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC),
+                "status": "SUCCESS",
+                "latency_ms": 12.5,
+                "model": "gpt-4o",
+                "provider": "openai",
+                "cost": 0.02,
+            }
+        ]
+
+        def projected(key, value):
+            return {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "attribute_key": key,
+                "attribute_value_json": json.dumps(value),
+            }
+
+        conflicting_attrs = [
+            projected("user_id", 12345),
+            projected("status", 200),
+            projected("latency", "1.2s"),
+            projected("model", {"name": "x"}),
+            projected("cost", "free"),
+            projected("custom_attr", "v"),
+        ]
+        analytics = self._routing_analytics(
+            trace_rows=trace_rows,
+            attribute_rows=conflicting_attrs,
+        )
+
+        if request_mode == "attribute_keys":
+            validated_extra = {
+                "attribute_keys": [
+                    "user_id",
+                    "status",
+                    "latency",
+                    "model",
+                    "cost",
+                    "custom_attr",
+                ],
+            }
+        else:
+            validated_extra = {
+                "filters": [
+                    {
+                        "column_id": key,
+                        "filter_config": {
+                            "filter_type": "text",
+                            "filter_op": "in",
+                            "filter_value": [filter_val],
+                            "col_type": "SPAN_ATTRIBUTE",
+                        },
+                    }
+                    for key, filter_val in (
+                        ("user_id", "12345"),
+                        ("status", "200"),
+                        ("latency", "1.2s"),
+                        ("model", "x"),
+                        ("cost", "free"),
+                        ("custom_attr", "v"),
+                    )
+                ],
+            }
+
+        with mock.patch(
+            "tracer.services.clickhouse.v2.query_builders.trace_list."
+            "TraceListQueryBuilderV2.resolve_user_ids_for_trace_identities",
+            return_value=SimpleNamespace(
+                data=[
+                    {
+                        "project_id": project_id,
+                        "trace_id": trace_id,
+                        "user_id": "core-user",
+                    }
+                ]
+            ),
+        ):
+            row, payload = self._list_page(analytics, trace_rows, **validated_extra)
+
+        # (a) Typed core cells keep their core values and types.
+        assert row["user_id"] == "core-user"
+        assert isinstance(row["user_id"], str)
+        assert row["status"] == "SUCCESS"
+        assert row["latency"] == 12.5
+        assert row["model"] == "gpt-4o"
+        assert row["cost"] == 0.02
+        # (b) Non-core custom attribute still passes through.
+        assert row["custom_attr"] == "v"
+        # (c) Wire payload validates cleanly against the response contract.
+        wire = json.loads(json.dumps({"status": True, "result": payload}, default=str))
+        serializer = TraceObserveListResponseSerializer(data=wire)
+        assert serializer.is_valid(), serializer.errors

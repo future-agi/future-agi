@@ -227,12 +227,13 @@ class TestLogoutInvalidatesTokens:
         assert logout_resp.status_code == status.HTTP_200_OK
         assert AuthToken.objects.get(id=_token_id(tokens["access"])).is_active is False
 
-    def test_logout_keeps_sos_session_refresh(self, api_client, user):
+    def test_logout_keeps_the_support_session(self, api_client, user):
         """Ending the user's own session leaves a support session running."""
         from accounts.services.sos_service import start_sos_session
 
         tokens = _login(api_client, user.email).json()
-        sos_tokens = start_sos_session(user, source="test")
+        sos_session = start_sos_session(user, source="test")
+        assert set(sos_session) == {"access"}
 
         logout_resp = api_client.post(
             "/accounts/logout/",
@@ -246,9 +247,8 @@ class TestLogoutInvalidatesTokens:
             _refresh(api_client, tokens["refresh"]).status_code
             == status.HTTP_400_BAD_REQUEST
         )
-        sos_resp = _refresh(api_client, sos_tokens["refresh"])
-        assert sos_resp.status_code == status.HTTP_200_OK
-        assert "access" in sos_resp.json()
+        sos_row = AuthToken.objects.get(id=_token_id(sos_session["access"]))
+        assert sos_row.is_active is True
 
 
 @pytest.mark.integration
@@ -257,17 +257,28 @@ class TestRefreshKeepsSessionKind:
     """A refresh issues an access token of the same kind as the session."""
 
     def test_refreshed_support_session_is_still_one(self, api_client, user):
-        """The access token a support session's refresh issues is still turned
-        away where the user's own sign-in is needed; a refresh of the user's
-        own session issues an ordinary access token."""
-        from accounts.models.auth_token import SOS_ORIGIN
-        from accounts.services.sos_service import start_sos_session
+        """The access token an older support session's refresh issues is still
+        turned away where the user's own sign-in is needed; a refresh of the
+        user's own session issues an ordinary access token.
+
+        New support sessions have no refresh token; a refresh row with
+        ``SOS_ORIGIN`` is one minted before that, until it expires."""
+        from accounts.models.auth_token import (
+            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            SOS_ORIGIN,
+        )
+        from accounts.services.token_service import _mint
 
         own_tokens = _login(api_client, user.email).json()
-        sos_tokens = start_sos_session(user, source="test")
+        legacy_sos_refresh = _mint(
+            user,
+            AuthTokenType.REFRESH,
+            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            auth_origin=SOS_ORIGIN,
+        )
 
         own_resp = _refresh(api_client, own_tokens["refresh"])
-        sos_resp = _refresh(api_client, sos_tokens["refresh"])
+        sos_resp = _refresh(api_client, legacy_sos_refresh)
         assert own_resp.status_code == status.HTTP_200_OK
         assert sos_resp.status_code == status.HTTP_200_OK
         sos_access = sos_resp.json()["access"]

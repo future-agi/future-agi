@@ -132,25 +132,45 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	bodyModel := req.Model
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	if rc.Model != bodyModel {
+		req.Model = rc.Model
+		if body, err = rewriteRequestModel(body, rc.Model); err != nil {
+			models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+			return
+		}
+		if rc.GuardrailRequest != nil {
+			rc.GuardrailRequest.Model = rc.Model
+		}
+		if rc.SelectedGuardrailRequest != nil {
+			rc.SelectedGuardrailRequest.Model = rc.Model
+		}
+	}
 	if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
 		models.WriteError(w, refusal)
 		return
 	}
+
 	// Resolve provider.
 	var provider providers.Provider
 	var orgModelResolved bool
+	sentModel := req.Model
 
 	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
-		if orgProvider, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
+		if orgProvider, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, req.Model); orgProvider != nil && host != "" {
 			provider = orgProvider
 			rc.Provider = providerID
 			rc.Metadata["org_provider_model_match"] = req.Model
@@ -161,7 +181,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 
 	if !orgModelResolved {
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, req.Model)
+		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
 		if err != nil {
 			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
@@ -176,6 +196,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else if upstreamModel != req.Model {
+			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 				return
@@ -185,6 +206,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// The body is passed through as written: one the org's own provider took
 	// under the id it registered names that id.
 	if sent := passThroughModel(rc, req.Model); sent != req.Model {
+		sentModel = sent
 		if body, err = rewriteRequestModel(body, sent); err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 			return
@@ -198,14 +220,14 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve ownership from the final instance, including early org-model
 	// matches and org overrides; these paths need not set billing_mode.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, sentModel, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
+
 	// Type-assert to ResponsesProvider.
 	rp, ok := provider.(providers.ResponsesProvider)
 	if !ok {
@@ -381,6 +403,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return contRefusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
@@ -453,6 +476,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
 			if res != nil {
@@ -467,7 +491,18 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			}
 			return nil
 		}
-		return dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(callRC, rlErr)
+			return rlErr
+		}
+		err := dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
+		if err != nil {
+			hold.Rollback()
+			return err
+		}
+		hold.Attach(callRC)
+		return nil
 	}
 
 	// The response is stored for retrieval only once the response-side checks
@@ -492,7 +527,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = redactResponsesBody(respBody)
+		respBody = redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...)
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
 			respBody = markResponseNotStored(respBody)
@@ -527,7 +562,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = markResponseNotStored(redactResponsesBody(respBody))
+		respBody = markResponseNotStored(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...))
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
@@ -598,6 +633,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refusal
 		}
+		continuation.providerSecrets = callRC.ProviderSecrets()
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		if err != nil {
@@ -630,6 +666,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
 			if res != nil {
@@ -644,7 +681,18 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			}
 			return nil
 		}
-		return openSingle(callCtx, callRC, rp, callRC.Provider, "")
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(callRC, rlErr)
+			return rlErr
+		}
+		err := openSingle(callCtx, callRC, rp, callRC.Provider, "")
+		if err != nil {
+			hold.Rollback()
+			return err
+		}
+		hold.Attach(callRC)
+		return nil
 	}
 
 	// A cache hit an output check withheld is refused like a pre-stage block.
@@ -719,6 +767,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// response.incomplete or response.failed) waits for the post-plugins, so
 	// it can carry their cost, and what follows it waits behind it. Without
 	// the header nothing is held: the stream goes out as the upstream sent it.
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
 	var terminal *streaming.Event // the terminal event the metadata waits on
@@ -744,8 +795,9 @@ relay:
 		if len(ev.Raw) > 0 {
 			isTerminal, isFailure := responsesStreamEvent(ev)
 			// Relayed, held and read as the upstream sent it, with the
-			// URL credentials in its failure text removed.
-			ev = redactResponsesStreamEvent(ev, isFailure)
+			// credentials in its failure text removed, the request's own
+			// provider credentials and every registered value included.
+			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)
@@ -875,15 +927,18 @@ relay:
 			flusher.Flush()
 		}
 	}
+	redactEvent := func(apiErr *models.APIError) []byte {
+		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+	}
 	switch {
 	case ended:
-		endStream(w, flusher, held, rc, responsesStreamErrorEvent)
+		endStream(w, flusher, held, rc, redactEvent)
 	case streamErr != nil:
 		// Cut at the deadline or by the upstream: the error event tells the
 		// client, never an end that reads as finished.
 		endFailedResponsesStream(w, flusher, held, rc, streamErr)
 	default:
-		settleHeldStream(held, rc, responsesStreamErrorEvent)
+		settleHeldStream(held, rc, redactEvent)
 	}
 }
 
@@ -893,7 +948,11 @@ relay:
 // object is what makes the OpenAI SDKs raise; without it they hand the event
 // to code that may read only text deltas, and the failure goes unseen.
 func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
+	// The message, type and code can be the provider's text, and lose every
+	// registered value and URL credential, as models.WriteError's do; so do
+	// the metadata's strings (models.RedactErrorMetadata), as WriteError's do.
 	msg := models.RedactForCaller(apiErr.Message)
+	errType, code := models.RedactForCaller(apiErr.Type), models.RedactForCaller(apiErr.Code)
 	data, _ := json.Marshal(struct {
 		Type    string             `json:"type"`
 		Code    string             `json:"code"`
@@ -902,15 +961,15 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 		Error   models.ErrorDetail `json:"error"`
 	}{
 		Type:    "error",
-		Code:    apiErr.Code,
+		Code:    code,
 		Message: msg,
 		Param:   apiErr.Param,
 		Error: models.ErrorDetail{
 			Message:  msg,
-			Type:     apiErr.Type,
+			Type:     errType,
 			Param:    apiErr.Param,
-			Code:     apiErr.Code,
-			Metadata: apiErr.Metadata,
+			Code:     code,
+			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 		},
 	})
 	return []byte("event: error\ndata: " + string(data) + "\n\n")

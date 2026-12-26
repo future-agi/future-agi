@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "swym-wishlists"
-version: "1.0.0"
+version: "1.0.1"
 name: "Swym"
 description: "Ecommerce Wishlist Plus and Back-in-Stock alert engine capturing high-intent shopper demand."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.swym.it/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.swym.it/"

@@ -27,13 +27,19 @@ import { LoadingButton } from "@mui/lab";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
-import { getSyntheticDefaultValues } from "./CreateSyntheticData/common";
+import {
+  getSyntheticActionErrorMessage,
+  getSyntheticDefaultValues,
+  isSyntheticGenerationCanceled,
+  sanitizeSyntheticColumn,
+  SYNTHETIC_APPEND_CANCELED_MESSAGE,
+  SYNTHETIC_REQUEST_CANCELED_MESSAGE,
+} from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
 import { useDatasetOriginStore } from "../../develop-detail/states";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 const allTabList = [
   { label: "Add details", value: "addDetails", status: "active" },
@@ -166,7 +172,9 @@ const CreateSyntheticDataView = ({
       : navigate("/dashboard/develop");
   };
 
-  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
+  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null, {
+    status: "indexed",
+  });
 
   const knowledgeBaseOptions = useMemo(
     () =>
@@ -188,17 +196,41 @@ const CreateSyntheticDataView = ({
     modalSubmitRef.current?.(optionState);
   }, []);
 
+  const createAbortControllerRef = useRef(null);
+  const updateAbortControllerRef = useRef(null);
+  const appendAbortControllerRef = useRef(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      createAbortControllerRef.current?.abort();
+      updateAbortControllerRef.current?.abort();
+      appendAbortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopGeneration = useCallback(() => {
+    createAbortControllerRef.current?.abort();
+    updateAbortControllerRef.current?.abort();
+    appendAbortControllerRef.current?.abort();
+  }, []);
+
   const { mutate: createSyntheticData, isPending } = useMutation({
-    mutationFn: (data) => {
-      // these commented code is required when we are working for single dataset.
-      // if (datasetId) {
-      //   return axios.post(
-      //     endpoints.develop.addSyntheticDataset(datasetId),
-      //     data,
-      //   );
-      // } else {
-      return axios.post(endpoints.develop.createSyntheticDataset, data);
-      // }
+    mutationFn: async (data) => {
+      createAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      createAbortControllerRef.current = controller;
+      try {
+        return await axios.post(endpoints.develop.createSyntheticDataset, data, {
+          signal: controller.signal,
+        });
+      } finally {
+        if (createAbortControllerRef.current === controller) {
+          createAbortControllerRef.current = null;
+        }
+      }
     },
     onSuccess: (res) => {
       const data = res?.data?.result?.data;
@@ -216,10 +248,19 @@ const CreateSyntheticDataView = ({
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to create synthetic dataset", {
-          retryAction: "creating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not create synthetic dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -227,10 +268,17 @@ const CreateSyntheticDataView = ({
 
   const { mutate: updateSyntheticData, isPending: isUpdating } = useMutation({
     mutationFn: (data) => {
-      return axios.put(
-        endpoints.develop.updateSyntheticDataset(dataset),
-        data.payload,
-      );
+      const url = endpoints.develop.updateSyntheticDataset(dataset);
+      updateAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      updateAbortControllerRef.current = controller;
+      return Promise.resolve(
+        axios.put(url, data.payload, { signal: controller.signal }),
+      ).finally(() => {
+        if (updateAbortControllerRef.current === controller) {
+          updateAbortControllerRef.current = null;
+        }
+      });
     },
     onSuccess: (res) => {
       const updatedDatasetId =
@@ -251,11 +299,71 @@ const CreateSyntheticDataView = ({
       }, 0);
       reset();
     },
+    meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to update synthetic dataset", {
-          retryAction: "updating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not update synthetic dataset. Check the form and try again.",
+        ),
+        { variant: "error" },
+      );
+    },
+  });
+
+  // Adds rows through the route that only appends: it never deletes or edits.
+  const { mutate: appendSyntheticRows, isPending: isAppending } = useMutation({
+    mutationFn: async (data) => {
+      appendAbortControllerRef.current?.abort();
+      const controller = new AbortController();
+      appendAbortControllerRef.current = controller;
+      try {
+        return await axios.post(
+          endpoints.develop.addSyntheticDataset(dataset),
+          data,
+          { signal: controller.signal },
+        );
+      } finally {
+        if (appendAbortControllerRef.current === controller) {
+          appendAbortControllerRef.current = null;
+        }
+      }
+    },
+    onSuccess: (_res, sent) => {
+      if (onClose) onClose();
+      if (onEditSuccessCallback) onEditSuccessCallback();
+      enqueueSnackbar(
+        `Generating ${sent.num_rows} new rows. They fill in below the existing rows.`,
+        { variant: "success" },
+      );
+      setTimeout(() => {
+        navigate(`/dashboard/develop/${dataset}?tab=data`, { replace: true });
+      }, 0);
+      reset();
+    },
+    meta: { errorHandled: true },
+    onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_APPEND_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
+      enqueueSnackbar(
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not add rows to this dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -294,13 +402,10 @@ const CreateSyntheticDataView = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
+        return sanitizeSyntheticColumn(item, {
           description: replaceColumn(item.description, item.name),
           property,
-          // ...(datasetId && { is_new: true, skip: true }),  // It need for the perticular dataset
-        };
-        return newItem;
+        });
       }),
     };
 
@@ -330,21 +435,19 @@ const CreateSyntheticDataView = ({
                 : {}),
           },
           ...(option === "replace_dataset" && { regenerate: true }),
-          ...(option === "add_to_existing_dataset" && {
-            generation_mode: "append_synthetic",
-          }),
         };
 
-        if (
-          option === "replace_dataset" ||
-          option === "add_to_existing_dataset"
-        ) {
+        // Only an explicit replace may update: without `regenerate` the server
+        // still deletes every column and row the form does not cover.
+        if (option === "replace_dataset") {
           updateSyntheticData({
             payload: updatedPayload,
           });
         } else if (option === "new_dataset") {
           // reuse create
           createSyntheticData(updatedPayload);
+        } else if (option === "add_to_existing_dataset") {
+          appendSyntheticRows(updatedPayload);
         }
         setOpenDatasetCreateOptions(false);
       };
@@ -356,10 +459,15 @@ const CreateSyntheticDataView = ({
   };
 
   useEffect(() => {
-    if (state?.knowledgeId) {
-      setValue("kb_id", state?.knowledgeId);
+    if (!state?.knowledgeId) return;
+    if (!Array.isArray(knowledgeBaseList)) return;
+    const isReady = knowledgeBaseList.some(
+      (kb) => String(kb?.id) === String(state.knowledgeId),
+    );
+    if (isReady) {
+      setValue("kb_id", state.knowledgeId);
     }
-  }, [setValue, state?.knowledgeId]);
+  }, [knowledgeBaseList, setValue, state?.knowledgeId]);
 
   useBeforeUnload(isDirty);
 
@@ -413,7 +521,7 @@ const CreateSyntheticDataView = ({
             <Iconify
               // @ts-ignore
               icon="solar:alt-arrow-left-linear"
-              width="24px"
+              width="22px"
               sx={{ color: "text.secondary" }}
             />
           }
@@ -433,7 +541,7 @@ const CreateSyntheticDataView = ({
             title={editMode ? "Configure Dataset" : "Create Synthetic data"}
             description={
               editMode
-                ? "Edit, replace, create, or add data to an existing dataset."
+                ? "Edit the configuration, then add rows to this dataset, replace it or create a new one."
                 : "Create datasets and experiments to evaluate your application"
             }
           />
@@ -463,8 +571,8 @@ const CreateSyntheticDataView = ({
                 <SvgColor
                   src={"/assets/icons/ic_close.svg"}
                   sx={{
-                    height: 24,
-                    width: 24,
+                    height: 22,
+                    width: 22,
                     color: "text.primary",
                   }}
                 />
@@ -515,7 +623,8 @@ const CreateSyntheticDataView = ({
                   control={control}
                   editMode={editMode}
                   handleNextTab={handleTabChange}
-                  isPending={isPending || isUpdating}
+                  isPending={isPending || isUpdating || isAppending}
+                  onStop={handleStopGeneration}
                 />
               )}
             </Box>
@@ -539,7 +648,9 @@ const CreateSyntheticDataView = ({
         open={openDatasetCreateOptions}
         onClose={() => setOpenDatasetCreateOptions(false)}
         onAction={handleDatasetCreateOptionAction}
-        isLoading={isPending || isUpdating}
+        isLoading={isPending || isUpdating || isAppending}
+        onStop={handleStopGeneration}
+        rowCount={rowNumber}
       />
     </>
   );

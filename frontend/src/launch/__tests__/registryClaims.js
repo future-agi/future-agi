@@ -166,8 +166,14 @@ export const CLAIM_REQUIRED_SURFACES = new Set([
   "evals.agreementTools",
 ]);
 
+// Independent pin (the registry's requiresClaim): these ship shown, yet a
+// launch build hides them until their claim. None does today.
+export const LAUNCH_CLAIM_SURFACES = new Set([]);
+
 export function expectedShown(id, state, claims) {
   if (CLAIM_REQUIRED_SURFACES.has(id) && !claims.has(id)) return false;
+  if (state.launch && LAUNCH_CLAIM_SURFACES.has(id) && !claims.has(id))
+    return false;
   // J09 REVISED / 767: the named classic-only split is not a WORKS activation.
   // Census A/B moves only the enumerated pre-existing options to this split;
   // every NEW surface keeps its contract.

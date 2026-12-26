@@ -55,6 +55,8 @@ describe("Run plan saved persona picker and API payload", () => {
       </QueryClientProvider>,
     );
 
+    // The empty value still shows its label in the closed box.
+    expect(screen.getByText("Scenario defaults")).toBeInTheDocument();
     const select = screen.getByLabelText("Persona");
     await user.click(select);
     await user.click(

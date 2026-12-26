@@ -14,12 +14,13 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import structlog
 from django.db import transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from tracer.models.eval_task import RowType
@@ -31,7 +32,11 @@ from tracer.selectors.eval_tasks.row_resolver import (
     iter_desired_rows,
 )
 from tracer.services.clickhouse.v2 import get_reader
-from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.config_hash import (
+    kept_result_hashes,
+    resolved_config_hash,
+)
+from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -50,10 +55,6 @@ _TARGET_TYPE = {
 
 _MATERIALIZE_BATCH = 5_000
 _FK_CHUNK = 1000
-_SAFE_AMBIGUOUS_SPAN_MESSAGE = (
-    "Evaluation task row selection could not safely distinguish one or more "
-    "spans. Narrow the filters and retry."
-)
 
 # Set to the materialized entry's id while the engine runs one entry; the eval
 # core's result write then lands on that entry instead of creating a new row.
@@ -62,6 +63,11 @@ _engine_entry_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 _engine_task_selection: contextvars.ContextVar[dict[str, Any] | None] = (
     contextvars.ContextVar("eval_engine_task_selection", default=None)
+)
+# The task owning the entry the engine is running, so the evaluator boundary
+# can record the execution's cost against it (``engine_cost_owner``).
+_engine_task_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "eval_engine_task_id", default=None
 )
 # The claim this run owns, as the ``updated_at`` stamp the row carried when the
 # run began. ``RUNNING`` on its own is not an identity: the reaper can requeue
@@ -119,16 +125,27 @@ _RESULT_SKIP = {
     "attempts",
 }
 
+# The typed columns of a result, empty: a run fills those of its output type.
+_EMPTY_TYPED_RESULT: dict[str, Any] = {
+    "output_bool": None,
+    "output_float": None,
+    "output_str": None,
+    "output_str_list": [],
+}
+
 
 @contextmanager
 def writing_onto_entry(
     entry_id: str,
     *,
+    task_id: str | None = None,
     output_metadata: dict[str, Any] | None = None,
 ) -> Iterator[None]:
     """Within this block, eval result writes update the materialized entry in
-    place instead of creating a new (colliding) EvalLogger row."""
+    place instead of creating a new (colliding) EvalLogger row. With
+    ``task_id``, evaluator costs are recorded against that task and entry."""
     token = _engine_entry_id.set(str(entry_id))
+    task_token = _engine_task_id.set(str(task_id) if task_id is not None else None)
     selection = (
         deepcopy(output_metadata.get("_task_selection"))
         if isinstance(output_metadata, dict)
@@ -140,7 +157,23 @@ def writing_onto_entry(
         yield
     finally:
         _engine_task_selection.reset(selection_token)
+        _engine_task_id.reset(task_token)
         _engine_entry_id.reset(token)
+
+
+def engine_cost_owner() -> tuple[str, str] | None:
+    """``(task_id, entry_id)`` of the entry the engine is running, including
+    its synchronous children, or None outside a task entry run."""
+    task_id, entry_id = _engine_task_id.get(), _engine_entry_id.get()
+    if task_id is None or entry_id is None:
+        return None
+    return task_id, entry_id
+
+
+def engine_run_epoch() -> datetime | None:
+    """The claim stamp of the entry run in progress (``running_entry_epoch``),
+    which tells one execution of an entry from the next."""
+    return _engine_entry_epoch.get()
 
 
 @contextmanager
@@ -274,6 +307,11 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
     fields = {
         k: v for k, v in logger_kwargs.items() if k in valid and k not in _RESULT_SKIP
     }
+    if any(name in fields for name in _EMPTY_TYPED_RESULT):
+        # A rerun writes onto the row of the earlier result, which another
+        # version may have given in another output type: that answer must not
+        # stay beside this one, or conditions and webhooks read it.
+        fields = {**deepcopy(_EMPTY_TYPED_RESULT), **fields}
     selection = _engine_task_selection.get()
     if selection is not None and "output_metadata" in fields:
         result_metadata = fields.get("output_metadata")
@@ -438,6 +476,7 @@ def _refresh_waiting_trace_witnesses(
     """
 
     updates: list[EvalLogger] = []
+    kept_hashes = kept_result_hashes(task, config_hashes)
     # Primary: an earlier pass may have just rewritten these witnesses, and a
     # stale replica copy that already equals the new metadata skips the update.
     entries = (
@@ -457,7 +496,8 @@ def _refresh_waiting_trace_witnesses(
         )
     )
     for entry in entries:
-        expected_hash = config_hashes.get(entry.custom_eval_config_id)
+        # No eval config: no kept hashes.
+        expected_hashes = kept_hashes.get(entry.custom_eval_config_id)  # type: ignore[arg-type]
         retryable = entry.status in {
             EvalEntryStatus.PENDING,
             EvalEntryStatus.ERRORED,
@@ -466,8 +506,8 @@ def _refresh_waiting_trace_witnesses(
         stale_completed = (
             entry.status == EvalEntryStatus.COMPLETED
             and bool(entry.config_hash)
-            and expected_hash is not None
-            and entry.config_hash != expected_hash
+            and expected_hashes is not None
+            and entry.config_hash not in expected_hashes
         )
         trace_witnesses = witnesses_by_trace.get(str(entry.trace_id), [])
         if not trace_witnesses or not (retryable or stale_completed):
@@ -565,24 +605,87 @@ def claim_pending_batch(task: EvalTask, n: int) -> list[EvalLogger]:
     claim's epoch -- ``run_entry`` compare-and-sets it when a run starts, so a
     run that is superseded while it works cannot land its result -- and, until
     the run re-stamps it, how long the entry has been waiting for one.
+
+    An entry waiting for the task its run condition reads is not claimed before
+    its ``next_attempt_at`` (``hand_back_to_wait``).
     """
     now = timezone.now()
     with transaction.atomic():
         entries = list(
             EvalLogger.objects.filter(
-                eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+                Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
+                eval_task_id=str(task.id),
+                status=EvalEntryStatus.PENDING,
             )
             .select_for_update(skip_locked=True)
-            .order_by("created_at", "id")[:n]
+            # The order of ``eval_log_pending_due_idx``.
+            .order_by(F("next_attempt_at").asc(nulls_first=True), "created_at", "id")[
+                :n
+            ]
         )
         if entries:
             EvalLogger.objects.filter(id__in=[e.id for e in entries]).update(
-                status=EvalEntryStatus.RUNNING, updated_at=now
+                status=EvalEntryStatus.RUNNING, updated_at=now, next_attempt_at=None
             )
     for entry in entries:
         entry.status = EvalEntryStatus.RUNNING
         entry.updated_at = now
+        entry.next_attempt_at = None
     return entries
+
+
+def requeue_skipped(entries: QuerySet[EvalLogger]) -> int:
+    """Put the skipped ones among ``entries`` back to pending, as new: nothing
+    was evaluated for them. Returns how many."""
+    return entries.filter(status=EvalEntryStatus.SKIPPED).update(
+        status=EvalEntryStatus.PENDING,
+        next_attempt_at=None,
+        upstream_wait=None,
+        error=False,
+        error_message=None,
+        skipped_reason=None,
+    )
+
+
+def hand_back_to_wait(entry: EvalLogger, *, after: timedelta, wait: dict) -> bool:
+    """Give a claimed entry back to pending, to be claimed again ``after``.
+
+    Fenced on the claim like every write of a run: returns False when the entry
+    left this run's claim meanwhile. ``wait`` is kept on the entry, so the next
+    run knows how long it has waited.
+    """
+    now = timezone.now()
+    return bool(
+        EvalLogger.objects.filter(
+            id=entry.id,
+            status=EvalEntryStatus.RUNNING,
+            updated_at=entry.updated_at,
+        ).update(
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at=now + after,
+            upstream_wait=wait,
+            updated_at=now,
+        )
+    )
+
+
+def seconds_until_due(task: EvalTask) -> float | None:
+    """Seconds until the task's next waiting entry may be claimed (0 when one
+    already may), or None when no pending entry is waiting."""
+    due = (
+        EvalLogger.objects.using("default")
+        .filter(
+            eval_task_id=str(task.id),
+            status=EvalEntryStatus.PENDING,
+            next_attempt_at__isnull=False,
+        )
+        .order_by("next_attempt_at")
+        .values_list("next_attempt_at", flat=True)
+        .first()
+    )
+    if due is None:
+        return None
+    return max((due - timezone.now()).total_seconds(), 0.0)
 
 
 def mark_terminal(
@@ -593,14 +696,15 @@ def mark_terminal(
     error: bool | None = None,
     error_message: str | None = None,
     skipped_reason: str | None = None,
+    output_metadata: dict[str, Any] | None = None,
     epoch: datetime | None = None,
 ) -> bool:
     """Record an entry's terminal state (status + the hash that produced it).
 
     No-op (returns False) if the entry was soft-deleted mid-run — a Delete &
-    rerun landing while it ran. error / error_message / skipped_reason are set
-    only when passed, so a result already written by the evaluator isn't
-    clobbered.
+    rerun landing while it ran. error / error_message / skipped_reason /
+    output_metadata are set only when passed, so a result already written by
+    the evaluator isn't clobbered.
 
     ``epoch`` is the claim the caller owns; it defaults to the running-entry
     epoch in scope (``running_entry_epoch``). A caller outside that scope that
@@ -617,6 +721,8 @@ def mark_terminal(
         fields["error_message"] = error_message
     if skipped_reason is not None:
         fields["skipped_reason"] = skipped_reason
+    if output_metadata is not None:
+        fields["output_metadata"] = output_metadata
     # Fence on RUNNING *and* on the claim: after the reaper requeued the entry
     # and another worker re-claimed it the row is RUNNING again, so RUNNING
     # alone would let the abandoned run's write through.
@@ -698,7 +804,7 @@ def _resolve_entry_fks(
                     # EvalLogger stores only observation_span_id. If another
                     # trace in this project reuses the OTel ID, materializing
                     # either row would make the eventual target arbitrary.
-                    raise EvalTaskSelectionRejected(_SAFE_AMBIGUOUS_SPAN_MESSAGE)
+                    raise EvalTaskSelectionRejected(SelectionFailure.AMBIGUOUS_SPAN)
             fks.update(
                 {
                     str(span["id"]): {

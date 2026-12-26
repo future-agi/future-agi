@@ -12,6 +12,7 @@ from tracer.services.clickhouse import cluster_rca_spans
 from tracer.services.clickhouse.application_read_policy import is_application_read
 from tracer.services.clickhouse.client import ClickHouseClient
 from tracer.services.clickhouse.cluster_rca_spans import (
+    ClusterReadUnavailable,
     aggregate_span_field,
     aggregate_trace_field,
     distinct_sessions,
@@ -29,7 +30,9 @@ from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
     TRAJECTORY_SPAN_COLUMNS,
+    TrajectoryReadState,
     payload_checksum,
+    pinned_read_state,
 )
 
 PROJECT_ID = "22222222-2222-2222-2222-222222222222"
@@ -106,7 +109,12 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
                 }
             ],
         )
-    if "SELECT uniqExact(id)" in query:
+    if "SELECT uniqExact(id)" in query and "uniqExact(trace_id)" in query:
+        return _query_result(
+            ["span_total", "trace_total"],
+            [{"span_total": 1, "trace_total": 1}],
+        )
+    if "SELECT uniqExact(id)" in query or "SELECT uniqExact(trace_id)" in query:
         return _query_result(["total"], [{"total": 1}])
     if "SELECT status_message AS k" in query:
         return _query_result(["k", "c"], [{"k": "boom", "c": 2}])
@@ -238,8 +246,8 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
     [
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), False, 2),
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), True, 3),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 3),
         (
             lambda: aggregate_span_field(PROJECT_ID, [TRACE_ID], "span_tool_name"),
             False,
@@ -253,7 +261,7 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
             False,
             1,
         ),
-        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
+        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
         (lambda: distinct_sessions(PROJECT_ID, [TRACE_ID]), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), True, 2),
@@ -289,10 +297,10 @@ def test_every_cluster_rca_analytics_read_passes_server_execution_cap_ms(
         patch.object(
             cluster_rca_spans._analytics, "execute_ch_query", side_effect=_fake_execute
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=include_trajectory,
+        pinned_read_state(
+            TrajectoryReadState.READY
+            if include_trajectory
+            else TrajectoryReadState.NOT_READY
         ),
     ):
         reader_call()
@@ -323,6 +331,7 @@ def test_execute_read_supports_explicit_cap_override():
     assert recorded == [
         {
             "timeout_ms": cluster_rca_spans._READ_EXECUTION_CAP_MS,
+            "settings": cluster_rca_spans._READ_SETTINGS,
             "server_execution_cap_ms": 2_500,
         }
     ]
@@ -351,7 +360,86 @@ def test_execute_read_sends_max_execution_time_to_native_clickhouse_driver(monke
     assert native.execute.call_args.kwargs["settings"]["max_execution_time"] == 0
 
 
-def test_server_timeout_under_execution_cap_degrades_cleanly(monkeypatch):
+def test_a_large_cluster_statement_may_exceed_the_default_query_size(monkeypatch):
+    """20,000 trace ids are about 800 KB of statement text; ClickHouse parses
+    256 KiB of a statement unless the read asks for more."""
+    client = ClickHouseClient(host="localhost", port=19999, pool_size=1)
+    native = Mock()
+    native.execute.return_value = ([("sess-1",)], [("trace_session_id", "String")])
+    monkeypatch.setattr(client, "_get_client", lambda: native)
+    monkeypatch.setattr(client, "_return_client", Mock())
+    monkeypatch.setattr(
+        cluster_rca_spans, "_analytics", AnalyticsQueryService(ch_client=client)
+    )
+    trace_ids = [TRACE_ID] * 20_000
+
+    assert distinct_sessions(PROJECT_ID, trace_ids) == ["sess-1"]
+
+    sent = native.execute.call_args
+    assert sent.args[1]["tids"] == trace_ids
+    assert sent.kwargs["settings"]["max_query_size"] > 40 * len(trace_ids)
+
+
+@pytest.mark.parametrize("read_state", list(TrajectoryReadState))
+@pytest.mark.parametrize(
+    "reader_call",
+    [
+        lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]),
+        lambda: aggregate_span_field(PROJECT_ID, [TRACE_ID], "span_status"),
+        lambda: aggregate_trace_field(PROJECT_ID, [TRACE_ID], "version"),
+        lambda: timeline_trace_counts(PROJECT_ID, [TRACE_ID]),
+        lambda: distinct_sessions(PROJECT_ID, [TRACE_ID]),
+        lambda: error_messages_in_traces(PROJECT_ID, [TRACE_ID]),
+        lambda: trace_roots(PROJECT_ID, [TRACE_ID]),
+        lambda: traces_in_session(PROJECT_ID, SESSION_ID),
+    ],
+    ids=[
+        "list_spans_in_traces",
+        "aggregate_span_field",
+        "aggregate_trace_field",
+        "timeline_trace_counts",
+        "distinct_sessions",
+        "error_messages_in_traces",
+        "trace_roots",
+        "traces_in_session",
+    ],
+)
+def test_a_failed_cluster_read_is_never_an_empty_result(reader_call, read_state):
+    """The agent takes an empty list or a zero count as a fact about the
+    cluster, so a read ClickHouse refused must not look like one."""
+    with (
+        patch.object(
+            cluster_rca_spans._analytics,
+            "execute_ch_query",
+            side_effect=RuntimeError("Max query size exceeded"),
+        ),
+        pinned_read_state(read_state),
+        pytest.raises(ClusterReadUnavailable) as failure,
+    ):
+        reader_call()
+    # The agent reads the text: no server error or statement in it.
+    assert "Max query size" not in str(failure.value)
+
+
+@pytest.mark.parametrize(
+    "reader_call",
+    [
+        lambda: spans_for_trace(PROJECT_ID, TRACE_ID),
+        lambda: read_span(PROJECT_ID, SPAN_ID),
+    ],
+    ids=["spans_for_trace", "read_span"],
+)
+def test_a_failed_single_trace_read_is_not_a_missing_trace(reader_call):
+    with (
+        patch.object(
+            cluster_rca_spans, "get_reader", side_effect=ConnectionError("refused")
+        ),
+        pytest.raises(ClusterReadUnavailable),
+    ):
+        reader_call()
+
+
+def test_server_timeout_under_execution_cap_is_a_typed_failure(monkeypatch):
     from clickhouse_driver.errors import ErrorCodes, ServerException
 
     client = ClickHouseClient(host="localhost", port=19999, pool_size=1)
@@ -365,7 +453,8 @@ def test_server_timeout_under_execution_cap_degrades_cleanly(monkeypatch):
         cluster_rca_spans, "_analytics", AnalyticsQueryService(ch_client=client)
     )
 
-    assert distinct_sessions(PROJECT_ID, [TRACE_ID]) == []
+    with pytest.raises(ClusterReadUnavailable):
+        distinct_sessions(PROJECT_ID, [TRACE_ID])
     assert not is_application_read()
     assert client._read_admission.acquire(blocking=False)
     client._read_admission.release()

@@ -35,6 +35,80 @@ def _load_settings(names, **env):
     )
 
 
+# The browser origins the API accepts (tfc.utils.cors_defaults), as the settings
+# put them together. In a local install behind a TLS proxy a bare APP_URL reads
+# as http, while the browser sends https: neither may lock the UI out.
+def _load_cors(**env):
+    loaded = _load_settings(
+        [
+            "CORS_ALLOW_ALL_ORIGINS",
+            "CORS_ALLOWED_ORIGINS",
+            "CORS_ALLOWED_ORIGIN_REGEXES",
+            "CORS_ORIGIN_REGEX_WHITELIST",
+        ],
+        **{
+            "DJANGO_SETTINGS_MODULE": "tfc.settings.settings",
+            "ENV_TYPE": "local",
+            "APP_URL": "",
+            "FRONTEND_URL": "",
+            "BASE_URL": "https://api.example.com",
+            "CORS_ALLOWED_ORIGINS": "",
+            "CORS_ALLOWED_ORIGIN_REGEXES": "",
+            "EXTRA_CSRF_ORIGINS": "",
+            **env,
+        },
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    return loaded.stdout.splitlines()[-1]
+
+
+def test_a_bare_app_url_and_extra_origins_are_allowed_origins():
+    line = _load_cors(
+        APP_URL="app.example.com",
+        EXTRA_CSRF_ORIGINS="https://second.example.com, https://*.preview.example.com",
+    )
+    assert line.startswith("False ")
+    for origin in (
+        "https://app.example.com",
+        "http://app.example.com",
+        "https://second.example.com",
+        "https://api.example.com",
+    ):
+        assert f"'{origin}'" in line
+    # The wildcard is a regex in both names of the list, never a listed origin.
+    assert line.count("preview") == 2
+    assert "*.preview" not in line
+
+
+def test_an_https_app_url_does_not_allow_http():
+    line = _load_cors(APP_URL="https://app.example.com")
+    assert "'https://app.example.com'" in line
+    assert "'http://app.example.com'" not in line
+
+
+def test_an_http_app_url_also_allows_https():
+    # Behind a TLS proxy the browser sends https; v1.68 signed in there.
+    line = _load_cors(APP_URL="http://app.example.com")
+    assert "'http://app.example.com'" in line
+    assert "'https://app.example.com'" in line
+
+
+def test_explicit_origins_are_not_widened_by_trusted_ones():
+    line = _load_cors(
+        APP_URL="app.example.com",
+        CORS_ALLOWED_ORIGINS="https://ui.example.com",
+        EXTRA_CSRF_ORIGINS="https://second.example.com,https://*.preview.example.com",
+    )
+    assert line == "False ['https://ui.example.com'] [] []"
+
+
+def test_a_loopback_app_url_still_allows_any_origin():
+    line = _load_cors(
+        APP_URL="localhost:3000", EXTRA_CSRF_ORIGINS="https://*.example.com"
+    )
+    assert line == "True [] [] []"
+
+
 # USAGE_EVENTS_MAX_LEN, the cap on the usage:events billing stream, is read
 # as fi-collector reads it (cmd/fi-collector/main.go): blank is the default,
 # and zero, a negative number or text refuses to start. 0 would trim events
@@ -288,6 +362,26 @@ def test_a_simulate_cutoff_that_is_not_a_date_time_refuses_to_load():
     )
 
 
+# EVAL_BLOCK_EMAILS_ENABLED: emails about continuous evals blocked by plan limits
+# go out only when an operator turns them on.
+
+
+def test_eval_block_emails_are_off_when_unset(monkeypatch):
+    monkeypatch.delenv("EVAL_BLOCK_EMAILS_ENABLED", raising=False)
+    loaded = _load_settings(["EVAL_BLOCK_EMAILS_ENABLED"])
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("value, expected", [("", "False"), ("True", "True")])
+def test_eval_block_emails_follow_the_switch(value, expected):
+    loaded = _load_settings(
+        ["EVAL_BLOCK_EMAILS_ENABLED"], EVAL_BLOCK_EMAILS_ENABLED=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == expected
+
+
 # SAML_LOGIN_ENABLED is the SAML kill switch. Production settings (not the test
 # settings, which force it on) must keep tenant-scoped SAML on when the
 # variable is unset or blank, honour an explicit off, and refuse a value that
@@ -338,6 +432,71 @@ def test_an_unreadable_saml_switch_refuses_to_load(value):
     loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
     assert loaded.returncode != 0
     assert "SAML_LOGIN_ENABLED" in loaded.stderr
+
+
+# SSO_LEGACY_TOKEN_REDIRECT_ENABLED: on for the release that brings one-time
+# sign-in codes, so pages loaded before it can finish a sign-in.
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", "True"), ("true", "True"), ("false", "False")]
+)
+def test_the_old_sign_in_redirect_is_on_until_switched_off(value, expected):
+    loaded = _load_settings(
+        ["SSO_LEGACY_TOKEN_REDIRECT_ENABLED"], SSO_LEGACY_TOKEN_REDIRECT_ENABLED=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == expected
+
+
+_ATTACHMENT_NUMBERS = {
+    "FI_ATTACHMENTS_TRANSFER_SECONDS": (120, 30),
+    "FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND": (8388608, 4096),
+    "FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT": (50, 75),
+    "FI_ATTACHMENTS_BIND_LOOKBACK_HOURS": (48, 96),
+    "FI_ATTACHMENTS_AUDIT_RETENTION_DAYS": (400, 420),
+    "FI_ATTACHMENTS_ORPHAN_GRACE_HOURS": (24, 72),
+}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_attachment_numbers_from_production_settings(enabled):
+    values = {
+        name: str(configured) if enabled else "invalid"
+        for name, (_, configured) in _ATTACHMENT_NUMBERS.items()
+    }
+    loaded = _load_settings(
+        _ATTACHMENT_NUMBERS,
+        DJANGO_SETTINGS_MODULE="tfc.settings.settings",
+        FI_ATTACHMENTS_ENABLED=str(enabled).lower(),
+        FI_ATTACHMENTS_BINDING_ACCESS="not-json",
+        **values,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    expected = [pair[int(enabled)] for pair in _ATTACHMENT_NUMBERS.values()]
+    assert list(map(int, loaded.stdout.splitlines()[-1].split())) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "invalid"),
+    [
+        ("FI_ATTACHMENTS_TRANSFER_SECONDS", "invalid"),
+        ("FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND", "0"),
+        ("FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT", "101"),
+        ("FI_ATTACHMENTS_BIND_LOOKBACK_HOURS", "876001"),
+        ("FI_ATTACHMENTS_AUDIT_RETENTION_DAYS", "36501"),
+        ("FI_ATTACHMENTS_ORPHAN_GRACE_HOURS", "0"),
+    ],
+)
+def test_invalid_enabled_attachment_number_refuses_startup(name, invalid):
+    loaded = _load_settings(
+        [name],
+        DJANGO_SETTINGS_MODULE="tfc.settings.settings",
+        FI_ATTACHMENTS_ENABLED="true",
+        **{name: invalid},
+    )
+    assert loaded.returncode != 0
+    assert f"{name} must be" in loaded.stderr
 
 
 # SKILLS_LOAD_VIA_DENYLIST is the B7 kill switch for skill loads: "*" or a

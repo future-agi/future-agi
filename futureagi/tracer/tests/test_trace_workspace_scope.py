@@ -3,6 +3,7 @@ import re
 import sys
 import uuid
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
 from clickhouse_driver.errors import ServerException
@@ -10,13 +11,19 @@ from django.urls import get_resolver
 from django.utils import timezone
 from rest_framework import status
 
-from accounts.models.workspace import Workspace
+from accounts.authentication import APIKeyAuthentication
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import RESCORE_CONFIG_KEY
 
 
 def make_same_org_other_workspace_trace(organization, user, *, trace_type="experiment"):
@@ -210,6 +217,124 @@ class TestTraceWorkspaceScopeAPI:
         assert compare_response.status_code == status.HTTP_200_OK
         assert compare_response.data["result"]["total_traces"] == 0
         assert compare_response.data["result"]["trace_comparison"] == {}
+
+    @pytest.mark.parametrize("level", [Level.MEMBER, Level.ADMIN, Level.OWNER])
+    def test_eval_options_without_workspace_follow_org_membership(
+        self,
+        api_client,
+        user,
+        organization,
+        observe_project,
+        eval_template,
+        level,
+        monkeypatch,
+    ):
+        login = api_client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK
+        api_client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
+            HTTP_X_ORGANIZATION_ID=str(organization.pk),
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(level=level)
+        monkeypatch.setattr(
+            APIKeyAuthentication, "_get_user_default_workspace", lambda *_, **__: None
+        )
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        selected, other = [
+            CustomEvalConfig.objects.create(
+                name=name, project=observe_project, eval_template=eval_template
+            )
+            for name in ("Selected", "Other")
+        ]
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        lookup.return_value = [str(selected.pk), str(other.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+        # No workspace resolves: the caller holds no seat, and none is chosen.
+        WorkspaceMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
+
+        response = api_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(selected.pk)},
+        )
+        if level == Level.MEMBER:
+            # Below Admin with no seat: refused before the view runs.
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+            assert response.json()["code"] == NO_WORKSPACE_ACCESS_CODE
+            catalog.assert_not_called()
+            return
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(selected.pk)],
+            window_days=None,
+        )
+        assert response.json() == {
+            "status": True,
+            "result": [
+                {
+                    "id": str(selected.pk),
+                    "name": selected.name,
+                    "output_type": "Pass/Fail",
+                    "choices": ["Passed", "Failed"],
+                }
+            ],
+        }
+
+    def test_eval_names_leave_out_a_rescore_copy(
+        self, auth_client, observe_project, eval_template, monkeypatch
+    ):
+        """A Why re-score's pinned copy of an eval has results in the project,
+        and still is not offered as one of the project's evals."""
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        own = CustomEvalConfig.objects.create(
+            name="Helpfulness", project=observe_project, eval_template=eval_template
+        )
+        copy = CustomEvalConfig.objects.create(
+            name="Helpfulness · old v2 · re-score 1a2b3c4d",
+            project=observe_project,
+            eval_template=eval_template,
+            config={RESCORE_CONFIG_KEY: {"side": "old"}},
+        )
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        # ClickHouse holds results for both, as a finished re-score leaves them.
+        lookup.return_value = [str(own.pk), str(copy.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+
+        response = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk)},
+        )
+        by_id = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(copy.pk)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [row["id"] for row in response.json()["result"]] == [str(own.pk)]
+        # Asked for by id, the copy is not found either: ClickHouse is asked
+        # about the project's own eval only, once.
+        assert by_id.status_code == status.HTTP_200_OK, by_id.content
+        assert by_id.json()["result"] == []
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(own.pk)],
+            window_days=None,
+        )
 
     def test_get_properties_returns_graph_property_catalog(self, auth_client):
         response = auth_client.get("/tracer/trace/get_properties/")

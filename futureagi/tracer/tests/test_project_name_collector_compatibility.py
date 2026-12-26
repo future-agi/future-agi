@@ -86,7 +86,7 @@ def test_actual_project_create_and_rename_preserve_unicode(name):
     assert captured["name"] == expected
     assert response.data["result"]["name"] == expected
 
-    project = SimpleNamespace(name="old", save=Mock())
+    project = SimpleNamespace(name="old", trace_type="observe", save=Mock())
     request = view.initialize_request(
         APIRequestFactory().post(
             "/projects/update_project_name/",

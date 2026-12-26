@@ -10,11 +10,12 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
-import { EMPTY, costTotal } from "../utils/formatters";
+import { EMPTY, costTotal, roundAverageCost } from "../utils/formatters";
 import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { unstoredModelsNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 
 // Models side by side over the range: one dense, sortable grid (the user
@@ -135,7 +136,8 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").text,
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
+          .text,
       tooltipValueGetter: ({ data }) =>
         rowCost(data.avg_cost_per_request, data, "average").title,
     },
@@ -258,6 +260,7 @@ export default function ModelComparison({
   );
 
   const models = useMemo(() => data?.models ?? [], [data]);
+  const note = isPlaceholderData ? null : unstoredModelsNote(models);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return models;
@@ -288,7 +291,7 @@ export default function ModelComparison({
       />
       <Typography typography="s2" color="text.secondary">
         Provider shows the most common provider for each row; metrics include
-        all providers.
+        all providers.{note && ` ${note}`}
       </Typography>
       {cacheOff && (
         <Typography typography="s2" color="text.secondary">

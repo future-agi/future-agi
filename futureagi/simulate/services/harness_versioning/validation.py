@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
@@ -21,6 +21,11 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
@@ -67,7 +72,9 @@ def check_window() -> timedelta:
 
 CHECK_TIMED_OUT = CHECK_TIMED_OUT_CANCEL_REASON
 # The endings that are a check's verdict on the pairing; any other one is retried.
-CHECK_FAILURES = frozenset({"authoring_runtime_validation_failed"})
+CHECK_FAILURES = frozenset({"authoring_runtime_validation_failed", EGRESS_BLOCKED})
+# A check that never started for want of a usable callback URL; a restart fails alike.
+_CALLBACK_URL_ERRORS = frozenset({"public_base_url_missing", "public_base_url_invalid"})
 # A check that ended on our side, not the agent's: runs are not held for it.
 CHECK_UNAVAILABLE: Final = "check_unavailable"
 # What a run refused after a failed check is told, by the check's ending.
@@ -217,9 +224,16 @@ MOVE_RESTARTS = 1
 # made yet is tried again by the next settle.
 MOVE_RESULT = "validation_move_result"
 MOVE_TRIES_KEY = "validation_move_tries"
+MOVE_BUSY_WAITS_KEY = "validation_move_busy_waits"
+MOVE_BUSY_WAIT_SINCE_KEY = "validation_move_busy_wait_since"
 # Making a move that raises is recorded as failed at once, as an activation's failure is,
 # and tried again this many times in all while no newer move replaces it.
 MOVE_TRIES = 3
+# Waiting for a busy environment to become idle is bounded by elapsed time (at least
+# rebuild.NUDGE_STUCK_AFTER = 60 minutes), after which a hand-picked move ends as
+# environment_not_ready rather than waiting forever.
+MOVE_BUSY_WAITS = 30
+MOVE_BUSY_WAIT_MAX = timedelta(minutes=60)
 # A move still not made this long after its validation settled is made by the nudge tick.
 MOVE_RETRY_AFTER = timedelta(minutes=2)
 
@@ -320,7 +334,12 @@ def ended_on_our_side(job: HostedHarnessJob) -> bool:
 
 def failed_reason(error: dict[str, Any]) -> str:
     """A failed check's reason in plain words, from its bundle's ``error``."""
-    reason = _FAILED_REASONS.get(str(error.get("code")), "the check failed")
+    code = str(error.get("code"))
+    reason = (
+        egress_blocked_message(blocked_hosts_from(error)).removesuffix(".")
+        if code == EGRESS_BLOCKED
+        else _FAILED_REASONS.get(code, "the check failed")
+    )
     actions = [
         str(one["action"])
         for one in error.get("failed_actions") or []
@@ -949,10 +968,17 @@ def _dispatch(job_id: Any) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        failed = fail_unscheduled(job, exc.message, code=exc.code)
     except Exception:
         logger.exception("harness_pair_validation_dispatch_failed", job_id=str(job_id))
-        if fail_unscheduled(job, "the pairing's validation could not be scheduled"):
-            finish_validation(job_id)
+        failed = fail_unscheduled(
+            job, "the pairing's validation could not be scheduled"
+        )
+    else:
+        return
+    if failed:
+        finish_validation(job_id)
 
 
 def on_terminal(job: HostedHarnessJob) -> None:
@@ -1079,14 +1105,27 @@ def _finish_move(job_id: Any) -> None:
         if not _move_pending(metadata):
             return
         tries = int(metadata.get(MOVE_TRIES_KEY) or 0) + 1
+        busy_waits = int(metadata.get(MOVE_BUSY_WAITS_KEY) or 0)
+        busy_wait_since: datetime | None = None
+        raw_busy_since = metadata.get(MOVE_BUSY_WAIT_SINCE_KEY)
+        if isinstance(raw_busy_since, str) and raw_busy_since:
+            try:
+                busy_wait_since = datetime.fromisoformat(raw_busy_since)
+            except ValueError:
+                busy_wait_since = None
         result, again = _after_move_validated(
             job,
             metadata["validation_move"],
             metadata["validation_outcome"],
             tries=tries,
+            busy_waits=busy_waits,
+            busy_wait_since=busy_wait_since,
         )
-        # Waiting for the environment advances the tick's clock, not the retry count.
-        if not (again and result == "environment_busy"):
+        # Waiting for the environment advances its own time-bounded wait state, not MOVE_TRIES.
+        if again and result == "environment_busy":
+            metadata.setdefault(MOVE_BUSY_WAIT_SINCE_KEY, timezone.now().isoformat())
+            metadata[MOVE_BUSY_WAITS_KEY] = busy_waits + 1
+        else:
             metadata[MOVE_TRIES_KEY] = tries
         if not again:
             metadata[MOVE_RESULT] = result
@@ -1196,6 +1235,10 @@ def _settle_bundle(job: HostedHarnessJob) -> str:
                 "run_id": str(job.id),
                 "source": FAILURE_SOURCE,
             }
+            if code == EGRESS_BLOCKED:
+                hosts = blocked_hosts_from(failure)
+                if hosts:
+                    bundle.error["blocked_hosts"] = hosts
             if pub:
                 bundle.error["public_code"] = pub["code"]
                 bundle.error["public_message"] = pub["message"]
@@ -1221,7 +1264,13 @@ def _hand_pick(move: AgentMove) -> bool:
 
 
 def _after_move_validated(
-    job: HostedHarnessJob, move: AgentMove, outcome: str, *, tries: int = 1
+    job: HostedHarnessJob,
+    move: AgentMove,
+    outcome: str,
+    *,
+    tries: int = 1,
+    busy_waits: int = 0,
+    busy_wait_since: datetime | None = None,
 ) -> tuple[str, bool]:
     """Act on a settled validation's move: its result, and whether it is to be tried
     again (a hand pick is waiting, or making the move raised with tries left). A
@@ -1246,6 +1295,7 @@ def _after_move_validated(
                 environment,
                 move,
                 pair=(job.environment_version_id, job.suite_version_id),
+                retrying=busy_waits > 0,
             )
         except Exception:  # noqa: BLE001 - recorded, as an activation's failure is
             logger.exception(
@@ -1256,7 +1306,11 @@ def _after_move_validated(
             )
             result = "failed"
             again = tries < MOVE_TRIES
-    elif outcome == "retry" and move.get("restarts", 0) < MOVE_RESTARTS:
+    elif (
+        outcome == "retry"
+        and (job.failure or {}).get("code") not in _CALLBACK_URL_ERRORS
+        and move.get("restarts", 0) < MOVE_RESTARTS
+    ):
         result = _restart(environment, job, move)
     else:
         result = "pair_failed" if outcome == "failed" else "validation_retry"
@@ -1271,7 +1325,18 @@ def _after_move_validated(
     if by_hand and result == "environment_busy":
         # Only the validation keeps the picker, original default and checked pair.
         # Recording a busy activation would also queue a background move without them.
-        again = True
+        elapsed = (
+            timezone.now() - busy_wait_since
+            if busy_wait_since is not None
+            else timedelta(0)
+        )
+        if elapsed < MOVE_BUSY_WAIT_MAX:
+            again = True
+        else:
+            result = "environment_not_ready"
+            _record_activation(
+                move["agent_version_id"], {str(job.environment_id): result}
+            )
     elif result != "activated" and (tries == 1 or result == "failed"):
         # A move's own replayed steps record its activation.
         _record_activation(move["agent_version_id"], {str(job.environment_id): result})
@@ -1400,6 +1465,7 @@ def complete_move(
     move: AgentMove,
     *,
     pair: tuple[Any, Any],
+    retrying: bool = False,
 ) -> str:
     """Make the validated agent version the default, then replay its caller's steps.
 
@@ -1447,6 +1513,11 @@ def complete_move(
             if _hand_pick(move) and locked.state in UNREADY_STATES:
                 return "environment_not_ready"
             return "environment_busy"
+        picker_user_id = move.get("user_id")
+        if _hand_pick(move) and picker_user_id and locked.workspace_id is not None:
+            picker = _user(picker_user_id)
+            if picker is None or not picker.can_write_to_workspace(locked.workspace):
+                return "superseded"
         current = str(locked.agent_version_id) if locked.agent_version_id else None
         landing = move["caller"] in ("land", "no_change")
         if current != move["from_agent_version_id"] or (

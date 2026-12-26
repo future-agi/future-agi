@@ -1,13 +1,13 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://api.akeneo.com/api-reference-index.html",
+    "url": "https://api.akeneo.com/documentation/resources.yaml",
     "sha256": "fdd954ce5d339faacd1129bd70c26b5dcfb05101249226ac0c960de300030fbf"
   },
   "tools": [
     {
       "name": "list_pim_products",
-      "title": "List Akeneo PIM pim products",
+      "title": "List Akeneo PIM products",
       "description": "Retrieve a paginated list of pim products from Akeneo PIM.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_pim_product",
-      "title": "Get Akeneo PIM pim product",
-      "description": "Fetch full details for one Akeneo PIM pim product by uuid.",
+      "title": "Get Akeneo PIM product",
+      "description": "Fetch full details for one Akeneo PIM product by uuid.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,7 +72,7 @@
     },
     {
       "name": "create_pim_product",
-      "title": "Create Akeneo PIM pim product",
+      "title": "Create Akeneo PIM product",
       "description": "Create a new pim product record in Akeneo PIM.",
       "annotations": {
         "readOnlyHint": false,
@@ -117,8 +117,8 @@
     },
     {
       "name": "update_pim_product",
-      "title": "Update Akeneo PIM pim product",
-      "description": "Update fields on an existing Akeneo PIM pim product.",
+      "title": "Update Akeneo PIM product",
+      "description": "Update fields on an existing Akeneo PIM product.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -165,7 +165,7 @@
     },
     {
       "name": "delete_pim_product",
-      "title": "Delete Akeneo PIM pim product",
+      "title": "Delete Akeneo PIM product",
       "description": "Permanently delete a pim product from Akeneo PIM.",
       "annotations": {
         "readOnlyHint": false,
@@ -348,7 +348,7 @@
     },
     {
       "name": "list_pim_attributes",
-      "title": "List Akeneo PIM pim attributes",
+      "title": "List Akeneo PIM attributes",
       "description": "Retrieve a paginated list of pim attributes from Akeneo PIM.",
       "annotations": {
         "readOnlyHint": true,
@@ -380,8 +380,8 @@
     },
     {
       "name": "get_pim_attribute",
-      "title": "Get Akeneo PIM pim attribute",
-      "description": "Fetch full details for one Akeneo PIM pim attribute by attribute_code.",
+      "title": "Get Akeneo PIM attribute",
+      "description": "Fetch full details for one Akeneo PIM attribute by attribute_code.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -413,7 +413,7 @@
     },
     {
       "name": "create_pim_attribute",
-      "title": "Create Akeneo PIM pim attribute",
+      "title": "Create Akeneo PIM attribute",
       "description": "Create a new pim attribute record in Akeneo PIM.",
       "annotations": {
         "readOnlyHint": false,
@@ -451,8 +451,8 @@
     },
     {
       "name": "update_pim_attribute",
-      "title": "Update Akeneo PIM pim attribute",
-      "description": "Update fields on an existing Akeneo PIM pim attribute.",
+      "title": "Update Akeneo PIM attribute",
+      "description": "Update fields on an existing Akeneo PIM attribute.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,

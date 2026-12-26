@@ -16,6 +16,8 @@ const initial = "a".repeat(43);
 const late = "b".repeat(43);
 const initialUrl = `https://app.owned.invalid/auth/jwt/login#saml_code=${initial}`;
 const lateUrl = `/dashboard/develop?keep=1&saml_code=${late}`;
+// Text typed into the Skills library's file-text search.
+const typedPhrase = "quarterly-handoff-notes";
 
 describe("known Sentry protocol URL fields", () => {
   it.each([
@@ -89,6 +91,14 @@ describe("known Sentry protocol URL fields", () => {
     [`/auth/jwt/login#aws_link_code=${late}`, "/auth/jwt/login"],
     [`/auth/jwt/register?onboarding_token=${late}`, "/auth/jwt/register"],
     [`/auth/jwt/register?onboarding_gcp_token=${late}`, "/auth/jwt/register"],
+    [
+      `/dashboard/develop?challenge_token=${late}&keep=1`,
+      "/dashboard/develop?keep=1",
+    ],
+    [
+      `https://app.owned.invalid/dashboard/develop#requires_two_factor=true&challenge_token=${late}`,
+      "https://app.owned.invalid/dashboard/develop#requires_two_factor=true",
+    ],
   ])("redacts structured protocol URL %s", (input, expected) => {
     expect(scrubProtocolUrl(input)).toBe(expected);
     expect(scrubProtocolUrl(expected)).toBe(expected);
@@ -234,6 +244,122 @@ describe("known Sentry protocol URL fields", () => {
       },
     };
     expect(scrubSamlTelemetryEvent(event)).toEqual(event);
+  });
+
+  it.each([
+    [`/model-hub/skills/?content_search=${typedPhrase}`, "/model-hub/skills/"],
+    [
+      `https://api.example.invalid/model-hub/skills/?page=2&Content_Search=${typedPhrase}`,
+      "https://api.example.invalid/model-hub/skills/?page=2",
+    ],
+    [
+      `GET /model-hub/skills/?%63ontent_search=${typedPhrase}&tag=ops`,
+      "GET /model-hub/skills/?tag=ops",
+    ],
+    // Nested in another parameter's value it cannot be removed on its own.
+    [
+      `/dashboard/skills?next=%2Fmodel-hub%2Fskills%2F%3Fcontent_search%3D${typedPhrase}`,
+      "[Filtered protocol URL]",
+    ],
+  ])("removes the file-text search from URL %s", (input, expected) => {
+    expect(scrubProtocolUrl(input)).toBe(expected);
+    expect(scrubProtocolUrl(expected)).toBe(expected);
+  });
+
+  it("removes the file-text search from request breadcrumbs, HTTP spans and events without changing them", () => {
+    const listUrl = `https://api.example.invalid/model-hub/skills/?content_search=${typedPhrase}&page=3`;
+    const cleanUrl = "https://api.example.invalid/model-hub/skills/?page=3";
+    const breadcrumb = {
+      category: "fetch",
+      data: { method: "GET", url: listUrl },
+    };
+    const scrubbedCrumb = scrubSamlBreadcrumb(breadcrumb);
+    expect(scrubbedCrumb.data).toEqual({ method: "GET", url: cleanUrl });
+    expect(scrubbedCrumb).not.toHaveProperty("message");
+
+    // The query beside a scrubbed URL goes with it.
+    const spanData = {
+      "url.full": listUrl,
+      "url.query": `?content_search=${typedPhrase}&page=3`,
+      "http.query": `content_search=${typedPhrase}&page=3`,
+      "http.response.status_code": 200,
+    };
+    const span = { description: `GET ${listUrl}`, data: spanData };
+    const scrubbedSpan = scrubSamlSpan(span);
+    expect(scrubbedSpan.description).toBe(`GET ${cleanUrl}`);
+    expect(scrubbedSpan.data).toEqual({
+      "url.full": cleanUrl,
+      "http.response.status_code": 200,
+    });
+    // A query recorded without its URL is checked on its own.
+    const lone = { "http.query": `page=1&content_search=${typedPhrase}` };
+    expect(scrubSamlSpan({ data: lone }).data).toEqual({});
+
+    const event = scrubSamlTelemetryEvent({
+      request: {
+        url: "https://api.example.invalid/model-hub/skills/",
+        query_string: [
+          ["page", "3"],
+          ["content_search", typedPhrase],
+        ],
+      },
+      breadcrumbs: [breadcrumb],
+      spans: [span, { data: lone }],
+    });
+    expect(event.request).toEqual({
+      url: "https://api.example.invalid/model-hub/skills/",
+    });
+    expect(JSON.stringify(event)).not.toContain(typedPhrase);
+    expect(breadcrumb.data.url).toBe(listUrl);
+    expect(spanData["url.full"]).toBe(listUrl);
+  });
+
+  it.each([
+    ["text", `page=2&content_search=${typedPhrase}`],
+    ["percent-encoded text", `%63ontent_search=${typedPhrase}`],
+    [
+      "key/value pairs",
+      [
+        ["page", "2"],
+        ["CONTENT_SEARCH", typedPhrase],
+      ],
+    ],
+    ["a dictionary", { page: "2", content_search: typedPhrase }],
+  ])("drops a request query with the file-text search as %s", (_, query) => {
+    const request = { url: "/model-hub/skills/", query_string: query };
+    expect(scrubSamlTelemetryEvent({ request }).request).toEqual({
+      url: "/model-hub/skills/",
+    });
+  });
+
+  it("keeps request queries without a file-text search", () => {
+    const span = { data: { "url.query": "?tag=policy&page=2" } };
+    expect(scrubSamlSpan(span)).toEqual(span);
+    const request = {
+      url: "/model-hub/skills/contexts/",
+      query_string: { tag: "ops" },
+    };
+    expect(scrubSamlTelemetryEvent({ request })).toEqual({ request });
+  });
+
+  it("removes the file-text search from breadcrumb messages and data", () => {
+    const failed = scrubSamlBreadcrumb({
+      category: "console",
+      message: `Request failed: /model-hub/skills/?content_search=${typedPhrase}`,
+    });
+    expect(failed.message).toBe("[Filtered protocol URL]");
+    const logged = scrubSamlBreadcrumb({
+      category: "console",
+      message: `POST /model-hub/skills/?content_search=${typedPhrase}&page=1`,
+    });
+    expect(logged.message).toBe("POST /model-hub/skills/?page=1");
+    const plain = { category: "console", message: "Loaded 12 skills" };
+    expect(scrubSamlBreadcrumb(plain).message).toBe("Loaded 12 skills");
+    const request = scrubSamlBreadcrumb({
+      category: "fetch",
+      data: { method: "GET", content_search: typedPhrase },
+    });
+    expect(request.data).toEqual({ method: "GET" });
   });
 
   it("covers actual event/transaction/performance fields without mutating input", () => {
@@ -461,6 +587,7 @@ describe("known Sentry protocol URL fields", () => {
     ["/auth/jwt/verify/id/example", true],
     ["/%61uth/jwt/verify/%2f/example", false],
     ["/shared/example", false],
+    ["/review/example", false],
   ])("blocks every segment after visiting %s (at init: %s) until reload", async (path, atInit) => {
     const { href } = window.location;
     const { state } = window.history;
@@ -828,6 +955,7 @@ describe("one-time values and personal text in error-report URLs", () => {
   it.each([
     // support-sign-in
     [`/sos?access=${code}&refresh=${code}&keep=1`, "/sos?keep=1"],
+    [`/sos?code=${code}&keep=1`, "/sos?keep=1"],
     [`https://app.invalid/SOS/?refresh=${code}`, "https://app.invalid/SOS/"],
     // mcp-authorization, also under a path prefix
     [
@@ -1016,6 +1144,11 @@ describe("one-time values and personal text in error-report URLs", () => {
     [
       `https://api.invalid/tracer/shared/${code}/traces/t1/`,
       "https://api.invalid/tracer/shared/[redacted]/traces/t1/",
+    ],
+    [`/review/${code}`, "/review/[redacted]"],
+    [
+      `https://api.invalid/model-hub/review-links/${code}/items/i1/`,
+      "https://api.invalid/model-hub/review-links/[redacted]/items/i1/",
     ],
     // Under a path prefix.
     [

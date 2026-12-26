@@ -1,0 +1,1190 @@
+"""The Topics overview's numbers (CONTRACT §2.2.3, E07).
+
+- ``compare_window``: the window a change is measured against.
+- ``topic_aggregates``: one grouped read of a lens's units by topic.
+- ``topic_rows``: TopicRows (§2.7.0) with the measure, its change, chips and
+  the 14-day sparkline.
+- ``overview``: the E07 result; ``bridge_overview`` the same from a report
+  run's kept units (the Phase 1 bridge).
+- ``daily``: per topic, units and the measure per day over 14 days.
+
+Every read goes through the store (``tracer.services.topics.store``), which
+is imported lazily: without it these functions raise ImportError.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import UTC, date, datetime, timedelta
+
+import structlog
+from django.core.cache import cache
+from django.db.models import Count, Max, Q, Sum
+from django.db.models.functions import TruncDate
+
+from tracer.services.topics import measures, stats
+
+logger = structlog.get_logger(__name__)
+
+COMPARES = ("none", "prev7", "prev30")
+COMPARE_LABELS = {
+    "none": "None",
+    "prev7": "Previous 7 days",
+    "prev30": "Previous 30 days",
+}
+COMPARE_DAYS = {"prev7": 7, "prev30": 30}
+# How a shorter window's compare says when it was ("Same day last week").
+COMPARE_EARLIER = {"prev7": " last week", "prev30": ", 30 days before"}
+RELEASE_PREFIX = "release:"
+RELEASE_LOOKBACK = timedelta(days=30)
+DAILY_DAYS = 14
+OVERVIEW_CACHE_S = 30
+OVERVIEW_CACHE_PREFIX = "topics-ov"
+MAX_WHY_QUERIES = 50
+OTHER_LABEL = "Other"
+
+# Chip thresholds (CONTRACT §2.7.0 order; the numbers marked new are this
+# chunk's, to tune on real data).
+MAX_CHIPS = 2
+CHIP_ORDER = (
+    "sorting",
+    "new",
+    "got_worse",
+    "no_tool",
+    "silent_failure",
+    "expected_handoff",
+    "costs_most",
+    "concentrated",
+    "grew",
+    "fewer",
+    "from_reports",
+    "from_review",
+    "from_ask",
+)
+NO_TOOL_SHARE = 0.5
+SILENT_LIFT = 2.0  # new
+SILENT_POINTS = 0.10  # new
+SILENT_MAX_ERRORS = 0.02  # new
+MIN_N = 30
+COSTS_MOST_SHARE = 0.20  # new
+VOLUME_CHANGE = 0.30  # new
+REL_CHANGE = 0.12
+RATE_POINTS = 0.05
+ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
+
+SIGNAL_KEYS = measures.SIGNALS
+FEELING_KEYS = measures.FEELINGS
+SORTS = ("sessions", "measure", "change", "name", "position")
+
+
+class CompareError(ValueError):
+    """A compare the project can't answer. ``code`` is the 400's code:
+    ``unknown_release`` or ``release_out_of_range``."""
+
+    MESSAGES = {
+        "unknown_release": "That release isn't in this project.",
+        "release_out_of_range": "Pick a release from the last 30 days.",
+        "unknown_compare": "Compare with the previous 7 or 30 days, a release, or none.",
+    }
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(self.MESSAGES.get(code, code))
+
+
+# ── Store and small helpers ─────────────────────────────────────────────────
+def _store():
+    from tracer.services.topics import store
+
+    return store
+
+
+def _config(project):
+    from tracer.models.topics import TopicConfig
+
+    return TopicConfig.objects.filter(project=project).first()
+
+
+def _unit(config) -> str:
+    return getattr(config, "unit", None) or "sessions"
+
+
+def unit_label(project, config=None) -> dict:
+    """{"one", "many"} for the project's unit (C2)."""
+    config = config if config is not None else _config(project)
+    return measures.unit_words(project, _unit(config))
+
+
+def _iso(value):
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def _ratio(part, whole) -> float | None:
+    return (part / whole) if whole else None
+
+
+# ── Compare ─────────────────────────────────────────────────────────────────
+def _days_words(length: timedelta) -> str:
+    """A window's length: "7 days", "1 day", "36 hours"."""
+    hours = length.total_seconds() / 3600
+    days = hours / 24
+    if days >= 1 and abs(days - round(days)) < 1e-6:
+        whole = round(days)
+        return "1 day" if whole == 1 else f"{whole} days"
+    rounded = max(1, round(hours))
+    return "1 hour" if rounded == 1 else f"{rounded} hours"
+
+
+def _span_words(length: timedelta) -> str:
+    """A window's length as a span: "day", "week", "3 days", "12 hours"."""
+    words = _days_words(length)
+    return {"1 day": "day", "7 days": "week", "1 hour": "hour"}.get(words, words)
+
+
+def _previous(window, compare: str) -> dict:
+    """``prev7`` / ``prev30``: a window as long as this one, so counts set
+    against it compare like for like. A window shorter than 7 (30) days is
+    set against the same span 7 (30) days earlier; a longer one against the
+    span just before it, so the two never overlap."""
+    start, end = window
+    length = end - start
+    shift = max(timedelta(days=COMPARE_DAYS[compare]), length)
+    if length >= timedelta(days=COMPARE_DAYS[compare]):
+        label = f"Previous {_days_words(length)}"
+    else:
+        label = f"Same {_span_words(length)}{COMPARE_EARLIER[compare]}"
+    return {
+        "mode": compare,
+        "label": label,
+        "start": start - shift,
+        "end": end - shift,
+        "marker": None,
+    }
+
+
+def compare_window(project, window, compare: str) -> dict:
+    """{"mode", "label", "start", "end", "marker"} for a compare:
+
+    - ``none``: no window;
+    - ``prev7`` / ``prev30``: a window as long as this one: the 7 (30) days
+      before a 7-day (30-day) window, the same span 7 (30) days earlier for a
+      shorter window ("Same day last week"), and the span just before a
+      longer one ("Previous 30 days" for a 30-day window on prev7);
+    - ``release:<uuid>``: the span before the release, as long as the window
+      (at most 30 days); ``marker`` is ``{id, name, at}``.
+
+    Raises CompareError for a release the project doesn't have or one older
+    than 30 days before the window's end."""
+    start, end = window
+    compare = (compare or "none").strip()
+    if compare == "none":
+        return {
+            "mode": "none",
+            "label": "None",
+            "start": None,
+            "end": None,
+            "marker": None,
+        }
+    if compare in COMPARE_DAYS:
+        return _previous(window, compare)
+    if not compare.startswith(RELEASE_PREFIX):
+        raise CompareError("unknown_compare")
+    try:
+        marker_id = uuid.UUID(compare[len(RELEASE_PREFIX) :])
+    except ValueError as exc:
+        raise CompareError("unknown_release") from exc
+    from tracer.models.why import ChangeMarker
+
+    marker = ChangeMarker.no_workspace_objects.filter(
+        project=project, id=marker_id, kind="release", deleted=False
+    ).first()
+    if marker is None:
+        raise CompareError("unknown_release")
+    if marker.at < end - RELEASE_LOOKBACK:
+        raise CompareError("release_out_of_range")
+    length = end - start
+    before_start = max(marker.at - length, marker.at - RELEASE_LOOKBACK)
+    return {
+        "mode": "release",
+        "label": f"Before {marker.name}",
+        "start": before_start,
+        "end": marker.at,
+        "marker": {"id": str(marker.id), "name": marker.name, "at": marker.at},
+    }
+
+
+def resolved_measure(project, measure_id: str, window) -> str | None:
+    """The measure id a grouped read can aggregate: thumbs_down_rate becomes
+    the attribute it reads (None when there is none)."""
+    measure_id = measures.parse_id(measure_id)
+    if measure_id != "thumbs_down_rate":
+        return measure_id
+    return measures.resolve_thumbs(measure_id, _store().facts(project, window=window))
+
+
+# ── Grouped reads ───────────────────────────────────────────────────────────
+def _annotations(measure_id: str | None) -> dict:
+    prefix = "fact__"
+    count_if = measures.count_if
+    cost = measures.json_number("cost_usd", "fact__metrics")
+    annotations = {
+        "n": Count("id"),
+        "users": Count("fact__user_id", distinct=True, filter=~Q(fact__user_id="")),
+        "no_tool": count_if(Q(fact__no_tool=True)),
+        "silent": count_if(Q(fact__silent_failure=True)),
+        "errored": count_if(Q(fact__metrics__error_count__gt=0)),
+        "cost_sum": Sum(cost),
+        "cost_n": Count(cost),
+    }
+    for bucket, outcomes in measures.OUTCOME_BUCKETS.items():
+        annotations[f"o_{bucket}"] = count_if(Q(fact__outcome__in=list(outcomes)))
+    for feeling in FEELING_KEYS:
+        annotations[f"f_{feeling}"] = count_if(Q(fact__feeling=feeling))
+    for signal in SIGNAL_KEYS:
+        annotations[f"s_{signal}"] = count_if(measures.signal_q(prefix, signal))
+    if measure_id:
+        annotations.update(measures.aggregates(measure_id, prefix))
+    return annotations
+
+
+ADDITIVE = (
+    "n",
+    "users",
+    "no_tool",
+    "silent",
+    "errored",
+    "cost_sum",
+    "cost_n",
+    *[f"o_{b}" for b in measures.OUTCOME_BUCKETS],
+    *[f"f_{f}" for f in FEELING_KEYS],
+    *[f"s_{s}" for s in SIGNAL_KEYS],
+)
+
+
+def _merge_targets(project, lens: str, topic_ids) -> dict[str, str]:
+    """{merged topic id: the live topic it went into} for the ids given."""
+    from tracer.models.topics import Topic
+
+    ids = [str(t) for t in topic_ids if t]
+    if not ids:
+        return {}
+    merged = Topic.objects.filter(project=project, id__in=ids, status="merged")
+    if not merged.exists():
+        return {}
+    store = _store()
+    return {str(t.id): str(store.resolve_topic(t).id) for t in merged}
+
+
+def _hidden(project, topic_ids) -> set[str]:
+    from tracer.models.topics import Topic
+
+    ids = [str(t) for t in topic_ids if t]
+    if not ids:
+        return set()
+    return {
+        str(t)
+        for t in Topic.objects.filter(
+            project=project, id__in=ids, status="hidden"
+        ).values_list("id", flat=True)
+    }
+
+
+def topic_aggregates(
+    project,
+    lens: str,
+    *,
+    window,
+    unit_ids,
+    measure_id: str | None,
+    topic_ids=None,
+) -> dict:
+    """{topic_id | None: counts} over the lens's assignments in the window:
+    units, users, the five outcome buckets, the four feelings, no-tool,
+    silent, errored, the four signals, cost, and the measure's aggregates
+    (with its ``value``). Merged topics count under the topic they went
+    into; hidden topics count as Other (None)."""
+    store = _store()
+    qs = store.assignments(
+        project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+    )
+    rows = list(qs.order_by().values("topic_id").annotate(**_annotations(measure_id)))
+    raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
+    alias = _merge_targets(project, lens, raw_ids)
+    hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
+
+    groups: dict = {}
+    members: dict = {}
+    for row in rows:
+        raw = None if row["topic_id"] is None else str(row["topic_id"])
+        key = alias.get(raw, raw) if raw is not None else None
+        if key in hidden:
+            key = None
+        members.setdefault(key, []).append(raw)
+        group = groups.get(key)
+        if group is None:
+            groups[key] = dict(row, topic_id=key)
+            continue
+        for field in ADDITIVE:
+            group[field] = (group.get(field) or 0) + (row.get(field) or 0)
+        if measure_id and measures.kind_of(measure_id) in (
+            measures.RATE,
+            measures.EVAL,
+        ):
+            for field in ("m_k", "m_n"):
+                group[field] = (group.get(field) or 0) + (row.get(field) or 0)
+        group["_folded"] = True
+
+    for key, group in groups.items():
+        folded = group.pop("_folded", False)
+        if measure_id and folded:
+            kind = measures.kind_of(measure_id)
+            if kind in (measures.MEAN, measures.PCTL, measures.EVAL):
+                raw = members[key]
+                scope = qs.filter(topic_id__in=[r for r in raw if r is not None])
+                if None in raw:
+                    scope = scope | qs.filter(topic_id__isnull=True)
+                extra = scope.order_by().aggregate(
+                    **measures.aggregates(measure_id, "fact__")
+                )
+                if kind == measures.EVAL:
+                    group["m_s"] = extra.get("m_s")
+                else:
+                    group["m_v"] = extra.get("m_v")
+        group["value"] = (
+            measures.from_aggregates(measure_id, group) if measure_id else None
+        )
+    return groups
+
+
+def _outcomes(group: dict) -> dict:
+    return {b: int(group.get(f"o_{b}") or 0) for b in measures.OUTCOME_BUCKETS}
+
+
+def _feelings(group: dict) -> dict | None:
+    counts = {f: int(group.get(f"f_{f}") or 0) for f in FEELING_KEYS}
+    return counts if any(counts.values()) else None
+
+
+def _signal_rates(group: dict) -> dict:
+    n = int(group.get("n") or 0)
+    return {s: _ratio(int(group.get(f"s_{s}") or 0), n) or 0.0 for s in SIGNAL_KEYS}
+
+
+def project_rates(groups: dict) -> dict:
+    """Each signal's rate over every unit of the lens (Other included)."""
+    total = sum(int(g.get("n") or 0) for g in groups.values())
+    return {
+        s: _ratio(sum(int(g.get(f"s_{s}") or 0) for g in groups.values()), total) or 0.0
+        for s in SIGNAL_KEYS
+    }
+
+
+def silent_signal(group: dict, base_rates: dict) -> str | None:
+    """The signal that makes a topic a silent failure (F032), or None: some
+    signal at least 2× the project's rate and 10 points above it, on 30+
+    units, with errors logged on at most 2% of them."""
+    n = int(group.get("n") or 0)
+    if n < MIN_N:
+        return None
+    if (_ratio(int(group.get("errored") or 0), n) or 0.0) > SILENT_MAX_ERRORS:
+        return None
+    best = None
+    for signal, rate in _signal_rates(group).items():
+        base = base_rates.get(signal) or 0.0
+        if rate >= SILENT_LIFT * base and rate >= base + SILENT_POINTS:
+            if best is None or rate - base > best[1]:
+                best = (signal, rate - base)
+    return best[0] if best else None
+
+
+def _change(measure_id, now_group, prev_group, q):
+    """{value, previous, delta, q, significant} of a topic's measure."""
+    value = now_group.get("value") if now_group else None
+    previous = prev_group.get("value") if prev_group else None
+    delta = (value - previous) if value is not None and previous is not None else None
+    significant = False
+    if delta is not None and measure_id:
+        counts_now = measures.rate_counts(measure_id, now_group)
+        counts_prev = measures.rate_counts(measure_id, prev_group)
+        if counts_now and counts_prev:
+            significant = stats.significant_rate_change(
+                counts_now[0],
+                counts_now[1],
+                counts_prev[0],
+                counts_prev[1],
+                min_points=RATE_POINTS,
+                q=q,
+            )
+        else:
+            n1 = int(now_group.get("n") or 0)
+            n0 = int(prev_group.get("n") or 0)
+            rel = abs(delta) / abs(previous) if previous else (1.0 if delta else 0.0)
+            significant = n1 >= MIN_N and n0 >= MIN_N and rel >= REL_CHANGE
+    return {
+        "value": value,
+        "previous": previous,
+        "delta": delta,
+        "q": q,
+        "significant": bool(significant),
+    }
+
+
+def _p_value(measure_id, now_group, prev_group) -> float | None:
+    if not measure_id or not now_group or not prev_group:
+        return None
+    a = measures.rate_counts(measure_id, now_group)
+    b = measures.rate_counts(measure_id, prev_group)
+    if not a or not b or not a[1] or not b[1]:
+        return None
+    return stats.fisher_p(a[0], a[1], b[0], b[1])
+
+
+def _sorting(topic) -> dict | None:
+    progress = getattr(topic, "sort_progress", None) or {}
+    if not progress.get("started_at") or progress.get("finished_at"):
+        return None
+    done = int(progress.get("done") or 0)
+    total = int(progress.get("total") or 0)
+    if total and done >= total:
+        return None
+    return {"done": done, "total": total, "pct": _ratio(done, total) or 0.0}
+
+
+def is_worse(delta, hib: bool) -> bool:
+    """Whether a change went the wrong way for the measure's direction."""
+    return delta is not None and ((delta < 0) if hib else (delta > 0))
+
+
+def _chips(
+    topic, *, start, now_group, prev_group, change, hib, silent, costs_most
+) -> list:
+    n = int(now_group.get("n") or 0) if now_group else 0
+    found = set()
+    if _sorting(topic):
+        found.add("sorting")
+    first_seen = getattr(topic, "first_seen_at", None)
+    if first_seen is not None and first_seen >= start:
+        found.add("new")
+    if change["significant"] and is_worse(change["delta"], hib):
+        found.add("got_worse")
+    if n and (_ratio(int(now_group.get("no_tool") or 0), n) or 0.0) >= NO_TOOL_SHARE:
+        found.add("no_tool")
+    if silent:
+        found.add("silent_failure")
+    if getattr(topic, "expected_handoff", False):
+        found.add("expected_handoff")
+    if costs_most:
+        found.add("costs_most")
+    prev_n = int(prev_group.get("n") or 0) if prev_group else 0
+    if prev_n >= MIN_N:
+        jump = (n - prev_n) / prev_n
+        if jump >= VOLUME_CHANGE:
+            found.add("grew")
+        elif jump <= -VOLUME_CHANGE:
+            found.add("fewer")
+    origin_chip = ORIGIN_CHIPS.get(getattr(topic, "origin", "") or "")
+    if origin_chip:
+        found.add(origin_chip)
+    return [chip for chip in CHIP_ORDER if chip in found][:MAX_CHIPS]
+
+
+def _prev_unit_ids(project, config, filters, prev_window):
+    """The units the filters keep in the compare window, or None (no
+    narrowing). A filter reader that can't answer leaves no before."""
+    if not filters:
+        return None
+    try:
+        from tracer.services.topics import scope
+    except ImportError:
+        return set()
+    try:
+        found = scope.matching_unit_ids(
+            str(project.id), _unit(config), filters, prev_window
+        )
+    except (ValueError, TimeoutError):
+        logger.warning(
+            "topics_overview_prev_scope_unreadable", project_id=str(project.id)
+        )
+        return set()
+    return None if found is None else set(found)
+
+
+def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> dict:
+    """{topic_id: WhyRef} for the rows whose change is significant, from the
+    why lookup (why-explainer-4); {} where it isn't installed."""
+    try:
+        from tracer.services.why.lookup import lookup
+    except ImportError:
+        return {}
+    start, end = window
+    queries = [
+        {
+            "key": str(row["id"]),
+            "metric": {"type": "topic_measure", "id": measure_id},
+            "topic_id": str(row["id"]),
+            "lens": lens,
+            "start": _iso(start),
+            "end": _iso(end),
+        }
+        for row in rows
+        if (row.get("measure") or {}).get("significant")
+    ][:MAX_WHY_QUERIES]
+    if not queries:
+        return {}
+    try:
+        found = lookup(project, queries) or {}
+    except Exception:  # noqa: BLE001 - a why link must never fail the overview
+        logger.warning("topics_overview_why_lookup_failed", exc_info=True)
+        return {}
+    return {str(key): ref for key, ref in found.items() if isinstance(ref, dict)}
+
+
+def _matched_total(project, config, window, unit_ids) -> int:
+    total: int = (
+        _store()
+        .facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
+        .count()
+    )
+    return total
+
+
+def topic_rows(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    topic_ids=None,
+    with_why: bool = False,
+    filters: list | None = None,
+    prev_unit_ids=None,
+    _context: dict | None = None,
+) -> list[dict]:
+    """TopicRows (CONTRACT §2.7.0) of the lens's open topics: active and
+    candidate, top level unless ``topic_ids`` names them. ``filters`` (the
+    hub filters behind ``unit_ids``) narrow the compare window too."""
+    from tracer.models.topics import Topic
+
+    config = (_context or {}).get("config") or _config(project)
+    start, end = window
+    measure_id = measures.parse_id(measure_id)
+    agg_measure = resolved_measure(project, measure_id, window)
+    hib = measures.higher_is_better(measure_id)
+
+    query = Topic.objects.filter(
+        project=project, lens=lens, status__in=("active", "candidate")
+    )
+    if topic_ids:
+        query = query.filter(id__in=[str(t) for t in topic_ids])
+    else:
+        query = query.filter(parent__isnull=True)
+    topics = list(query)
+    ids = [str(t.id) for t in topics]
+
+    now = topic_aggregates(
+        project,
+        lens,
+        window=window,
+        unit_ids=unit_ids,
+        measure_id=agg_measure,
+        topic_ids=ids if topic_ids else None,
+    )
+    compared = compare_window(project, window, compare)
+    prev: dict = {}
+    if compared["start"] is not None:
+        prior = (compared["start"], compared["end"])
+        prior_ids = prev_unit_ids
+        if prior_ids is None and unit_ids is not None:
+            prior_ids = _prev_unit_ids(project, config, filters, prior)
+            if prior_ids is None:
+                prior_ids = set()
+        prev = topic_aggregates(
+            project,
+            lens,
+            window=prior,
+            unit_ids=prior_ids,
+            measure_id=agg_measure,
+            topic_ids=ids if topic_ids else None,
+        )
+
+    matched = (_context or {}).get("matched")
+    if matched is None:
+        matched = _matched_total(project, config, window, unit_ids)
+    lens_rates = project_rates(now)
+    spend = sum(float(g.get("cost_sum") or 0) for g in now.values())
+    top_cost = max(
+        ((float(now.get(i, {}).get("cost_sum") or 0), i) for i in ids),
+        default=(0.0, None),
+    )
+    costs_most_id = (
+        top_cost[1] if spend and top_cost[0] >= COSTS_MOST_SHARE * spend else None
+    )
+
+    p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
+    tested = [i for i, p in enumerate(p_values) if p is not None]
+    known = [p for p in p_values if p is not None]
+    q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+
+    # The sparkline spans 14 days: the filters are read over that span, not
+    # the window's units alone, so its first days don't read as zero.
+    series_ids = unit_ids
+    if unit_ids is not None and filters:
+        span = (end - timedelta(days=DAILY_DAYS), end)
+        series_ids = _prev_unit_ids(project, config, filters, span)
+    series = (
+        daily(
+            project,
+            lens,
+            ids,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=series_ids,
+        )
+        if ids
+        else {}
+    )
+    parents = {
+        str(p)
+        for p in Topic.objects.filter(
+            project=project,
+            lens=lens,
+            parent_id__in=ids,
+            status__in=("active", "candidate"),
+        ).values_list("parent_id", flat=True)
+    }
+
+    rows = []
+    for index, topic in enumerate(topics):
+        tid = str(topic.id)
+        now_group = now.get(tid) or {}
+        prev_group = prev.get(tid) or {}
+        n = int(now_group.get("n") or 0)
+        change = _change(agg_measure, now_group, prev_group, q_values.get(index))
+        if agg_measure is None:
+            change = {
+                "value": None,
+                "previous": None,
+                "delta": None,
+                "q": None,
+                "significant": False,
+            }
+        cost_n = int(now_group.get("cost_n") or 0)
+        rows.append(
+            {
+                "id": tid,
+                "name": topic.name,
+                "lens": lens,
+                "parent_id": str(topic.parent_id) if topic.parent_id else None,
+                "status": topic.status,
+                "origin": topic.origin,
+                "sessions": n,
+                "share": _ratio(n, matched) or 0.0,
+                "users": int(now_group.get("users") or 0),
+                "outcomes": _outcomes(now_group),
+                "feelings": _feelings(now_group),
+                "measure": change,
+                "cost": (
+                    {
+                        "total_usd": float(now_group.get("cost_sum") or 0),
+                        "per_session_usd": float(now_group.get("cost_sum") or 0)
+                        / cost_n,
+                    }
+                    if cost_n
+                    else None
+                ),
+                "sparkline": [
+                    {"date": point["date"], "value": point["sessions"]}
+                    for point in series.get(tid, [])
+                ],
+                "chips": _chips(
+                    topic,
+                    start=start,
+                    now_group=now_group,
+                    prev_group=prev_group,
+                    change=change,
+                    hib=hib,
+                    silent=bool(silent_signal(now_group, lens_rates)),
+                    costs_most=costs_most_id == tid,
+                ),
+                "has_children": tid in parents,
+                "position": getattr(topic, "position", None),
+                "sorting": _sorting(topic),
+                "why": None,
+            }
+        )
+    if with_why and rows:
+        refs = why_refs(project, lens, rows, window, measure_id)
+        for row in rows:
+            row["why"] = refs.get(row["id"])
+    if _context is not None:
+        _context.update(
+            {
+                "now": now,
+                "prev": prev,
+                "compare": compared,
+                "agg_measure": agg_measure,
+                "matched": matched,
+            }
+        )
+    return rows
+
+
+def _is_other(row: dict) -> bool:
+    """The catch-all topic ("Other", any case). It is not a kind of request,
+    so every order lists it last."""
+    return str(row.get("name") or "").strip().casefold() == OTHER_LABEL.casefold()
+
+
+def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
+    """Server-side order; with no sort, your order when any topic has one,
+    else most units first. Missing numbers go last, and the catch-all topic
+    after every other."""
+    if not sort:
+        sort = (
+            "position"
+            if any(r.get("position") is not None for r in rows)
+            else "sessions"
+        )
+
+    def by_sessions(row):
+        return -int(row.get("sessions") or 0)
+
+    def number(value, ascending):
+        if value is None:
+            return (1, 0.0)
+        return (0, value if ascending else -value)
+
+    if sort == "measure":
+        ordered = sorted(
+            rows, key=lambda r: (number(r["measure"]["value"], hib), by_sessions(r))
+        )
+    elif sort == "change":
+        ordered = sorted(
+            rows, key=lambda r: (number(r["measure"]["delta"], hib), by_sessions(r))
+        )
+    elif sort == "name":
+        ordered = sorted(
+            rows, key=lambda r: (str(r.get("name") or "").casefold(), by_sessions(r))
+        )
+    elif sort == "position":
+        ordered = sorted(
+            rows, key=lambda r: (number(r.get("position"), True), by_sessions(r))
+        )
+    else:
+        ordered = sorted(rows, key=by_sessions)
+    others = [r for r in ordered if _is_other(r)]
+    return [r for r in ordered if not _is_other(r)] + others
+
+
+def _lens_sorting(config, lens: str) -> dict | None:
+    """A new lens's first sort, from the config's backfill progress."""
+    progress = (
+        (getattr(config, "backfill_progress", None) or {}).get("lenses") or {}
+    ).get(lens)
+    if not isinstance(progress, dict) or progress.get("finished_at"):
+        return None
+    done = int(progress.get("done") or 0)
+    total = int(progress.get("total") or 0)
+    return {"done": done, "total": total, "pct": _ratio(done, total) or 0.0}
+
+
+def _latest_read(project):
+    # Only the read watermark is needed to identify the cached overview.
+    # Population counting and ClickHouse scope resolution belong to config.
+    from tracer.models.topics import TopicSessionFact
+
+    return (
+        TopicSessionFact.no_workspace_objects.filter(project=project)
+        .order_by("-read_at")
+        .values_list("read_at", flat=True)
+        .first()
+    )
+
+
+def _taxonomy_version(project, lens: str) -> int:
+    from tracer.models.topics import TopicTaxonomyVersion
+
+    versions = TopicTaxonomyVersion.all_objects.filter(project=project, lens=lens)
+    return versions.aggregate(latest=Max("version"))["latest"] or 0
+
+
+def _cache_key(project, lens, payload, last_sorted_at) -> str:
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()
+    return f"{OVERVIEW_CACHE_PREFIX}:{project.id}:{lens}:{digest}:{last_sorted_at}"
+
+
+def overview(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    sort: str | None,
+    with_why: bool,
+    filters: list | None = None,
+) -> dict:
+    """E07: the lens's topics with the measure and its change, Other, the
+    no-problem share (lens short), the feelings (lens feel), totals, the
+    filters in words and the sorting progress. Cached 30 seconds."""
+    measure_id = measures.parse_id(measure_id)
+    last_sorted_at = _latest_read(project)
+    version = _taxonomy_version(project, lens)
+    ids_digest = (
+        None
+        if unit_ids is None
+        else hashlib.sha1(
+            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+        ).hexdigest()
+    )
+    key = _cache_key(
+        project,
+        lens,
+        {
+            "window": [_iso(window[0]), _iso(window[1])],
+            "compare": compare,
+            "measure": measure_id,
+            "ids": ids_digest,
+            "sort": sort,
+            "why": bool(with_why),
+            "taxonomy_version": version,
+            "filters": filters or [],
+        },
+        last_sorted_at,
+    )
+    try:
+        cached: dict | None = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        cached = None
+    if cached is not None:
+        return cached
+
+    store = _store()
+    config = _config(project)
+    unit = _unit(config)
+    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+    matched = facts.count()
+    all_units = (
+        matched
+        if unit_ids is None
+        else store.facts(project, unit=unit, window=window).count()
+    )
+    context = {"config": config, "matched": matched}
+    rows = topic_rows(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        with_why=with_why,
+        filters=filters,
+        _context=context,
+    )
+    hib = measures.higher_is_better(measure_id)
+    now = context["now"]
+    compared = context["compare"]
+    agg_measure = context["agg_measure"]
+
+    other_units = int((now.get(None) or {}).get("n") or 0)
+    no_problem = None
+    if lens == "short":
+        clean = facts.filter(measures.no_problem_q()).count()
+        no_problem = {"sessions": clean, "share": _ratio(clean, matched) or 0.0}
+    feelings = None
+    if lens == "feel":
+        counts = {
+            row["feeling"]: row["n"]
+            for row in facts.order_by().values("feeling").annotate(n=Count("id"))
+        }
+        feelings = {f: int(counts.get(f) or 0) for f in FEELING_KEYS}
+
+    total_now = measures.value(agg_measure, facts) if agg_measure else None
+    total_prev = None
+    if compared["start"] is not None and agg_measure:
+        prior = (compared["start"], compared["end"])
+        prior_ids = None
+        if unit_ids is not None:
+            prior_ids = _prev_unit_ids(project, config, filters, prior)
+            if prior_ids is None:
+                prior_ids = set()
+        total_prev = measures.value(
+            agg_measure,
+            store.facts(project, unit=unit, window=prior, unit_ids=prior_ids),
+        )
+    filters_note = None
+    if filters:
+        try:
+            from tracer.services.topics.scope import describe_filters
+
+            filters_note = describe_filters(filters) or None
+        except ImportError:
+            filters_note = None
+
+    result = {
+        "lens": lens,
+        "taxonomy_version": version,
+        "source": "live",
+        "sample": None,
+        "unit": unit,
+        "unit_label": measures.unit_words(project, unit),
+        # The outcome buckets in the project's words (Completed / Returned /
+        # Failed on runs, Transferred on calls).
+        "outcome_labels": measures.outcome_words(project, unit),
+        "measure": measures.describe(project, measure_id, lens),
+        "compare": {
+            "mode": compared["mode"],
+            "label": compared["label"],
+            "start": _iso(compared["start"]),
+            "end": _iso(compared["end"]),
+            "marker": (
+                {**compared["marker"], "at": _iso(compared["marker"]["at"])}
+                if compared["marker"]
+                else None
+            ),
+        },
+        "topics": sort_rows(rows, sort, hib),
+        "other": {"sessions": other_units, "label": OTHER_LABEL},
+        "no_problem": no_problem,
+        "feelings": feelings,
+        "totals": {
+            "sessions": all_units,
+            "matched_sessions": matched,
+            "measure": {
+                "value": total_now,
+                "previous": total_prev,
+                "delta": (
+                    total_now - total_prev
+                    if total_now is not None and total_prev is not None
+                    else None
+                ),
+            },
+        },
+        "filters_note": filters_note,
+        "sorting": _lens_sorting(config, lens)
+        or store.sorting_progress(project, config),
+        "updated_at": _iso(last_sorted_at),
+    }
+    try:
+        cache.set(key, result, OVERVIEW_CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_overview_cache_unwritable", exc_info=True)
+    return result
+
+
+# ── Daily ───────────────────────────────────────────────────────────────────
+def _days(end: datetime, days: int = DAILY_DAYS) -> list[date]:
+    last = end.astimezone(UTC).date()
+    return [last - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+
+
+def daily(
+    project,
+    lens: str,
+    topic_ids: list[str],
+    *,
+    window,
+    measure_id: str,
+    unit_ids,
+) -> dict[str, list[dict]]:
+    """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
+    at the window's end, zero-filled (a day with no units has measure
+    None). Merged topics count under the topic they went into."""
+    if not topic_ids:
+        return {}
+    store = _store()
+    end = window[1]
+    span = (end - timedelta(days=DAILY_DAYS), end)
+    measure_id = measures.parse_id(measure_id)
+    agg_measure = resolved_measure(project, measure_id, span)
+    qs = store.assignments(
+        project, lens, window=span, unit_ids=unit_ids, topic_ids=topic_ids
+    )
+    annotations = {"n": Count("id")}
+    if agg_measure:
+        annotations.update(measures.aggregates(agg_measure, "fact__"))
+    rows = list(
+        qs.order_by()
+        .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
+        .annotate(**annotations)
+    )
+    alias = _merge_targets(
+        project, lens, {r["topic_id"] for r in rows if r["topic_id"]}
+    )
+    wanted = {str(t) for t in topic_ids}
+    kind = measures.kind_of(agg_measure) if agg_measure else None
+    cells: dict = {}
+    for row in rows:
+        if row["topic_id"] is None:
+            continue
+        tid = alias.get(str(row["topic_id"]), str(row["topic_id"]))
+        if tid not in wanted:
+            continue
+        day = row["day"]
+        cell = cells.setdefault(
+            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0, "m_v": None}
+        )
+        n = int(row.get("n") or 0)
+        cell["n"] += n
+        if kind in (measures.RATE, measures.EVAL):
+            cell["m_k"] += float(row.get("m_k") or 0)
+            cell["m_n"] += int(row.get("m_n") or 0)
+            if row.get("m_s") is not None:
+                cell["m_s"] = row.get("m_s")
+        elif row.get("m_v") is not None:
+            cell["w"] += float(row["m_v"]) * n
+            cell["wn"] += n
+    out: dict[str, list[dict]] = {}
+    for tid in wanted:
+        points = []
+        for day in _days(end):
+            cell = cells.get((tid, day))
+            value = None
+            if cell and agg_measure:
+                if kind in (measures.RATE, measures.EVAL):
+                    value = measures.from_aggregates(agg_measure, cell)
+                elif cell["wn"]:
+                    value = cell["w"] / cell["wn"]
+            points.append(
+                {
+                    "date": day.isoformat(),
+                    "sessions": cell["n"] if cell else 0,
+                    "measure": value,
+                }
+            )
+        out[tid] = points
+    return out
+
+
+# ── The bridge (a report run's kept units) ─────────────────────────────────
+def _report_topics(run) -> dict[str, str]:
+    """{category id: name} of the run's level-1 categories, without the
+    unmatched ones and "Other"."""
+    result = getattr(run, "result", None) or {}
+    names = {}
+    for category in result.get("categories") or []:
+        if category.get("level") != 1:
+            continue
+        name = str(category.get("name") or "")
+        if category.get("status") == "unmatched" or name.strip().lower() == "other":
+            continue
+        names[str(category.get("id"))] = name
+    return names
+
+
+def bridge_overview(
+    project, run, lens: str, window, measure_id, unit_ids, sort
+) -> dict:
+    """E07 on ``source=insights_report``: the run's kept units grouped by
+    their category, with the measure; no compare (a report has no before)."""
+    store = _store()
+    measure_id = measures.parse_id(measure_id)
+    facts = list(store.report_facts(run, lens) or [])
+    kept = [f for f in facts if unit_ids is None or str(f.get("unit_id")) in unit_ids]
+    names = _report_topics(run)
+    grouped: dict = {}
+    for fact in kept:
+        topic_id = fact.get("topic_id")
+        key = str(topic_id) if topic_id is not None and str(topic_id) in names else None
+        grouped.setdefault(key, []).append(fact)
+    matched = len(kept)
+    rows: list[dict] = []
+    for topic_id, name in names.items():
+        members = grouped.get(topic_id, [])
+        outcomes = dict.fromkeys(measures.OUTCOME_BUCKETS, 0)
+        for fact in members:
+            bucket = measures.BUCKET_OF.get(
+                str(fact.get("outcome") or "").strip().lower()
+            )
+            if bucket:
+                outcomes[bucket] += 1
+        rows.append(
+            {
+                "id": topic_id,
+                "name": name,
+                "lens": lens,
+                "parent_id": None,
+                "status": "active",
+                "origin": "insights",
+                "sessions": len(members),
+                "share": _ratio(len(members), matched) or 0.0,
+                "users": None,
+                "outcomes": outcomes,
+                "feelings": None,
+                "measure": {
+                    "value": measures.reduce_python(measure_id, members)
+                    if members
+                    else None,
+                    "previous": None,
+                    "delta": None,
+                    "q": None,
+                    "significant": False,
+                },
+                "cost": None,
+                "sparkline": [],
+                "chips": [],
+                "has_children": False,
+                "position": None,
+                "sorting": None,
+                "why": None,
+            }
+        )
+    hib = measures.higher_is_better(measure_id)
+    sample = {
+        "n": getattr(run, "sample_size", None)
+        or getattr(run, "analysed_count", None)
+        or len(facts),
+        "as_of": _iso(
+            getattr(run, "finished_at", None) or getattr(run, "created_at", None)
+        ),
+        "report_id": str(getattr(run, "config_id", "") or ""),
+        "run_id": str(run.id),
+    }
+    return {
+        "lens": lens,
+        "taxonomy_version": None,
+        "source": "insights_report",
+        "sample": sample,
+        "unit": "sessions",
+        "unit_label": {"one": "session", "many": "sessions"},
+        "outcome_labels": measures.outcome_words(project, "sessions"),
+        "measure": {
+            "id": measure_id,
+            "label": measures.describe(project, measure_id, lens)["label"],
+            "unit": measures.unit_of(measure_id),
+            "higher_is_better": hib,
+        },
+        "compare": {
+            "mode": "none",
+            "label": "None",
+            "start": None,
+            "end": None,
+            "marker": None,
+        },
+        "topics": sort_rows(rows, sort, hib),
+        "other": {"sessions": len(grouped.get(None, [])), "label": OTHER_LABEL},
+        "no_problem": None,
+        "feelings": None,
+        "totals": {
+            "sessions": len(facts),
+            "matched_sessions": matched,
+            "measure": {
+                "value": measures.reduce_python(measure_id, kept) if kept else None,
+                "previous": None,
+                "delta": None,
+            },
+        },
+        "filters_note": None,
+        "sorting": None,
+        "updated_at": sample["as_of"],
+    }

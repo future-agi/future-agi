@@ -393,7 +393,7 @@ def execute_run(run_id: UUID | str) -> None:
     ).get(pk=run_id)
     with serialized_project(project_id):
         run = (
-            DerivedMetricRun.objects.select_for_update()
+            DerivedMetricRun.objects.select_for_update(no_key=True)
             .select_related(
                 "definition__metric__project", "definition__metric__workspace"
             )

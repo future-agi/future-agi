@@ -123,7 +123,7 @@ export default function TestConditionsEditor({
               aria-label={TEST_CONDITIONS_COPY.remove}
               onClick={() => onChange(faults.filter((_, at) => at !== index))}
             >
-              <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
+              <Iconify icon="solar:trash-bin-minimalistic-linear" width={14} />
             </IconButton>
           )}
         </Stack>
@@ -140,7 +140,7 @@ export default function TestConditionsEditor({
             variant="outlined"
             color="inherit"
             onClick={() => setForm(EMPTY)}
-            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
           >
             {TEST_CONDITIONS_COPY.add}
           </Button>

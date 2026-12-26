@@ -30,8 +30,8 @@ const CreateNewAgentCards = ({ title, subtitle, children }) => {
         expandIcon={
           <Iconify
             icon="solar:alt-arrow-up-linear"
-            width={20}
-            height={20}
+            width={18}
+            height={18}
             color="text.primary"
           />
         }

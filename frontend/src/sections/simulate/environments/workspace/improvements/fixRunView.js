@@ -381,6 +381,10 @@ export const displayState = (fix) =>
       ? "ready"
       : fix.state;
 
+// Trials only their must-pass check refused, which may ship on the user's reason.
+export const overridableOf = (fix) =>
+  (fix.candidates || []).filter((c) => c.override?.allowed);
+
 export const isShipped = (fix, candidate) =>
   !!candidate &&
   candidate.agent_version_id === fix.environment?.default_agent_version_id;
@@ -564,19 +568,8 @@ const rateCard = (id, label, rate, note) => ({
   note,
 });
 
-// Target minus held back, its sign said in words: the card shows the size.
-const gapCard = (value) => ({
-  id: "gap",
-  label: "Overfit gap",
-  value,
-  note:
-    value > 0
-      ? "target did better than held back"
-      : value < 0
-        ? "held back did better than target"
-        : "no gap between target and held back",
-});
-
+// The strip's cards: the pass rate on the tests it never saw and on the tests
+// it practised on, live version to proposed, then whether it works on new cases.
 export function verdictCards(fix) {
   const winner = winnerOf(fix);
   if (!winner) return [];
@@ -585,44 +578,72 @@ export function verdictCards(fix) {
   const verify = isVerifyChange(fix);
   const targetCard = rateCard(
     "target",
-    "Target",
+    "Tests it practised on",
     target,
-    verify
-      ? "on the baseline's failing scenarios"
-      : "on the scenarios it was tuned on",
+    // The label says it; only a version check needs a word on what it ran on.
+    verify ? "the baseline's failing tests" : undefined,
   );
   if (!held) return [targetCard];
-  if (verify) {
-    return [
-      rateCard("held", "Held back", held, "unseen scenarios on this version"),
-      targetCard,
-    ];
-  }
+  const heldCard = rateCard(
+    "held",
+    "Tests it never saw",
+    held,
+    verify ? "unseen tests on this version" : undefined,
+  );
+  const newCases = worksOnNewCases(fix);
+  if (!newCases) return [heldCard, targetCard];
   return [
-    rateCard("held", "Held back", held, "re-run after the pick"),
+    heldCard,
     targetCard,
-    gapCard(pct(target[1]) - pct(held[1])),
+    { id: "new-cases", label: "Works on new cases?", ...newCases },
   ];
+}
+
+// Practised minus never saw, on the proposed version: "Works on new cases?"
+// answered Yes unless the practised tests did better, with the gap in words.
+// A version check, or nothing held back, has no answer.
+export function worksOnNewCases(fix) {
+  const winner = winnerOf(fix);
+  if (!winner || isVerifyChange(fix)) return null;
+  const { target_pass_rate: target, held_back_pass_rate: held } =
+    winner.verdict;
+  if (!target || !held) return null;
+  const gap = pct(target[1]) - pct(held[1]);
+  if (gap > 0)
+    return {
+      value: "No",
+      ok: false,
+      note: `Practised tests did ${gap} pts better: it may not work on new cases.`,
+    };
+  return {
+    value: "Yes",
+    ok: true,
+    note: gap
+      ? `Unseen tests did ${-gap} pts better than practised ones.`
+      : "Unseen and practised tests did the same.",
+  };
 }
 
 // A check that ran but could not measure reads skipped: “Couldn't measure”. After a
 // failed check, the ones left read skipped too, as not run.
-export function checksLine(tiers = []) {
+export function checksSummary(tiers = []) {
   const counted = tiers.filter((t) => t.status !== "skipped");
   const passed = counted.filter((t) => t.status === "passed").length;
-  const line = `Checks · ${passed} of ${counted.length} passed`;
+  const line = `${passed} of ${counted.length} passed`;
   const unmeasured = tiers.length - counted.length;
   if (!unmeasured || counted.some((t) => t.status === "failed")) return line;
   return `${line} · ${unmeasured} unknown`;
 }
 
+export const checksLine = (tiers = []) => `Checks · ${checksSummary(tiers)}`;
+
 const CHECK_LABELS = {
   static: "Change is valid",
-  target: "Target scenarios",
-  "held-back": "Held-back scenarios",
+  target: "Tests it practised on",
+  "held-back": "Tests it never saw",
   "must-pass": "Must-pass scenarios",
   repeats: "Holds over repeats",
-  ceilings: "Reply time and cost",
+  ceilings: "Latency and cost",
 };
 
 // A check's name as the page says it; the engine's ids are never shown. The model
@@ -639,11 +660,11 @@ export function checkLabel(name, request) {
 }
 
 const PART_LABELS = {
-  "reply latency": "Reply time",
-  "agent cost": "Agent's cost",
+  "reply latency": "Latency",
+  "agent cost": "Cost per run",
 };
 const UNKNOWN_PARTS = {
-  "reply latency": "Reply time unknown",
+  "reply latency": "Latency unknown",
   "agent cost": "Cost unknown",
 };
 export const UNTRACED_COST =
@@ -712,8 +733,8 @@ function partDetail(part, request, numbers) {
 const PART_NUMBERS = { "reply latency": "latency", "agent cost": "cost" };
 
 const CEILING_CARDS = [
-  { id: "cost", part: "agent cost", label: "Cost / conversation" },
-  { id: "latency", part: "reply latency", label: "Reply time" },
+  { id: "cost", part: "agent cost", label: "Cost per run" },
+  { id: "latency", part: "reply latency", label: "Latency" },
 ];
 
 const CEILING_VALUE = {
@@ -825,7 +846,7 @@ function tierLine(tier, verdict, wording, request) {
         ? "Held up over the repeat runs."
         : "Did not hold up over the repeat runs.";
     case "ceilings":
-      if (passed) return "Within the reply-time and cost limits.";
+      if (passed) return "Within the latency and cost limits.";
       return tier.status === "failed" ? "Over a limit." : "";
     case "model-lock":
       if (passed) {
@@ -888,7 +909,7 @@ export function describeChecks(
 // A verdict from before the checks were recorded, in words: its target numbers, never its reason.
 export const oldVerdictLine = (verdict) =>
   verdict?.target_pass_rate
-    ? `Rejected. Target scenarios ${rateChange(verdict.target_pass_rate)}.`
+    ? `Rejected. Tests it practised on ${rateChange(verdict.target_pass_rate)}.`
     : "Rejected.";
 
 // A rejected trial's checks with the one that rejected it first.
@@ -1532,12 +1553,13 @@ export function heldBackCountOf(fix) {
   return typeof fix.plan?.held_back === "number" ? fix.plan.held_back : 0;
 }
 
-// Positive verification badge when a ready Epoch held back enough unseen scenarios.
+// The Verified badge when a ready Epoch held back enough unseen scenarios: the
+// proposed version was re-run on them and on the must-pass tests after the pick.
 export function verifiedHeldBackLabel(fix) {
   if (!isReadyToShip(fix) || fix.limited_validation) return null;
   const count = heldBackCountOf(fix);
   const minimum = fix.held_back_verified_min ?? 4;
-  return count >= minimum ? `Verified · ${count} held back` : null;
+  return count >= minimum ? "Verified" : null;
 }
 
 // How strong a result is, when too few cases were held back to verify it. A normal
@@ -1561,6 +1583,32 @@ export function listResult(fix) {
 const brokeCount = (verdict) =>
   mustPassScenarioKeys(verdict?.must_pass_regressions).size;
 
+// The strip's one-line result, from the verdict's own numbers: how the proposed
+// version did on the tests it never saw (or, with none, the ones it practised
+// on), then whether a must-pass test broke. Null until a version is ready.
+export function resultSentence(fix) {
+  const winner = winnerOf(fix);
+  if (!isReadyToShip(fix) || !winner || !fix.plan) return null;
+  const { verdict } = winner;
+  const rate = verdict.held_back_pass_rate || verdict.target_pass_rate;
+  if (!rate) return null;
+  const set = verdict.held_back_pass_rate
+    ? "tests it never saw"
+    : "tests it practised on";
+  const delta = pts(rate);
+  const how =
+    delta > 0
+      ? `Better on ${set}.`
+      : delta < 0
+        ? `Worse on ${set}.`
+        : `No change on ${set}.`;
+  const broke = winner.wording?.must_pass_broken ?? brokeCount(verdict);
+  const mustPass = broke
+    ? `${broke} must-pass ${broke === 1 ? "test" : "tests"} broke.`
+    : "No must-pass test broke.";
+  return `${how} ${mustPass}`;
+}
+
 function verdictResult(fix) {
   const winner = winnerOf(fix);
   if (!isReadyToShip(fix) || !winner || !fix.plan) return null;
@@ -1568,13 +1616,13 @@ function verdictResult(fix) {
   const broke = brokeCount(verdict);
   if (verdict.held_back_pass_rate) {
     return {
-      text: `Held back ${rateChange(verdict.held_back_pass_rate)}`,
+      text: `Tests it never saw ${rateChange(verdict.held_back_pass_rate)}`,
       note: broke ? `broke ${broke} must-pass` : "none broke",
       broke,
     };
   }
   return {
-    text: `Target ${rateChange(verdict.target_pass_rate)}`,
+    text: `Tests it practised on ${rateChange(verdict.target_pass_rate)}`,
     note: broke ? `broke ${broke} must-pass` : "none broke",
     broke,
   };

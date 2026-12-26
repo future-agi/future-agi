@@ -21,7 +21,7 @@ const CopyButton = ({ value }) => {
       <SvgColor
         src="/assets/icons/ic_copy.svg"
         alt="Copy"
-        sx={{ width: "16px", height: "16px" }}
+        sx={{ width: "14px", height: "14px" }}
       />
     </IconButton>
   );

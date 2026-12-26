@@ -398,6 +398,37 @@ class DiscoveryStateTests(StateFixture):
         with self.assertRaises(StoreError):
             self.store.record_check_failure(AutomationPolicy(), NOW)
 
+    def test_record_check_success_anchors_next_check_at_to_scheduled_from(self):
+        policy = AutomationPolicy(check_interval_seconds=300)
+        tick_grid = NOW
+        attempt_at = NOW + timedelta(seconds=1)
+        finished_at = NOW + timedelta(seconds=6)
+        self.store.record_check_attempt(policy, attempt_at)
+        success = self.store.record_check_success(
+            policy, finished_at, TARGET, scheduled_from=tick_grid
+        )
+        self.assertEqual(success.last_successful_check_at, finished_at)
+        from deploy.update.schedule import successful_check_deadline
+
+        expected_deadline = successful_check_deadline(
+            policy, tick_grid, self.store.selection_hash
+        )
+        self.assertEqual(success.next_check_at, expected_deadline)
+        self.assertNotEqual(
+            success.next_check_at,
+            successful_check_deadline(
+                policy, finished_at, self.store.selection_hash
+            ),
+        )
+        with self.assertRaises(StoreError):
+            self.store.record_check_attempt(policy, finished_at)
+            self.store.record_check_success(
+                policy,
+                finished_at,
+                TARGET,
+                scheduled_from=finished_at + timedelta(seconds=1),
+            )
+
 
 class AttemptTests(StateFixture):
     def test_reservation_is_durable_before_backup_and_blocks_restart(self):

@@ -43,40 +43,40 @@ func IsLikelyHTMLDocsURL(raw string) bool {
 // FindDoubledWord detects consecutive duplicate word tokens in s
 // (case-insensitive, e.g. "List Abacum abacum datasets" -> "abacum").
 func FindDoubledWord(s string) (string, bool) {
-	tokens := splitWords(s)
-	for i := 1; i < len(tokens); i++ {
-		prev := strings.ToLower(tokens[i-1])
-		cur := strings.ToLower(tokens[i])
-		if len(cur) < 2 || cur != prev || englishDoubleWords[cur] {
-			continue
-		}
-		// Ignore purely numeric sequences like "10 10".
-		if isAllDigits(cur) {
-			continue
-		}
-		return cur, true
-	}
-	return "", false
-}
-
-func splitWords(s string) []string {
-	var out []string
+	// Check consecutive word tokens within the same clause (separated only by
+	// whitespace or hyphens), so sentence/JSON punctuation such as
+	// `{"type":"text","text":"Hello"}` or `date. date is` does not false-positive.
+	var prev string
 	var cur strings.Builder
-	flush := func() {
+	flush := func(resetPrev bool) (string, bool) {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			w := strings.ToLower(cur.String())
 			cur.Reset()
+			if len(w) >= 2 && w == prev && !englishDoubleWords[w] && !isAllDigits(w) {
+				return w, true
+			}
+			prev = w
 		}
+		if resetPrev {
+			prev = ""
+		}
+		return "", false
 	}
 	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
 			cur.WriteRune(r)
-		} else {
-			flush()
+		case unicode.IsSpace(r) || r == '-':
+			if w, ok := flush(false); ok {
+				return w, true
+			}
+		default:
+			if w, ok := flush(true); ok {
+				return w, true
+			}
 		}
 	}
-	flush()
-	return out
+	return flush(false)
 }
 
 func isAllDigits(s string) bool {
@@ -92,10 +92,14 @@ func isAllDigits(s string) bool {
 // REST providers:
 //  1. upstream.spec.url must point to a machine-readable spec path, not a bare
 //     docs site root or .html page.
-//  2. REST tool titles and descriptions must not contain template doubled words
+//  2. When loaded from a source catalog directory, an active REST provider must
+//     be backed by a tools.yaml overlay or a pinned spec under fixtures/spec/,
+//     and any provider declaring tools.generated must carry a tools.yaml overlay
+//     so its generated tool definitions can be regenerated from the pinned spec.
+//  3. REST tool titles and descriptions must not contain template doubled words
 //     (e.g. "List Abacum abacum datasets").
 func checkRestSpecQuality(p *Provider, tools []Tool) []error {
-	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
 		return nil
 	}
 	var errs []error
@@ -103,6 +107,15 @@ func checkRestSpecQuality(p *Provider, tools []Tool) []error {
 		if IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
 			errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
 				p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+		}
+	}
+	if p.loadedFromDir {
+		if !p.hasToolsOverlay && !p.hasSpecFixture {
+			errs = append(errs, fmt.Errorf("%s: active REST provider has no tools.yaml overlay or fixtures/spec/ spec fixture backing its upstream.spec",
+				p.path))
+		} else if p.Tools.Generated != "" && !p.hasToolsOverlay {
+			errs = append(errs, fmt.Errorf("%s: active REST provider declares tools.generated (%s) without a tools.yaml overlay",
+				p.path, p.Tools.Generated))
 		}
 	}
 	for i, t := range tools {

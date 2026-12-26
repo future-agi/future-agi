@@ -1345,7 +1345,8 @@ def test_uncaptured_evidence_warns(user, workspace, storage, monkeypatch):
         "evidence_not_captured",
     )
     assert views[REFUND_KEYS[0]]["warning_text"] == (
-        "refunded reads the tool calls, which this agent does not share with the test; it will read Not measured."
+        "refunded reads the tool calls, which this agent does not share with the test; it will read Not measured"
+        " unless the run captures the agent's tool calls."
     )
     assert views[REFUND_KEYS[1]]["warning"] is None
     assert lifecycle.runnable(views[REFUND_KEYS[0]]) is True

@@ -2,7 +2,11 @@
 
 from rest_framework import serializers
 
-from simulate.serializers.rl_evaluations import RlEvaluationPolicySerializer
+from simulate.serializers.rl_evaluations import (
+    RlEvaluationPerHarnessSerializer,
+    RlEvaluationPolicySerializer,
+)
+from simulate.serializers.rl_runs import RlHarnessSerializer
 
 
 class RlUiRunsQuerySerializer(serializers.Serializer):
@@ -30,6 +34,10 @@ class RlUiHeldOutSummarySerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
 
 
 class RlUiRunsListQuerySerializer(RlUiRunsQuerySerializer):
@@ -143,6 +151,10 @@ class RlUiRunHeldOutItemSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
 
 
 class RlUiRunDetailSerializer(serializers.Serializer):
@@ -166,6 +178,7 @@ class RlUiHeldOutStartRequestSerializer(serializers.Serializer):
     agent_prompt = serializers.CharField(
         required=False, allow_blank=True, max_length=8000
     )
+    harness = RlHarnessSerializer(required=False, allow_null=True)
 
 
 class RlUiHeldOutSerializer(serializers.Serializer):
@@ -185,6 +198,11 @@ class RlUiHeldOutSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
+    mean_reward = serializers.FloatField(required=False, allow_null=True)
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
 
@@ -315,6 +333,25 @@ class RlUiSupportSerializer(serializers.Serializer):
     outside_agent = RlUiOutsideAgentSupportSerializer()
     hosted_agent = RlUiHostedAgentSupportSerializer()
     held_out = RlUiHeldOutSupportSerializer()
+    world_runtime = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    unserved = serializers.DictField(child=serializers.CharField(), required=False)
+    license_spdx = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    license_label = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    commercial_use = serializers.BooleanField(required=False, allow_null=True)
+    backed_task_count = serializers.IntegerField(required=False, allow_null=True)
+    upstream_total_tasks = serializers.IntegerField(required=False, allow_null=True)
+    evaluation_only = serializers.BooleanField(required=False, allow_null=True)
+    domain = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    module = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    attribution = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class RlUiScenarioFailureSerializer(serializers.Serializer):
@@ -360,6 +397,36 @@ class RlUiPassRuleListSerializer(serializers.Serializer):
     results = RlUiPassRuleRowSerializer(many=True)
 
 
+class RlUiWeightedProgressSerializer(serializers.Serializer):
+    met_weight = serializers.FloatField()
+    credited_weight = serializers.FloatField()
+    total_weight = serializers.FloatField()
+
+
+class RlUiWeightedSubGoalSerializer(serializers.Serializer):
+    role = serializers.CharField(required=False)
+    met = serializers.BooleanField(allow_null=True)
+    weight = serializers.FloatField(required=False)
+
+
+class RlUiWeightedScoreSerializer(serializers.Serializer):
+    value = serializers.FloatField()
+    pass_threshold = serializers.FloatField(allow_null=True, required=False)
+    verifier_id = serializers.CharField()
+
+
+class RlUiWeightedRewardSerializer(serializers.Serializer):
+    definition = serializers.CharField()
+    value = serializers.FloatField(allow_null=True)
+    reason = serializers.CharField(allow_null=True, required=False)
+    partial_cap = serializers.FloatField(allow_null=True, required=False)
+    progress = RlUiWeightedProgressSerializer(allow_null=True, required=False)
+    sub_goals = serializers.DictField(
+        child=RlUiWeightedSubGoalSerializer(), allow_null=True, required=False
+    )
+    score = RlUiWeightedScoreSerializer(allow_null=True, required=False)
+
+
 class RlUiAttemptRowSerializer(serializers.Serializer):
     attempt_ref = serializers.CharField()
     kind = serializers.CharField()
@@ -370,12 +437,15 @@ class RlUiAttemptRowSerializer(serializers.Serializer):
     title = serializers.CharField()
     result = serializers.CharField()
     reward = serializers.FloatField(allow_null=True)
+    weighted_reward = RlUiWeightedRewardSerializer(allow_null=True, required=False)
+    weighted_reward_definition = serializers.CharField(allow_null=True, required=False)
     status = serializers.CharField()
     not_scored_reason = serializers.CharField(allow_null=True)
     steps = serializers.IntegerField()
     credits = serializers.CharField(allow_null=True)
     opened_at = serializers.DateTimeField(allow_null=True)
     finished_at = serializers.DateTimeField(allow_null=True)
+    harness = serializers.CharField(required=False, allow_null=True)
 
 
 class RlUiAttemptListSerializer(serializers.Serializer):
@@ -410,6 +480,8 @@ class RlUiAttemptDetailSerializer(serializers.Serializer):
     result = serializers.CharField()
     reward = serializers.FloatField(allow_null=True)
     reward_version = serializers.CharField(allow_null=True)
+    weighted_reward = RlUiWeightedRewardSerializer(allow_null=True, required=False)
+    weighted_reward_definition = serializers.CharField(allow_null=True, required=False)
     credits = serializers.CharField(allow_null=True)
     round = serializers.IntegerField(allow_null=True)
     checkpoint = serializers.CharField(allow_null=True)
@@ -418,6 +490,7 @@ class RlUiAttemptDetailSerializer(serializers.Serializer):
     replay = RlUiAttemptReplayItemSerializer(many=True)
     not_scored_reason = serializers.CharField(allow_null=True)
     has_log = serializers.BooleanField()
+    harness = serializers.CharField(required=False, allow_null=True)
 
 
 class RlUiAttemptLogLineSerializer(serializers.Serializer):

@@ -236,6 +236,11 @@ describe("Send test warning placement", () => {
 
       const result = within(resultCard());
       expect(result.getByText("Test to ops-events")).toBeVisible();
+      expect(
+        result
+          .getByText(/^https:\/\/hooks\.example\.com\//)
+          .closest("[data-sentry-block].ph-no-capture"),
+      ).not.toBeNull();
       expect(result.getByText("Not delivered")).toBeVisible();
       expect(result.getByText("HTTP 500")).toBeVisible();
       expect(result.getByText(receiverWarning.error)).toBeVisible();

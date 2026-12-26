@@ -260,6 +260,8 @@ class TestLaunchForExistingCustomer:
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/login"
         assert urllib.parse.parse_qs(location.query) == {
@@ -291,6 +293,9 @@ class TestLaunchForExistingCustomer:
 @pytest.mark.django_db
 class TestLaunchForNewCustomer:
     def test_customer_without_members_goes_to_sign_up_without_a_token(self):
+        from accounts.services.handoff_exchange import HandoffRefused, redeem
+        from accounts.views import aws_marketplace as views
+
         organization = Organization.objects.create(name="AWS customer, no users")
         _customer(organization)
         tokens_before = AuthToken.objects.count()
@@ -298,22 +303,42 @@ class TestLaunchForNewCustomer:
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/register"
-        assert params["onboarding_token"][0]
+        code = params["onboarding_token"][0]
+        assert code
+        assert cache.get(f"aws_onboard:{code}") is None
+        payload = redeem(code, views.KIND_AWS_ONBOARDING)
+        raw_token = payload["onboarding_token"]
+        assert raw_token != code
+        assert cache.get(f"aws_onboard:{raw_token}") is not None
+        with pytest.raises(HandoffRefused):
+            redeem(code, views.KIND_AWS_ONBOARDING)
         assert not SESSION_PARAMS & set(params)
         assert "aws_link_code" not in params
         assert AuthToken.objects.count() == tokens_before
 
     def test_customer_without_organization_goes_to_sign_up(self):
+        from accounts.services.handoff_exchange import redeem
+        from accounts.views import aws_marketplace as views
+
         _customer(None)
 
         response = _launch()
 
         assert response.status_code == 302
+        assert response["Cache-Control"] == "no-store"
+        assert response["Referrer-Policy"] == "no-referrer"
         location, params = _redirect_params(response)
         assert location.path == "/auth/jwt/register"
-        assert params["onboarding_token"][0]
+        code = params["onboarding_token"][0]
+        assert code
+        assert cache.get(f"aws_onboard:{code}") is None
+        payload = redeem(code, views.KIND_AWS_ONBOARDING)
+        assert payload["onboarding_token"] != code
+        assert cache.get(f"aws_onboard:{payload['onboarding_token']}") is not None
         assert "aws_link_code" not in params
 
 
@@ -411,7 +436,7 @@ class TestClaimLaunchLink:
         # Normal cached metering read observes the newly committed plan immediately.
         with patch.object(metering_svc, "get_redis", return_value=fake_redis):
             assert (
-                metering_svc._get_cached_plan(str(user.organization_id), use_cache=True)
+                metering_svc.get_cached_plan(str(user.organization_id), use_cache=True)
                 == "payg"
             )
         customer.refresh_from_db()
@@ -1108,3 +1133,68 @@ class TestRegistrationTokenNotLogged:
         metering.resolve_customer.assert_called_once()
         self._assert_token_absent(logs)
         assert not any(entry.get("exc_info") for entry in logs)
+
+
+@pytest.mark.django_db
+class TestVerifyTokenCreatesUnlinkedCustomer:
+    def test_verify_token_with_bearer_session_leaves_new_customer_unlinked(self, user):
+        from accounts.views import aws_marketplace as views
+
+        access = issue_tokens(user)["access"]
+        new_customer_id = f"synthetic-unlinked-{uuid4().hex[:8]}"
+        service = _aws_service()
+        service.resolve_customer_token.return_value = (
+            new_customer_id,
+            "111122223333",
+            PRODUCT_CODE,
+        )
+
+        client = APIClient()
+        body = urllib.parse.urlencode(
+            {
+                "x-amzn-marketplace-token": "synthetic-reg-token",
+                "x-amzn-marketplace-product-id": "prod-1",
+                "x-amzn-marketplace-agreement-id": "agmt-1",
+            }
+        )
+        with (
+            patch.object(utils, "aws_marketplace_service", service),
+            patch.object(views, "aws_marketplace_service", service),
+        ):
+            response = client.post(
+                VERIFY_PATH,
+                data=body,
+                content_type="application/x-www-form-urlencoded",
+                HTTP_AUTHORIZATION=f"Bearer {access}",
+            )
+
+        assert response.status_code == 302
+        customer = AWSMarketplaceCustomer.objects.get(
+            customer_identifier=new_customer_id
+        )
+        # Must NOT be linked to the signed-in caller's organization; onboarding
+        # creates a fresh empty AWS Account org and redirects to sign-up instead.
+        assert customer.organization_id != user.organization_id
+        assert customer.organization is not None
+        assert customer.organization.name == "AWS Account 111122223333"
+        assert "/auth/jwt/register" in response["Location"]
+
+    def test_get_or_create_aws_customer_ignores_active_organization_context(self, user):
+        from tfc.middleware.workspace_context import (
+            get_current_organization,
+            restored_workspace_context,
+        )
+
+        new_customer_id = f"synthetic-ctx-{uuid4().hex[:8]}"
+        with restored_workspace_context(organization=user.organization):
+            customer = utils.get_or_create_aws_customer(
+                customer_identifier=new_customer_id,
+                customer_aws_account_id="111122223333",
+                product_code=PRODUCT_CODE,
+                product_id="prod-1",
+                agreement_id="agmt-1",
+            )
+            assert get_current_organization() == user.organization
+
+        customer.refresh_from_db()
+        assert customer.organization_id is None

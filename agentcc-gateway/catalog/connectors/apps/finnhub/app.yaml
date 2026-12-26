@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "finnhub"
-version: "1.0.0"
+version: "1.0.1"
 name: "Finnhub"
 description: "Real-time stock, forex, and fundamental financial API with earnings transcripts and insider trades."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://finnhub.io/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://finnhub.io/docs/api"

@@ -49,6 +49,8 @@ const NEAR_END = 120;
 const BADGE = {
   Processing: { status: "running", label: "Processing" },
   Failed: { status: "failed", label: "Couldn't be processed" },
+  // Only a Knowledge base is: one created without files.
+  NotStarted: { status: "queued", label: "No files yet" },
 };
 const badgeOf = (status) =>
   BADGE[status] || { status: "queued", label: status };
@@ -104,7 +106,11 @@ function PagedList({ query, label, empty, children }) {
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
             {`Couldn't load more ${label}.`}
           </Typography>
-          <Button size="small" onClick={() => query.fetchNextPage()}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => query.fetchNextPage()}
+          >
             Try again
           </Button>
         </Stack>
@@ -170,7 +176,7 @@ function KnowledgeBaseList({ query, search, onOpen }) {
             {ready ? (
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.tertiary" }}
               />
             ) : (
@@ -356,7 +362,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
                 onClick={() => openKb(null)}
                 sx={{ ml: -0.75 }}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={16} />
               </IconButton>
             )}
             <Typography
@@ -371,7 +377,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
                 aria-label={kb ? "Refresh files" : "Refresh Knowledge bases"}
                 onClick={() => query.refetch()}
               >
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               </IconButton>
             </Tooltip>
           </Stack>
@@ -405,7 +411,7 @@ export default function KnowledgeBasePicker({ envId, open, onClose, onPick }) {
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.tertiary" }}
             />
             <InputBase

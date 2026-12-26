@@ -93,7 +93,9 @@ def test_a_processor_that_died_is_logged_with_its_exit_code(run_processor, caplo
     with pytest.raises(HostedHarnessError) as caught:
         alk_source_bridge.execute_source_request(PAYLOAD)
 
-    assert caught.value.code == "source_processor_unavailable"
+    assert caught.value.code == "source_processor_failed"
+    assert caught.value.status_code == 502
+    assert caught.value.retryable is False
     [message] = _failure_logs(caplog)
     assert "exited with an error" in message
     assert "exit code 2" in message
@@ -103,20 +105,28 @@ def test_a_processor_that_died_is_logged_with_its_exit_code(run_processor, caplo
 
 
 @pytest.mark.parametrize(
-    ("body", "reason"),
+    ("body", "reason", "expected_code"),
     [
-        (b"", "wrote no response"),
-        (b"  \n", "wrote no response"),
-        (b"Traceback (most recent call last)", "unreadable response"),
+        (b"", "wrote no response", "source_processor_empty_response"),
+        (b"  \n", "wrote no response", "source_processor_empty_response"),
+        (
+            b"Traceback (most recent call last)",
+            "unreadable response",
+            "source_processor_invalid",
+        ),
     ],
 )
-def test_an_empty_or_unreadable_response_is_logged(run_processor, caplog, body, reason):
+def test_an_empty_or_unreadable_response_is_logged(
+    run_processor, caplog, body, reason, expected_code
+):
     run_processor(0, body, stderr="processor stderr line")
 
     with pytest.raises(HostedHarnessError) as caught:
         alk_source_bridge.execute_source_request(PAYLOAD)
 
-    assert caught.value.code == "source_processor_unavailable"
+    assert caught.value.code == expected_code
+    assert caught.value.status_code == 502
+    assert caught.value.retryable is False
     [message] = _failure_logs(caplog)
     assert reason in message
     assert "exit code 0" in message

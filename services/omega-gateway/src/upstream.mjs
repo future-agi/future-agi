@@ -317,6 +317,7 @@ export async function forwardToEe({
   body,
   headers,
   trackStream,
+  shouldRetry,
 }) {
   const target = upstreamUrl(config.remoteBaseUrl, path, search, {
     allowChannelToken: route?.credential === "channel",
@@ -376,6 +377,10 @@ export async function forwardToEe({
   } finally {
     clearTimeout(timer);
     response.off("close", onEarlyClose);
+  }
+  if (typeof shouldRetry === "function" && shouldRetry(upstream.status)) {
+    await upstream.body?.cancel?.().catch(() => {});
+    return { status: upstream.status, retry: true };
   }
   const contentType =
     upstream.headers.get("content-type") || "application/json";

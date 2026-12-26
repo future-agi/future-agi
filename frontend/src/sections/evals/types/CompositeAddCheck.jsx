@@ -59,7 +59,7 @@ export default function CompositeAddCheck({
       <Button
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="mdi:clipboard-check-outline" width={16} />}
+        startIcon={<Iconify icon="solar:clipboard-check-linear" width={14} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         disabled={disabled}
         sx={{
@@ -87,8 +87,8 @@ export default function CompositeAddCheck({
             <ListItemText
               primary={k.name}
               secondary={`${k.key} · ${k.suite} · ${k.rows} task${k.rows === 1 ? "" : "s"}`}
-              primaryTypographyProps={{ fontSize: "13px" }}
-              secondaryTypographyProps={{ fontSize: "11px" }}
+              primaryTypographyProps={{ fontSize: "12px" }}
+              secondaryTypographyProps={{ fontSize: "10px" }}
             />
           </MenuItem>
         ))}

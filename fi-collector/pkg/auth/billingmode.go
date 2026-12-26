@@ -26,6 +26,15 @@ func (u *UsageEmitter) ingestionBillingMode(orgID string) string {
 // "events"): local cache, shared Redis cache, then Postgres. Preserve the
 // last known mode if the sources are unavailable; default to storage on cold start.
 func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) string {
+	mode, _ := u.tracingBillingModeKnown(ctx, orgID)
+	return mode
+}
+
+// tracingBillingModeKnown is tracingBillingMode, and reports known false
+// when the mode fell back to "storage" because Postgres failed with no known
+// mode for the org (no local entry). A missing row, or no Postgres at all, is
+// a known storage default; a stale local mode served during an outage is known.
+func (u *UsageEmitter) tracingBillingModeKnown(ctx context.Context, orgID string) (string, bool) {
 	// A collision merely evicts the previous org; never use another org's mode.
 	slot := maphash.String(u.modeSeed, orgID) % uint64(len(u.modes))
 	u.modeMu.Lock()
@@ -35,7 +44,7 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 	if entry.orgID == orgID {
 		stale = entry.mode
 		if time.Since(entry.at) < localBillingModeTTL {
-			return stale
+			return stale, true
 		}
 	}
 	remember := func(mode string) string {
@@ -50,7 +59,7 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 	cached, err := u.rdb.Get(redisCtx, cacheKey).Result()
 	cancel()
 	if err == nil && cached != "" {
-		return remember(cached)
+		return remember(cached), true
 	}
 	if err != nil && err != redis.Nil && entry.orgID == orgID {
 		// Serve stale locally for a short retry window, but never overwrite a
@@ -60,10 +69,10 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 			u.modes[slot].at = time.Now().Add(staleBillingModeRetry - localBillingModeTTL)
 		}
 		u.modeMu.Unlock()
-		return stale
+		return stale, true
 	}
 	if u.pg == nil {
-		return "storage"
+		return "storage", true
 	}
 
 	const q = `SELECT tracing_billing_mode FROM usage_organizationsubscription
@@ -82,7 +91,7 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 		if err != pgx.ErrNoRows {
 			// Transient PG error: don't pin the storage fallback in the shared cache.
 			u.log.Warn("tracing_billing_mode lookup failed", "err", err, "org", orgID)
-			return stale
+			return stale, entry.orgID == orgID
 		}
 	} else if got != "" {
 		mode = got
@@ -91,5 +100,5 @@ func (u *UsageEmitter) tracingBillingMode(ctx context.Context, orgID string) str
 	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
 	defer setCancel()
 	_ = u.rdb.SetEx(setCtx, cacheKey, mode, tracingBillingModeTTL).Err()
-	return remember(mode)
+	return remember(mode), true
 }

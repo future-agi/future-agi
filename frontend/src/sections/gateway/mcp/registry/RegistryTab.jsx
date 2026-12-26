@@ -107,6 +107,8 @@ export default function RegistryTab() {
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
+            next.delete("hub");
+            next.delete("sub");
             next.set("tab", "servers");
             next.set("add", "1");
             return next;
@@ -211,7 +213,7 @@ export default function RegistryTab() {
               <Button
                 variant="contained"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={openAdd}
                 disabled={!canEdit}
               >

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "couchbase-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Couchbase Capella MCP"
 description: "Remote MCP server for Couchbase Capella scopes, collections, SQL++ queries, and cluster health."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.couchbase.com/cloud/index.html"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.couchbase.com/cloud/index.html"

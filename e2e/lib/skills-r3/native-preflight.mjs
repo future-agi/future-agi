@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { COMMIT, SHA256, exactSet, requireValue, sha256 } from './canonical.mjs';
+import { COMMIT, SHA256, approvedGcpProject, exactSet, requireValue, sha256 } from './canonical.mjs';
 
 export function validateNativeAttestation(value) {
   requireValue(value?.schema === 1, 'Native attestation schema 1 required');
-  requireValue(value.environment?.kind === 'gcp' && value.environment.project === 'fagi-omega-staging', 'Task-owned GCP control plane required');
+  const gcpProject = approvedGcpProject();
+  requireValue(value.environment?.kind === 'gcp' && gcpProject !== null && value.environment.project === gcpProject, 'Task-owned GCP control plane required');
   requireValue(value.environment.labels?.purpose === 'ctxhub-test' && typeof value.environment.labels.owner === 'string', 'Ownership labels missing');
   requireValue(Date.parse(value.environment.expires_at) > Date.now(), 'Task environment expired');
   requireValue(value.product?.dirty === false && value.product.synthetic_gitify !== true, 'Real committed refs required, not gitify/dirty iteration');

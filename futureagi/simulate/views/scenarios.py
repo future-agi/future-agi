@@ -4,6 +4,7 @@ import traceback
 import uuid
 
 from accounts.models.user import User
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections, models, transaction
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import Http404
@@ -68,6 +69,12 @@ from simulate.serializers.response.scenarios import (
     ScenarioMultiDatasetResponseSerializer,
     ScenarioPromptsUpdateResponseSerializer,
     ScenarioResponseSerializer,
+)
+from simulate.services.scenario_failure import (
+    apply_failure_reason,
+    end_failed_generation,
+    record_failure_reason,
+    scenario_failure_reason,
 )
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
 from tfc.middleware.workspace_context import get_current_organization
@@ -216,37 +223,6 @@ class ScenariosListView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    def dispatch(self, request, *args, **kwargs):
-        # Initialize request properly
-        self.args = args
-        self.kwargs = kwargs
-        request = self.initialize_request(request, *args, **kwargs)
-        self.request = request
-        self.headers = self.default_response_headers
-
-        action = kwargs.get("action")
-
-        try:
-            self.initial(request, *args, **kwargs)
-
-            action_methods = {
-                "multi-dataset": self.get_multi_datasets_column_configs,
-            }
-
-            if action in action_methods:
-                response = action_methods[action](request, *args, **kwargs)
-            else:
-                handler = getattr(
-                    self, request.method.lower(), self.http_method_not_allowed
-                )
-                response = handler(request, *args, **kwargs)
-        except Exception as exc:
-            response = self.handle_exception(exc)
-
-        # CRITICAL: This line fixes the renderer error
-        self.response = self.finalize_response(request, response, *args, **kwargs)
-        return self.response
-
     @validated_request(
         query_serializer=ScenarioFilterSerializer,
         tags=["Scenarios"],
@@ -342,6 +318,13 @@ class ScenariosListView(APIView):
                 f"Failed to retrieve scenarios: {str(e)}"
             )
 
+
+class ScenarioMultiDatasetColumnsView(APIView):
+    """Return column configurations for one or more scenarios."""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
     @validated_request(
         query_serializer=ScenarioMultiDatasetFilterSerializer,
         tags=["Scenarios"],
@@ -353,7 +336,7 @@ class ScenariosListView(APIView):
         },
         reject_unknown_fields=True,
     )
-    def get_multi_datasets_column_configs(self, request, *args, **kwargs):
+    def get(self, request, *args, **kwargs):
         scenario_ids = request.validated_query_data["scenarios"]
 
         try:
@@ -408,9 +391,27 @@ class CreateScenarioView(APIView):
         org = _request_organization(request)
         check_ee_feature(EEFeature.SYNTHETIC_DATA, org_id=str(org.id))
 
+        temp_scenario = None
         try:
             validated_data = request.validated_data
             scenario_kind = validated_data.get("kind", Scenarios.ScenarioTypes.DATASET)
+
+            scenario_name = (validated_data.get("name") or "").strip()
+            request_workspace = _request_workspace(request)
+            # A failed scenario does not hold its name: the person tries again.
+            dup_qs = Scenarios.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                name__iexact=scenario_name,
+            ).exclude(status=StatusType.FAILED.value)
+            if request_workspace is not None:
+                dup_qs = dup_qs.filter(workspace=request_workspace)
+            else:
+                dup_qs = dup_qs.filter(workspace__isnull=True)
+            if dup_qs.exists():
+                return self.gm.bad_request(
+                    "A scenario with this name already exists in your workspace."
+                )
 
             # Create a temporary scenario record with PROCESSING status
             temp_scenario = self._create_temp_scenario(request, validated_data)
@@ -435,6 +436,7 @@ class CreateScenarioView(APIView):
             else:
                 # Update scenario status to failed for unsupported type
                 temp_scenario.status = StatusType.FAILED.value
+                apply_failure_reason(temp_scenario)
                 temp_scenario.save()
                 return self.gm.bad_request(
                     f"Unsupported scenario kind: {scenario_kind}"
@@ -454,6 +456,10 @@ class CreateScenarioView(APIView):
 
         except Exception as e:
             traceback.print_exc()
+            if temp_scenario is not None:
+                _run_cleanup_step(
+                    "scenario status", _fail_processing_scenario, temp_scenario.id, e
+                )
             return self.gm.internal_server_error_response(
                 f"Failed to create scenario: {str(e)}"
             )
@@ -669,6 +675,10 @@ class ScenarioDetailView(APIView):
                 _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
             )
+            if scenario.status == StatusType.FAILED.value and scenario.dataset_id:
+                # A scenario that failed on an earlier version still shows its
+                # table as loading. The page opens this before the table.
+                end_failed_generation(scenario.dataset_id)
 
             # Handle prompt-based scenarios (no agent_definition)
             if scenario.agent_definition:
@@ -698,6 +708,7 @@ class ScenarioDetailView(APIView):
                 "deleted": scenario.deleted,
                 "deleted_at": scenario.deleted_at,
                 "status": scenario.status,
+                "failure_reason": scenario_failure_reason(scenario),
                 "agent_type": agent_type,
             }
 
@@ -1002,6 +1013,67 @@ class EditScenarioPromptsView(APIView):
             )
 
 
+def _end_cells_after_failed_start(dataset, column_ids, row_ids=None):
+    """End the cells a view created as running when starting the workflow failed.
+
+    The workflow is what ends them (the task marks them pass or error); if it never
+    started, nothing else will. Only cells still running are touched.
+    """
+    cells = Cell.objects.filter(
+        dataset=dataset,
+        column_id__in=column_ids,
+        status=CellStatus.RUNNING.value,
+    )
+    if row_ids is not None:
+        cells = cells.filter(row_id__in=row_ids)
+    cells.update(status=CellStatus.ERROR.value)
+
+
+def _restore_column_statuses(previous_statuses):
+    """Give columns the status they had before the view set them to running.
+
+    A column that was already running keeps running: another workflow owns it. Only
+    columns still marked running are touched, so a workflow that finished in the
+    meantime keeps its Completed or Failed.
+    """
+    by_status: dict[str, list[uuid.UUID]] = {}
+    for column_id, column_status in previous_statuses:
+        if column_status != StatusType.RUNNING.value:
+            by_status.setdefault(column_status, []).append(column_id)
+    for column_status, column_ids in by_status.items():
+        Column.objects.filter(
+            id__in=column_ids, status=StatusType.RUNNING.value
+        ).update(status=column_status)
+
+
+def _fail_running_columns(column_ids):
+    """Mark new columns Failed, unless a workflow already finished them."""
+    Column.objects.filter(id__in=column_ids, status=StatusType.RUNNING.value).update(
+        status=StatusType.FAILED.value
+    )
+
+
+def _fail_processing_scenario(scenario_id, error):
+    """Mark a new scenario Failed, unless a workflow already finished it."""
+    failed = Scenarios.no_workspace_objects.filter(
+        id=scenario_id, status=StatusType.PROCESSING.value
+    ).update(status=StatusType.FAILED.value)
+    if failed:
+        record_failure_reason(scenario_id, error)
+
+
+def _run_cleanup_step(label, step, *args):
+    """Run one cleanup step after a failed start.
+
+    A database error here is logged and does not stop the next step or replace the
+    error the caller is about to re-raise.
+    """
+    try:
+        step(*args)
+    except DjangoDBError:
+        logger.exception("Cleanup after a failed workflow start failed: %s", label)
+
+
 class AddScenarioRowsView(APIView):
     """
     API View to add rows to a scenario dataset
@@ -1074,12 +1146,11 @@ class AddScenarioRowsView(APIView):
             )
 
             # Get the max order for new rows
-            max_order = (
-                Row.objects.filter(dataset=dataset, deleted=False).aggregate(
-                    Max("order")
-                )["order__max"]
-                or -1
-            )
+            last_order = Row.objects.filter(dataset=dataset, deleted=False).aggregate(
+                Max("order")
+            )["order__max"]
+            # Rows count from 0, so 0 is a row and not "no rows".
+            max_order = -1 if last_order is None else last_order
 
             # Bulk create new empty rows
             new_rows = []
@@ -1095,9 +1166,15 @@ class AddScenarioRowsView(APIView):
             Row.objects.bulk_create(new_rows)
 
             # Bulk create empty cells for all columns
+            # Read the columns once: the cells, the running status and the cleanup
+            # below must all use the same set
+            columns = list(total_columns)
+            column_ids = [col.id for col in columns]
+            previous_column_statuses = [(col.id, col.status) for col in columns]
+
             new_cells = []
             for row_id in new_rows_id:
-                for col in total_columns:
+                for col in columns:
                     new_cells.append(
                         Cell(
                             id=uuid.uuid4(),
@@ -1112,17 +1189,36 @@ class AddScenarioRowsView(APIView):
             # Bulk create cells in a single query
             Cell.objects.bulk_create(new_cells)
 
-            # Update columns status to running in a single query
-            total_columns.update(status=StatusType.RUNNING.value)
+            # Update the columns to running in one query
+            Column.objects.filter(id__in=column_ids).update(
+                status=StatusType.RUNNING.value
+            )
 
             # Trigger the Temporal workflow to generate the data
-            start_add_scenario_rows_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                num_rows=num_rows,
-                row_ids=new_rows_id,
-                description=description,
-            )
+            try:
+                start_add_scenario_rows_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    num_rows=num_rows,
+                    row_ids=new_rows_id,
+                    description=description,
+                )
+            except Exception:
+                # Nothing will fill the new cells: end them, and give the columns
+                # (whose data is untouched) the status they had
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
+                    dataset,
+                    column_ids,
+                    new_rows_id,
+                )
+                _run_cleanup_step(
+                    "restore the column statuses",
+                    _restore_column_statuses,
+                    previous_column_statuses,
+                )
+                raise
 
             return Response(
                 ScenarioAddRowsResponseSerializer(
@@ -1290,12 +1386,25 @@ class AddScenarioColumnsView(APIView):
             Cell.objects.bulk_create(new_cells)
 
             # Trigger the Temporal workflow to generate the column data
-            start_add_columns_workflow_sync(
-                dataset_id=str(dataset.id),
-                scenario_id=str(scenario.id),
-                columns_info=columns_info,
-                column_ids=new_column_ids,
-            )
+            try:
+                start_add_columns_workflow_sync(
+                    dataset_id=str(dataset.id),
+                    scenario_id=str(scenario.id),
+                    columns_info=columns_info,
+                    column_ids=new_column_ids,
+                )
+            except Exception:
+                # Nothing will fill the new columns: they fail, and so do their cells
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
+                    dataset,
+                    new_column_ids,
+                )
+                _run_cleanup_step(
+                    "fail the new columns", _fail_running_columns, new_column_ids
+                )
+                raise
 
             return Response(
                 ScenarioAddColumnsResponseSerializer(

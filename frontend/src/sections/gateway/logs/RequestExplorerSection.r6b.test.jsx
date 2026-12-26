@@ -117,10 +117,64 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Raw ids (A6): a deep link from a run or a session puts an id filter on the
+// Raw ids (A6): a deep link from a key or a session puts an id filter on the
 // page; its chip names the filter, and the id sits behind Copy reference.
 describe("Applied id filter chips", () => {
-  it("names a run or session filter without its id and copies the id", async () => {
+  it("names a key or session filter without its id and copies the id", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const KEY_ID = "3f2a9c1d-7b4e-4a6f-9d2c-8e1f0a5b7c3d";
+    window.history.pushState(
+      {},
+      "",
+      `/dashboard/gateway/logs?session_id=sess-1&api_key_id=${KEY_ID}`,
+    );
+    render(<Page />);
+    const list = screen.getByRole("list", { name: "Applied filters" });
+    const applied = within(list);
+    expect(applied.getByText("Session: this session")).toBeInTheDocument();
+    expect(applied.getByText("API key: this key")).toBeInTheDocument();
+    expect(list.textContent).not.toContain(KEY_ID);
+    expect(list.textContent).not.toContain("sess-1");
+    expect(
+      applied.getByRole("button", { name: "Remove API key: this key" }),
+    ).toBeInTheDocument();
+    await user.click(
+      applied.getByRole("button", { name: "Copy key reference" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(KEY_ID);
+    expect(
+      applied.getByRole("button", { name: "Copy session reference" }),
+    ).toBeInTheDocument();
+    expect(params().get("api_key_id")).toBe(KEY_ID);
+  });
+
+  it("shows the start time a filter needs, and drops it with that filter", async () => {
+    const user = userEvent.setup();
+    window.history.pushState(
+      {},
+      "",
+      "/dashboard/gateway/logs?step=plan&model=gpt-4o",
+    );
+    render(<Page />);
+    const applied = within(
+      screen.getByRole("list", { name: "Applied filters" }),
+    );
+    expect(applied.getByText(/^From: /)).toBeInTheDocument();
+    // The API needs it: there is nothing to remove but the filter itself.
+    expect(applied.queryByRole("button", { name: /^Remove From/ })).toBeNull();
+    await user.click(
+      applied.getByRole("button", { name: "Remove Step: plan" }),
+    );
+    expect(Object.fromEntries(params())).toEqual({ model: "gpt-4o" });
+    expect(applied.queryByText(/^From: /)).toBeNull();
+  });
+
+  it("names a run filter without its id and copies the id", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue();
     Object.defineProperty(navigator, "clipboard", {
@@ -131,26 +185,16 @@ describe("Applied id filter chips", () => {
     window.history.pushState(
       {},
       "",
-      `/dashboard/gateway/logs?session_id=sess-1&run_id=${RUN_ID}`,
+      `/dashboard/gateway/logs?run_id=${RUN_ID}`,
     );
     render(<Page />);
     const list = screen.getByRole("list", { name: "Applied filters" });
-    const applied = within(list);
-    expect(applied.getByText("Session: this session")).toBeInTheDocument();
-    expect(applied.getByText("Run: this run")).toBeInTheDocument();
+    expect(within(list).getByText("Run: this run")).toBeInTheDocument();
     expect(list.textContent).not.toContain(RUN_ID);
-    expect(list.textContent).not.toContain("sess-1");
-    expect(
-      applied.getByRole("button", { name: "Remove Run: this run" }),
-    ).toBeInTheDocument();
     await user.click(
-      applied.getByRole("button", { name: "Copy run reference" }),
+      within(list).getByRole("button", { name: "Copy run reference" }),
     );
     expect(writeText).toHaveBeenCalledWith(RUN_ID);
-    expect(
-      applied.getByRole("button", { name: "Copy session reference" }),
-    ).toBeInTheDocument();
-    expect(params().get("run_id")).toBe(RUN_ID);
   });
 });
 

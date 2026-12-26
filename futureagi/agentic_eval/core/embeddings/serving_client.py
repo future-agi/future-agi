@@ -105,8 +105,18 @@ class ModelServingClient:
         session.headers.update(
             {"Content-Type": "application/json", "User-Agent": "ModelServingClient/1.0"}
         )
+        auth_headers = _serving_auth_headers()
+        if auth_headers:
+            session.headers.update(auth_headers)
 
         return session
+
+    def _sync_auth_header(self) -> None:
+        auth_headers = _serving_auth_headers()
+        if auth_headers:
+            self.session.headers["Authorization"] = auth_headers["Authorization"]
+        else:
+            self.session.headers.pop("Authorization", None)
 
     def _require_serving(self) -> None:
         """Fail fast on the cached probe verdict. Without it, every call to a
@@ -121,6 +131,7 @@ class ModelServingClient:
         url = f"{self.base_url}/model/v1{endpoint}"
         request_timeout = timeout or self.default_timeout
         self._require_serving()
+        self._sync_auth_header()
 
         try:
             logger.debug(f"Making request to {url}")
@@ -210,6 +221,7 @@ class ModelServingClient:
         self._require_serving()
 
         data = {"text": texts, "input_type": "text"}
+        self._sync_auth_header()
         response = self.session.post(
             f"{self.base_url}/model/v1/embed", json=data, timeout=self.default_timeout
         )
@@ -290,7 +302,7 @@ class ModelServingClient:
 
         if isinstance(content, str):
             stripped = content.strip()
-            if stripped.startswith(("http://", "https://", "data:")):
+            if stripped.lower().startswith(("http://", "https://", "data:")):
                 data["image"] = self._process_image_input(content)
             else:
                 data["text"] = content
@@ -311,6 +323,7 @@ class ModelServingClient:
         data = {"text": text, "input_type": "text"}
         try:
             # Session handles retries automatically via HTTPAdapter
+            self._sync_auth_header()
             response = self.session.post(
                 f"{self.base_url}/model/v1/embed/syn-data",
                 json=data,
@@ -341,6 +354,7 @@ class ModelServingClient:
         if isinstance(image, str):
             stripped = image.strip()
             if stripped.lower().startswith(("http://", "https://")):
+                from agentic_eval.core.utils.functions import media_refuse_address
                 from tfc.utils.ssrf_guard import safe_fetch
 
                 resp = safe_fetch(
@@ -349,6 +363,7 @@ class ModelServingClient:
                     timeout=10,
                     total_timeout=15,
                     max_bytes=20 * 1024 * 1024,
+                    refuse_address=media_refuse_address(stripped),
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(
@@ -393,6 +408,7 @@ class ModelServingClient:
         if isinstance(audio_data, str):
             stripped = audio_data.strip()
             if stripped.lower().startswith(("http://", "https://")):
+                from agentic_eval.core.utils.functions import media_refuse_address
                 from tfc.utils.ssrf_guard import safe_fetch
 
                 resp = safe_fetch(
@@ -401,6 +417,7 @@ class ModelServingClient:
                     timeout=15,
                     total_timeout=30,
                     max_bytes=25 * 1024 * 1024,
+                    refuse_address=media_refuse_address(stripped),
                 )
                 if not (200 <= resp.status_code < 300):
                     raise ValueError(
@@ -472,6 +489,7 @@ class ModelServingClient:
         """
         try:
             url = f"{self.base_url}/model/v1/models"
+            self._sync_auth_header()
             response = self.session.get(url, timeout=10)
             response.raise_for_status()
             return response.json()
@@ -515,6 +533,7 @@ class ModelServingClient:
 
         try:
             logger.info(f"Requesting embeddings from {endpoint} for model {model_name}")
+            self._sync_auth_header()
             response = self.session.post(endpoint, json=request_body, timeout=30000)
 
             # Handle response status codes
@@ -589,6 +608,14 @@ def serving_base_url() -> str:
     return os.getenv("MODEL_SERVING_URL", "http://serving:8080").strip().rstrip("/")
 
 
+def _serving_auth_headers() -> dict[str, str]:
+    """Return bearer auth headers when MODEL_SERVING_API_TOKEN is configured."""
+    token = (os.getenv("MODEL_SERVING_API_TOKEN") or "").strip()
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
+
+
 def _probe(base_url: str) -> bool:
     # Plain GET, no retry adapter: a missing host should cost one lookup.
     # A server that answers but has no /health (an older serving image, the
@@ -599,7 +626,9 @@ def _probe(base_url: str) -> bool:
         )
         if response.status_code == 404:
             response = requests.get(
-                f"{base_url}/model/v1/models", timeout=SERVING_PROBE_TIMEOUT_SECONDS
+                f"{base_url}/model/v1/models",
+                headers=_serving_auth_headers() or None,
+                timeout=SERVING_PROBE_TIMEOUT_SECONDS,
             )
         return response.status_code == 200
     except requests.RequestException:

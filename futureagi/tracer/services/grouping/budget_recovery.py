@@ -46,7 +46,7 @@ def requeue_budget_work(
         org_id = TraceGroupingScope.no_workspace_objects.get(
             project_id=project_id
         ).organization_id
-        Organization.objects.select_for_update().get(pk=org_id)
+        Organization.objects.select_for_update(no_key=True).get(pk=org_id)
         scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(
             project_id=project_id
         )

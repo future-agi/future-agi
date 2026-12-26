@@ -125,15 +125,23 @@ def litellm_try_except(
             raise Exception(token_exchange_error) from exc
         root_exc = _find_root_api_error(exc)
         sign_in_message = _vertex_sign_in_message(exc)
+        is_auth = False
         if sign_in_message:
             error_message = sign_in_message
         else:
-            error_message = format_concise_error(parse_api_error(root_exc))
-            if len(error_message) > 500:
-                error_message = error_message[:500] + "..."
-            _logger.error(f"{root_exc.__class__.__name__}: {root_exc}")
+            is_auth = is_provider_auth_error(exc)
+            if is_auth:
+                error_message = provider_auth_user_message(exc)
+            else:
+                error_message = format_concise_error(parse_api_error(root_exc))
+                if len(error_message) > 500:
+                    error_message = error_message[:500] + "..."
+            _log_caught_error(root_exc.__class__.__name__, root_exc, is_auth)
         if on_error:
             on_error(error_message)
+        if is_auth:
+            # Cut the chain: a caller's traceback would repeat the provider text.
+            raise reraised_provider_error(error_message, exc) from None
         raise Exception(error_message) from root_exc
     except Exception as exc:
         token_exchange_error = _vertex_token_exchange_error(exc)
@@ -144,16 +152,22 @@ def litellm_try_except(
             raise Exception(token_exchange_error) from exc
         root_exc = _find_root_api_error(exc)
         sign_in_message = _vertex_sign_in_message(exc)
+        is_auth = False
         if sign_in_message:
             error_message = sign_in_message
         else:
-            if root_exc is not exc:
+            is_auth = is_provider_auth_error(exc)
+            if is_auth:
+                error_message = provider_auth_user_message(exc)
+            elif root_exc is not exc:
                 error_message = format_concise_error(parse_api_error(root_exc))
             else:
                 error_message = get_error_message("FAILED_TO_PROCESS_ROW")
-            _logger.error(f"Exception: {root_exc}")
+            _log_caught_error("Exception", root_exc, is_auth)
         if default:
             default()
+        if is_auth:
+            raise reraised_provider_error(error_message, exc) from None
         raise Exception(error_message) from root_exc
 
 
@@ -223,10 +237,15 @@ def find_provider_auth_error(exception: BaseException) -> AuthenticationError | 
 
     Wrappers raised around the provider call keep it as their cause, so this
     tells "the provider rejected the key" apart from every other failure.
+    When an inner boundary cuts ``__cause__`` to withhold provider text from
+    tracebacks, it attaches a scrubbed ``AuthenticationError`` marker.
     """
     for exc in _iter_exception_chain(exception):
         if isinstance(exc, AuthenticationError):
             return exc
+        redacted = getattr(exc, "_redacted_provider_auth_error", None)
+        if isinstance(redacted, AuthenticationError):
+            return redacted
     return None
 
 
@@ -286,6 +305,142 @@ def _find_root_api_error(exception: Exception) -> BaseException:
         enumerate(candidates),
         key=lambda item: (_api_error_score(item[1]), -item[0]),
     )[1]
+
+
+# Logged in place of the provider's text when a provider rejects the key.
+# Providers can echo part of the key they were sent (for example a masked
+# "sk-...abcd"), so that text must not reach the logs.
+AUTH_ERROR_LOG_MESSAGE = "provider rejected the API key (provider text withheld)"
+
+# Returned and re-raised in place of the provider's text for the same errors,
+# because callers log the re-raised message. It must keep matching
+# _AUTH_MESSAGE_RE so outer layers classify the re-raised error the same way.
+AUTH_ERROR_USER_MESSAGE = (
+    "Authentication failed: the provider rejected the API key or denied "
+    "access. Check the API key saved for this provider."
+)
+
+# The same for a 403: the provider refused this request, not the key itself.
+# It must not match _AUTH_MESSAGE_RE, so outer layers pass it on as it is.
+ACCESS_DENIED_USER_MESSAGE = (
+    "The provider refused this request (403). Check that your key for this "
+    "provider may use this model, and that the provider did not block the "
+    "content."
+)
+
+# Permission-denied errors are caught by their 403 status code.
+_AUTH_STATUS_CODES = (401, 403)
+_AUTH_MESSAGE_RE = re.compile(
+    r"api[\s_-]?key|unauthori[sz]ed|authenticat|invalid[\s_-]?token",
+    re.IGNORECASE,
+)
+
+
+def _is_backend_key_error(exc: BaseException) -> bool:
+    """A missing or unusable saved key, found before any provider call.
+
+    Its text is fixed backend wording (for example "API key not configured
+    for openai"), not provider output, and it must reach the user unchanged.
+    """
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+    from model_hub.utils.custom_model_credentials import CustomModelCredentialError
+
+    return isinstance(
+        exc,
+        (
+            MissingProviderKeyError,
+            CustomModelCredentialError,
+            ProviderKeyRejectedError,
+        ),
+    )
+
+
+def is_provider_auth_error(exception: BaseException) -> bool:
+    """Whether any error in the chain is a provider authentication failure.
+
+    Checked before anything is logged or re-raised, so the caller can keep
+    the provider's text out of the logs. Wrapped errors (a plain
+    ``Exception`` raised from the provider error) are covered by walking the
+    whole chain. A missing or unusable saved key is not a provider failure:
+    it is skipped, and its wording (repeated by any wrapper) does not count,
+    but a provider error elsewhere in the chain still matches by type or
+    status.
+    """
+    chain = list(_iter_exception_chain(exception))
+    backend_key_errors = [exc for exc in chain if _is_backend_key_error(exc)]
+    for exc in chain:
+        if exc in backend_key_errors:
+            continue
+        if isinstance(exc, AuthenticationError):
+            return True
+        if getattr(exc, "_redacted_provider_auth_error", None) is not None:
+            return True
+        if getattr(exc, "status_code", None) in _AUTH_STATUS_CODES:
+            return True
+        if (
+            getattr(getattr(exc, "response", None), "status_code", None)
+            in _AUTH_STATUS_CODES
+        ):
+            return True
+        if not backend_key_errors and _AUTH_MESSAGE_RE.search(str(exc)):
+            return True
+    return False
+
+
+def provider_auth_user_message(exception: BaseException) -> str:
+    """The fixed text shown in place of the provider's own for an error that
+    ``is_provider_auth_error`` accepts."""
+    if find_provider_auth_error(exception) is None and any(
+        403
+        in (
+            getattr(exc, "status_code", None),
+            getattr(getattr(exc, "response", None), "status_code", None),
+        )
+        for exc in _iter_exception_chain(exception)
+    ):
+        return ACCESS_DENIED_USER_MESSAGE
+    return AUTH_ERROR_USER_MESSAGE
+
+
+def auth_safe_cause(exception: BaseException) -> BaseException | None:
+    """The cause to chain a re-raised run-prompt error to.
+
+    ``None`` for a provider authentication failure, so that
+    ``raise Exception(message) from auth_safe_cause(exc)`` keeps the provider's
+    error, and its text, out of any traceback a caller logs. Otherwise the
+    original exception, as before.
+    """
+    return None if is_provider_auth_error(exception) else exception
+
+
+def reraised_provider_error(message: str, source: BaseException) -> Exception:
+    """Build an ``Exception(message)`` preserving a scrubbed auth-error marker
+    when ``source`` came from a provider ``AuthenticationError`` without chaining
+    the raw provider exception as ``__cause__``."""
+    err = Exception(message)
+    found = find_provider_auth_error(source)
+    if found is not None:
+        err._redacted_provider_auth_error = AuthenticationError(  # type: ignore[attr-defined]
+            message=AUTH_ERROR_USER_MESSAGE,
+            llm_provider=getattr(found, "llm_provider", None) or "unknown",
+            model=getattr(found, "model", None) or "unknown",
+        )
+    return err
+
+
+def _log_caught_error(label: str, root_exc: BaseException, is_auth: bool) -> None:
+    if is_auth:
+        status_code = getattr(root_exc, "status_code", None)
+        _logger.error(
+            ": ".join((label, AUTH_ERROR_LOG_MESSAGE)),
+            status_code=status_code if isinstance(status_code, int) else None,
+            provider=getattr(root_exc, "llm_provider", None) or "",
+        )
+        return
+    _logger.error(": ".join((label, str(root_exc))))
 
 
 def _extract_message_from_mapping(payload: Dict[str, Any]) -> Optional[str]:
@@ -530,7 +685,10 @@ def format_concise_error(parsed_error: Dict[str, Any]) -> str:
 
 
 def log_verbose_error(
-    logger, parsed_error: Dict[str, Any], context: Dict[str, Any]
+    logger,
+    parsed_error: dict[str, Any],
+    context: dict[str, Any],
+    withhold_provider_text: bool = False,
 ) -> None:
     """
     Log verbose error details with structured fields for debugging.
@@ -544,6 +702,8 @@ def log_verbose_error(
         logger: structlog logger instance
         parsed_error: Dictionary from parse_api_error()
         context: Dictionary with request and user context
+        withhold_provider_text: Log a fixed message instead of the provider's
+            message and raw error (used for rejected API keys)
     """
     # Build structured log fields
     log_fields = {
@@ -575,6 +735,15 @@ def log_verbose_error(
     for field in user_fields:
         if field in context:
             log_fields[field] = context[field]
+
+    if withhold_provider_text:
+        log_fields["error_message"] = AUTH_ERROR_LOG_MESSAGE
+        log_fields.pop("raw_error")
+        logger.error(
+            ": ".join(("LiteLLM API error", AUTH_ERROR_LOG_MESSAGE)),
+            **log_fields,
+        )
+        return
 
     # Log with all structured fields. "No audio input found for STT" is an
     # expected user misconfiguration (text-only input to an audio eval), not an
@@ -626,6 +795,10 @@ def handle_api_error(
         )
         return token_exchange_error
 
+    # Classify before anything is logged: a rejected key's provider text can
+    # echo part of the key, so it is withheld from the log record.
+    withhold_provider_text = is_provider_auth_error(exception)
+
     # Recover the real API error if the exception was masked by an
     # instrumentation bug (e.g. traceai_litellm __exit__ arg-order issue).
     root_exc = _find_root_api_error(exception)
@@ -634,7 +807,17 @@ def handle_api_error(
     parsed_error = parse_api_error(root_exc)
 
     # Log verbose details
-    log_verbose_error(logger, parsed_error, context)
+    log_verbose_error(
+        logger,
+        parsed_error,
+        context,
+        withhold_provider_text=withhold_provider_text,
+    )
+
+    # Callers re-raise and log the returned message, so a rejected key gets a
+    # fixed message rather than the provider's text.
+    if withhold_provider_text:
+        return provider_auth_user_message(exception)
 
     # Return concise format
     return format_concise_error(parsed_error)

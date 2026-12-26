@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Stack } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { asText } from "./autoDecision";
 import { DetailRow, DetailSection } from "../components/frame/DetailRows";
 import RunLink from "./RunLink";
@@ -25,6 +25,16 @@ const TEXT_FIELDS = [
 ];
 
 export default function RequestAgentSection({ log }) {
+  if (log.agent_recorded === false) {
+    return (
+      <DetailSection title="Agent">
+        <Typography typography="s2" color="text.secondary">
+          Not recorded. This request named its agent, and it was stored before
+          request logs kept the run, agent and step.
+        </Typography>
+      </DetailSection>
+    );
+  }
   const agent = log.agent || {};
   const agentId = asText(agent.agent_id);
   const name = asText(agent.agent_name)?.trim();

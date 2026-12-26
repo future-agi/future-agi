@@ -48,7 +48,7 @@ const AddRowsBox = ({ handleAddRows, currentRows }) => {
           size="small"
           sx={{ width: "80px" }}
           startIcon={
-            <SvgColor src="/assets/icons/components/ic_add.svg" width="16px" />
+            <SvgColor src="/assets/icons/components/ic_add.svg" width="14px" />
           }
           onClick={handleAddRowMethod}
           disabled={currentRows === 10 || wouldExceedLimit || rowCount === 0}
@@ -73,7 +73,7 @@ const AddRowsBox = ({ handleAddRows, currentRows }) => {
               paddingY: "2px",
             },
             "& .MuiInputLabel-root": {
-              fontSize: "12px",
+              fontSize: "11px",
             },
           }}
           placeholder="Row count"
@@ -88,7 +88,7 @@ const AddRowsBox = ({ handleAddRows, currentRows }) => {
       </Box>
 
       {wouldExceedLimit && rowCount > 0 && (
-        <FormHelperText error sx={{ margin: 0, fontSize: "12px" }}>
+        <FormHelperText error sx={{ margin: 0, fontSize: "11px" }}>
           Maximum {maxAllowedRows} rows can be added (total limit: 10 rows)
         </FormHelperText>
       )}

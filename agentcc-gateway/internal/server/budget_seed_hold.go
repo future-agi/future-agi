@@ -33,6 +33,25 @@ func (s *Server) budgetHoldSummary() string {
 	return budgetplugin.HoldSummary(s.budgetSeedHold())
 }
 
+// addBudgetHold puts the start-up spend seed's hold into a ready /readyz
+// body: "budgets_held" (true or false) on a gateway that seeds budget
+// spend, and "budgets", the hold's one line, while it holds. The hold never
+// makes the replica unready, whatever else the body reports: every blocking
+// budget already fails closed on its own (503 budget_state_unavailable),
+// calls held to no blocking budget still serve, and every replica of one
+// control plane holds at once, so a 503 here would take them all out of
+// service together.
+func (s *Server) addBudgetHold(body map[string]any) {
+	if s.budgetSeedHold == nil {
+		return
+	}
+	hold := s.budgetHoldSummary()
+	body["budgets_held"] = hold != ""
+	if hold != "" {
+		body["budgets"] = hold
+	}
+}
+
 // adminBudgetReseed answers POST /-/admin/budgets/reseed under the admin
 // token: 202 reseed_started when the seed held the budgets and now runs at
 // once, 200 not_held when nothing is held, 404 on a gateway that does not

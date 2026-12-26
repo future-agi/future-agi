@@ -43,13 +43,13 @@ afterEach(() => {
 });
 
 describe("Add MCP server dialog chrome", () => {
-  it("titles the dialog at 16px/600", () => {
+  it("titles the dialog at 14px/600", () => {
     open();
     const dialog = screen.getByRole("dialog", { name: "Add MCP server" });
     const style = window.getComputedStyle(
       within(dialog).getByText("Add MCP server"),
     );
-    expect(style.fontSize).toBe("16px");
+    expect(style.fontSize).toBe("14px");
     expect(String(style.fontWeight)).toBe("600");
   });
 

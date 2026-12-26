@@ -30,7 +30,7 @@ export function InlineResolve({ toolName, onPick }) {
   return (
     <Box sx={{ maxWidth: 560 }}>
       <Stack direction="row" alignItems="baseline" spacing={1}>
-        <Iconify icon="solar:question-circle-linear" width={14} sx={{ color: "text.subtitle", position: "relative", top: 2 }} />
+        <Iconify icon="solar:question-circle-linear" width={13} sx={{ color: "text.subtitle", position: "relative", top: 2 }} />
         <Typography sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}>
           Does <Box component="span" sx={{ fontFamily: MONO }}>{toolName}</Box> change data?
         </Typography>
@@ -89,7 +89,7 @@ export function InlineResolve({ toolName, onPick }) {
         </Button>
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           color="inherit"
         >
           {MAP_COPY.resolve.secondary}

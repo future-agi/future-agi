@@ -103,6 +103,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("../../hooks/useEvalDetail", () => ({
   useUpdateEval: () => ({ mutate: mocks.mutate, mutateAsync: vi.fn() }),
+  usePublishEvalById: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("../../hooks/useCreateEval", () => ({
   useCreateEval: () => ({ mutateAsync: vi.fn() }),

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bigcartel"
-version: "1.0.0"
+version: "1.0.1"
 name: "Big Cartel"
 description: "Independent artist and maker ecommerce platform API managing products, orders, and discounts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.bigcartel.com/api/v1"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.bigcartel.com/api/v1"

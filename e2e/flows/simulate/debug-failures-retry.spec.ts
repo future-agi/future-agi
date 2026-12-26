@@ -66,9 +66,20 @@ const endsWith = (suffix: string) => (url: URL) => url.pathname.endsWith(suffix)
 // a 500 and the diagnosis stays as it was; otherwise the request makes a diagnosis
 // that fails, which is what the next read returns.
 async function stubDiagnosis(page: Page, executionId: string) {
-  const seen = { posts: 0, read: NOT_DIAGNOSED, fails: true };
+  const callId = randomUUID();
+  const seen = { posts: 0, read: NOT_DIAGNOSED, fails: true, rerun: false };
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/rerun-calls/`), (route) => {
+    expect(route.request().postDataJSON()).toEqual({ rerun_type: 'call_and_eval', call_execution_ids: [callId] });
+    seen.rerun = true;
+    seen.read = NOT_DIAGNOSED;
+    return route.fulfill({ json: {} });
+  });
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/calls/`), (route: Route) =>
-    route.fulfill({ json: runCalls(executionId) }),
+    route.fulfill({ json: {
+      ...runCalls(executionId), count: 1,
+      results: [{ id: callId, source_scenario_key: 'refund', goal: 'Refund', outcome: 'failed' }],
+      groups: [{ key: 'refund', label: 'Refund', total: 1, result_ids: [callId] }],
+    } }),
   );
   // The run header's reliability read: no numbers yet, so ReliabilityHeadline
   // (runs/detail/ReliabilityHeadline.jsx) renders nothing. Unstubbed, it 404s for
@@ -94,8 +105,11 @@ async function stubDiagnosis(page: Page, executionId: string) {
     if (route.request().method() !== 'POST') return route.fulfill({ json: seen.read });
     seen.posts += 1;
     if (seen.fails) return route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } });
-    seen.read = FAILED;
-    return route.fulfill({ json: FAILED });
+    seen.read = seen.rerun ? {
+      ...NOT_DIAGNOSED, status: 'completed',
+      summary: { measured_call_count: 15, broken_goal_count: 0, broken_call_count: 0 },
+    } : FAILED;
+    return route.fulfill({ json: seen.read });
   });
   return seen;
 }
@@ -107,8 +121,9 @@ test('SIM-E2E-044: a failed Debug failures retry says why and a reopen asks agai
     userGoal: 'A developer whose Debug failures request fails is told so, and after closing and reopening the drawer it asks again; when that diagnosis fails and Try again fails too, the drawer says so instead of looking unchanged',
     steps: ['open a finished run with 15 connected calls and no diagnosis, and open Debug failures while the request fails',
             'close the drawer', 'reopen Debug failures while the request now goes through and the diagnosis fails',
-            'press Try again while the request fails'],
+            'press Try again while the request fails', 're-run the selected call and reopen Debug failures'],
     browserChecks: [
+      're-running a call refreshes the diagnosis read without a paid request, then reopening asks once and the new diagnosis survives reload',
       'opening Debug failures on a run with no diagnosis sends one request, and the drawer reads "Couldn\'t read this run. Try again." with a Try again button',
       'closing the drawer removes it from the page',
       'reopening sends a second request, and the drawer no longer reads "Couldn\'t read this run. Try again."; it reads "Couldn\'t finish the diagnosis" with "Debug analysis failed"',
@@ -116,9 +131,7 @@ test('SIM-E2E-044: a failed Debug failures retry says why and a reopen asks agai
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 5 browser waits, each its own UI_READY: 5 × 60s = 300s, plus 60s headroom
-  // so a slow run fails on the wait that ran out.
-  test.setTimeout(360_000);
+  test.setTimeout(7 * UI_READY);
   const executionId = randomUUID();
   await testInfo.attach('seeded', {
     body: JSON.stringify({ organizationId: actor.organizationId, envId: ENV_ID, executionId }),
@@ -164,5 +177,26 @@ test('SIM-E2E-044: a failed Debug failures retry says why and a reopen asks agai
     await expect(couldntRead).toBeVisible({ timeout: UI_READY });
     await expect(failedMessage).toBeHidden({ timeout: UI_READY });
     await expect(tryAgain).toBeVisible({ timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('ui: check 3, re-running a call retires the failed diagnosis until requested again', async () => {
+    await page.keyboard.press('Escape');
+    await expect(drawerTab).toBeHidden({ timeout: UI_READY });
+    seen.fails = false;
+    await page.getByRole('checkbox', { name: 'Select all calls on this page' }).check();
+    await page.getByRole('button', { name: /^Re-run/ }).click();
+    const refreshed = page.waitForResponse((response) => seen.rerun && response.request().method() === 'GET'
+      && response.url().includes(`/${executionId}/debug-analysis/`), { timeout: UI_READY });
+    await page.getByRole('menuitem', { name: /Re-run in this run/ }).click();
+    expect((await refreshed).ok()).toBe(true);
+    expect(seen.posts).toBe(3);
+    await debugFailures.click();
+    const fresh = page.getByText('Your agent held every goal on 15 calls.', { exact: true });
+    await expect(fresh).toBeVisible({ timeout: UI_READY });
+    expect(seen.posts).toBe(4);
+    await page.reload();
+    await debugFailures.click({ timeout: UI_READY });
+    await expect(fresh).toBeVisible({ timeout: UI_READY });
+    expect(seen.posts).toBe(4);
   }, { timeout: UI_READY });
 });

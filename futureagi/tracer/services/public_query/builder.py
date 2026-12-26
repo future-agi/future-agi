@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.v2.query_builders.filters import (
@@ -45,6 +45,20 @@ _SPAN_TIEBREAK_SQL = (
 )
 # A span is non-additive when its usage is a summary of its children.
 _ADDITIVE_SQL = "attrs_string['fi.usage.contribution'] != 'none'"
+
+_HOUR_US = 3_600_000_000
+# Hours read by the first statements of a page ordered by start time; the one
+# after them reads the rest of the window.
+_SLICE_HOURS = (2, 12, 48)
+
+
+class TimeSlice(NamedTuple):
+    """One part of a request window: ``[start_us, end_us)`` in UTC epoch
+    microseconds. ``narrow`` is False for the part that is the window's rest."""
+
+    start_us: int
+    end_us: int
+    narrow: bool
 
 
 def _epoch_us(value: datetime) -> int:
@@ -120,6 +134,84 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         ]
         return "\n          ".join(fragment for fragment in fragments if fragment)
 
+    def public_time_slices(
+        self,
+        *,
+        order: OrderSpec,
+        keyset: tuple[Any, ...] | None,
+        roots_only: bool,
+    ) -> list[TimeSlice | None]:
+        """The parts of the window a runs/traces page is read from, in page order.
+
+        The latest-state collapse behind a page reads every span of the hours
+        it is given, so a page the nearest hours can fill should not collapse
+        the whole window. Parts do not overlap and meet on whole hours: the
+        physical key holds the start hour, so all versions of a span are in
+        one part. ``[None]`` is one statement over the whole window: any other
+        order needs every row, and a filter with a subquery would read that
+        subquery's rows again for each part.
+        """
+
+        whole: list[TimeSlice | None] = [None]
+        filter_sql = self._filter_sql(trace_mode=roots_only)
+        if order.expression != "start_time" or re.search(r"\bSELECT\b", filter_sql):
+            return whole
+        start_date, end_date = self.parse_time_range(self.filters)
+        if start_date is None or end_date is None:
+            return whole
+        low, high = _epoch_us(start_date), _epoch_us(end_date)
+        if keyset is not None:
+            hour = int(keyset[0]) // _HOUR_US * _HOUR_US
+            if order.descending:
+                high = min(high, hour + _HOUR_US)
+            else:
+                low = max(low, hour)
+        if low >= high:
+            return whole
+        slices: list[TimeSlice | None] = []
+        for hours in _SLICE_HOURS:
+            width = hours * _HOUR_US
+            if order.descending:
+                last_hour_end = ((high - 1) // _HOUR_US + 1) * _HOUR_US
+                edge = max(low, last_hour_end - width)
+                slices.append(TimeSlice(edge, high, True))
+                high = edge
+            else:
+                edge = min(high, low // _HOUR_US * _HOUR_US + width)
+                slices.append(TimeSlice(low, edge, True))
+                low = edge
+            if low == high:
+                break
+        else:
+            slices.append(TimeSlice(low, high, False))
+        return whole if keyset is None and len(slices) == 1 else slices
+
+    def _slice_traces_source_sql(self, consumer_sql: str) -> str:
+        """Every span in the window of the traces with a root in the slice.
+
+        A trace is listed at its earliest live root in the window, so a root
+        in the slice only makes its trace a candidate: the trace's spans in
+        the rest of the window decide. The candidates are read from raw rows,
+        so a root's older versions can add a trace but never leave one out.
+        """
+
+        return str(
+            self._latest_state_source_sql(
+                "latest_slice_traces",
+                scope_sql=f"""{self.project_filter_sql()}
+              AND toStartOfHour(start_time) >= toStartOfHour(toDateTime64(%(start_date)s, 6, 'UTC'))
+              AND toStartOfHour(start_time) <= toStartOfHour(toDateTime64(%(end_date)s, 6, 'UTC'))
+              AND trace_id IN (
+                  SELECT DISTINCT trace_id FROM {self.TABLE}
+                  WHERE {self.project_filter_sql()}
+                    AND parent_span_id = ''
+                    AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_start_us)s, 'UTC'))
+                    AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_end_us)s - 1, 'UTC'))
+              )""",
+                consumer_sql=consumer_sql,
+            )
+        )
+
     def _span_page(
         self,
         *,
@@ -127,6 +219,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         keyset: tuple[Any, ...] | None,
         limit: int,
         roots_only: bool,
+        time_slice: TimeSlice | None = None,
     ) -> tuple[str, dict[str, Any]]:
         self._window()
         filter_sql = self._filter_sql(trace_mode=roots_only)
@@ -156,19 +249,31 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         else:
             from_sql = f"""{{source}}
         {self.project_where()}"""
+        slice_sql = ""
+        if time_slice is not None:
+            self.params["public_page_start_us"] = time_slice.start_us
+            self.params["public_page_end_us"] = time_slice.end_us
+            slice_sql = self._PAGE_BUCKET_SQL
         body = f"""
         SELECT {_SPAN_COLUMNS_SQL},
                {sort_key} AS public_sort_key,
                toUnixTimestamp64Micro(start_time) AS public_start_us
         FROM {from_sql}
           {self._NORMAL_TIME_WHERE}
+          {slice_sql}
           {filter_sql}
           {keyset_sql}
         ORDER BY {order_sql}
         LIMIT %(public_limit)s
         {self._FILTER_READ_SETTINGS}
         """
-        source = self._normal_span_source_sql(consumer_sql=body)
+        if time_slice is None or (roots_only and not time_slice.narrow):
+            # The rest of a window holds too many traces to name them first.
+            source = self._normal_span_source_sql(consumer_sql=body)
+        elif roots_only:
+            source = self._slice_traces_source_sql(body)
+        else:
+            source = self._page_source_sql(body)
         return body.replace("{source}", source, 1), self.params
 
     # ------------------------------------------------------------------
@@ -176,10 +281,19 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # ------------------------------------------------------------------
 
     def build_public_runs_page(
-        self, *, order: OrderSpec, keyset: tuple[Any, ...] | None, limit: int
+        self,
+        *,
+        order: OrderSpec,
+        keyset: tuple[Any, ...] | None,
+        limit: int,
+        time_slice: TimeSlice | None = None,
     ) -> tuple[str, dict[str, Any]]:
         return self._span_page(
-            order=order, keyset=keyset, limit=limit, roots_only=False
+            order=order,
+            keyset=keyset,
+            limit=limit,
+            roots_only=False,
+            time_slice=time_slice,
         )
 
     def build_public_run(self, span_id: str) -> tuple[str, dict[str, Any]]:
@@ -236,9 +350,20 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # ------------------------------------------------------------------
 
     def build_public_traces_page(
-        self, *, order: OrderSpec, keyset: tuple[Any, ...] | None, limit: int
+        self,
+        *,
+        order: OrderSpec,
+        keyset: tuple[Any, ...] | None,
+        limit: int,
+        time_slice: TimeSlice | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        return self._span_page(order=order, keyset=keyset, limit=limit, roots_only=True)
+        return self._span_page(
+            order=order,
+            keyset=keyset,
+            limit=limit,
+            roots_only=True,
+            time_slice=time_slice,
+        )
 
     def build_public_trace(self, trace_id: str) -> tuple[str, dict[str, Any]]:
         params = {"project_id": self.project_id, "public_trace_id": str(trace_id)}
@@ -423,10 +548,12 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         "model": "toString(ifNull(model, ''))",
         "environment": ENVIRONMENT_READ_SQL,
         "release": RELEASE_READ_SQL,
+        # The label comes from ``_GROUP_JOIN_SQL["end_user"]``; a user with no
+        # curated row in this project keeps its id.
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
-            "dictGetOrDefault('end_users_dict', 'user_id', "
-            f"ifNull(end_user_id, {_ZERO_UUID_SQL}), "
+            "if(public_end_user.public_end_user_found = 1, "
+            "public_end_user.public_end_user_label, "
             f"toString(ifNull(end_user_id, {_ZERO_UUID_SQL}))))"
         ),
         "attribute": (
@@ -438,6 +565,20 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             "mapContains(attrs_bool, %(public_group_key)s), "
             "if(attrs_bool[%(public_group_key)s] = 1, 'true', 'false'), "
             "'')"
+        ),
+    }
+    # Joins a group expression needs, keyed like ``_GROUP_SQL``: the curated
+    # users of this project only, in place of the all-tenant dictionary.
+    _GROUP_JOIN_SQL = {
+        "end_user": (
+            "LEFT JOIN ("
+            "SELECT end_user_id AS public_end_user_id, "
+            "user_id AS public_end_user_label, "
+            "toUInt8(1) AS public_end_user_found "
+            "FROM end_users FINAL "
+            "WHERE project_id = %(project_id)s AND is_deleted = 0"
+            ") AS public_end_user "
+            "ON end_user_id = public_end_user.public_end_user_id"
         ),
     }
     _GROUP_NONE_SQL = "''"
@@ -513,6 +654,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             group_sql = self._GROUP_NONE_SQL
         else:
             group_sql = self._GROUP_SQL[group]
+        group_join = self._GROUP_JOIN_SQL.get(group or "", "")
         if group_key is not None:
             self.params["public_group_key"] = group_key
         self.params["public_group_limit"] = int(groups_limit)
@@ -529,6 +671,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
                    completion_tokens,
                    {_ADDITIVE_SQL} AS is_additive
             FROM {{page_source}}
+            {group_join}
             {self.project_where()}
               {self._PAGE_BUCKET_SQL}
               AND trace_id IN (

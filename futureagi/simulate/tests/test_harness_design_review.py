@@ -268,6 +268,42 @@ class TestReviewApi:
         assert body["tools"][0]["reason"] == "needs check_otp to run first"
         assert body["tools"][1]["reason"] == "takes its input from issue_refund"
         assert [rule["id"] for rule in body["rules"]] == ["rule-1"]
+        assert body["use_cases"] == []
+
+    def test_removing_a_tool_or_table_reports_matching_use_cases(
+        self, client, workspace
+    ):
+        contract = copy.deepcopy(CONTRACT)
+        contract["real_use_cases"] = [
+            "Run check_otp before issuing a refund",
+            "Look up available HOTELS for a guest",
+            "Change address",
+        ]
+        job, _ = create_hosted_job(
+            workspace.organization,
+            _v1_payload(scenario_count=6),
+            idempotency_key=uuid.uuid4().hex,
+            workspace=workspace,
+            state=HostedHarnessJob.State.RECEIVED,
+        )
+        create_design_review(job, SimpleNamespace(agent_version_id=None), contract)
+
+        tool_resp = _get(
+            client, workspace, URL.format(job.id) + "impact/?kind=tool&id=check_otp"
+        )
+        assert tool_resp.status_code == 200, tool_resp.content
+        assert [uc["text"] for uc in tool_resp.json()["use_cases"]] == [
+            "Run check_otp before issuing a refund"
+        ]
+
+        table_resp = _get(
+            client, workspace, URL.format(job.id) + "impact/?kind=table&id=HOTELS"
+        )
+        assert table_resp.status_code == 200, table_resp.content
+        assert [tool["name"] for tool in table_resp.json()["tools"]] == ["find_hotels"]
+        assert [uc["text"] for uc in table_resp.json()["use_cases"]] == [
+            "Look up available HOTELS for a guest"
+        ]
 
     def test_edits_apply_and_undo(self, client, workspace, waiting):
         path = URL.format(waiting.id) + "edits/"
@@ -368,17 +404,33 @@ class TestReviewApi:
 
         assert response.json()["error"] == code
 
-    def test_adding_a_rule_is_not_offered(self, client, workspace, waiting):
+    def test_adding_a_rule_is_recorded_and_adding_other_kinds_is_refused(
+        self, client, workspace, waiting
+    ):
         response = _post(
             client,
             workspace,
             URL.format(waiting.id) + "edits/",
-            {"op": "add", "kind": "rule", "id": "rule-new", "text": "Be kind"},
+            {"op": "add", "kind": "rule", "text": "Be kind"},
         )
 
-        assert response.status_code == 400, response.content
+        assert response.status_code == 200, response.content
         waiting.refresh_from_db()
-        assert stored_review(waiting)["edits"] == []
+        edits = stored_review(waiting)["edits"]
+        assert len(edits) == 1
+        assert edits[0]["op"] == "add"
+        assert edits[0]["kind"] == "rule"
+        assert edits[0]["text"] == "Be kind"
+
+        bad = _post(
+            client,
+            workspace,
+            URL.format(waiting.id) + "edits/",
+            {"op": "add", "kind": "table", "id": "table-new", "text": "Extra"},
+        )
+        assert bad.status_code == 400, bad.content
+        waiting.refresh_from_db()
+        assert len(stored_review(waiting)["edits"]) == 1
 
     def test_the_last_use_case_cannot_be_removed(self, client, workspace, waiting):
         path = URL.format(waiting.id) + "edits/"

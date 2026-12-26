@@ -2,13 +2,13 @@ import { expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import InlineAnnotator from "../InlineAnnotator";
 
-const { loadQueue, loadScores, saveScores } = vi.hoisted(() => ({
-  loadQueue: vi.fn(),
+const { readQueues, loadScores, saveScores } = vi.hoisted(() => ({
+  readQueues: vi.fn(),
   loadScores: vi.fn(),
   saveScores: vi.fn(),
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
-  useGetOrCreateDefaultQueue: () => ({ mutate: loadQueue }),
+  useQueueItemsForSource: readQueues,
 }));
 vi.mock("src/api/scores/scores", () => ({
   useScoresForSource: loadScores,
@@ -41,9 +41,12 @@ it.each([false, true])(
     loadScores.mockReturnValue({
       data: hasActiveLabel ? [saved, activeScore] : [saved],
     });
-    loadQueue.mockImplementation((_scope, { onSuccess }) =>
-      onSuccess({ data: { labels: hasActiveLabel ? [active] : [] } }),
-    );
+    // The server leaves an archived queue out of this list.
+    readQueues.mockReturnValue({
+      data: hasActiveLabel
+        ? [{ queue: { id: "q", is_default: true }, labels: [active] }]
+        : [],
+    });
     render(
       <InlineAnnotator sourceType="trace_session" sourceId="s" projectId="p" />,
     );

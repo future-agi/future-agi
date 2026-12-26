@@ -15,10 +15,13 @@ from model_hub.models.annotation_queues import (
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     AutomationRule,
+    AutomationRuleReceipt,
     ItemAnnotation,
+    PairwiseAnnotation,
     QueueItem,
     QueueItemReviewComment,
     QueueItemReviewThread,
+    ReviewResultItem,
     annotation_queue_effective_roles,
     annotation_queue_scope_users,
     normalize_annotator_roles,
@@ -31,19 +34,31 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
+from model_hub.utils.annotation_queue_experiment_results import (
+    augment_experiment_result_preview,
+    resolve_source_content,
+    resolve_source_preview,
+)
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    PAIRWISE_MODE,
+    PAIRWISE_NO_LABELS_ERROR,
+    PAIRWISE_SINGLE_ITEM_ERROR,
+    PAIRWISE_SOURCE_TYPE,
     SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
     SourceRecordingGate,
     _coerce_range_value,
     duration_from_seconds,
     get_fk_field_name,
-    resolve_source_content,
+    is_pairwise_queue,
+    listed_pairwise_preview,
+    render_source_cache,
     resolve_source_object,
-    resolve_source_preview,
+    source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.eval_task_webhook import WebhookURLField
 from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
 
 _TRACER_RECORDING_GATED_SOURCE_TYPES = frozenset(
@@ -57,6 +72,9 @@ _RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset
 )
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
+_REVIEW_SCHEMA = serializers.DictField(
+    child=JsonValueField(allow_null=True), allow_null=True
+)
 
 
 class QueueItemAssignedUserSerializer(serializers.Serializer):
@@ -134,6 +152,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     )
     viewer_roles = serializers.SerializerMethodField()
     viewer_role = serializers.SerializerMethodField()
+    # Read-only and not named ``metadata``: from a ``metadata`` field the web app
+    # would conclude that a generic queue create stores the reviewed runs.
+    review = serializers.SerializerMethodField(
+        help_text="The experiment runs this queue reviews; null for other queues."
+    )
     deleted = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -143,6 +166,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "instructions",
+            "mode",
             "status",
             "assignment_strategy",
             "annotations_required",
@@ -167,6 +191,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "created_by_name",
             "viewer_role",
             "viewer_roles",
+            "review",
             "deleted",
             "created_at",
         ]
@@ -179,6 +204,27 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "agent_definition",
             "is_default",
         ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        mode = getattr(self.instance, "mode", None) or (
+            self.initial_data.get("mode")
+            if isinstance(getattr(self, "initial_data", None), dict)
+            else None
+        )
+        if mode == "pairwise":
+            self.fields["label_ids"] = serializers.ListField(
+                child=serializers.UUIDField(), write_only=True, required=False
+            )
+
+    def validate_mode(self, value):
+        # The items of a queue are pairs or single sources by its mode, so a
+        # changed mode would leave items that nobody can work on.
+        if self.instance is not None and value != self.instance.mode:
+            raise serializers.ValidationError(
+                "Queue mode cannot be changed after creation."
+            )
+        return value
 
     def validate_name(self, value):
         organization = None
@@ -272,6 +318,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         organization, workspace = self._request_org_workspace()
 
         label_ids = attrs.get("label_ids") or []
+        mode = attrs.get("mode") or getattr(self.instance, "mode", None)
+        if label_ids and mode == PAIRWISE_MODE:
+            raise serializers.ValidationError({"label_ids": PAIRWISE_NO_LABELS_ERROR})
         if label_ids:
             requested = {str(label_id) for label_id in label_ids}
             visible = {
@@ -376,6 +425,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     def get_viewer_role(self, obj):
         roles = self.get_viewer_roles(obj)
         return primary_annotator_role(roles) if roles else None
+
+    @swagger_serializer_method(serializer_or_field=_REVIEW_SCHEMA)
+    def get_review(self, obj):
+        stored = obj.metadata or {}
+        return stored if stored.get("kind") == "experiment_review" else None
 
     def _sync_labels(self, queue, label_ids):
         existing = set(
@@ -506,31 +560,53 @@ class QueueItemListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         items = list(data)
-        # Only items WITHOUT a captured preview need the CH read. Once a page is
-        # fully captured this collapses to zero reads, which is the whole point of
-        # QueueItem.source_preview (TH-7211) — building the cache unconditionally
-        # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
+        # Items of other source types need the CH read only without a captured
+        # preview, so a fully captured page of them costs no ``spans FINAL``
+        # merge. When one item of the batch is not readable yet, each needed
+        # item is read on its own (render_source_cache).
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once,
         # and the runs of the page's calls asked once).
+        # The same holds for the two sides of a pair.
         gated_items = [
-            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            item
+            for item in items
+            if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            or item.source_type == PAIRWISE_SOURCE_TYPE
         ]
         needed = [
             item
             for item in items
             if not item.source_preview
             or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
+            or item.source_type == PAIRWISE_SOURCE_TYPE
         ]
-        ch_cache = CollectorSourceCache.for_items(needed)
+        # An item whose source content is not readable yet (items of an
+        # items_v1 span not visible on this replica) is left out of the cache
+        # and shown as such; the rest of the page renders, never a 503 for the
+        # whole list.
+        ch_cache, unreadable = render_source_cache(needed)
         self.context["ch_source_cache"] = ch_cache
+        self.context["ch_source_unreadable"] = unreadable
         gate = SourceRecordingGate(
             unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
         )
         gate.prime(gated_items, ch_cache)
         self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
+
+
+def _queue_item_assignees(item, assignments):
+    """``{user_id: user}`` of everyone the item is assigned to.
+
+    A round-robin or load-balanced queue sets only ``assigned_to``, without an
+    assignment row, and that person counts as assigned everywhere else.
+    """
+    assignees = {assignment.user_id: assignment.user for assignment in assignments}
+    if item.assigned_to_id:
+        assignees.setdefault(item.assigned_to_id, item.assigned_to)
+    return assignees
 
 
 class QueueItemSerializer(serializers.ModelSerializer):
@@ -575,13 +651,49 @@ class QueueItemSerializer(serializers.ModelSerializer):
             "reviewed_by_name",
             "reviewed_at",
             "review_notes",
+            "source_a",
+            "source_b",
             "source_preview",
             "comment_count",
             "open_feedback_count",
             "created_at",
         ]
-        read_only_fields = ["queue"]
+        read_only_fields = ["queue", "source_a", "source_b"]
         list_serializer_class = QueueItemListSerializer
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+        scoped_users = self._scoped_user_queryset()
+        if scoped_users is None:
+            return
+        for field_name in ("assigned_to", "reserved_by", "reviewed_by"):
+            field = self.fields.get(field_name)
+            if isinstance(field, serializers.PrimaryKeyRelatedField):
+                field.queryset = scoped_users
+
+    def _scoped_user_queryset(self):
+        instance = self.instance
+        if isinstance(instance, QueueItem) and getattr(instance, "queue", None):
+            return annotation_queue_scope_users(instance.queue)
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        organization = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if organization is None:
+            return User.objects.none()
+        workspace = getattr(request, "workspace", None)
+        scope = SimpleNamespace(
+            organization_id=(
+                workspace.organization_id if workspace else organization.id
+            ),
+            workspace_id=workspace.id if workspace else None,
+        )
+        return annotation_queue_scope_users(scope)
 
     @swagger_serializer_method(
         serializer_or_field=QueueItemAssignedUserSerializer(many=True)
@@ -592,11 +704,11 @@ class QueueItemSerializer(serializers.ModelSerializer):
             assignments = obj.assignments.filter(deleted=False).select_related("user")
         return [
             {
-                "id": str(a.user_id),
-                "name": a.user.name if a.user else None,
-                "email": a.user.email if a.user else None,
+                "id": str(user_id),
+                "name": user.name if user else None,
+                "email": user.email if user else None,
             }
-            for a in assignments
+            for user_id, user in _queue_item_assignees(obj, assignments).items()
         ]
 
     # Open-shaped by design: the keys differ per source_type (a dataset_row
@@ -604,25 +716,58 @@ class QueueItemSerializer(serializers.ModelSerializer):
     # etc.), so there is no one object shape to declare.
     @swagger_serializer_method(serializer_or_field=JsonValueField())
     def get_source_preview(self, obj):
+        if obj.source_type == PAIRWISE_SOURCE_TYPE:
+            return self._pairwise_preview(obj)
         # Captured at add time for CH-backed sources, so rendering a page costs no
         # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
         ch_cache = self.context.get("ch_source_cache")
-        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
+        unreadable = self.context.get("ch_source_unreadable") or {}
+        needs_read = (
+            not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
+        )
+        if ch_cache is None and needs_read:
+            # A single item (no list context) reads its source once, as a page
+            # does, so content not readable yet is shown as such instead of
+            # failing a request whose write is already done.
+            ch_cache, unreadable = render_source_cache([obj])
+        if not obj.source_preview:
+            # Not readable yet (render_source_cache): shown as such, with no
+            # content and no URL, before any live read.
+            error = unreadable.get(str(obj.pk))
+            if error is not None:
+                return source_preview_unavailable(obj, error)
+        preview = (
+            augment_experiment_result_preview(obj, obj.source_preview)
+            if obj.source_preview
+            else resolve_source_preview(obj, ch_cache=ch_cache)
+        )
         if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
             return preview
         # A span or trace preview quotes the start of the content, and a call
         # preview is the call's, so each is served as the content is: with no
-        # URL at all where its run keeps no recordings. The page's gate is
-        # shared; a single item gets its own.
+        # URL at all where its run keeps no recordings.
+        return self._preview_gate().listed_preview(obj, preview, ch_cache=ch_cache)
+
+    def _preview_gate(self):
+        """The page's recording gate; a single item gets its own."""
         gate = self.context.get("preview_recording_gate")
         if gate is None:
             gate = SourceRecordingGate(
                 unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
             )
             self.context["preview_recording_gate"] = gate
-        return gate.listed_preview(obj, preview, ch_cache=ch_cache)
+        return gate
+
+    def _pairwise_preview(self, obj):
+        ch_cache = self.context.get("ch_source_cache")
+        unreadable = self.context.get("ch_source_unreadable") or {}
+        if ch_cache is None:
+            ch_cache, unreadable = render_source_cache([obj])
+        return listed_pairwise_preview(
+            obj, self._preview_gate(), ch_cache=ch_cache, unreadable=unreadable
+        )
 
     def get_workflow_status(self, obj):
         if obj.review_status == "pending_review":
@@ -683,6 +828,17 @@ class QueueItemSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        fk_field = (
+            get_fk_field_name(instance.source_type) if instance.source_type else None
+        )
+        if fk_field:
+            fk_id = getattr(instance, f"{fk_field}_id", None)
+            if fk_id is None:
+                fk_val = getattr(instance, fk_field, None)
+                fk_id = getattr(fk_val, "pk", fk_val)
+            data["source_id"] = str(fk_id) if fk_id is not None else None
+        else:
+            data["source_id"] = None
         # ``get_source_preview`` has already decided ``instance`` on the shared
         # gate; apply the same URL rule to item review notes and metadata.
         gate = self.context.get("preview_recording_gate")
@@ -761,6 +917,143 @@ SUPPORTED_SELECTION_SOURCE_TYPES = {
     "trace_session",
     "call_execution",
 }  # Phases 2 + 4 + 6 + 8
+
+
+class PairwiseSourceSerializer(StrictInputSerializer):
+    source_type = serializers.ChoiceField(choices=list(SOURCE_TYPE_FK_MAP))
+    source_id = serializers.CharField(max_length=255)
+    project_id = serializers.UUIDField(required=False)
+
+
+class QueuePairSerializer(StrictInputSerializer):
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+
+
+class AddPairsSerializer(StrictInputSerializer):
+    pairs = serializers.ListField(
+        child=QueuePairSerializer(), allow_empty=False, max_length=100
+    )
+
+
+class PairwiseResultsQuerySerializer(StrictInputSerializer):
+    page = serializers.IntegerField(
+        required=False, default=1, min_value=1, max_value=2147483647
+    )
+    limit = serializers.IntegerField(
+        required=False, default=50, min_value=1, max_value=100
+    )
+
+
+class SubmitPairwiseSerializer(StrictInputSerializer):
+    choice = serializers.ChoiceField(choices=["A", "B", "tie"])
+    comment = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=10000
+    )
+    # Which item to open next, as in the complete and skip requests.
+    exclude = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    exclude_review_status = serializers.CharField(required=False, allow_blank=True)
+    include_completed = serializers.BooleanField(required=False, default=False)
+
+
+class PairwiseVoteSerializer(serializers.ModelSerializer):
+    """One person's vote on a pair, as the annotation workspace shows it."""
+
+    annotator = serializers.UUIDField(source="annotator_id", allow_null=True)
+    annotator_name = serializers.CharField(
+        source="annotator.name", default=None, allow_null=True
+    )
+    annotator_email = serializers.CharField(
+        source="annotator.email", default=None, allow_null=True
+    )
+
+    class Meta:
+        model = PairwiseAnnotation
+        fields = [
+            "id",
+            "annotator",
+            "annotator_name",
+            "annotator_email",
+            "choice",
+            "comment",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class QueuePairItemSummarySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+
+
+class QueueAddPairsResultSerializer(serializers.Serializer):
+    added = serializers.IntegerField()
+    duplicates = serializers.IntegerField()
+    queue_status = serializers.CharField()
+    items = QueuePairItemSummarySerializer(many=True)
+
+
+class QueueAddPairsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAddPairsResultSerializer()
+
+
+class QueueSubmitPairwiseResultSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    choice = serializers.ChoiceField(choices=["A", "B", "tie"])
+    comment = serializers.CharField(allow_blank=True)
+    review_count = serializers.IntegerField()
+    status = serializers.CharField()
+    next_item = serializers.JSONField(allow_null=True)
+
+
+class QueueSubmitPairwiseResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueSubmitPairwiseResultSerializer()
+
+
+class PairwiseTalliesSerializer(serializers.Serializer):
+    A = serializers.IntegerField()
+    B = serializers.IntegerField()
+    tie = serializers.IntegerField()
+
+
+class PairwiseWinRatesSerializer(serializers.Serializer):
+    A = serializers.FloatField()
+    B = serializers.FloatField()
+    tie = serializers.FloatField()
+
+
+class QueuePairwiseResultEntrySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    source_a = PairwiseSourceSerializer()
+    source_b = PairwiseSourceSerializer()
+    status = serializers.CharField()
+    tallies = PairwiseTalliesSerializer()
+    total_votes = serializers.IntegerField()
+
+
+class QueuePairwiseOverallSerializer(serializers.Serializer):
+    total_votes = serializers.IntegerField()
+    tallies = PairwiseTalliesSerializer()
+    win_rates = PairwiseWinRatesSerializer()
+
+
+class QueuePairwiseResultsDataSerializer(serializers.Serializer):
+    pairs = QueuePairwiseResultEntrySerializer(many=True)
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    limit = serializers.IntegerField()
+    overall = QueuePairwiseOverallSerializer()
+
+
+class QueuePairwiseResultsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueuePairwiseResultsDataSerializer()
 
 
 class SelectionSerializer(StrictInputSerializer):
@@ -965,6 +1258,22 @@ class QueueExportQuerySerializer(StrictInputSerializer):
         required=False,
     )
     status = serializers.CharField(required=False, allow_blank=True)
+    background = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For API key callers: prepare the export of a queue that is too "
+            "large for one download in the background (202 with a job to poll) "
+            "instead of answering 413."
+        ),
+    )
+
+
+class QueueExportDownloadQuerySerializer(StrictInputSerializer):
+    # The short-lived signed token from the export job's file_url. Its value is
+    # checked by the view after queue access, so a bad one is a 404 like any
+    # other unavailable export.
+    token = serializers.CharField(required=True, allow_blank=True)
 
 
 def _validate_queue_source_lookup_id(source_type, source_id):
@@ -1193,9 +1502,84 @@ class QueueStatusResponseSerializer(serializers.Serializer):
     result = AnnotationQueueSerializer()
 
 
+class QueueExportAnnotationSerializer(serializers.Serializer):
+    """One annotation score entry in an exported annotation queue row."""
+
+    label_id = serializers.CharField()
+    label_name = serializers.CharField(allow_null=True)
+    value = JsonValueField(allow_null=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_id = serializers.CharField(allow_null=True)
+    annotator_name = serializers.CharField(allow_null=True, allow_blank=True)
+    annotator_email = serializers.CharField(allow_null=True, allow_blank=True)
+    score_source = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.CharField(allow_null=True)
+    updated_at = serializers.CharField(allow_null=True)
+
+
+class QueueExportReviewSerializer(serializers.Serializer):
+    """Review state for an exported annotation queue item."""
+
+    requires_review = serializers.BooleanField()
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    notes = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_at = serializers.CharField(allow_null=True)
+    reviewed_by_id = serializers.CharField(allow_null=True)
+    reviewed_by_name = serializers.CharField(allow_null=True, allow_blank=True)
+    reviewed_by_email = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class QueueExportRowSerializer(serializers.Serializer):
+    """Typed row shape returned by ``GET /annotation-queues/{id}/export/``."""
+
+    item_id = serializers.CharField()
+    source_type = serializers.CharField()
+    source_id = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    order = serializers.IntegerField(allow_null=True)
+    review = QueueExportReviewSerializer()
+    item_notes = serializers.CharField(allow_null=True, allow_blank=True)
+    annotations = QueueExportAnnotationSerializer(many=True)
+    # Keyed by label name -> single annotation entry or list when multiple exist.
+    annotation_metrics = serializers.DictField(child=JsonValueField())
+    # Keyed by eval metric name -> single eval entry or list when multiple exist.
+    evals = serializers.DictField(child=JsonValueField())
+    # Polymorphic across source types and content_unavailable markers.
+    source = JsonValueField(allow_null=True)  # type: ignore[assignment]
+
+
 class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
-    result = serializers.ListField(child=serializers.JSONField())
+    result = QueueExportRowSerializer(many=True)
+
+
+class QueueExportScheduledResponseSerializer(serializers.Serializer):
+    """202 from the export route when the queue is over the sync cap."""
+
+    status = serializers.CharField()
+    job_id = serializers.UUIDField()
+    workflow_id = serializers.CharField()
+    export_format = serializers.CharField()
+    message = serializers.CharField()
+
+
+class QueueExportJobResultSerializer(serializers.Serializer):
+    job_id = serializers.UUIDField()
+    queue_id = serializers.UUIDField()
+    status = serializers.CharField()
+    export_format = serializers.CharField()
+    item_count = serializers.IntegerField(allow_null=True)
+    file_url = serializers.CharField(allow_null=True)
+    file_name = serializers.CharField(allow_null=True)
+    error = serializers.CharField(allow_null=True)
+    created_at = serializers.DateTimeField()
+    started_at = serializers.DateTimeField(allow_null=True)
+    finished_at = serializers.DateTimeField(allow_null=True)
+
+
+class QueueExportJobResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueExportJobResultSerializer()
 
 
 class QueueJsonResponseSerializer(serializers.Serializer):
@@ -1281,6 +1665,8 @@ class QueueAgreementLabelSerializer(serializers.Serializer):
 class QueueAgreementAnnotatorPairSerializer(serializers.Serializer):
     annotator_1_id = serializers.CharField()
     annotator_2_id = serializers.CharField()
+    annotator_1_name = serializers.CharField(allow_null=True, required=False)
+    annotator_2_name = serializers.CharField(allow_null=True, required=False)
     agreement_pct = serializers.FloatField()
     total_comparisons = serializers.IntegerField()
 
@@ -1511,6 +1897,10 @@ class QueueAnnotateDetailResultSerializer(serializers.Serializer):
     queue = serializers.JSONField()
     labels = serializers.ListField(child=serializers.JSONField())
     annotations = serializers.ListField(child=serializers.JSONField())
+    # Only for an item of a pairwise queue, which has votes and no annotations.
+    pairwise_votes = PairwiseVoteSerializer(many=True, required=False)
+    # Why the caller cannot vote on the pair now; null where they can.
+    pairwise_vote_refusal = serializers.CharField(required=False, allow_null=True)
     review_comments = serializers.ListField(child=serializers.JSONField())
     review_threads = serializers.ListField(child=serializers.JSONField())
     existing_notes = serializers.CharField(allow_blank=True)
@@ -2049,6 +2439,19 @@ class QueueLabelDetailSerializer(serializers.ModelSerializer):
         ]
 
 
+def _review_content(item, queue):
+    """The stored answer or answers an experiment-review item asks about.
+
+    The item's dataset row has the question only. None in every other queue.
+    """
+    if (queue.metadata or {}).get("kind") != "experiment_review":
+        return None
+    from model_hub.views.dataset_result_reviews import public_content
+
+    result = ReviewResultItem.objects.filter(item_id=item.id).first()
+    return public_content(result) if result else None
+
+
 class AnnotateDetailSerializer(serializers.Serializer):
     """Composite serializer for the annotation workspace detail endpoint."""
 
@@ -2108,7 +2511,19 @@ class AnnotateDetailSerializer(serializers.Serializer):
             for entry in instance.get("span_notes", [])
         ]
 
+        pairwise = {}
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            votes = PairwiseVoteSerializer(
+                instance.get("pairwise_votes") or [], many=True
+            ).data
+            pairwise["pairwise_votes"] = [
+                {**vote, "comment": recording_gate.served_text(item, vote["comment"])}
+                for vote in votes
+            ]
+            pairwise["pairwise_vote_refusal"] = instance.get("pairwise_vote_refusal")
+
         return {
+            **pairwise,
             "item": {
                 "id": str(item.id),
                 "source_type": item.source_type,
@@ -2122,11 +2537,15 @@ class AnnotateDetailSerializer(serializers.Serializer):
                         status=QueueItemReviewThread.STATUS_ADDRESSED,
                         deleted=False,
                     ).exists()
-                    else "in_review"
-                    if item.review_status == "pending_review"
-                    else "needs_changes"
-                    if item.review_status == "rejected"
-                    else item.status
+                    else (
+                        "in_review"
+                        if item.review_status == "pending_review"
+                        else (
+                            "needs_changes"
+                            if item.review_status == "rejected"
+                            else item.status
+                        )
+                    )
                 ),
                 "review_status": item.review_status,
                 "order": item.order,
@@ -2139,13 +2558,15 @@ class AnnotateDetailSerializer(serializers.Serializer):
                     else None
                 ),
                 "assigned_users": [
-                    {"id": str(a.user_id), "name": a.user.name if a.user else None}
-                    for a in item.assignments.filter(deleted=False).select_related(
-                        "user"
-                    )
+                    {"id": str(user_id), "name": user.name if user else None}
+                    for user_id, user in _queue_item_assignees(
+                        item,
+                        item.assignments.filter(deleted=False).select_related("user"),
+                    ).items()
                 ],
                 "source_content": source_content,
                 "source_preview": source_preview,
+                "review_content": _review_content(item, queue),
                 "review_notes": recording_gate.served_text(item, item.review_notes),
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
@@ -2174,6 +2595,23 @@ class AnnotateDetailSerializer(serializers.Serializer):
 
 
 class AutomationRuleSerializer(serializers.ModelSerializer):
+    sampling_rate = serializers.FloatField(min_value=0, max_value=100, required=False)
+    dataset = serializers.UUIDField(
+        source="dataset_id", required=False, allow_null=True
+    )
+    column_span_mapping = serializers.JSONField(required=False)
+    webhook_url = WebhookURLField(required=False, allow_blank=True, max_length=2048)
+    # Write-only: the stored value is encrypted at rest and never returned.
+    webhook_secret = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        write_only=True,
+        trim_whitespace=False,
+        max_length=256,
+    )
+    has_webhook_secret = serializers.SerializerMethodField()
+    action_config = serializers.JSONField(required=False)
+
     created_by_name = serializers.CharField(
         source="created_by.name", read_only=True, default=None
     )
@@ -2194,6 +2632,16 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "created_by_name",
             "last_triggered_at",
             "trigger_count",
+            "routed_count",
+            "destination",
+            "dataset",
+            "project",
+            "sampling_rate",
+            "column_span_mapping",
+            "webhook_url",
+            "webhook_secret",
+            "has_webhook_secret",
+            "action_config",
             "created_at",
         ]
         read_only_fields = [
@@ -2201,8 +2649,192 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "created_by",
             "queue",
             "trigger_count",
+            "routed_count",
             "last_triggered_at",
+            "project",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.webhook_url:
+            from model_hub.services.automation_destinations import (
+                project_actor,
+                rule_actor,
+            )
+            from tracer.models.monitor import mask_delivery_credential
+
+            # Only who may save this rule reads its webhook address in full, by
+            # the checks saving makes, so a form never sends a masked one back.
+            user = getattr(self.context.get("request"), "user", None)
+            if not (
+                rule_actor(instance, user) and project_actor(instance.project, user)
+            ):
+                data["webhook_url"] = mask_delivery_credential(instance.webhook_url)
+        return data
+
+    def update(self, instance, validated_data):
+        destination = validated_data.get("destination", instance.destination)
+        if destination != instance.destination:
+            AutomationRuleReceipt.objects.filter(rule=instance).delete()
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save(update_fields=[*validated_data.keys(), "updated_at"])
+        instance.refresh_from_db(
+            fields=["trigger_count", "routed_count", "last_triggered_at"]
+        )
+        return instance
+
+    def refuse_items_for_pairwise_queue(self, queue, attrs):
+        """A rule finds single items, and nothing says which two make a pair, so
+        it cannot fill a pairwise queue. One stored before may still be renamed
+        or switched off."""
+        destination = attrs.get(
+            "destination", getattr(self.instance, "destination", "queue")
+        )
+        routes_now = (
+            self.instance is None
+            or attrs.get("enabled")
+            or not {"destination", "queue"}.isdisjoint(attrs)
+        )
+        if destination == "queue" and routes_now and is_pairwise_queue(queue):
+            raise serializers.ValidationError(
+                {"destination": PAIRWISE_SINGLE_ITEM_ERROR}
+            )
+
+    def get_has_webhook_secret(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_secret", ""))
+
+    def validate_webhook_url(self, value):
+        from tracer.models.monitor import mask_delivery_credential
+
+        # The shortened address stands for the saved one and never replaces it.
+        stored = getattr(self.instance, "webhook_url", "")
+        if value and stored and value == mask_delivery_credential(stored):
+            return stored
+        return value
+
+    def validate_sampling_rate(self, value):
+        import math
+
+        if not math.isfinite(value):
+            raise serializers.ValidationError(
+                "Sampling rate must be between 0 and 100."
+            )
+        return value
+
+    def _validate_action(self, attrs, destination, source_type):
+        """Normalize webhook/add_tags options; reject them on other actions."""
+        from model_hub.services import automation_actions as actions
+
+        instance = self.instance
+        same = instance is not None and instance.destination == destination
+        if (
+            destination != "dataset"
+            and instance is not None
+            and (instance.dataset_id or instance.column_span_mapping)
+        ):
+            attrs["dataset_id"] = None
+            attrs["column_span_mapping"] = []
+        if destination != "webhook":
+            if attrs.get("webhook_url") or attrs.get("webhook_secret"):
+                raise serializers.ValidationError(
+                    {"webhook_url": "Webhook settings require a webhook action."}
+                )
+            if instance is not None and (
+                instance.webhook_url or instance.webhook_secret
+            ):
+                attrs["webhook_url"] = ""
+                attrs["webhook_secret"] = ""
+        if destination not in ("webhook", "add_tags"):
+            if attrs.get("action_config"):
+                raise serializers.ValidationError(
+                    {
+                        "action_config": "Action options require a webhook or add-tags action."
+                    }
+                )
+            if instance is not None and instance.action_config:
+                attrs["action_config"] = {}
+            return
+        if source_type not in ("trace", "observation_span") or (
+            destination == "add_tags" and source_type != "trace"
+        ):
+            raise serializers.ValidationError(
+                {
+                    "source_type": "Tags can only be added to traces; webhooks need traces or spans."
+                }
+            )
+        if "action_config" in attrs:
+            config = attrs["action_config"]
+        else:
+            config = instance.action_config if (same and instance is not None) else {}
+        if not isinstance(config, dict):
+            raise serializers.ValidationError({"action_config": "Must be an object."})
+        if destination == "add_tags":
+            if set(config) - {"tags"}:
+                raise serializers.ValidationError(
+                    {"action_config": "Only tags are supported."}
+                )
+            raw = config.get("tags")
+            if not isinstance(raw, list) or not raw or len(raw) > actions.MAX_TAGS:
+                raise serializers.ValidationError(
+                    {"action_config": f"Add between 1 and {actions.MAX_TAGS} tags."}
+                )
+            tags = []
+            for tag in raw:
+                name = tag.strip() if isinstance(tag, str) else ""
+                if not name or len(name) > actions.MAX_TAG_LENGTH:
+                    raise serializers.ValidationError(
+                        {
+                            "action_config": f"Tags must be 1-{actions.MAX_TAG_LENGTH} characters."
+                        }
+                    )
+                if name not in tags:
+                    tags.append(name)
+            attrs["action_config"] = {"tags": tags}
+            return
+        if set(config) - {"include_io", "rate_limit_per_hour"}:
+            raise serializers.ValidationError(
+                {
+                    "action_config": "Only include_io and rate_limit_per_hour are supported."
+                }
+            )
+        include_io = config.get("include_io", False)
+        limit = config.get("rate_limit_per_hour", actions.DEFAULT_RATE_LIMIT_PER_HOUR)
+        if not isinstance(include_io, bool):
+            raise serializers.ValidationError(
+                {"action_config": "include_io must be a boolean."}
+            )
+        if type(limit) is not int or not 1 <= limit <= actions.MAX_RATE_LIMIT_PER_HOUR:
+            raise serializers.ValidationError(
+                {
+                    "action_config": f"rate_limit_per_hour must be 1-{actions.MAX_RATE_LIMIT_PER_HOUR}."
+                }
+            )
+        attrs["action_config"] = {
+            "include_io": include_io,
+            "rate_limit_per_hour": limit,
+        }
+        url = attrs.get(
+            "webhook_url",
+            instance.webhook_url if (same and instance is not None) else "",
+        )
+        if not url:
+            raise serializers.ValidationError(
+                {"webhook_url": "A public https URL is required."}
+            )
+        secret = attrs.pop("webhook_secret", "")
+        if secret:
+            if len(secret) < 16:
+                raise serializers.ValidationError(
+                    {
+                        "webhook_secret": "Use a signing secret of at least 16 characters."
+                    }
+                )
+            attrs["webhook_secret"] = actions.encrypt_secret(secret)
+        elif not (same and instance is not None and instance.webhook_secret):
+            raise serializers.ValidationError(
+                {"webhook_secret": "A signing secret is required."}
+            )
 
     def validate_conditions(self, value):
         if value in (None, ""):
@@ -2302,12 +2934,111 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # Switching a rule off never waits for its dataset or project to exist.
+        if self.instance is not None and attrs == {"enabled": False}:
+            return attrs
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
         conditions = attrs.get("conditions")
         if not conditions and self.instance is not None:
             conditions = self.instance.conditions or {}
+        conditions = conditions or {}
+
+        request = self.context.get("request")
+        queue = attrs.get("queue", getattr(self.instance, "queue", None))
+        project = self.context.get("project") or getattr(self.instance, "project", None)
+        if project:
+            scope = conditions.get("scope") or {}
+            if scope.get("project_id") and str(scope["project_id"]) != str(project.pk):
+                raise serializers.ValidationError(
+                    {"conditions": "Source must match the rule's project."}
+                )
+            conditions = {
+                **conditions,
+                "scope": {**scope, "project_id": str(project.pk)},
+            }
+            attrs["conditions"] = conditions
+            attrs["project"] = project
+            if self.instance is None:
+                attrs.setdefault("trigger_frequency", "hourly")
+
+        destination = attrs.get(
+            "destination", getattr(self.instance, "destination", "queue")
+        )
+        self._validate_action(attrs, destination, source_type)
+
+        if destination in ("webhook", "add_tags"):
+            from django.core.exceptions import ValidationError as DjangoValidationError
+
+            from model_hub.services.automation_destinations import resolve_project_scope
+
+            if attrs.get("dataset_id") or attrs.get("column_span_mapping"):
+                raise serializers.ValidationError(
+                    {"destination": "Dataset mapping requires a dataset destination."}
+                )
+            req_user = getattr(request, "user", None)
+            organization = getattr(request, "organization", None) or getattr(
+                req_user, "organization", None
+            )
+            candidate = AutomationRule(
+                queue=queue,
+                project=project or getattr(self.instance, "project", None),
+                organization=organization,
+                source_type=source_type,
+                conditions=conditions,
+                destination=destination,
+            )
+            try:
+                source_project, _ = resolve_project_scope(candidate, req_user)
+            except (ValueError, TypeError, DjangoValidationError):
+                raise serializers.ValidationError(  # noqa: B904
+                    {"destination": "Choose an accessible project in this workspace."}
+                )
+            attrs["project"] = source_project
+            return attrs
+
+        if destination == "dataset":
+            from django.core.exceptions import ValidationError as DjangoValidationError
+
+            from model_hub.services.automation_destinations import (
+                resolve_destination_scope,
+            )
+
+            req_user = getattr(request, "user", None)
+            organization = getattr(request, "organization", None) or getattr(
+                req_user, "organization", None
+            )
+            candidate = AutomationRule(
+                queue=queue,
+                project=project or getattr(self.instance, "project", None),
+                organization=organization,
+                source_type=source_type,
+                conditions=conditions,
+                destination=destination,
+                dataset_id=attrs.get(
+                    "dataset_id", getattr(self.instance, "dataset_id", None)
+                ),
+                column_span_mapping=attrs.get(
+                    "column_span_mapping",
+                    getattr(self.instance, "column_span_mapping", []),
+                ),
+            )
+            try:
+                source_project, _, _ = resolve_destination_scope(candidate, req_user)
+            except (ValueError, TypeError, DjangoValidationError):
+                raise serializers.ValidationError(  # noqa: B904
+                    {
+                        "destination": "Choose an accessible project and dataset in this workspace and map its columns to span input/output."
+                    }
+                )
+            attrs["project"] = source_project
+            return attrs
+
+        if attrs.get("dataset_id") or attrs.get("column_span_mapping"):
+            raise serializers.ValidationError(
+                {"destination": "Dataset mapping requires a dataset destination."}
+            )
 
         rules = (conditions or {}).get("rules") or []
         if rules and source_type in FIELD_MAPPING:

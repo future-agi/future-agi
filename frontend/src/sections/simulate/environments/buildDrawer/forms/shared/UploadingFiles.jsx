@@ -74,7 +74,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
                 ? "solar:danger-circle-linear"
                 : iconForFile(file.name)
             }
-            width={16}
+            width={14}
             sx={{
               color:
                 status === "failed" ? "status.danger.fg" : "text.secondary",
@@ -118,7 +118,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
         {status === "failed" &&
           onRetry &&
           RETRYABLE_UPLOADS.includes(file.error) && (
-            <Button
+            <Button variant="outlined"
               size="small"
               aria-label={`Retry ${file.name}`}
               onClick={() => onRetry(file.id)}
@@ -134,7 +134,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
             onClick={() => onRemove(file.id)}
             sx={{ p: 0.5, color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         )}
       </Stack>

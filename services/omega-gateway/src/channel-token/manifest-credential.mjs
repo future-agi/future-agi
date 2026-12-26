@@ -48,6 +48,10 @@ export function channelBindingPrefix(mintPath) {
   return mintPath.slice(0, mintPath.lastIndexOf("/"));
 }
 
+function underBindingPrefix(routePath, prefix) {
+  return routePath === prefix || routePath.startsWith(`${prefix}/`);
+}
+
 /**
  * Whole-manifest rules: every `channel` route lies under exactly one mint's binding prefix, every
  * mint is a POST that binds at least one path parameter and at least one `channel` route.
@@ -61,12 +65,12 @@ export function checkChannelBindings(routes) {
       throw new Error(`Channel mint ${mint.path} must be a POST.`);
     if (!/\{[a-zA-Z][a-zA-Z0-9]*\}/u.test(prefix))
       throw new Error(`Channel mint ${mint.path} binds no path parameter.`);
-    if (!channels.some((route) => route.path.startsWith(`${prefix}/`)))
+    if (!channels.some((route) => underBindingPrefix(route.path, prefix)))
       throw new Error(`Channel mint ${mint.path} binds no channel route.`);
   }
   for (const route of channels) {
     const owners = mints.filter((mint) =>
-      route.path.startsWith(`${channelBindingPrefix(mint.path)}/`),
+      underBindingPrefix(route.path, channelBindingPrefix(mint.path)),
     );
     if (owners.length !== 1)
       throw new Error(
@@ -111,7 +115,7 @@ export function bindingPrefixFor(manifest, route) {
   if (route.credential === "channel-mint")
     return channelBindingPrefix(route.path);
   const owner = mints.find((mint) =>
-    route.path.startsWith(`${channelBindingPrefix(mint.path)}/`),
+    underBindingPrefix(route.path, channelBindingPrefix(mint.path)),
   );
   return owner === undefined ? undefined : channelBindingPrefix(owner.path);
 }

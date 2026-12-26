@@ -1,17 +1,19 @@
 package gemini
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -47,6 +49,24 @@ type geminiPart struct {
 	FileData         *geminiFileData     `json:"fileData,omitempty"`
 	FunctionCall     *geminiFunctionCall `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFuncResponse `json:"functionResponse,omitempty"`
+}
+
+func (part geminiPart) hasData() bool {
+	return part.Text != "" ||
+		part.InlineData != nil ||
+		part.FileData != nil ||
+		part.FunctionCall != nil ||
+		part.FunctionResponse != nil
+}
+
+// MarshalJSON rejects parts without a populated Gemini data oneof field, which
+// omitempty would otherwise serialize as {} and trigger Vertex/Gemini 400s.
+func (part geminiPart) MarshalJSON() ([]byte, error) {
+	if !part.hasData() {
+		return nil, errors.New("gemini: refusing to marshal empty content part")
+	}
+	type geminiPartAlias geminiPart
+	return json.Marshal(geminiPartAlias(part))
 }
 
 // toolCallIDDelim separates the synthetic tool_call.id ("call_<hex>") from the
@@ -466,7 +486,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// on the system prefix.
 	var systemParts []geminiPart
 	leadingSystem := true
-	lastWasInlineSystem := false
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
 			if leadingSystem {
@@ -478,66 +497,42 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 			}
 
 			var inlineParts []geminiPart
-			if parts := translateVisionContent(msg.Content); parts != nil {
+			if parts := translateVisionContent(msg.Content); len(parts) > 0 {
 				inlineParts = parts
 			} else if text := extractTextContent(msg.Content); text != "" {
 				inlineParts = []geminiPart{{Text: text}}
 			}
+			inlineParts = filterUsableParts(inlineParts)
 			if len(inlineParts) == 0 {
 				continue
 			}
 
-			// Merge into an immediately preceding user turn (including a
-			// functionResponse user turn) to avoid consecutive user turns,
-			// which Gemini's generateContent API rejects.
-			if len(gr.Contents) > 0 && gr.Contents[len(gr.Contents)-1].Role == "user" {
-				last := &gr.Contents[len(gr.Contents)-1]
-				last.Parts = append(last.Parts, inlineParts...)
-			} else {
-				gr.Contents = append(gr.Contents, geminiContent{
-					Role:  "user",
-					Parts: inlineParts,
-				})
-			}
-			lastWasInlineSystem = true
+			// Joins a preceding text user turn; a functionResponse turn stays
+			// on its own (see appendOrMergeContent).
+			appendOrMergeContent(gr, geminiContent{
+				Role:  "user",
+				Parts: inlineParts,
+			}, false)
 			continue
 		}
 
 		leadingSystem = false
 		gc := translateMessage(msg, toolCallNames)
-
-		// Coalesce consecutive tool-result messages into a single Gemini user
-		// turn. Gemini requires a turn's functionResponse part count to equal
-		// the preceding model turn's functionCall part count, so parallel tool
-		// calls (one assistant turn -> N tool results) must become ONE user
-		// content with N functionResponse parts, not N separate contents.
-		if msg.Role == "tool" && len(gr.Contents) > 0 {
-			last := &gr.Contents[len(gr.Contents)-1]
-			if hasFunctionResponsePart(last) {
-				last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
-				lastWasInlineSystem = false
-				continue
-			}
+		gc.Parts = filterUsableParts(gc.Parts)
+		if len(gc.Parts) == 0 {
+			continue
 		}
 
-		// If a mid-conversation system message just started or extended a user
-		// turn, merge the immediately following user turn into it so role
-		// alternation stays valid. Keep functionResponse parts leading the turn
-		// ahead of inline system text.
-		if lastWasInlineSystem && gc.Role == "user" && len(gr.Contents) > 0 {
-			last := &gr.Contents[len(gr.Contents)-1]
-			if last.Role == "user" {
-				if msg.Role == "tool" {
-					last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
-				} else {
-					last.Parts = append(last.Parts, gc.Parts...)
-				}
-				lastWasInlineSystem = false
-				continue
-			}
-		}
-		lastWasInlineSystem = false
-		gr.Contents = append(gr.Contents, gc)
+		appendOrMergeContent(gr, gc, msg.Role == "tool")
+	}
+
+	// Preserve a final user prompt so Gemini doesn't continue its own reply.
+	lastWasUser := len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "user"
+	if len(gr.Contents) == 0 || (lastWasUser && gr.Contents[len(gr.Contents)-1].Role == "model") {
+		gr.Contents = append(gr.Contents, geminiContent{
+			Role:  "user",
+			Parts: []geminiPart{{Text: emptyContentsFallbackText}},
+		})
 	}
 
 	if len(systemParts) > 0 {
@@ -699,35 +694,96 @@ func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig
 	return tc
 }
 
-// hasFunctionResponsePart reports whether c is a Gemini user turn carrying at
-// least one functionResponse part (the translated form of one or more OpenAI
-// tool-result messages, possibly with an inline system reminder appended). Used
-// to merge parallel tool results into one turn so the functionResponse count
-// matches the model's functionCall count.
-func hasFunctionResponsePart(c *geminiContent) bool {
-	if c.Role != "user" || len(c.Parts) == 0 {
-		return false
+func filterUsableParts(parts []geminiPart) []geminiPart {
+	if len(parts) == 0 {
+		return nil
 	}
-	for _, p := range c.Parts {
-		if p.FunctionResponse != nil {
+	usable := make([]geminiPart, 0, len(parts))
+	for _, part := range parts {
+		if part.hasData() {
+			usable = append(usable, part)
+		}
+	}
+	return usable
+}
+
+func hasAnyUsablePart(parts []geminiPart) bool {
+	for _, part := range parts {
+		if part.hasData() {
 			return true
 		}
 	}
 	return false
 }
 
-// insertFunctionResponseParts places incoming functionResponse parts directly
-// after any leading functionResponse parts and ahead of trailing text parts.
-func insertFunctionResponseParts(existing []geminiPart, incoming []geminiPart) []geminiPart {
-	idx := 0
-	for idx < len(existing) && existing[idx].FunctionResponse != nil {
-		idx++
+// appendOrMergeContent appends content to req.Contents, coalescing neighbouring
+// turns with the same role, with one exception: a turn holding functionResponse
+// parts takes no other parts. Gemini answers a request that ends in one user
+// turn of functionResponse and text with 400 "Requests ending with a model turn
+// are not supported", and accepts the same two as separate turns.
+func appendOrMergeContent(req *geminiRequest, content geminiContent, isToolResult bool) {
+	if isToolResult {
+		appendToolResult(req, content)
+		return
 	}
-	merged := make([]geminiPart, 0, len(existing)+len(incoming))
-	merged = append(merged, existing[:idx]...)
-	merged = append(merged, incoming...)
-	merged = append(merged, existing[idx:]...)
-	return merged
+	if n := len(req.Contents); n > 0 && req.Contents[n-1].Role == content.Role && !hasFunctionResponse(req.Contents[n-1]) {
+		req.Contents[n-1].Parts = append(req.Contents[n-1].Parts, content.Parts...)
+		return
+	}
+	req.Contents = append(req.Contents, content)
+}
+
+// appendToolResult adds a tool result to the turn answering the model's calls.
+// Parallel results share that turn, and text already placed between a call and
+// its result (a mid-conversation system message) stays behind the result. A
+// result that no call is waiting for keeps its place.
+func appendToolResult(req *geminiRequest, content geminiContent) {
+	i := len(req.Contents)
+	for i > 0 && req.Contents[i-1].Role == "user" && !hasFunctionResponse(req.Contents[i-1]) {
+		i--
+	}
+	switch {
+	case i > 0 && hasFunctionResponse(req.Contents[i-1]) &&
+		(i == len(req.Contents) || awaitsResults(req.Contents[:i])):
+		req.Contents[i-1].Parts = append(req.Contents[i-1].Parts, content.Parts...)
+	case i > 0 && hasFunctionCall(req.Contents[i-1]):
+		req.Contents = slices.Insert(req.Contents, i, content)
+	default:
+		req.Contents = append(req.Contents, content)
+	}
+}
+
+// awaitsResults reports whether the result turn ending contents holds fewer
+// results than the model turn before it made calls.
+func awaitsResults(contents []geminiContent) bool {
+	n := len(contents)
+	if n < 2 {
+		return false
+	}
+	open := 0
+	for _, part := range contents[n-2].Parts {
+		if part.FunctionCall != nil {
+			open++
+		}
+	}
+	for _, part := range contents[n-1].Parts {
+		if part.FunctionResponse != nil {
+			open--
+		}
+	}
+	return open > 0
+}
+
+func hasFunctionCall(content geminiContent) bool {
+	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionCall != nil
+	})
+}
+
+func hasFunctionResponse(content geminiContent) bool {
+	return slices.ContainsFunc(content.Parts, func(part geminiPart) bool {
+		return part.FunctionResponse != nil
+	})
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
@@ -805,13 +861,12 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 	}
 
 	// Standard message: check vision content first (handles both text + images),
-	// then fall back to text-only.
-	if parts := translateVisionContent(msg.Content); parts != nil {
+	// then fall back to text-only. Leave Parts empty when nothing usable remains
+	// so translateRequest can drop the turn instead of emitting {}.
+	if parts := translateVisionContent(msg.Content); len(parts) > 0 {
 		gc.Parts = parts
 	} else if text := extractTextContent(msg.Content); text != "" {
 		gc.Parts = []geminiPart{{Text: text}}
-	} else {
-		gc.Parts = []geminiPart{{Text: ""}}
 	}
 
 	return gc
@@ -997,6 +1052,19 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		Model:   model,
 	}
 
+	if resp.UsageMetadata != nil {
+		// A non-streamed response is complete: it closes generation.
+		result.Usage = resp.UsageMetadata.toUsage(true)
+	}
+	if stu := groundingUsage(resp.Candidates); stu != nil {
+		if result.Usage == nil {
+			result.Usage = &models.Usage{}
+		}
+		result.Usage.ServerToolUse = stu
+	}
+
+	attachMedia(&result.Usage, resp, false)
+
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]
 		msg := models.Message{Role: "assistant"}
@@ -1115,31 +1183,32 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		// groundingMetadata as sent.
 		msg.Annotations = groundingAnnotations(candidate.GroundingMetadata, len(strings.Join(textParts, "")))
 
+		rawFinishReason := candidate.FinishReason
+		mappedFinishReason := mapGeminiFinishReasonWithToolCalls(rawFinishReason, len(toolCalls) > 0)
+		emptyCandidate := !hasAnyUsablePart(candidate.Content.Parts) && hasZeroOutputTokens(result.Usage)
+		logCandidateFinish(model, rawFinishReason, mappedFinishReason, emptyCandidate, false)
+
 		result.Choices = []models.Choice{
 			{
-				Index:        0,
-				Message:      msg,
-				FinishReason: mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, len(toolCalls) > 0),
+				Index:              0,
+				Message:            msg,
+				FinishReason:       mappedFinishReason,
+				NativeFinishReason: rawFinishReason,
 			},
 		}
 	} else if resp.promptBlocked() {
+		rawFinishReason := resp.PromptFeedback.BlockReason
+		logPromptBlocked(model, rawFinishReason, false)
 		// A blocked prompt is a finished, empty answer, as SAFETY on a
 		// candidate is, rather than a response with no choice to read.
-		result.Choices = []models.Choice{{Index: 0, Message: models.Message{Role: "assistant"}, FinishReason: promptBlockedFinish}}
+		result.Choices = []models.Choice{{
+			Index:              0,
+			Message:            models.Message{Role: "assistant"},
+			FinishReason:       promptBlockedFinish,
+			NativeFinishReason: rawFinishReason,
+		}}
 	}
 
-	if resp.UsageMetadata != nil {
-		// A non-streamed response is complete: it closes generation.
-		result.Usage = resp.UsageMetadata.toUsage(true)
-	}
-	if stu := groundingUsage(resp.Candidates); stu != nil {
-		if result.Usage == nil {
-			result.Usage = &models.Usage{}
-		}
-		result.Usage.ServerToolUse = stu
-	}
-
-	attachMedia(&result.Usage, resp, false)
 	return result
 }
 
@@ -1249,36 +1318,99 @@ func mapRoleToGemini(role string) string {
 	}
 }
 
+const (
+	finishReasonStop          = "stop"
+	finishReasonLength        = "length"
+	finishReasonToolCalls     = "tool_calls"
+	finishReasonContentFilter = "content_filter"
+	emptyContentsFallbackText = "."
+
+	geminiFinishReasonStop                   = "STOP"
+	geminiFinishReasonMaxTokens              = "MAX_TOKENS"
+	geminiFinishReasonSafety                 = "SAFETY"
+	geminiFinishReasonRecitation             = "RECITATION"
+	geminiFinishReasonBlocklist              = "BLOCKLIST"
+	geminiFinishReasonProhibitedContent      = "PROHIBITED_CONTENT"
+	geminiFinishReasonSPII                   = "SPII"
+	geminiFinishReasonImageSafety            = "IMAGE_SAFETY"
+	geminiFinishReasonImageProhibitedContent = "IMAGE_PROHIBITED_CONTENT"
+	geminiFinishReasonImageRecitation        = "IMAGE_RECITATION"
+)
+
 func mapGeminiFinishReason(reason string) string {
 	switch reason {
-	case "STOP":
-		return "stop"
-	case "MAX_TOKENS":
-		return "length"
-	case "SAFETY":
-		return "content_filter"
-	case "RECITATION":
-		return "content_filter"
-	case "OTHER":
-		return "stop"
+	case geminiFinishReasonMaxTokens:
+		return finishReasonLength
+	case geminiFinishReasonSafety,
+		geminiFinishReasonRecitation,
+		geminiFinishReasonBlocklist,
+		geminiFinishReasonProhibitedContent,
+		geminiFinishReasonSPII,
+		geminiFinishReasonImageSafety,
+		geminiFinishReasonImageProhibitedContent,
+		geminiFinishReasonImageRecitation:
+		return finishReasonContentFilter
 	default:
-		return "stop"
+		// Keep provider-specific reasons in native_finish_reason for strict OpenAI clients.
+		return finishReasonStop
 	}
 }
 
 func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string {
 	if hasToolCalls {
-		return "tool_calls"
+		return finishReasonToolCalls
 	}
 	return mapGeminiFinishReason(reason)
 }
 
-func parseGeminiError(status int, body []byte) *models.APIError {
+func hasZeroOutputTokens(usage *models.Usage) bool {
+	return usage == nil || usage.CompletionTokens == 0
+}
+
+func logCandidateFinish(model, rawReason, mappedReason string, emptyCandidate, stream bool) {
+	level, message := slog.LevelInfo, "gemini: candidate finished with non-stop reason"
+	switch {
+	case emptyCandidate:
+		level, message = slog.LevelWarn, "gemini: candidate returned empty content"
+	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop:
+		level, message = slog.LevelWarn, "gemini: candidate finished with unmapped or error reason"
+	case rawReason == geminiFinishReasonStop || rawReason == "":
+		level, message = slog.LevelDebug, "gemini: candidate finished"
+	}
+	slog.Log(context.Background(), level, message,
+		"model", model,
+		"finish_reason", mappedReason,
+		"native_finish_reason", rawReason,
+		"stream", stream,
+	)
+}
+
+func logPromptBlocked(model, blockReason string, stream bool) {
+	slog.Warn("gemini: prompt blocked with no candidates",
+		"model", model,
+		"finish_reason", promptBlockedFinish,
+		"native_finish_reason", blockReason,
+		"stream", stream,
+	)
+}
+
+func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
-	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+	parsed := false
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var arr []geminiErrorResponse
+		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
+			errResp = arr[0]
+			parsed = true
+		}
+	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
+		parsed = true
+	}
+	if parsed {
 		// An answer with no RPC status is coded by its HTTP status:
 		// "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		code := "provider_" + common.RedactProviderText(errResp.Error.Status, secrets...)
 		if errResp.Error.Status == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -1286,17 +1418,14 @@ func parseGeminiError(status int, body []byte) *models.APIError {
 			Status:         mapGeminiStatus(errResp.Error.Status),
 			Type:           mapGeminiErrorType(errResp.Error.Status),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e

@@ -129,6 +129,14 @@ export function useRenewReleaseRequest() {
   }, invalidate: () => [['release-request'], ['release-renewal'], ['review-inbox']] });
 }
 
+const CLOSED_REQUEST_STATUSES = new Set(['released', 'changes_requested', 'superseded']);
+const closedDetailOf = (err) => {
+  const info = err?.detail ?? err?.response?.data?.detail;
+  if (!info || typeof info !== 'object') return null;
+  if (!CLOSED_REQUEST_STATUSES.has(info.status) || !info.subject_id) return null;
+  return info;
+};
+
 export async function loadReleaseRequest(requestId, contextId, config, rereadAfterRenewal = false) {
     let raw;
     try {
@@ -139,7 +147,8 @@ export async function loadReleaseRequest(requestId, contextId, config, rereadAft
       // A context-scoped route must still validate its subject; never bypass it.
       const status = operationStatus(error);
       const unavailableEvidence = [404, 410].includes(status) || (status === 403 && error.code === 'evidence_share_required');
-      if (unavailableEvidence && status !== 404) {
+      let closedMeta = unavailableEvidence ? closedDetailOf(error) : null;
+      if (unavailableEvidence && status !== 404 && !closedMeta) {
         // An assigned reviewer can still inspect what changed and renew
         // explicitly. The renewal endpoint authorizes only that reviewer.
         let renewal = null;
@@ -147,6 +156,7 @@ export async function loadReleaseRequest(requestId, contextId, config, rereadAft
         try { renewal = await loadRenewal(requestId, config); } catch (renewalError) {
           // The packet was renewed after this read started: read it again once.
           renewedMeanwhile = operationStatus(renewalError) === 409 && renewalError?.code === 'review_current';
+          closedMeta = closedMeta || closedDetailOf(renewalError);
         }
         if (renewedMeanwhile && !rereadAfterRenewal) return loadReleaseRequest(requestId, contextId, config, true);
         if (renewal && (!contextId || renewal.subjectId === contextId)) {
@@ -172,6 +182,30 @@ export async function loadReleaseRequest(requestId, contextId, config, rereadAft
           } catch { /* Read-only detail is optional. Renewal remains explicit. */ }
           return { request: { id: requestId, revision: renewal.revision, status: renewal.status, name, subjectId: renewal.subjectId, subjectKind: renewal.packet.subjectKind }, preview: { packet: renewal.packet, fingerprint: renewal.fingerprint, current: false }, review, renewalRequired: error.code || 'evidence_expired', canExecute: false };
         }
+      }
+      if (closedMeta) {
+        if (contextId && closedMeta.subject_id !== contextId) {
+          throw new Error('This release request belongs to another context.');
+        }
+        if (closedMeta.status !== 'released') {
+          return {
+            request: {
+              id: requestId,
+              revision: closedMeta.revision,
+              status: closedMeta.status,
+              name: closedMeta.name,
+              subjectId: closedMeta.subject_id,
+              subjectKind: closedMeta.subject_kind,
+              authorId: closedMeta.author_id,
+            },
+            review: { complete: false, evidence: [] },
+            closedReadOnly: error.code || 'evidence_expired',
+            canExecute: false,
+          };
+        }
+        const retained = skillV11Result(await axios.get(apiPath('/model-hub/skills/release-requests/{request_id}/receipt/', { request_id: requestId }), config));
+        if (retained.request_id !== requestId) throw new Error('The release receipt does not match this request.');
+        return { request: { id: requestId, status: 'released', revision: retained.revision, subjectId: closedMeta.subject_id, subjectKind: closedMeta.subject_kind, name: closedMeta.name, authorId: closedMeta.author_id }, receipt: mapReleaseReceipt(retained), canExecute: false };
       }
       if (contextId || !unavailableEvidence) throw error;
       const retained = skillV11Result(await axios.get(apiPath('/model-hub/skills/release-requests/{request_id}/receipt/', { request_id: requestId }), config));

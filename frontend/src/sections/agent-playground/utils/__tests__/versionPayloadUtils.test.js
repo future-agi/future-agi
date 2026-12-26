@@ -2,9 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
   buildVersionPayload,
   parseVersionResponse,
+  sanitizeNodePosition,
 } from "../versionPayloadUtils";
+import { calculateNodePosition } from "../../store/agent-playground-store";
 import { createPromptNode, createAgentNode, createEdge } from "./fixtures";
-import { API_NODE_TYPES, VERSION_STATUS } from "../constants";
+import { API_NODE_TYPES, NODE_X_OFFSET, VERSION_STATUS } from "../constants";
 
 // ---------------------------------------------------------------------------
 // buildVersionPayload
@@ -77,6 +79,84 @@ describe("buildVersionPayload", () => {
     expect(result.nodes[0].ports).toHaveLength(1);
     expect(result.nodes[0].ports[0].key).toBe("response");
   });
+
+  it("derives prompt output port schemas from the response format while serializing versions", () => {
+    const responseSchema = {
+      type: "object",
+      properties: { answer: { type: "string" } },
+    };
+    const nodes = [
+      {
+        id: "p-json",
+        type: "llm_prompt",
+        position: { x: 0, y: 0 },
+        data: {
+          label: "Prompt json",
+          node_template_id: "tpl-prompt",
+          ports: [
+            {
+              temp_id: "p-json-out",
+              key: "response",
+              display_name: "response",
+              direction: "output",
+              data_schema: { type: "string" },
+              required: true,
+            },
+          ],
+          config: {
+            outputFormat: "json",
+            modelConfig: {
+              model: "gpt-4o-mini",
+              responseSchema,
+            },
+            messages: [],
+          },
+        },
+      },
+    ];
+
+    const result = buildVersionPayload(nodes, []);
+
+    // A JSON output format alone does not make the node return an object:
+    // it runs as text, so the port stays a string and the engine gets "string".
+    expect(result.nodes[0].ports[0].data_schema).toEqual({ type: "string" });
+    expect(result.nodes[0].prompt_template.output_format).toBe("string");
+  });
+
+  it.each(["json", "json_object", "audio"])(
+    "sends output_format string to the engine for an imported %s prompt",
+    (outputFormat) => {
+      const nodes = [
+        {
+          id: "p-fmt",
+          type: "llm_prompt",
+          position: { x: 0, y: 0 },
+          data: {
+            label: "Prompt fmt",
+            node_template_id: "tpl-prompt",
+            ports: [],
+            config: {
+              outputFormat,
+              modelConfig: { model: "gpt-4o-mini", responseFormat: "json" },
+              messages: [
+                { role: "user", content: [{ type: "text", text: "Hi" }] },
+              ],
+              payload: {
+                promptConfig: [
+                  { configuration: { output_format: outputFormat } },
+                ],
+              },
+            },
+          },
+        },
+      ];
+
+      const [apiNode] = buildVersionPayload(nodes, []).nodes;
+
+      expect(apiNode.prompt_template.output_format).toBe("string");
+      expect(apiNode.prompt_template.response_format).toBe("json");
+    },
+  );
 
   it("converts edges to node_connections with source_node_id/target_node_id", () => {
     const sourceNode = createPromptNode("s1");
@@ -712,6 +792,75 @@ describe("edge cases", () => {
       const pt = result.nodes[0].prompt_template;
       // non-array content gets wrapped with the raw value
       expect(pt.messages[0].content).toEqual([{ type: "text", text: 42 }]);
+    });
+  });
+
+  describe("position sanitization and fallback placement", () => {
+    it("coerces malformed positions to {} in buildVersionPayload while preserving valid coordinates", () => {
+      const nodes = [
+        { id: "n1", type: "llm_prompt", position: { x: null }, data: {} },
+        {
+          id: "n2",
+          type: "llm_prompt",
+          position: { x: NaN, y: undefined },
+          data: {},
+        },
+        { id: "n3", type: "llm_prompt", position: { x: 1 }, data: {} },
+        { id: "n4", type: "llm_prompt", position: [1, 2], data: {} },
+        {
+          id: "n5",
+          type: "llm_prompt",
+          position: { x: 120, y: 240, z: 3 },
+          data: {},
+        },
+      ];
+      const result = buildVersionPayload(nodes, []);
+      expect(result.nodes.map((n) => n.position)).toEqual([
+        {},
+        {},
+        {},
+        {},
+        { x: 120, y: 240, z: 3 },
+      ]);
+    });
+
+    it("coerces malformed stored positions to { x: 0, y: 0 } in parseVersionResponse", () => {
+      const result = parseVersionResponse({
+        nodes: [
+          { id: "n1", type: "atomic", name: "Bad null", position: { x: null } },
+          { id: "n2", type: "atomic", name: "Empty", position: {} },
+          { id: "n3", type: "atomic", name: "List", position: [1, 2] },
+          {
+            id: "n4",
+            type: "atomic",
+            name: "Valid",
+            position: { x: 10, y: 20 },
+          },
+        ],
+        node_connections: [],
+      });
+      expect(result.nodes.map((n) => n.position)).toEqual([
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 10, y: 20 },
+      ]);
+      expect(sanitizeNodePosition({ x: 5, y: 6 })).toEqual({ x: 5, y: 6 });
+      expect(sanitizeNodePosition({ x: "5", y: 6 })).toEqual({});
+    });
+
+    it("guards calculateNodePosition when the last node has an empty or non-finite position", () => {
+      expect(calculateNodePosition([])).toEqual({ x: 100, y: 0 });
+      expect(calculateNodePosition([{ id: "n1", position: {} }])).toEqual({
+        x: 100,
+        y: 0,
+      });
+      expect(
+        calculateNodePosition([{ id: "n1", position: { x: null } }]),
+      ).toEqual({ x: 100, y: 0 });
+      expect(
+        calculateNodePosition([{ id: "n1", position: { x: 50, y: 25 } }]),
+      ).toEqual({ x: 50 + NODE_X_OFFSET, y: 25 });
     });
   });
 });

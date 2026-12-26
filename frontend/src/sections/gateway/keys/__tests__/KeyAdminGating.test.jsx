@@ -110,9 +110,10 @@ describe("API keys", () => {
       expectAdminOnly(
         screen.getByRole("button", { name: "Sync from gateway" }),
       );
+      // Creation needs the Member level (3); a Viewer is read-only.
       expect(screen.getByRole("button", { name: "Create key" })).toHaveProperty(
         "disabled",
-        !(typeof level === "number" && level >= 1),
+        !(typeof level === "number" && level >= 3),
       );
       expectAdminOnly(
         screen.getByRole("button", { name: "Actions for prod key" }),
@@ -127,7 +128,7 @@ describe("API keys", () => {
       mockKeys = [];
       renderPage();
       const buttons = screen.queryAllByRole("button", { name: "Create key" });
-      if (typeof level === "number" && level >= 1) {
+      if (typeof level === "number" && level >= 3) {
         expect(buttons).toHaveLength(1);
         expect(buttons[0]).toHaveProperty("disabled", false);
       } else {

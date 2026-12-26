@@ -41,7 +41,7 @@ const CostCard = ({
       >
         <SvgColor
           src={icon}
-          sx={{ width: "21px", height: "21px", color: iconColor }}
+          sx={{ width: "19px", height: "19px", color: iconColor }}
         />
       </Box>
       <Typography typography="s1">{title}</Typography>

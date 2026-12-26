@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sphere-tax"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sphere Tax"
 description: "AI-native global indirect tax engine automating VAT, GST, and US sales tax filings worldwide."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.getsphere.com/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.getsphere.com/api-reference"

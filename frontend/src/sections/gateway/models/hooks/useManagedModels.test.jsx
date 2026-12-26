@@ -59,6 +59,33 @@ describe("useManagedModelsStatus", () => {
     expect(result.current.data).toEqual(status);
     expect(get).toHaveBeenCalledWith("/managed-models", expect.any(Object));
   });
+
+  // The Models pages report a failed status read themselves (one error with
+  // Retry), so the app-wide "Something went wrong" toast stays off.
+  it("keeps the app-wide error toast off when the status read fails", async () => {
+    get.mockRejectedValue({ statusCode: 500, result: "boom" });
+    const { result } = renderHook(() => useManagedModelsStatus(), { wrapper });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    const query = client
+      .getQueryCache()
+      .getAll()
+      .find((q) => q.queryKey[0] === "agentcc-managed-models");
+    expect(query.meta).toEqual({ errorHandled: true });
+  });
+
+  it("treats 404 as not offered without erroring when managed-models is absent", async () => {
+    get.mockRejectedValue({ statusCode: 404, message: "Not Found" });
+    const { result } = renderHook(() => useManagedModelsStatus(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual({
+      available: false,
+      enabled: false,
+      balance_usd: null,
+      markup_percent: null,
+    });
+    expect(result.current.isError).toBe(false);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useManagedCatalog", () => {

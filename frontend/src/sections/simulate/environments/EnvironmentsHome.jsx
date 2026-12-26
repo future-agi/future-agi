@@ -43,6 +43,8 @@ import {
   readReturnToIssue,
   saveReturnToIssue,
 } from "./workspace/returnToIssue";
+import { WORKSPACE_COPY } from "./workspace/workspace.constants";
+import { useAuthContext } from "src/auth/hooks";
 
 // The build drawer's code ways keep the connect flow's draft; the open one is
 // in the drawer, not the strip.
@@ -100,6 +102,9 @@ const dropNewBuildParams = (q) => {
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const { canEdit } = useSimulationAccess();
+  const { role } = useAuthContext();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotBuild = Boolean(role) && !canEdit;
   const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
@@ -279,7 +284,7 @@ export default function EnvironmentsHome() {
                 size="small"
                 variant="outlined"
                 disabled={!canEdit}
-                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                startIcon={<Iconify icon="solar:import-linear" width={13} />}
                 onClick={() => setImportOpen(true)}
                 sx={{ color: "text.primary", borderColor: "divider" }}
               >
@@ -287,17 +292,23 @@ export default function EnvironmentsHome() {
               </Button>
             </ViewerLock>
             {!hideHeaderBuildButton && (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={14} />
-                }
-                onClick={() => setBuildWay("")}
+              <ViewerLock
+                locked={cannotBuild}
+                title={WORKSPACE_COPY.viewer.create}
               >
-                Build environment
-              </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={cannotBuild}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={13} />
+                  }
+                  onClick={() => setBuildWay("")}
+                >
+                  Build environment
+                </Button>
+              </ViewerLock>
             )}
           </Stack>
         }

@@ -112,6 +112,72 @@ describe("AutoReloadSettingsCard", () => {
     );
   });
 
+  it("shows the server's reason when a save is refused", async () => {
+    // The shared client rejects with the response body itself.
+    mockPut.mockRejectedValue({
+      status: false,
+      result: "Payment method does not belong to this organization.",
+      statusCode: 400,
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    fireEvent.click(
+      await screen.findByLabelText("Enable automatic credit reload"),
+    );
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Payment method does not belong to this organization.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("tells the owner when a declined card turned auto-reload off", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_AUTO_RELOAD_OFF.data.result,
+          threshold_usd: 5,
+          amount_usd: 25,
+          last_failure_reason: "card_declined",
+        },
+      },
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    expect(
+      await screen.findByText(
+        /Automatic reload was turned off because your card was declined/i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no failure notice when auto-reload has not failed", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText(/Automatic reload was turned off/i),
+    ).not.toBeInTheDocument();
+  });
+
   it("disables save and warns when no saved payment method exists", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -141,7 +207,7 @@ describe("AutoReloadSettingsCard", () => {
     ).toBeDisabled();
   });
 
-  it("displays unified single credit wallet copy mentioning $10 sign-up + $10 card-verified credits (OME-1594)", async () => {
+  it("describes the single credit wallet without promising sign-up credits, which existing organizations do not get", async () => {
     const { default: AutoReloadSettingsCard } = await import(
       "../AutoReloadSettingsCard"
     );
@@ -151,12 +217,8 @@ describe("AutoReloadSettingsCard", () => {
       expect(screen.getByText("Automatic Credit Reload")).toBeInTheDocument(),
     );
 
-    expect(
-      screen.getByText(/\$10 sign-up \+ \$10 card-verified credits/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/single credit wallet/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/single credit wallet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/sign-up|\$10/i)).toBeNull();
   });
 
   it("disables and labels the auto-reload switch when managed models are disabled", async () => {

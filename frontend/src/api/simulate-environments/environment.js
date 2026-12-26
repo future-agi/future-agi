@@ -37,6 +37,11 @@ import { environmentVersionsKey, refreshDrafts } from "./versions";
 import { useDesignBuild } from "./designBuild";
 import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
 import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // The §6 environment-detail endpoint is implemented on the backend branch but not
 // yet merged/served (see environments-api-contracts §6). Until it lands and the
@@ -46,10 +51,8 @@ import { useDesignDraftStore } from "src/sections/simulate/environments/design/u
 // merge + real scenarios/evals/amendments/end_conditions/stores) turns on with it.
 export const HARNESS_DETAIL_ENABLED = true;
 
-// The harness detail poll cadence: a 2s tick, with a
-// faster 1s tick while a conversation turn is in flight so a reply lands promptly.
-const REFETCH_MS = 2000;
-const REFETCH_ACTIVE_MS = 1000;
+const REFETCH_MS = MIN_FALLBACK_POLL_MS;
+const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
 
 // A READY env is terminal, so without the conversation check a chat reply would
 // never poll in. Poll fast while the agent has a turn in flight; otherwise stop
@@ -166,9 +169,31 @@ const readHarnessJob = async (envId, held) => {
   }
 };
 
+const jobStatusSignature = (data) => {
+  const status = data?.status || {};
+  const conversation = data?.conversation || {};
+  const latestEvent = conversation.events?.at(-1)?.sequence ?? "";
+  const latestMessage = conversation.messages?.at(-1)?.sequence ?? "";
+  const adaptation = data?.job?.metadata?.adaptation_result;
+  return [
+    status.state || "",
+    status.stage || "",
+    status.updated_at || "",
+    status.cancel_requested_at || "",
+    conversation.state || "",
+    latestEvent,
+    latestMessage,
+    data?.job?.metadata?.source_review?.state || "",
+    adaptation?.composition_id || "",
+    adaptation?.run?.test_execution_id || "",
+    Boolean(adaptation?.run_failure),
+    Boolean(adaptation?.compose),
+  ].join("|");
+};
+
 export const harnessJobQuery = (
   envId,
-  { enabled = true, queryClient } = {},
+  { enabled = true, queryClient, refetchInterval } = {},
 ) => ({
   queryKey: ["harness-job", envId],
   queryFn: () =>
@@ -176,16 +201,60 @@ export const harnessJobQuery = (
   structuralSharing: keepChat,
   enabled: Boolean(envId) && enabled,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
-  refetchInterval: (query) =>
-    isJobNotFound(query.state.error)
-      ? false
-      : jobRefetchInterval(query.state.data),
+  refetchOnWindowFocus: false,
+  refetchIntervalInBackground: false,
+  refetchInterval:
+    refetchInterval ??
+    ((query) =>
+      isJobNotFound(query.state.error)
+        ? false
+        : jobRefetchInterval(query.state.data)),
 });
 
-/** The job poll. Every reader goes through this, so each can ask for only what is new. */
+/** The job query, updated via WebSocket push with a disconnected fallback poll. */
 export const useHarnessJob = (envId, { enabled } = {}) => {
   const queryClient = useQueryClient();
-  return useQuery(harnessJobQuery(envId, { enabled, queryClient }));
+  const isEnabled = Boolean(envId) && (enabled ?? true);
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => {
+      if (
+        event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        event.resource !== ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION &&
+        event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW
+      ) {
+        return false;
+      }
+      const targetId = String(envId);
+      return event.job_id === targetId || event.environment_id === targetId;
+    },
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+    },
+  });
+  return useQuery(
+    harnessJobQuery(envId, {
+      enabled,
+      queryClient,
+      refetchInterval: (query) => {
+        if (isJobNotFound(query.state.error)) return false;
+        const baseMs = jobRefetchInterval(query.state.data);
+        // A waiting build moves up the queue when other jobs leave it, and their
+        // updates never name this one, so it is polled with the socket up too.
+        if (
+          connected &&
+          query.state.data?.status?.capacity_queue?.state ===
+            "waiting_for_capacity"
+        )
+          return baseMs;
+        return fallbackRefetchInterval(query, {
+          active: baseMs !== false,
+          baseMs: baseMs || MIN_FALLBACK_POLL_MS,
+          signature: jobStatusSignature(query.state.data),
+        });
+      },
+    }),
+  );
 };
 
 // §6 environment detail. Fetched once on open and refetched by the workspace
@@ -198,6 +267,7 @@ export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
   queryFn: () => getHarnessEnvironment(envId),
   enabled: Boolean(envId) && enabled,
+  refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });
 

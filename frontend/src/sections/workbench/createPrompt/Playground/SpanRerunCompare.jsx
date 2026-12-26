@@ -275,7 +275,7 @@ export function SpanRerunComparePanel({ source, run, running }) {
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             View source span
-            <Iconify icon="solar:arrow-right-up-linear" width={14} />
+            <Iconify icon="solar:arrow-right-up-linear" width={13} />
           </Link>
         ) : null}
       </Stack>

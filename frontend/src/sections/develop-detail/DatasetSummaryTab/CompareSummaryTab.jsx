@@ -14,16 +14,17 @@ const CompareSummaryTab = ({
   commonColumn,
   baseColumn,
 }) => {
-  const [datasetId, setDatasetId] = useState(null);
-  const [isCompare, setIsCompare] = useState(true);
-  const [selectedIndex, setSelectedIndex] = useState(null);
-  const [selectedModel, setSelectedModel] = useState(null);
+  const [pickedId, setPickedId] = useState(null);
+  // The comparison can change while one dataset is picked: its place and name
+  // are read from the current list, and a removed one is no longer picked.
+  const pickedIndex = selectedDatasets?.indexOf(pickedId) ?? -1;
+  const isCompare = pickedIndex < 0;
+  const datasetId = isCompare ? null : pickedId;
+  const selectedIndex = isCompare ? null : pickedIndex;
+  const selectedModel = isCompare ? null : selectedDatasetData?.[pickedIndex];
 
-  const handleSelectModel = (model, index) => {
-    setSelectedIndex(index);
-    setDatasetId(selectedDatasets[index]);
-    setIsCompare(false);
-    setSelectedModel(model);
+  const handleSelectModel = (index) => {
+    setPickedId(selectedDatasets[index]);
     setIsChooseWinnerButtonVisible(false);
   };
 
@@ -74,13 +75,7 @@ const CompareSummaryTab = ({
               justifyContent: "flex-start",
               "&:hover": { backgroundColor: "action.selected" },
             }}
-            onClick={() => {
-              setIsCompare(true);
-              setSelectedModel(null);
-              setDatasetId(null);
-              // setIsCommonColumn(true);
-              setSelectedIndex(null);
-            }}
+            onClick={() => setPickedId(null)}
           >
             Compare
           </Button>
@@ -115,7 +110,7 @@ const CompareSummaryTab = ({
                     },
                     alignItems: "center",
                   }}
-                  onClick={() => handleSelectModel(model, index)}
+                  onClick={() => handleSelectModel(index)}
                 >
                   <CompareDatasetSummaryIcon index={index} />
                   <Typography

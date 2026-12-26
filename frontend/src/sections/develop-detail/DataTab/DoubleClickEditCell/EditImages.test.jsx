@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, waitFor } from "@testing-library/react";
+import { KeyboardSensor } from "@dnd-kit/core";
 import { render, screen } from "src/utils/test-utils";
 import EditImages from "./EditImages";
 
@@ -11,12 +12,16 @@ const URL_C = "https://example.com/image-c.png";
 
 const dndSpy = vi.hoisted(() => ({
   onDragEnd: null,
+  sensors: [],
   sortableItems: [],
   useSortableCalls: [],
+  pointerDownSpy: vi.fn(),
   reset() {
     this.onDragEnd = null;
+    this.sensors = [];
     this.sortableItems = [];
     this.useSortableCalls = [];
+    this.pointerDownSpy.mockReset();
   },
 }));
 
@@ -24,10 +29,12 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
   const actual = await importOriginal();
   const MockDndContext = (props) => {
     dndSpy.onDragEnd = props.onDragEnd;
+    dndSpy.sensors = props.sensors || [];
     return <actual.DndContext {...props} />;
   };
   MockDndContext.propTypes = {
     onDragEnd: PropTypes.func,
+    sensors: PropTypes.array,
   };
   return {
     ...actual,
@@ -49,7 +56,17 @@ vi.mock("@dnd-kit/sortable", async (importOriginal) => {
     SortableContext: MockSortableContext,
     useSortable: (args) => {
       dndSpy.useSortableCalls.push(args.id);
-      return actual.useSortable(args);
+      const res = actual.useSortable(args);
+      return {
+        ...res,
+        listeners: {
+          ...res.listeners,
+          onPointerDown: (...eventArgs) => {
+            dndSpy.pointerDownSpy(args.id);
+            return res.listeners?.onPointerDown?.(...eventArgs);
+          },
+        },
+      };
     },
   };
 });
@@ -63,6 +80,35 @@ function getRenderedImageSrcs() {
 
 function getDeleteButtons() {
   return Array.from(document.querySelectorAll("button.delete-btn"));
+}
+
+function getStyleRulesForClasses(el) {
+  const emotionClasses = Array.from(el.classList).filter((cls) =>
+    /^css-/.test(cls),
+  );
+  const chunks = [];
+  document.querySelectorAll("style").forEach((styleEl) => {
+    if (styleEl.textContent) {
+      chunks.push(styleEl.textContent);
+    }
+    try {
+      const rules = styleEl.sheet?.cssRules;
+      if (rules) {
+        for (const rule of Array.from(rules)) {
+          chunks.push(rule.cssText);
+        }
+      }
+    } catch {
+      // ignore unreadable stylesheets
+    }
+  });
+  const allCss = chunks.join("\n");
+  const matchedRules = emotionClasses.flatMap((cls) => {
+    const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`\\.${escaped}[^{]*\\{[^}]*\\}`, "g");
+    return allCss.match(re) || [];
+  });
+  return { emotionClasses, matchedRules, allCss };
 }
 
 describe("EditImages", () => {
@@ -88,7 +134,11 @@ describe("EditImages", () => {
       .filter((img) => /^Image \d+$/.test(img.getAttribute("alt") || ""))
       .forEach((img) => {
         expect(img).toHaveAttribute("draggable", "false");
-        expect(img.closest('[aria-roledescription="sortable"]')).not.toBeNull();
+        const item = img.closest(".sortable-image-item");
+        expect(item).not.toBeNull();
+        expect(
+          item.querySelector('.drag-handle[aria-roledescription="sortable"]'),
+        ).not.toBeNull();
       });
     const initialIds = [...dndSpy.sortableItems];
     expect(initialIds).toHaveLength(3);
@@ -272,5 +322,183 @@ describe("EditImages", () => {
     expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
       JSON.stringify([addedUrl, URL_A, URL_B]),
     );
+  });
+
+  it("scopes touchAction, sortable attributes, and drag listeners to the drag handle so the grid stays touch-scrollable", () => {
+    render(
+      <EditImages
+        params={{ value: JSON.stringify([URL_A, URL_B]) }}
+        onClose={vi.fn()}
+        onCellValueChanged={vi.fn()}
+      />,
+    );
+
+    const firstImg = screen.getByRole("img", { name: "Image 1" });
+    const thumbnail = firstImg.closest(".sortable-image-item");
+    const handle = screen.getByRole("button", { name: "Reorder image 1" });
+
+    expect(thumbnail).not.toBeNull();
+    expect(thumbnail).not.toHaveAttribute("role");
+    expect(thumbnail).not.toHaveAttribute("tabindex");
+    expect(thumbnail).not.toHaveAttribute("aria-roledescription");
+    expect(handle).toHaveAttribute("aria-roledescription", "sortable");
+    expect(handle).toHaveAttribute("tabindex", "0");
+
+    const sortableActivators = document.querySelectorAll(
+      '[aria-roledescription="sortable"]',
+    );
+    expect(sortableActivators).toHaveLength(2);
+    sortableActivators.forEach((el) => {
+      expect(el).toHaveClass("drag-handle");
+    });
+
+    expect(dndSpy.sensors.some((s) => s.sensor === KeyboardSensor)).toBe(true);
+
+    const { emotionClasses, matchedRules, allCss } =
+      getStyleRulesForClasses(thumbnail);
+    expect(emotionClasses.length).toBeGreaterThan(0);
+    expect(matchedRules.length).toBeGreaterThan(0);
+    expect(matchedRules.join("\n")).toMatch(/user-select\s*:\s*none/i);
+    expect(matchedRules.join("\n")).not.toMatch(/touch-action\s*:\s*none/i);
+    expect(thumbnail.style.touchAction).not.toBe("none");
+    expect(thumbnail.getAttribute("style") || "").not.toMatch(
+      /touch-action\s*:\s*none/i,
+    );
+    expect(handle.style.touchAction).toBe("none");
+    expect(allCss).toMatch(/@media\s*\(\s*hover\s*:\s*none\s*\)/i);
+
+    fireEvent.pointerDown(thumbnail);
+    expect(dndSpy.pointerDownSpy).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(handle);
+    expect(dndSpy.pointerDownSpy).toHaveBeenCalledTimes(1);
+    expect(dndSpy.pointerDownSpy).toHaveBeenCalledWith(dndSpy.sortableItems[0]);
+  });
+
+  it("preserves user-selected file order when FileReader resolves out of order", async () => {
+    const OriginalFileReader = global.FileReader;
+    const pendingReaders = [];
+
+    class DeferredFileReader {
+      readAsDataURL(file) {
+        pendingReaders.push({ reader: this, file });
+      }
+    }
+
+    global.FileReader = DeferredFileReader;
+    const onCellValueChanged = vi.fn();
+
+    try {
+      const { container } = render(
+        <EditImages
+          params={{ value: null }}
+          onClose={vi.fn()}
+          onCellValueChanged={onCellValueChanged}
+        />,
+      );
+
+      const fileInput = container.querySelector('input[type="file"]');
+      const files = [
+        new File(["first"], "first.png", { type: "image/png" }),
+        new File(["second"], "second.png", { type: "image/png" }),
+        new File(["third"], "third.png", { type: "image/png" }),
+      ];
+
+      fireEvent.change(fileInput, { target: { files } });
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
+
+      // Resolve out of order: third -> first -> second
+      act(() => {
+        pendingReaders[2].reader.result = "data:image/png;base64,THIRD";
+        pendingReaders[2].reader.onload?.();
+        pendingReaders[0].reader.result = "data:image/png;base64,FIRST";
+        pendingReaders[0].reader.onload?.();
+        pendingReaders[1].reader.result = "data:image/png;base64,SECOND";
+        pendingReaders[1].reader.onload?.();
+      });
+
+      await waitFor(() => {
+        expect(getRenderedImageSrcs()).toEqual([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,SECOND",
+          "data:image/png;base64,THIRD",
+        ]);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
+        JSON.stringify([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,SECOND",
+          "data:image/png;base64,THIRD",
+        ]),
+      );
+    } finally {
+      global.FileReader = OriginalFileReader;
+    }
+  });
+
+  it("keeps relative order and omits failed reads without null entries", async () => {
+    const OriginalFileReader = global.FileReader;
+    const pendingReaders = [];
+
+    class DeferredFileReader {
+      readAsDataURL(file) {
+        pendingReaders.push({ reader: this, file });
+      }
+    }
+
+    global.FileReader = DeferredFileReader;
+    const onCellValueChanged = vi.fn();
+
+    try {
+      const { container } = render(
+        <EditImages
+          params={{ value: null }}
+          onClose={vi.fn()}
+          onCellValueChanged={onCellValueChanged}
+        />,
+      );
+
+      const fileInput = container.querySelector('input[type="file"]');
+      const files = [
+        new File(["first"], "first.png", { type: "image/png" }),
+        new File(["broken"], "broken.png", { type: "image/png" }),
+        new File(["third"], "third.png", { type: "image/png" }),
+      ];
+
+      fireEvent.change(fileInput, { target: { files } });
+      await waitFor(() => {
+        expect(pendingReaders).toHaveLength(3);
+      });
+
+      act(() => {
+        pendingReaders[2].reader.result = "data:image/png;base64,THIRD";
+        pendingReaders[2].reader.onload?.();
+        pendingReaders[1].reader.result = null;
+        pendingReaders[1].reader.onerror?.();
+        pendingReaders[0].reader.result = "data:image/png;base64,FIRST";
+        pendingReaders[0].reader.onload?.();
+      });
+
+      await waitFor(() => {
+        expect(getRenderedImageSrcs()).toEqual([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,THIRD",
+        ]);
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      expect(onCellValueChanged.mock.calls[0][0].newValue).toBe(
+        JSON.stringify([
+          "data:image/png;base64,FIRST",
+          "data:image/png;base64,THIRD",
+        ]),
+      );
+    } finally {
+      global.FileReader = OriginalFileReader;
+    }
   });
 });

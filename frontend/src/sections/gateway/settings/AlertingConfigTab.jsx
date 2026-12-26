@@ -30,6 +30,7 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import SecretField, { isMaskedSecret } from "../components/SecretField";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -123,7 +124,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bell-linear" width={24} />
+        <Icon icon="solar:bell-linear" width={22} />
         <Typography variant="h6">Alerting</Typography>
       </Stack>
 
@@ -216,6 +217,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       />
                     ) : (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="URL"
                         value={ch.url || ""}
@@ -236,7 +238,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                     aria-label={`Remove alert channel ${ch.name || idx + 1}`}
                     onClick={() => handleRemoveChannel(idx)}
                   >
-                    <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                    <Icon icon="solar:trash-bin-trash-linear" width={16} />
                   </IconButton>
                 </Stack>
               </Paper>
@@ -283,7 +285,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 size="small"
                 variant="outlined"
                 onClick={handleAddRule}
-                startIcon={<Icon icon="solar:add-linear" width={16} />}
+                startIcon={<Icon icon="solar:add-linear" width={14} />}
               >
                 Add rule
               </Button>
@@ -414,7 +416,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       aria-label={`Remove alert rule ${rule.name || idx + 1}`}
                       onClick={() => handleRemoveRule(idx)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 

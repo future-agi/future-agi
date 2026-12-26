@@ -6,28 +6,27 @@ import (
 	"strings"
 )
 
-// adminTokenEnv optionally protects the collector admin server (/healthz and
-// /metrics) with a static Bearer token. When unset or empty, local/probe access
-// remains open for backwards compatibility.
+// adminTokenEnv sets the Bearer token required by /metrics and detailed
+// /healthz responses. When unset or empty, /metrics fails closed with 401
+// and /healthz returns only minimal status.
 const adminTokenEnv = "FI_COLLECTOR_ADMIN_TOKEN"
 
-func withAdminAuth(next http.Handler, token string) http.Handler {
+func isAdminAuthorized(r *http.Request, token string) bool {
 	expected := strings.TrimSpace(token)
 	if expected == "" {
-		return next
+		return false
 	}
-	expectedBytes := []byte(expected)
+	auth := r.Header.Get("Authorization")
+	if len(auth) < 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+		return false
+	}
+	provided := strings.TrimSpace(auth[7:])
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+func withAdminAuth(next http.Handler, token string) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if len(auth) < 7 || !strings.EqualFold(auth[:7], "Bearer ") {
-			rw.Header().Set("WWW-Authenticate", "Bearer")
-			rw.Header().Set("Content-Type", "application/json")
-			rw.WriteHeader(http.StatusUnauthorized)
-			_, _ = rw.Write([]byte("{\"error\":\"unauthorized\"}\n"))
-			return
-		}
-		provided := strings.TrimSpace(auth[7:])
-		if subtle.ConstantTimeCompare([]byte(provided), expectedBytes) != 1 {
+		if !isAdminAuthorized(r, token) {
 			rw.Header().Set("WWW-Authenticate", "Bearer")
 			rw.Header().Set("Content-Type", "application/json")
 			rw.WriteHeader(http.StatusUnauthorized)

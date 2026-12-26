@@ -86,3 +86,36 @@ it.each([false, true])(
     expect(axios.post).toHaveBeenCalledTimes(editLabels ? 2 : 0);
   },
 );
+
+it("activates a pairwise queue, which has no labels to choose", async () => {
+  vi.clearAllMocks();
+  const queue = {
+    id: "queue-1",
+    name: "Compare",
+    mode: "pairwise",
+    status: "draft",
+    labels: [],
+  };
+  axios.patch.mockResolvedValue({ data: queue });
+  axios.post.mockResolvedValue({ data: { result: queue } });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <QueueSettingsTab queue={queue} queueId={queue.id} />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByRole("button", { name: /with C/ })).toBeNull();
+  expect(screen.queryByText("Labels")).toBeNull();
+
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Status" }));
+  const active = await screen.findByRole("option", { name: /Active/ });
+  expect(active).not.toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(active);
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+  await waitFor(() =>
+    expect(axios.post).toHaveBeenCalledWith(
+      annotationQueueEndpoints.updateStatus(queue.id),
+      { status: "active" },
+    ),
+  );
+});

@@ -53,7 +53,7 @@ function RerunOption({ icon, title, description, blocked, onSelect }) {
         },
       }}
     >
-      <Iconify icon={icon} width={16} sx={{ mt: "2px", flexShrink: 0 }} />
+      <Iconify icon={icon} width={14} sx={{ mt: "2px", flexShrink: 0 }} />
       <Box sx={{ minWidth: 0 }}>
         <Typography sx={{ typography: "s2", fontWeight: 600 }}>
           {title}
@@ -217,7 +217,7 @@ export default function RerunSelectionBar({
               disabled={!!askDisabledReason || asking}
               onClick={ask}
               startIcon={
-                <Iconify icon="solar:question-circle-linear" width={15} />
+                <Iconify icon="solar:question-circle-linear" width={14} />
               }
               sx={rerunButtonSx}
             >
@@ -249,8 +249,8 @@ export default function RerunSelectionBar({
             onClick={openMenu}
             aria-haspopup="menu"
             aria-expanded={!!anchor}
-            startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
             sx={rerunButtonSx}
           >
             {allMatching || scenarioCount == null
@@ -293,7 +293,7 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {failed && (
-              <Button size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
+              <Button variant="outlined" size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}

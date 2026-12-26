@@ -28,7 +28,7 @@ const errText = (err) =>
 
 const Check = ({ on }) => (
   <ListItemIcon sx={{ minWidth: 28 }}>
-    {on ? <Iconify icon="mdi:check" width={16} /> : null}
+    {on ? <Iconify icon="solar:check-linear" width={14} /> : null}
   </ListItemIcon>
 );
 Check.propTypes = { on: PropTypes.bool };
@@ -39,7 +39,7 @@ const Group = ({ title, views, selectedId, onPick }) =>
         <ListSubheader
           key={`h-${title}`}
           disableSticky
-          sx={{ typography: "s3", lineHeight: "28px", color: "text.secondary" }}
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
         >
           {title}
         </ListSubheader>,
@@ -113,7 +113,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         variant="outlined"
         color="inherit"
         onClick={() => setOpen(true)}
-        endIcon={<Iconify icon="eva:chevron-down-fill" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         aria-haspopup="menu"
         aria-label={`Layout: ${selected?.name ?? "Default"}`}
         data-testid="row-layout-button"
@@ -128,6 +128,24 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
               ? ` · ${selected.created_by}`
               : ""
           }`}
+        </Typography>
+      )}
+      {layouts.loadError && (
+        <Typography
+          typography="s3"
+          color="error.main"
+          role="alert"
+          data-testid="row-layout-load-error"
+        >
+          Saved layouts didn&apos;t load.{" "}
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => layouts.reload()}
+            sx={{ typography: "s3", px: 0.5, minWidth: 0 }}
+          >
+            Retry
+          </Button>
         </Typography>
       )}
       <Box sx={{ flex: 1 }} />
@@ -165,7 +183,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         {onCustomize && (
           <MenuItem onClick={act(onCustomize)} data-testid="layout-customize">
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="mdi:view-dashboard-edit-outline" width={16} />
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Customize layout…"
@@ -176,7 +194,7 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
         {selected && onCopy && (
           <MenuItem onClick={act(onCopy)} data-testid="layout-copy">
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon="mdi:content-copy" width={16} />
+              <Iconify icon="solar:copy-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Copy to another dataset…"
@@ -188,14 +206,13 @@ const LayoutBar = ({ layouts, onCustomize, onCopy, children }) => {
           <MenuItem
             onClick={act(() => setDeleting(selected))}
             data-testid="layout-delete"
-            sx={{ color: "error.main" }}
           >
-            <ListItemIcon sx={{ minWidth: 28, color: "inherit" }}>
-              <Iconify icon="mdi:delete-outline" width={16} />
+            <ListItemIcon sx={{ minWidth: 28, color: "error.main" }}>
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary={`Delete “${selected.name}”`}
-              primaryTypographyProps={{ typography: "s1" }}
+              primaryTypographyProps={{ typography: "s1", color: "error.main" }}
             />
           </MenuItem>
         )}
@@ -224,6 +241,8 @@ LayoutBar.propTypes = {
     selected: PropTypes.object,
     select: PropTypes.func.isRequired,
     remove: PropTypes.func.isRequired,
+    loadError: PropTypes.any,
+    reload: PropTypes.func,
   }).isRequired,
   onCustomize: PropTypes.func,
   onCopy: PropTypes.func,

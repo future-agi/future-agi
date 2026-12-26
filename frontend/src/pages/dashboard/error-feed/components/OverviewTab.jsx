@@ -8,6 +8,7 @@ import {
   Button,
   Chip,
   Collapse,
+  Link,
   Popover,
   Skeleton,
   Stack,
@@ -110,10 +111,10 @@ function SectionCard({
         }}
       >
         {icon && (
-          <Iconify icon={icon} width={14} sx={{ color: "text.disabled" }} />
+          <Iconify icon={icon} width={13} sx={{ color: "text.disabled" }} />
         )}
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.secondary"
           sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -129,7 +130,7 @@ function SectionCard({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
         )}
@@ -206,7 +207,7 @@ function SparkRow({
         labels: showXAxis
           ? {
               show: true,
-              style: { fontSize: "12px", colors: axisColor },
+              style: { fontSize: "11px", colors: axisColor },
               formatter: (val) => format(new Date(val), "MMM d"),
               datetimeUTC: false,
               offsetY: -2,
@@ -246,10 +247,10 @@ function SparkRow({
           return `<div style="background:${tooltipBg};border:1px solid ${tooltipBdr};border-radius:8px;padding:8px 12px;font-family:Inter,sans-serif;min-width:140px;box-shadow:0 4px 12px rgba(0,0,0,0.25);">
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
               <span style="width:8px;height:8px;border-radius:50%;background:${color};display:inline-block;"></span>
-              <span style="font-size:12px;color:${tooltipTxt};font-weight:500;">${label}</span>
-              <span style="font-size:12px;color:${tooltipTxt};font-weight:600;margin-left:auto;">${val?.toLocaleString() ?? "—"}</span>
+              <span style="font-size:11px;color:${tooltipTxt};font-weight:500;">${label}</span>
+              <span style="font-size:11px;color:${tooltipTxt};font-weight:600;margin-left:auto;">${val?.toLocaleString() ?? "—"}</span>
             </div>
-            <div style="font-size:12px;color:${labelColor};">${dateStr}</div>
+            <div style="font-size:11px;color:${labelColor};">${dateStr}</div>
           </div>`;
         },
       },
@@ -291,14 +292,14 @@ function SparkRow({
         }}
       >
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.disabled"
           sx={{ textTransform: "none", letterSpacing: 0, mb: 0.25 }}
         >
           {label}
         </Typography>
         <Typography
-          fontSize="16px"
+          fontSize="14px"
           fontWeight={600}
           color="text.primary"
           sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
@@ -314,7 +315,7 @@ function SparkRow({
 
       {/* Right: peak label */}
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={600}
         color="text.disabled"
         sx={{
@@ -339,8 +340,10 @@ SparkRow.propTypes = {
   borderBottom: PropTypes.bool,
 };
 
-// ── Events & Users over time chart ────────────────────────────────────────────
-function EventsUsersChart({
+// ── Events over time chart ────────────────────────────────────────────────────
+// The Overview read does not count users by day (its `users` is always 0): the
+// header names the issue's users, and Trends counts them for each day.
+function EventsChart({
   flat = false,
   data = null,
   deployMarkers: deployMarkersProp = null,
@@ -356,20 +359,11 @@ function EventsUsersChart({
     x: new Date(d.date).getTime(),
     y: d.errors,
   }));
-  const usersSeries = eventsData.map((d) => ({
-    x: new Date(d.date).getTime(),
-    y: d.users ?? Math.round(d.errors * 0.37),
-  }));
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
-  const totalUsers = eventsData.reduce(
-    (s, d) => s + (d.users ?? Math.round(d.errors * 0.37)),
-    0,
-  );
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
   const evtColor = seriesColor(theme, 1);
-  const usrColor = isDark ? "rgba(99,155,245,0.18)" : "rgba(147,197,253,0.55)";
 
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
@@ -385,21 +379,15 @@ function EventsUsersChart({
         animations: { enabled: false },
         zoom: { enabled: false },
       },
-      series: [
-        { name: "Events", type: "line", data: evtSeries },
-        { name: "Users", type: "bar", data: usersSeries },
-      ],
+      series: [{ name: "Events", type: "line", data: evtSeries }],
       stroke: {
-        width: [2.5, 0],
+        width: 2.5,
         curve: "smooth",
       },
-      colors: [evtColor, usrColor],
+      colors: [evtColor],
       fill: {
-        type: ["solid", "solid"],
-        opacity: [1, 1],
-      },
-      plotOptions: {
-        bar: { columnWidth: "88%", borderRadius: 0 },
+        type: "solid",
+        opacity: 1,
       },
       dataLabels: { enabled: false },
       markers: { size: 0 },
@@ -408,7 +396,7 @@ function EventsUsersChart({
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { fontSize: "12px", colors: axisLabelColor },
+          style: { fontSize: "11px", colors: axisLabelColor },
           formatter: (val) => format(new Date(val), "MMM d"),
           datetimeUTC: false,
           rotate: 0,
@@ -424,18 +412,13 @@ function EventsUsersChart({
           seriesName: "Events",
           tickAmount: 3,
           labels: {
-            style: { fontSize: "12px", colors: axisLabelColor },
+            style: { fontSize: "11px", colors: axisLabelColor },
             formatter: (v) =>
               v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
             offsetX: -2,
           },
           axisBorder: { show: false },
           axisTicks: { show: false },
-        },
-        {
-          seriesName: "Users",
-          opposite: true,
-          show: false,
         },
       ],
       grid: {
@@ -459,7 +442,7 @@ function EventsUsersChart({
               color: theme.palette.status.warning.solid,
               background: annotBg,
               cssClass: "",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               padding: { top: 2, bottom: 2, left: 4, right: 4 },
             },
@@ -508,48 +491,38 @@ function EventsUsersChart({
         gap={2.5}
         sx={{ px: 2, pt: 1.25, pb: 0.5, flexShrink: 0 }}
       >
-        {[
-          { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: totalUsers, color: usrColor },
-        ].map((item) => (
-          <Stack
-            key={item.label}
-            direction="row"
-            alignItems="baseline"
-            gap={0.75}
-          >
-            <Stack direction="row" alignItems="center" gap={0.5}>
-              <Box
-                sx={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "2px",
-                  bgcolor: item.color,
-                  flexShrink: 0,
-                }}
-              />
-              <Typography
-                fontSize="12px"
-                color="text.secondary"
-                sx={{ textTransform: "none", letterSpacing: 0 }}
-              >
-                {item.label}
-              </Typography>
-            </Stack>
-            {loading ? (
-              <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
-            ) : (
-              <Typography
-                fontSize="13px"
-                fontWeight={600}
-                color="text.primary"
-                sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
-              >
-                {item.total.toLocaleString()}
-              </Typography>
-            )}
+        <Stack direction="row" alignItems="baseline" gap={0.75}>
+          <Stack direction="row" alignItems="center" gap={0.5}>
+            <Box
+              sx={{
+                width: 8,
+                height: 8,
+                borderRadius: "2px",
+                bgcolor: evtColor,
+                flexShrink: 0,
+              }}
+            />
+            <Typography
+              fontSize="11px"
+              color="text.secondary"
+              sx={{ textTransform: "none", letterSpacing: 0 }}
+            >
+              Events
+            </Typography>
           </Stack>
-        ))}
+          {loading ? (
+            <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
+          ) : (
+            <Typography
+              fontSize="12px"
+              fontWeight={600}
+              color="text.primary"
+              sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
+            >
+              {totalEvents.toLocaleString()}
+            </Typography>
+          )}
+        </Stack>
       </Stack>
 
       {/* Chart — full width */}
@@ -584,7 +557,7 @@ function EventsUsersChart({
     </Box>
   );
 }
-EventsUsersChart.propTypes = {
+EventsChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
   deployMarkers: PropTypes.array,
@@ -789,7 +762,7 @@ function PatternSummary({ summary }) {
         >
           {insight?.title && (
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={600}
               color="text.disabled"
               sx={{
@@ -802,7 +775,7 @@ function PatternSummary({ summary }) {
             </Typography>
           )}
           <Typography
-            fontSize="16px"
+            fontSize="14px"
             fontWeight={600}
             color="text.primary"
             sx={{
@@ -816,7 +789,7 @@ function PatternSummary({ summary }) {
             {insight?.value ?? "—"}
           </Typography>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             color="text.secondary"
             sx={{ lineHeight: 1.45 }}
           >
@@ -861,7 +834,7 @@ export function TraceGraphView({ traceId, mode, projectId }) {
   if (isError) {
     return (
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         color="error.main"
         sx={{ py: 2, textAlign: "center" }}
       >
@@ -873,7 +846,7 @@ export function TraceGraphView({ traceId, mode, projectId }) {
   if (!graphData) {
     return (
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         color="text.disabled"
         sx={{ py: 2, textAlign: "center" }}
       >
@@ -937,7 +910,7 @@ function CompareLegend({ summary }) {
 
   if (!items.length) {
     return (
-      <Typography fontSize="12px" color="text.disabled">
+      <Typography fontSize="11px" color="text.disabled">
         No structural differences between the failing and working traces.
       </Typography>
     );
@@ -965,7 +938,7 @@ function CompareLegend({ summary }) {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
                 lineHeight: 1,
@@ -984,7 +957,7 @@ function CompareLegend({ summary }) {
             />
           )}
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.secondary"
             sx={{ whiteSpace: "nowrap" }}
@@ -1033,7 +1006,7 @@ function CompareColumn({ title, role, traceShortId, children }) {
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: `status.${role}.fg`,
@@ -1045,7 +1018,7 @@ function CompareColumn({ title, role, traceShortId, children }) {
         </Typography>
         {traceShortId && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             color="text.disabled"
             sx={{
               ml: 0.25,
@@ -1132,7 +1105,7 @@ function TraceGraphCompare({
         textAlign: "center",
       }}
     >
-      <Typography fontSize="12px" color="text.disabled">
+      <Typography fontSize="11px" color="text.disabled">
         No matching working trace yet for this cluster — backend KNN matching
         will populate it shortly.
       </Typography>
@@ -1154,7 +1127,7 @@ function TraceGraphCompare({
           justifyContent="center"
           sx={{ height: 360, p: 2 }}
         >
-          <Typography fontSize="12px" color="error.main" textAlign="center">
+          <Typography fontSize="11px" color="error.main" textAlign="center">
             Could not load {label} spans. Please retry.
           </Typography>
         </Stack>
@@ -1167,7 +1140,7 @@ function TraceGraphCompare({
           justifyContent="center"
           sx={{ height: 360, p: 2 }}
         >
-          <Typography fontSize="12px" color="text.disabled" textAlign="center">
+          <Typography fontSize="11px" color="text.disabled" textAlign="center">
             No span data for {label}.
           </Typography>
         </Stack>
@@ -1273,7 +1246,7 @@ function RichText({ text, isFailReel: _isFailReel }) {
               component="code"
               sx={{
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: codeColor,
               }}
             >
@@ -1379,7 +1352,7 @@ function ReelStep({
           component="span"
           sx={{
             flexShrink: 0,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 600,
             color: rColor,
           }}
@@ -1389,7 +1362,7 @@ function ReelStep({
         {step.span_name && (
           <Typography
             component="span"
-            fontSize="11px"
+            fontSize="10px"
             color="text.secondary"
             noWrap
             sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
@@ -1405,7 +1378,7 @@ function ReelStep({
           <Box
             component="span"
             sx={{
-              fontSize: "11px",
+              fontSize: "10px",
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
               color: "text.secondary",
               whiteSpace: "nowrap",
@@ -1427,9 +1400,9 @@ function ReelStep({
         {step.span_id && onInspectSpan && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => onInspectSpan(step.span_id)}
-            sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+            sx={{ minWidth: 0, py: 0, color: "text.secondary" }}
           >
             Inspect →
           </Button>
@@ -1462,7 +1435,7 @@ function ReelStep({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: "11px",
+            fontSize: "10px",
             fontWeight: 600,
             color: FAIL_COLOR,
             zIndex: 1,
@@ -1500,7 +1473,7 @@ function ReelStep({
       >
         {header}
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={500}
           color="text.primary"
           sx={{ lineHeight: 1.45, mt: 0.4 }}
@@ -1509,13 +1482,13 @@ function ReelStep({
         </Typography>
 
         {step.evidence_kind === "propagated" && step.evidence_text && (
-          <Typography fontSize="12px" color="text.secondary" sx={{ mt: 0.5 }}>
+          <Typography fontSize="11px" color="text.secondary" sx={{ mt: 0.5 }}>
             {step.evidence_text}
           </Typography>
         )}
 
         {step.evidence_kind === "empty_abort" && step.evidence_text && (
-          <Typography fontSize="12px" color="status.danger.fg" sx={{ mt: 0.5 }}>
+          <Typography fontSize="11px" color="status.danger.fg" sx={{ mt: 0.5 }}>
             {step.evidence_text}
           </Typography>
         )}
@@ -1533,11 +1506,11 @@ function ReelStep({
                     bgcolor: "status.danger.bg",
                   }}
                 >
-                  <Typography fontSize="11px" fontWeight={600} color="status.danger.fg" sx={{ mb: 0.25 }}>
+                  <Typography fontSize="10px" fontWeight={600} color="status.danger.fg" sx={{ mb: 0.25 }}>
                     {step.evidence_error.title}
                   </Typography>
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     color="text.primary"
                     sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", whiteSpace: "pre-wrap", wordBreak: "break-word" }}
                   >
@@ -1566,8 +1539,8 @@ function ReelStep({
       {/* Explicit causal bridge connecting this step -> next step */}
       {!isLast && step.causal_link_to_next && (
         <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.5, pl: 0.5 }}>
-          <Iconify icon="solar:arrow-down-linear" width={12} sx={{ color: "text.disabled", flexShrink: 0 }} />
-          <Typography fontSize="11px" color="text.secondary">
+          <Iconify icon="solar:arrow-down-linear" width={11} sx={{ color: "text.disabled", flexShrink: 0 }} />
+          <Typography fontSize="10px" color="text.secondary">
             {step.causal_link_to_next}
           </Typography>
         </Stack>
@@ -1583,7 +1556,7 @@ function ReelStep({
             border: 0,
             p: 0,
             bgcolor: "transparent",
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.disabled",
             mt: 0.4,
             cursor: "pointer",
@@ -1603,7 +1576,7 @@ function ReelStep({
             borderRadius: "6px",
             bgcolor: "action.hover",
             fontFamily: "ui-monospace, SFMono-Regular, monospace",
-            fontSize: "12px",
+            fontSize: "11px",
             lineHeight: 1.5,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
@@ -1644,7 +1617,7 @@ function BreadcrumbList({
   if (!steps.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
-        <Typography fontSize="12px" color="text.disabled">
+        <Typography fontSize="11px" color="text.disabled">
           No steps available
         </Typography>
       </Box>
@@ -1665,7 +1638,7 @@ function BreadcrumbList({
             <Stack direction="row" alignItems="center" gap={0.6}>
               <Iconify
                 icon="solar:chat-round-line-linear"
-                width={13}
+                width={12}
                 sx={{ color: "text.tertiary", flexShrink: 0 }}
               />
               <Typography typography="s3" fontWeight={600} color="text.secondary">
@@ -1792,7 +1765,7 @@ function ReelColumn({
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: `status.${role}.fg`,
@@ -1805,7 +1778,7 @@ function ReelColumn({
         <Box sx={{ flex: 1 }} />
         {headerMeta && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             color="text.disabled"
             sx={{
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -1834,11 +1807,11 @@ function ReelColumn({
           >
             <Iconify
               icon="solar:file-search-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               sx={{ textAlign: "center" }}
             >
@@ -1875,7 +1848,7 @@ function ViewModeToggle({ value, onChange }) {
           key={opt.v}
           value={opt.v}
           label={opt.label}
-          icon={<Iconify icon={opt.icon} width={12} />}
+          icon={<Iconify icon={opt.icon} width={11} />}
           iconPosition="start"
         />
       ))}
@@ -2044,7 +2017,7 @@ function TraceEvidence({
                     ? "solar:list-linear"
                     : "solar:transfer-horizontal-linear"
                 }
-                width={13}
+                width={12}
               />
             }
             onClick={() => setSplitView((v) => !v)}
@@ -2064,7 +2037,7 @@ function TraceEvidence({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:layers-linear" width={13} />}
+            startIcon={<Iconify icon="solar:layers-linear" width={12} />}
             onClick={() => onInspectSpan(trace?.origin_span_id || null)}
             sx={{
               whiteSpace: "nowrap",
@@ -2128,7 +2101,7 @@ function TraceEvidence({
               }}
             >
               <Typography
-                fontSize="11px"
+                fontSize="10px"
                 fontWeight={500}
                 color="text.tertiary"
                 sx={{ lineHeight: 1.15 }}
@@ -2137,7 +2110,7 @@ function TraceEvidence({
               </Typography>
               <Typography
                 className="telemetry-val"
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={stat.mono ? 400 : 500}
                 color="text.primary"
                 sx={{
@@ -2177,7 +2150,7 @@ function TraceEvidence({
             )
           ) : (
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               sx={{ py: 2, textAlign: "center" }}
             >
@@ -2219,7 +2192,7 @@ function TraceEvidence({
                     >
                       <Stack direction="row" justifyContent="space-between" gap={0.5}>
                         <Typography
-                          fontSize="11px"
+                          fontSize="10px"
                           fontWeight={600}
                           color={
                             lane.is_failure
@@ -2232,17 +2205,17 @@ function TraceEvidence({
                           {idx + 1}. {lane.stage}
                         </Typography>
                         <Typography
-                          fontSize="11px"
+                          fontSize="10px"
                           color="text.tertiary"
                           sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
                         >
                           {lane.span_alias}
                         </Typography>
                       </Stack>
-                      <Typography fontSize="13px" fontWeight={600} color="text.primary" noWrap>
+                      <Typography fontSize="12px" fontWeight={600} color="text.primary" noWrap>
                         {lane.value}
                       </Typography>
-                      <Typography fontSize="11px" color="text.secondary" noWrap>
+                      <Typography fontSize="10px" color="text.secondary" noWrap>
                         {lane.detail}
                       </Typography>
                     </Stack>
@@ -2338,14 +2311,14 @@ function CoOccurringIssues({ issues }) {
           >
             <Stack gap={0} flex={1} minWidth={0}>
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={600}
                 color="text.primary"
                 noWrap
               >
                 {issue.title}
               </Typography>
-              <Typography fontSize="12px" color="text.disabled">
+              <Typography fontSize="11px" color="text.disabled">
                 {issue.type}
               </Typography>
             </Stack>
@@ -2360,7 +2333,7 @@ function CoOccurringIssues({ issues }) {
             />
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
           </Stack>
@@ -2394,7 +2367,7 @@ function RootCauses({ causes }) {
               <Stack gap={0.3} flex={1}>
                 <Stack direction="row" alignItems="baseline" gap={0.5}>
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     fontWeight={600}
                     color="text.primary"
                     sx={{ flexShrink: 0 }}
@@ -2402,7 +2375,7 @@ function RootCauses({ causes }) {
                     Root cause {c.rank}:
                   </Typography>
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     fontWeight={600}
                     color="text.primary"
                   >
@@ -2411,7 +2384,7 @@ function RootCauses({ causes }) {
                 </Stack>
                 {hasDistinctDescription && (
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     color="text.secondary"
                     sx={{ lineHeight: 1.55 }}
                   >
@@ -2456,9 +2429,9 @@ const PRIORITY_META = {
 function RecSectionLabel({ icon, label }) {
   return (
     <Stack direction="row" alignItems="center" gap={0.5} mb={0.65}>
-      <Iconify icon={icon} width={12} sx={{ color: "text.secondary" }} />
+      <Iconify icon={icon} width={11} sx={{ color: "text.secondary" }} />
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={600}
         color="text.secondary"
         sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -2515,7 +2488,7 @@ function RecommendationCard({ rec, rootCauses }) {
               }}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={600}
                 sx={{
                   color: `status.${pm.role}.fg`,
@@ -2527,7 +2500,7 @@ function RecommendationCard({ rec, rootCauses }) {
               </Typography>
             </Box>
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={600}
               color="text.primary"
               noWrap
@@ -2536,7 +2509,7 @@ function RecommendationCard({ rec, rootCauses }) {
             </Typography>
           </Stack>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             color="text.disabled"
             noWrap
             sx={{ mt: 0.2 }}
@@ -2550,7 +2523,7 @@ function RecommendationCard({ rec, rootCauses }) {
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
       </Stack>
@@ -2571,7 +2544,7 @@ function RecommendationCard({ rec, rootCauses }) {
             <Box>
               <RecSectionLabel icon="solar:notes-linear" label="Description" />
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 color="text.primary"
                 sx={{ lineHeight: 1.65 }}
               >
@@ -2596,7 +2569,7 @@ function RecommendationCard({ rec, rootCauses }) {
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.primary"
                   sx={{
                     lineHeight: 1.65,
@@ -2617,7 +2590,7 @@ function RecommendationCard({ rec, rootCauses }) {
                   label="Insights"
                 />
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.primary"
                   sx={{ lineHeight: 1.65 }}
                 >
@@ -2652,7 +2625,7 @@ function RecommendationCard({ rec, rootCauses }) {
                         }}
                       />
                       <Typography
-                        fontSize="12px"
+                        fontSize="11px"
                         color="text.primary"
                         sx={{ lineHeight: 1.6 }}
                       >
@@ -2685,7 +2658,7 @@ function RecommendationCard({ rec, rootCauses }) {
                   }}
                 >
                   <Typography
-                    fontSize="12px"
+                    fontSize="11px"
                     fontWeight={600}
                     color="text.disabled"
                     sx={{ flexShrink: 0, mt: "1px" }}
@@ -2694,7 +2667,7 @@ function RecommendationCard({ rec, rootCauses }) {
                   </Typography>
                   <Stack gap={0.2} minWidth={0}>
                     <Typography
-                      fontSize="12px"
+                      fontSize="11px"
                       fontWeight={600}
                       color="text.primary"
                       noWrap
@@ -2702,7 +2675,7 @@ function RecommendationCard({ rec, rootCauses }) {
                       {linkedCause.title}
                     </Typography>
                     <Typography
-                      fontSize="12px"
+                      fontSize="11px"
                       color="text.secondary"
                       sx={{ lineHeight: 1.55 }}
                     >
@@ -2742,7 +2715,7 @@ Recommendations.propTypes = {
 function DeepAnalysisResults({ rootCauses, recommendations }) {
   if (!rootCauses?.length && !recommendations?.length) {
     return (
-      <Typography fontSize="12px" color="text.disabled" sx={{ py: 1 }}>
+      <Typography fontSize="11px" color="text.disabled" sx={{ py: 1 }}>
         Deep analysis completed but found no issues worth surfacing.
       </Typography>
     );
@@ -2928,10 +2901,10 @@ export default function OverviewTab({
                 {onOpenFix && (
                   <Button
                     size="small"
-                    variant="text"
+                    variant="outlined"
                     onClick={onOpenFix}
-                    endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-                    sx={{ px: 0, minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
+                    endIcon={<Iconify icon="solar:arrow-right-linear" width={12} />}
+                    sx={{ minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
                   >
                     Review & verify fix
                   </Button>
@@ -2947,6 +2920,8 @@ export default function OverviewTab({
         ref={containerRef}
         sx={{
           display: "flex",
+          // On a phone the traces stand above the one that is open.
+          flexDirection: { xs: "column", md: "row" },
           gap: 0,
           minHeight: 540,
           flex: 1,
@@ -2955,8 +2930,10 @@ export default function OverviewTab({
         }}
       >
         <Stack
+          data-testid="issue-traces"
           sx={{
-            width: leftWidth,
+            width: { xs: "100%", md: leftWidth },
+            maxHeight: { xs: 480, md: "none" },
             flexShrink: 0,
             overflow: "hidden",
             border: "1px solid",
@@ -2965,10 +2942,11 @@ export default function OverviewTab({
             bgcolor: "background.paper",
           }}
         >
-          {/* Show chart only when enough volume; otherwise a clean 1-line 7d summary */}
+          {/* Show chart only when enough volume; otherwise a clean 1-line summary
+              of the issue's whole life, which is what both counts are. */}
           <Box sx={{ flexShrink: 0 }}>
             {totalEventsInWindow >= 5 ? (
-              <EventsUsersChart
+              <EventsChart
                 flat
                 data={eventsOverTime}
                 deployMarkers={[]}
@@ -2977,12 +2955,14 @@ export default function OverviewTab({
             ) : (
               <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}>
                 <Typography typography="s3" color="text.tertiary">
-                  Last 7 days
+                  All time
                 </Typography>
                 <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
-                  {repTotal.toLocaleString()} {repTotal === 1 ? "event" : "events"} ·{" "}
-                  {(currentError?.users_affected ?? 1).toLocaleString()}{" "}
-                  {(currentError?.users_affected ?? 1) === 1 ? "user" : "users"}
+                  {repTotal.toLocaleString()} {repTotal === 1 ? "trace" : "traces"}
+                  {currentError?.users_affected > 0 &&
+                    ` · ${currentError.users_affected.toLocaleString()} ${
+                      currentError.users_affected === 1 ? "user" : "users"
+                    }`}
                 </Typography>
               </Stack>
             )}
@@ -2999,14 +2979,14 @@ export default function OverviewTab({
           >
             <Stack direction="row" alignItems="center" justifyContent="space-between" gap={0.75}>
               <Stack direction="row" alignItems="center" gap={0.65}>
-                <Typography fontSize="12px" fontWeight={600} color="text.secondary">
+                <Typography fontSize="11px" fontWeight={600} color="text.secondary">
                   Traces affected
                 </Typography>
                 {isOverviewLoading && !overview ? (
                   <Skeleton width={28} height={14} sx={{ borderRadius: "4px", bgcolor: "action.selected" }} />
                 ) : (
                   <Typography
-                    fontSize="11px"
+                    fontSize="10px"
                     fontWeight={600}
                     sx={{
                       color: "text.secondary",
@@ -3022,14 +3002,15 @@ export default function OverviewTab({
                 )}
               </Stack>
               {onOpenTraces && (
-                <Button
-                  size="small"
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
                   onClick={onOpenTraces}
-                  sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+                  sx={{ fontSize: "11px", color: "text.secondary" }}
                 >
                   All traces →
-                </Button>
+                </Link>
               )}
             </Stack>
 
@@ -3053,13 +3034,19 @@ export default function OverviewTab({
             />
             {repTotal > traces.length && (
               <Stack alignItems="center" sx={{ px: 1.5, py: 1.25 }}>
-                <Typography fontSize="12px" color="text.disabled" sx={{ textAlign: "center" }}>
+                <Typography fontSize="11px" color="text.disabled" sx={{ textAlign: "center" }}>
                   Showing {traces.length} most recent of {repTotal.toLocaleString()}
                 </Typography>
                 {onOpenTraces && (
-                  <Button size="small" variant="text" onClick={onOpenTraces} sx={{ mt: 0.25 }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    underline="always"
+                    onClick={onOpenTraces}
+                    sx={{ mt: 0.25, fontSize: "11px", color: "text.secondary" }}
+                  >
                     Browse all in Traces tab →
-                  </Button>
+                  </Link>
                 )}
               </Stack>
             )}
@@ -3075,6 +3062,7 @@ export default function OverviewTab({
             document.body.style.userSelect = "none";
           }}
           sx={{
+            display: { xs: "none", md: "block" },
             width: 8,
             flexShrink: 0,
             cursor: "col-resize",
@@ -3226,7 +3214,7 @@ export default function OverviewTab({
               </Button>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => {
                   const st = (trace?.omega_deep?.story_steps || []).find(
                     (s) => s.span_alias === claimPopover.prov.reply_alias,

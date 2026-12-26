@@ -26,6 +26,7 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { buildMcpCallLogsHref } from "../calls/mcpAnalyticsData";
 import { FAB_GUTTER_VAR } from "src/sections/common/ux/useFabGutter";
 import { GatewayStatusChip } from "../../components/frame";
 import EventTime from "../../components/EventTime";
@@ -95,6 +96,10 @@ const sentenceCase = (text) =>
 // principal. The card says so; the hashes and IDs stay behind Copy reference.
 const NO_ARGUMENTS =
   "The gateway keeps a fingerprint of this call's arguments, not the arguments themselves.";
+// The server leaves out the arguments of other people's calls for anyone but
+// an Owner or Admin (agentcc/views/mcp_approvals.py).
+const NOT_YOURS =
+  "Only an organization Owner or Admin sees the arguments of other people's calls.";
 // Why the call's arguments are not listed (agentcc/services/
 // mcp_approval_summary.py): plain strings, rendered as text only.
 const NOT_RECORDED =
@@ -253,7 +258,12 @@ function CallSummary({
   pending = false,
   willSend = false,
 }) {
+  const { canEdit } = useGatewayAdmin();
   const call = row?.call;
+  // A summary (requested_by) without its call was withheld from this member. An
+  // Owner or Admin may still approve it, so the text doesn't say otherwise.
+  if (!call && !canEdit && row?.requested_by)
+    return <NotShown text={NOT_YOURS} />;
   if (!call) return <NotShown text={NO_ARGUMENTS} pending={pending} />;
   if (!call.recorded)
     return (
@@ -265,7 +275,7 @@ function CallSummary({
     <Link
       component={RouterLink}
       sx={{ color: "var(--ds-fg-link)" }}
-      to={`${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(call.call_id)}`}
+      to={buildMcpCallLogsHref({ callId: call.call_id })}
     >
       See the full arguments in Tool calls
     </Link>
@@ -324,7 +334,7 @@ CallSummary.propTypes = {
 // that enables the Tool calls tab), as the card's full-arguments link does.
 function UsedCall({ used, toolCalls = false }) {
   if (!used) return null;
-  const href = `${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(used.call_id)}`;
+  const href = buildMcpCallLogsHref({ callId: used.call_id });
   let detail = "Its result was not recorded.";
   if (used.recorded)
     detail = [

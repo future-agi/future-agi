@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "parcelpanel"
-version: "1.0.0"
+version: "1.0.1"
 name: "ParcelPanel"
 description: "Synchronize e-commerce order tracking pages, carrier checkpoints, and customs holds in ParcelPanel."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.parcelpanel.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.parcelpanel.com/"

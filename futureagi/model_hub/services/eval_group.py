@@ -93,6 +93,13 @@ def get_accessible_eval_templates_by_ids(eval_template_ids, organization, worksp
         raise ValueError(
             "One or more eval templates are unavailable for this workspace."
         )
+    # A group is applied to datasets, experiments and tasks, which cannot run a tree.
+    if any(template.eval_type == "dag" for template in templates):
+        raise ValueError(
+            "Decision trees cannot join an eval group. Run them from their own page."
+        )
+    if any(template.eval_type == "remote" for template in templates):
+        raise ValueError("Remote scorers cannot join an eval group.")
     return templates
 
 
@@ -760,4 +767,4 @@ def apply_eval_group_to_experiment(
 
     created_metrics = UserEvalMetric.objects.bulk_create(user_eval_metrics)
     experiment.user_eval_template_ids.add(*created_metrics)
-    return
+    return [str(metric.id) for metric in created_metrics]

@@ -7,25 +7,25 @@ export const SOURCES = Object.freeze([
   {
     id: "sessions",
     label: "Sessions",
-    icon: "mdi:forum-outline",
+    icon: "solar:chat-round-line-linear",
     importable: true,
   },
   {
     id: "traces",
     label: "Traces",
-    icon: "mdi:transit-connection-variant",
+    icon: "solar:routing-2-linear",
     importable: true,
   },
   {
     id: "queue",
     label: "Annotation queue",
-    icon: "mdi:account-check-outline",
+    icon: "solar:user-check-linear",
     importable: true,
   },
   // options-truth L5 G5: Simulation runs (nothing to import yet) and SDK /
   // API (the coming SDK's path; it printed a call this sheet never sends)
   // stay out until they are real.
-  { id: "file", label: "File", icon: "mdi:file-upload-outline" },
+  { id: "file", label: "File", icon: "solar:upload-linear" },
 ]);
 
 export const sourceById = (id) => SOURCES.find((s) => s.id === id) ?? null;

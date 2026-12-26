@@ -482,6 +482,9 @@ export function deriveMethodReadiness({
   const appliedProof =
     applied?.state === "applied" &&
     currentProof(applied, bound, [...ASSET_SCOPE, "setupRevision"], now);
+  // Require real server-side discovery or live health proof — never treat a
+  // static stored `tools` allowlist alone as confirmation that the server is
+  // reachable and serving tools.
   const serverDiscovered =
     !serverUnreachable &&
     (live?.state === "ready" ||
@@ -489,8 +492,10 @@ export function deriveMethodReadiness({
       server?.health === "healthy" ||
       server?.status === "healthy" ||
       server?.discovered === true ||
-      (Number.isFinite(server?.tool_count) && server.tool_count > 0) ||
-      (Array.isArray(server?.tools) && server.tools.length > 0));
+      Boolean(server?.last_discovered_at) ||
+      (server?.reachable !== false &&
+        Number.isFinite(server?.tool_count) &&
+        server.tool_count > 0));
   const confirmed =
     readinessReleased &&
     eligible &&
@@ -687,7 +692,7 @@ const HELD_REASONS = {
   [UNREACHABLE_HOST_REASON]:
     "This app's upstream endpoint is currently unreachable.",
   rest_runtime_not_configured:
-    "This app requires the connectors runtime, which is not configured on this deployment (set AGENTCC_CONNECTORS_RUNTIME_URL).",
+    "This app requires the deployment's connectors runtime, which is not configured yet.",
   managed_not_configured:
     "This managed connector requires platform-managed credentials that are not configured on this deployment.",
 };
@@ -759,7 +764,10 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
   "confluence",
 ]);
 
-function isRestRuntimeUnconfigured(app) {
+export const CONNECTORS_RUNTIME_DOCS_URL =
+  "https://docs.futureagi.com/docs/command-center/features/connectors";
+
+export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
   const reasons = [
     app?.unavailable_reason,
@@ -837,10 +845,33 @@ function ownHeldReason(app) {
 // and can be connected today, and who can open the app itself. Returns
 // { text, instead: [{ id, name }] } with `text` a full sentence that never
 // repeats another held app's wording, or null for an app that is not held.
+export function isOAuthNotBuiltApp(app) {
+  if (!app) return false;
+  if (
+    app.oauth_readiness === "oauth_not_built" ||
+    app.unavailable_reason === "oauth_not_built" ||
+    app.unavailable_reason === "connector_oauth_not_built"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function heldBadgeLabel(app) {
+  if (isRestRuntimeUnconfigured(app)) {
+    return "Requires connectors runtime";
+  }
+  if (isOAuthNotBuiltApp(app)) {
+    return "Not available yet";
+  }
+  return "Not available in this release";
+}
+
 export function heldNextStep(app, apps = [], { canManage = true } = {}) {
   if (appStatus(app) !== APP_STATUS.COMING_SOON) return null;
   const known = HELD_APPS[app.id];
   const gate = HELD_GATES[app.group];
+  const restRuntimeHeld = isRestRuntimeUnconfigured(app);
   const listed = new Map((apps || []).map((item) => [item.id, item]));
   const instead = (known?.instead || [])
     .map((id) => listed.get(id))
@@ -851,12 +882,15 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         (item.providers?.length || item.servers?.length),
     )
     .map((item) => ({ id: item.id, name: item.name }));
-  const opener =
-    isRestRuntimeUnconfigured(app)
-      ? "ask your deployment operator to configure the connectors runtime (AGENTCC_CONNECTORS_RUNTIME_URL)"
-      : gate
-        ? `ask whoever runs this deployment to open ${gate.account} sign-in`
-        : `ask whoever runs this deployment when ${app.name} opens`;
+  const opener = restRuntimeHeld
+    ? canManage
+      ? "configure the connectors runtime by setting AGENTCC_CONNECTORS_RUNTIME_URL"
+      : "ask whoever runs this deployment to configure the connectors runtime"
+    : gate
+      ? `ask whoever runs this deployment to open ${gate.account} sign-in`
+      : `ask whoever runs this deployment when ${app.name} opens`;
+  const docsUrl =
+    restRuntimeHeld && canManage ? CONNECTORS_RUNTIME_DOCS_URL : null;
   const job = known?.job;
   if (!instead.length) {
     return {
@@ -864,14 +898,18 @@ export function heldNextStep(app, apps = [], { canManage = true } = {}) {
         ? `To ${job} with ${app.name}, ${opener}.`
         : `To use ${app.name}, ${opener}.`,
       instead,
+      ...(docsUrl ? { docsUrl } : {}),
     };
   }
   const names = instead.map((item) => item.name).join(" or ");
   return {
     text: canManage
       ? `To ${job} now, connect ${names} instead, or ${opener}.`
-      : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
+      : restRuntimeHeld
+        ? `To ${job} now, an Owner or Admin can connect ${names} instead, or ${opener}.`
+        : `To ${job} now, an Owner or Admin can connect ${names} instead.`,
     instead,
+    ...(docsUrl ? { docsUrl } : {}),
   };
 }
 
@@ -1014,6 +1052,13 @@ export function isManagedInstantApp(app) {
 export function isOneClickOAuthProvider(provider) {
   if (!isSignInCredential(provider?.credential)) return false;
   if (hasUnreachableHost(provider)) return false;
+  if (
+    provider?.oauth_readiness === "oauth_not_built" ||
+    provider?.connect?.reason === "oauth_not_built" ||
+    provider?.connect?.reason === "connector_oauth_not_built"
+  ) {
+    return false;
+  }
   if (provider?.one_click_ready === false) return false;
   const connect = provider?.connect;
   if (!connect || typeof connect !== "object" || Array.isArray(connect)) {
@@ -1031,12 +1076,20 @@ export function isOneClickOAuthProvider(provider) {
 export function isByoOAuthProvider(provider) {
   if (!isSignInCredential(provider?.credential)) return false;
   if (hasUnreachableHost(provider)) return false;
+  if (
+    provider?.oauth_readiness === "oauth_not_built" ||
+    provider?.connect?.reason === "oauth_not_built" ||
+    provider?.connect?.reason === "connector_oauth_not_built"
+  ) {
+    return false;
+  }
   if (provider?.connect?.served === false) return false;
   return !isOneClickOAuthProvider(provider);
 }
 
 export function isOAuthApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (isOAuthNotBuiltApp(app)) return false;
   if (app.supports_one_click_oauth === false) return false;
   if (Array.isArray(app.providers)) {
     return app.providers.some((provider) => isOneClickOAuthProvider(provider));
@@ -1052,6 +1105,7 @@ export function isOAuthApp(app) {
 
 export function isByoOAuthApp(app) {
   if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (isOAuthNotBuiltApp(app)) return false;
   if (isOAuthApp(app)) return false;
   if (Array.isArray(app.providers)) {
     return app.providers.some(
@@ -1091,6 +1145,8 @@ export function hasStructuredAuthCapabilities(app) {
         app.supports_managed_instant === true ||
         app.supports_one_click_oauth === true ||
         app.supports_custom_oauth === true ||
+        app.api_key_only === true ||
+        typeof app.auth_label === "string" ||
         isManagedInstantApp(app)),
   );
 }
@@ -1139,6 +1195,13 @@ export function appAuthBadge(app) {
     };
   }
   if (hasKey) {
+    if (app.api_key_only === true || app.auth_label === "API key only") {
+      return {
+        label: "API key only",
+        variant: "api_key",
+        tooltip: "API key only · OAuth sign-in is not available in this release",
+      };
+    }
     return {
       label: "API Key",
       variant: "api_key",
@@ -1265,13 +1328,64 @@ export function summarizeCatalogCounts(apps) {
       }
     }
   }
+  const uniqueApps = new Set(
+    list.map((app) => canonicalProductKey(app)).filter(Boolean),
+  ).size;
+  const connectionMethods = list.reduce(
+    (sum, app) => sum + (Array.isArray(app?.providers) ? app.providers.length : 0),
+    0,
+  );
   return {
     total: list.length,
+    uniqueApps,
+    connectionMethods,
     connectable,
     comingSoon,
     verified,
     listed: Math.max(0, list.length - verified),
     inlineTools,
+  };
+}
+
+export function summarizeCatalogVariantCounts(apps) {
+  const list = Array.isArray(apps) ? apps : [];
+  const base = summarizeCatalogCounts(list);
+  let connectionMethods = 0;
+  let readyConnectionMethods = 0;
+  const uniqueKeys = new Set();
+
+  for (const app of list) {
+    if (!app) continue;
+    const canonical = app.canonicalId || canonicalProductKey(app);
+    if (canonical) uniqueKeys.add(canonical);
+
+    const providers = Array.isArray(app.providers) ? app.providers : [];
+    const explicitMethods = Array.isArray(app.connectionMethods)
+      ? app.connectionMethods
+      : null;
+
+    if (
+      explicitMethods &&
+      explicitMethods.length > 0 &&
+      explicitMethods.length >= providers.length
+    ) {
+      connectionMethods += explicitMethods.length;
+      readyConnectionMethods += explicitMethods.filter((m) => m?.ready).length;
+    } else if (providers.length > 0) {
+      connectionMethods += providers.length;
+      for (const entry of providers) {
+        if (isProviderMethodReady(app, entry)) {
+          readyConnectionMethods += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    ...base,
+    uniqueApps: uniqueKeys.size || list.length,
+    connectionMethods,
+    readyConnectionMethods,
   };
 }
 
@@ -1471,18 +1585,30 @@ const WORD_CHARS = String.raw`\p{L}\p{M}\p{N}`;
 function searchTerms(search) {
   const query = String(search || "")
     .trim()
+    .replace(/\s+/g, " ")
     .toLowerCase();
   if (!query) return null;
   const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const wordStart = `(?:^|[^${WORD_CHARS}])(${literal})`;
+  const words = nameWords(query);
+  // Normalize spaced or hyphenated compound queries (e.g., "git hub" -> "github")
+  // only when 2+ meaningful tokens (>=2 chars each) form at least 4 characters.
+  const compact =
+    words.length >= 2 &&
+    words.every((w) => w.length >= 2) &&
+    words.join("").length >= 4
+      ? words.join("")
+      : "";
   return {
     query,
+    words,
+    compact,
     word: new RegExp(`${wordStart}(?![${WORD_CHARS}])`, "iu"),
     wordPrefix: new RegExp(wordStart, "iu"),
   };
 }
 
-function matchApp(app, { query, word, wordPrefix }) {
+function matchApp(app, { query, compact, word, wordPrefix }) {
   if (!app) return null;
   const tags = (app.tags || []).filter((tag) => typeof tag === "string");
   const exactTag = tags.find((tag) => tag.toLowerCase() === query);
@@ -1498,6 +1624,17 @@ function matchApp(app, { query, word, wordPrefix }) {
   if (lowerName.startsWith(query)) return match(SEARCH_RANK.NAME_PREFIX);
   if (word.test(name)) return match(SEARCH_RANK.NAME_WORD);
   if (wordPrefix.test(name)) return match(SEARCH_RANK.NAME_WORD_PREFIX);
+  if (compact) {
+    const compactAppName = nameWords(name).join("");
+    if (compactAppName === compact) return match(SEARCH_RANK.NAME_WORD);
+    if (compactAppName.startsWith(compact)) {
+      return match(SEARCH_RANK.NAME_WORD_PREFIX);
+    }
+    const compactId = nameWords(app.id || "").join("");
+    if (compactId && compactId === compact) {
+      return match(SEARCH_RANK.ID, `Matches id: ${app.id}`);
+    }
+  }
 
   const tag = exactTag || tags.find((value) => word.test(value));
   if (tag) return match(SEARCH_RANK.TAG, `Matches tag: ${tag}`);
@@ -1522,8 +1659,27 @@ function matchApp(app, { query, word, wordPrefix }) {
   if (vendor && word.test(vendor)) {
     return match(SEARCH_RANK.VENDOR, `Matches vendor: ${vendor}`);
   }
+  if (Array.isArray(app.variantNames)) {
+    for (const variantName of app.variantNames) {
+      if (!variantName || variantName === name) continue;
+      if (variantName.toLowerCase().startsWith(query)) {
+        return match(SEARCH_RANK.NAME_PREFIX, `Includes method: ${variantName}`);
+      }
+      if (word.test(variantName)) {
+        return match(SEARCH_RANK.NAME_WORD, `Includes method: ${variantName}`);
+      }
+    }
+  }
   if (app.id && word.test(app.id)) {
     return match(SEARCH_RANK.ID, `Matches id: ${app.id}`);
+  }
+  if (Array.isArray(app.variantIds)) {
+    const matchedVariantId = app.variantIds.find(
+      (vid) => vid && vid !== app.id && word.test(vid),
+    );
+    if (matchedVariantId) {
+      return match(SEARCH_RANK.ID, `Matches id: ${matchedVariantId}`);
+    }
   }
 
   const related = RELATED_SEARCH_CATEGORIES.get(query);
@@ -1638,16 +1794,27 @@ export function suggestAppName(apps, filters, readiness) {
   const candidates = scopedApps(apps, filters, readiness);
   if (candidates.some((app) => matchApp(app, terms))) return null;
 
+  const compactQuery = words.join("");
   let best = Math.min(2, Math.floor(length / 4));
   let suggestion = null;
   let tied = false;
   for (const { name } of candidates) {
     const candidate = nameWords(name || "");
-    if (candidate.length !== words.length) continue;
-    const edits = words.reduce(
-      (sum, word, i) => sum + wordEdits(word, candidate[i]),
-      0,
-    );
+    if (!candidate.length) continue;
+    let edits = Infinity;
+    if (candidate.length === words.length) {
+      edits = words.reduce(
+        (sum, word, i) => sum + wordEdits(word, candidate[i]),
+        0,
+      );
+    }
+    if (words.length >= 2 || candidate.length >= 2) {
+      const compactCandidate = candidate.join("");
+      const compactEdits = wordEdits(compactQuery, compactCandidate);
+      if (compactEdits < edits) {
+        edits = compactEdits;
+      }
+    }
     if (edits > best) continue;
     if (edits === best && suggestion !== null) {
       if (suggestion !== name) tied = true;
@@ -1663,9 +1830,15 @@ export function suggestAppName(apps, filters, readiness) {
 // The line by the filter bar: the catalogue's size ("312 apps"), or while a
 // search or filter is on, how much of it the list shows ("Showing 14 of 312
 // apps"). Nothing before the catalogue is read.
-export function appCountText({ total, shown, filtered }) {
+export function appCountText({ total, shown, filtered, complete = true }) {
   if (!total) return "";
   const apps = total === 1 ? "app" : "apps";
+  if (!complete) {
+    if (!filtered) {
+      return `Loading catalog… ${total.toLocaleString()}+ ${apps} loaded`;
+    }
+    return `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}+ ${apps} (loading more…)`;
+  }
   if (!filtered) return `${total} ${apps}`;
   return `Showing ${shown} of ${total} ${apps}`;
 }
@@ -1673,4 +1846,345 @@ export function appCountText({ total, shown, filtered }) {
 // The Connected tab count is per app, before search or facet filtering.
 export function confirmedAppCount(apps, confirmed) {
   return (apps || []).filter(confirmed).length;
+}
+
+
+const VARIANT_SUFFIX_RE =
+  /(?:[-_](?:remote[-_]?mcp|local[-_]?mcp|hosted[-_]?mcp|cloud[-_]?mcp|mcp|local|hosted|remote|api|rest|oauth))+$/i;
+const CLOUD_SUFFIX_RE = /[-_]cloud$/i;
+const VARIANT_NAME_SUFFIX_RE = /\s+(?:remote\s+)?(?:mcp|local|hosted|api|rest)$/i;
+
+export function canonicalProductKey(app) {
+  const id = String(app?.canonicalId || app?.id || "")
+    .trim()
+    .toLowerCase();
+  if (!id) return "";
+  const stripped = id.replace(VARIANT_SUFFIX_RE, "");
+  return stripped || id;
+}
+
+function isProviderMethodReady(app, provider) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (isConnected(app)) return true;
+  if (!provider) return false;
+  if (provider?.connect?.served === false) return false;
+  if (provider?.connect?.served === true) return true;
+  if (isManagedVendorCredential(provider?.credential)) {
+    return (
+      provider?.managed_ready === true ||
+      provider?.credential?.managed_ready === true
+    );
+  }
+  if (isSignInCredential(provider?.credential)) {
+    return signInServed(provider);
+  }
+  const mode = provider?.credential?.mode;
+  return mode === "shared" || mode === "none";
+}
+
+function methodSurfaceLabel(variant, provider) {
+  const id = String(variant?.id || "").toLowerCase();
+  const kind = String(provider?.kind || "").toLowerCase();
+  if (
+    variant?.local_only === true ||
+    variant?.transport === "stdio" ||
+    /[-_]local(?:[-_]|$)/.test(id)
+  ) {
+    return "Local runtime";
+  }
+  if (kind.includes("mcp") || /[-_]mcp$/.test(id)) {
+    return "Hosted MCP";
+  }
+  if (kind === "rest_openapi" || variant?.runtime === "rest") {
+    return "Connectors runtime";
+  }
+  if (isManagedVendorCredential(provider?.credential)) {
+    return "Managed cloud";
+  }
+  return "Gateway connector";
+}
+
+export function describeConnectionMethodRuntime(variant, provider) {
+  if (
+    variant?.status === APP_STATUS.COMING_SOON ||
+    provider?.connect?.served === false
+  ) {
+    return heldReason(variant);
+  }
+  if (isConnected(variant)) {
+    return "Connected and ready via gateway";
+  }
+  const surface = methodSurfaceLabel(variant, provider);
+  if (provider?.credential) {
+    return `${surface} · ${placementText(provider.credential)}`;
+  }
+  if (provider?.auth_type === "oauth2" || provider?.auth_type === "oauth") {
+    return `${surface} · OAuth sign-in`;
+  }
+  return `${surface} · Ready via gateway`;
+}
+
+function methodRank(method) {
+  if (method.status !== APP_STATUS.COMING_SOON && method.ready) return 0;
+  if (method.status !== APP_STATUS.COMING_SOON) return 1;
+  return 2;
+}
+
+function sameVendor(left, right) {
+  const leftName = String(left?.vendor?.name || "")
+    .trim()
+    .toLowerCase();
+  const rightName = String(right?.vendor?.name || "")
+    .trim()
+    .toLowerCase();
+  if (leftName && rightName && leftName === rightName) return true;
+  const leftDomains = new Set(
+    (left?.vendor?.domains || []).map((d) => String(d).toLowerCase()),
+  );
+  return (right?.vendor?.domains || []).some((d) =>
+    leftDomains.has(String(d).toLowerCase()),
+  );
+}
+
+function preferredDisplayName(variants, primary) {
+  const cleanVariant = variants.find(
+    (v) =>
+      v?.status !== APP_STATUS.COMING_SOON &&
+      v?.name &&
+      !VARIANT_NAME_SUFFIX_RE.test(v.name),
+  );
+  if (cleanVariant?.name) return cleanVariant.name;
+  const baseClean = variants.find(
+    (v) => v?.name && !VARIANT_NAME_SUFFIX_RE.test(v.name),
+  );
+  if (baseClean?.name) return baseClean.name;
+  return primary?.name || primary?.id || "";
+}
+
+function buildConnectionMethods(variants, providers) {
+  if (variants.length <= 1 && providers.length > 1) {
+    const single = variants[0];
+    return providers
+      .map((provider) => {
+        const ready = isProviderMethodReady(single, provider);
+        const isHeldProvider =
+          single.status === APP_STATUS.COMING_SOON ||
+          provider?.connect?.served === false;
+        return {
+          id: provider.id || single.id,
+          name: provider.name || authName(provider?.credential) || provider.id,
+          status: isHeldProvider
+            ? APP_STATUS.COMING_SOON
+            : APP_STATUS.AVAILABLE,
+          ready,
+          auth: provider?.credential
+            ? authName(provider.credential)
+            : appAuthText(single),
+          runtime: describeConnectionMethodRuntime(
+            isHeldProvider ? { ...single, status: APP_STATUS.COMING_SOON } : single,
+            provider,
+          ),
+          providerId: provider.id || null,
+        };
+      })
+      .sort((a, b) => methodRank(a) - methodRank(b));
+  }
+
+  return variants
+    .map((variant) => {
+      const primary = currentProvider(variant) || variant.providers?.[0] || null;
+      const ready =
+        variant.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(variant) ||
+          (variant.providers || []).some((p) =>
+            isProviderMethodReady(variant, p),
+          ));
+      return {
+        id: variant.id,
+        name: variant.name || variant.id,
+        status: variant.status || APP_STATUS.AVAILABLE,
+        ready,
+        auth: appAuthText(variant),
+        runtime: describeConnectionMethodRuntime(variant, primary),
+        providerId: primary?.id || null,
+      };
+    })
+    .sort((a, b) => methodRank(a) - methodRank(b));
+}
+
+/**
+ * Group sibling vendor variants (for example `linear` + `linear_mcp` or
+ * `grafana` + `grafana-local`) under one app entry with explicit connection
+ * methods ordered ready-first.
+ */
+export function groupCatalogVariants(apps) {
+  const list = Array.isArray(apps) ? apps.filter(Boolean) : [];
+  if (list.length === 0) return [];
+
+  const byId = new Map(list.map((app) => [String(app.id || "").toLowerCase(), app]));
+  const buckets = new Map();
+  const order = [];
+
+  for (const app of list) {
+    const rawId = String(app.id || "").trim().toLowerCase();
+    const replaced = String(
+      app?.lifecycle?.replacedBy ||
+        app?.lifecycle?.replaced_by ||
+        app?.replacedBy ||
+        app?.replaced_by ||
+        "",
+    )
+      .trim()
+      .toLowerCase();
+    let key =
+      replaced && byId.has(replaced)
+        ? canonicalProductKey(byId.get(replaced))
+        : canonicalProductKey(app);
+    if (!key) continue;
+
+    if (CLOUD_SUFFIX_RE.test(rawId)) {
+      const cloudBase = rawId.replace(CLOUD_SUFFIX_RE, "");
+      const existing = buckets.get(cloudBase);
+      if (existing && sameVendor(existing[0], app)) {
+        key = cloudBase;
+      }
+    }
+
+    if (!buckets.has(key)) {
+      buckets.set(key, [app]);
+      order.push(key);
+    } else {
+      buckets.get(key).push(app);
+    }
+  }
+
+  // Handle `-cloud` variant appearing before its `-local` sibling.
+  for (let i = 0; i < order.length; i += 1) {
+    const key = order[i];
+    if (!CLOUD_SUFFIX_RE.test(key)) continue;
+    const baseKey = key.replace(CLOUD_SUFFIX_RE, "");
+    if (buckets.has(baseKey) && buckets.has(key)) {
+      const target = buckets.get(baseKey);
+      const source = buckets.get(key);
+      if (sameVendor(target[0], source[0])) {
+        target.push(...source);
+        buckets.delete(key);
+      }
+    }
+  }
+
+  const results = [];
+  for (const key of order) {
+    const variants = buckets.get(key);
+    if (!variants) continue;
+
+    if (variants.length === 1) {
+      const only = variants[0];
+      const providers = Array.isArray(only.providers) ? only.providers : [];
+      if (providers.length <= 1) {
+        const primary = currentProvider(only) || providers[0] || null;
+        results.push({
+          ...only,
+          canonicalId: key,
+          variantIds: [only.id],
+          connectionMethods: buildConnectionMethods(variants, providers),
+          ...(primary && !only.connectionMethods ? {} : {}),
+        });
+      } else {
+        results.push({
+          ...only,
+          canonicalId: key,
+          variantIds: [only.id],
+          connectionMethods: buildConnectionMethods(variants, providers),
+        });
+      }
+      continue;
+    }
+
+    // Multiple variants: pick primary variant (ready first, then available, then base).
+    const rankedVariants = [...variants].sort((a, b) => {
+      const aReady =
+        a.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(a) ||
+          (a.providers || []).some((p) => isProviderMethodReady(a, p)));
+      const bReady =
+        b.status !== APP_STATUS.COMING_SOON &&
+        (isConnected(b) ||
+          (b.providers || []).some((p) => isProviderMethodReady(b, p)));
+      const aScore = aReady ? 0 : a.status !== APP_STATUS.COMING_SOON ? 1 : 2;
+      const bScore = bReady ? 0 : b.status !== APP_STATUS.COMING_SOON ? 1 : 2;
+      if (aScore !== bScore) return aScore - bScore;
+      if (String(a.id).toLowerCase() === key) return -1;
+      if (String(b.id).toLowerCase() === key) return 1;
+      return 0;
+    });
+
+    const primary = rankedVariants[0];
+    const seenProviders = new Set();
+    const mergedProviders = [];
+    for (const v of rankedVariants) {
+      for (const p of v.providers || []) {
+        const pid = p?.id || JSON.stringify(p);
+        if (!seenProviders.has(pid)) {
+          seenProviders.add(pid);
+          mergedProviders.push(p);
+        }
+      }
+    }
+
+    const seenServers = new Set();
+    const mergedServers = [];
+    for (const v of rankedVariants) {
+      for (const s of v.servers || []) {
+        const sid = s?.server_id || JSON.stringify(s);
+        if (!seenServers.has(sid)) {
+          seenServers.add(sid);
+          mergedServers.push(s);
+        }
+      }
+    }
+
+    const variantIds = [];
+    const variantNames = [];
+    for (const v of variants) {
+      if (v.id && !variantIds.includes(v.id)) variantIds.push(v.id);
+      if (v.name && !variantNames.includes(v.name)) variantNames.push(v.name);
+    }
+
+    const anyAvailable = variants.some(
+      (v) => v.status !== APP_STATUS.COMING_SOON,
+    );
+    const mergedDescription =
+      primary.description?.trim() ||
+      variants.find((v) => v.description?.trim())?.description ||
+      "";
+    const mergedIcon =
+      primary.icon || variants.find((v) => v.icon)?.icon || undefined;
+    const defaultProviderId =
+      primary.default_provider &&
+      mergedProviders.some((p) => p.id === primary.default_provider)
+        ? primary.default_provider
+        : mergedProviders[0]?.id ?? null;
+
+    results.push({
+      ...primary,
+      name: preferredDisplayName(variants, primary),
+      description: mergedDescription,
+      ...(mergedIcon ? { icon: mergedIcon } : {}),
+      status: anyAvailable
+        ? primary.status === APP_STATUS.COMING_SOON
+          ? APP_STATUS.AVAILABLE
+          : primary.status || APP_STATUS.AVAILABLE
+        : APP_STATUS.COMING_SOON,
+      default_provider: defaultProviderId,
+      providers: mergedProviders,
+      servers: mergedServers,
+      canonicalId: key,
+      variantIds,
+      variantNames,
+      connectionMethods: buildConnectionMethods(variants, mergedProviders),
+    });
+  }
+
+  return results;
 }

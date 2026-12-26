@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "blues-notehub"
-version: "1.0.0"
+version: "1.0.1"
 name: "Blues Notehub"
 description: "Route cellular Notecard telemetry, JSON Notefiles, and cloud integration routes in Blues Notehub."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://dev.blues.io/api-reference/notehub-api/api-introduction/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.blues.io/api-reference/notehub-api/api-introduction/"

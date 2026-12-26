@@ -37,6 +37,17 @@ type Config struct {
 	// resolves (FI_MAX_PROJECT_VERSION_KEYS); the rest stay unversioned.
 	// 0 or below → MaxProjectVersionKeysPerRequest.
 	MaxProjectVersionKeys int `yaml:"max_project_version_keys"`
+	// APISecretPepper and APISecretPeppersRetired verify hmac-sha256$<id>$<hex>
+	// hashes in accounts_orgapikey.secret_key_hash.
+	APISecretPepper         string `yaml:"api_secret_pepper"`
+	APISecretPeppersRetired string `yaml:"api_secret_peppers_retired"`
+}
+
+// ValidateAPISecretPeppers checks that any configured current pepper satisfies
+// the shared minimum length requirement before opening pools or serving OTLP.
+func (c Config) ValidateAPISecretPeppers() error {
+	_, err := newSecretMatcher(c.APISecretPepper, c.APISecretPeppersRetired)
+	return err
 }
 
 // UsageEventsOn reports whether the collector writes usage events: unless

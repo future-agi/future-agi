@@ -95,7 +95,7 @@ export default function DecisionCallPanel({ decision, error }) {
       }}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="mdi:scale-balance" width={16} />
+        <Iconify icon="solar:scale-linear" width={14} />
         <Typography typography="s2" fontWeight="fontWeightSemiBold">
           {`Decision · ${decision.model}`}
         </Typography>
@@ -124,7 +124,7 @@ export default function DecisionCallPanel({ decision, error }) {
             <Button
               size="small"
               sx={{ mt: 0.5 }}
-              startIcon={<Iconify icon="mdi:key-plus" width={14} />}
+              startIcon={<Iconify icon="solar:key-linear" width={13} />}
               onClick={() =>
                 setKeysFor({
                   model_name: decision.model.split("/").pop(),
@@ -186,8 +186,12 @@ export default function DecisionCallPanel({ decision, error }) {
             onClick={() => setRaw((v) => !v)}
             startIcon={
               <Iconify
-                icon={raw ? "mdi:chevron-down" : "mdi:chevron-right"}
-                width={14}
+                icon={
+                  raw
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
+                width={13}
               />
             }
           >
@@ -202,7 +206,7 @@ export default function DecisionCallPanel({ decision, error }) {
                 p: 1,
                 bgcolor: "background.neutral",
                 borderRadius: 0.5,
-                fontSize: 12,
+                fontSize: 11,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
                 maxHeight: 260,

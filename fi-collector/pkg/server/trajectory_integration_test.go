@@ -146,10 +146,9 @@ func (e *liveTrajectoryEnv) project(t *testing.T) string {
 	n := time.Now().UnixNano()
 	pid := fmt.Sprintf("%08x-%04x-4%03x-8%03x-%012x", uint32(n), uint16(n>>32), uint16(n>>8)&0xfff, uint16(n>>20)&0xfff, n&0xffffffffffff)
 	t.Cleanup(func() {
-		ctx := context.Background()
-		iter := e.rdb.Scan(ctx, 0, "traj:seen:"+pid+":*", 100).Iterator()
-		for iter.Next(ctx) {
-			e.rdb.Del(ctx, iter.Val())
+		// Both seen-key layouts (v2 traj:seen:v2:<pid>:... and legacy).
+		if _, err := trajectory.EraseProjectSeenKeys(context.Background(), e.rdb, pid); err != nil {
+			t.Errorf("erase seen keys of %s: %v", pid, err)
 		}
 	})
 	return pid

@@ -166,7 +166,11 @@ vi.mock("./BudgetsConfigTab", () => ({
 }));
 
 vi.mock("./SecurityConfigTab", () => ({
-  default: () => <div>Security tab</div>,
+  default: ({ effectiveLogStorageMode }) => (
+    <div data-testid="security-tab" data-log-storage={effectiveLogStorageMode}>
+      Security tab
+    </div>
+  ),
 }));
 
 vi.mock("./ModelDatabaseConfigTab", () => ({
@@ -247,6 +251,26 @@ describe("OrgConfigEditor", () => {
       else expect(screen.queryByText(GUARDRAILS_OFF_BANNER)).toBeNull();
     },
   );
+
+  it("gives the Security tab the log storage mode in force", () => {
+    client.setQueryData([GATEWAY_CONFIG_QUERY_KEY, "gw-1"], {
+      gateway_log_storage_mode: "raw_050",
+    });
+    render(
+      withQueryClient(
+        <OrgConfigEditor
+          open
+          onClose={vi.fn()}
+          initialConfig={ACTIVE_CONFIG}
+          defaultTab="security"
+        />,
+      ),
+    );
+    expect(screen.getByTestId("security-tab")).toHaveAttribute(
+      "data-log-storage",
+      "raw_050",
+    );
+  });
 
   it("does not report guardrails off while the gateway config is loading", () => {
     get.mockReturnValue(new Promise(() => {}));
@@ -585,6 +609,50 @@ describe("OrgConfigEditor", () => {
       "false",
     );
   });
+});
+
+describe("OrgConfigEditor gateway cache state", () => {
+  it.each([
+    [
+      {
+        cache: { enabled: false },
+        gateway: { status: "healthy", cache_enabled: true },
+      },
+      "true",
+    ],
+    [
+      {
+        cache: { enabled: false },
+        gateway: { status: "healthy", cache_enabled: false },
+      },
+      "false",
+    ],
+    [
+      { cache: { enabled: false }, gateway: { status: "unreachable" } },
+      "undefined",
+    ],
+  ])(
+    "gives the Cache tab the gateway's own cache report when no prop is passed: %j",
+    (gatewayConfig, shown) => {
+      client.setQueryData([GATEWAY_CONFIG_QUERY_KEY, "gw-1"], gatewayConfig);
+      render(
+        withQueryClient(
+          <OrgConfigEditor
+            open
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+            initialConfig={{ cache: { enabled: false } }}
+            isSaving={false}
+            defaultTab={3}
+          />,
+        ),
+      );
+      expect(screen.getByTestId("cache-config-tab-mock")).toHaveAttribute(
+        "data-gateway-cache-enabled",
+        shown,
+      );
+    },
+  );
 });
 
 describe("stored and applied config receipts", () => {

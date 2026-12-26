@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "booking-demand"
-version: "1.0.0"
+version: "1.0.1"
 name: "Booking.com Demand"
 description: "Search global Booking.com stays, compare room blocks, and manage travel orders via Demand API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.booking.com/demand/docs/open-api/demand-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.booking.com/demand/docs/open-api/demand-api"

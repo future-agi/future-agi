@@ -149,8 +149,8 @@ const CustomWaveRecorder = ({ onClose }) => {
           <SvgColor
             src="/assets/icons/ic_close.svg"
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         </IconButton>
@@ -186,15 +186,15 @@ const CustomWaveRecorder = ({ onClose }) => {
             <SvgColor
               src="/assets/icons/components/ic_pause.svg"
               sx={{
-                width: "20px",
-                height: "20px",
+                width: "18px",
+                height: "18px",
               }}
             />
           </ShowComponent>
           <ShowComponent condition={!isRecording}>
             <SvgColor
               src="/assets/icons/navbar/ic_get_started.svg"
-              sx={{ width: "20px", height: "20px" }}
+              sx={{ width: "18px", height: "18px" }}
             />
           </ShowComponent>
         </IconButton>

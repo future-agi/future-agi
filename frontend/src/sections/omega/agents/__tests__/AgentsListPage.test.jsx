@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 
 import { createHostedAgentsApi } from "../api/hostedAgentsApi";
@@ -334,6 +335,29 @@ describe("Agents list page", () => {
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/dashboard/deployments/new",
       );
+    });
+
+    it("does not invite a first deployment when the hosted list was refused", async () => {
+      renderAgents(<AgentsListPage />, {
+        hosted: fakeHosted({
+          list: vi.fn(async () => {
+            throw new OmegaError({ state: OMEGA_STATE.REFUSED, status: 403 });
+          }),
+        }),
+        local: disconnectedLocal(),
+      });
+      const status = await screen.findByTestId(
+        "source-status-hosted",
+        {},
+        { timeout: 8000 },
+      );
+      expect(
+        within(status).getByRole("button", { name: "Retry hosted agents" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-empty")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "New deployment" }),
+      ).not.toBeInTheDocument();
     });
 
     it("offers Clear filters when a filter matches nothing", async () => {

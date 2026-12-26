@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import {
+  useLocation,
   useNavigate,
   useParams,
   useMatch,
@@ -72,11 +73,13 @@ import {
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
 import EmptyState from "../components/EmptyState";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
 import { CONSOLE_COPY } from "../buildEnvironment/build.constants";
 import { subscribeScenarioSelection } from "../buildEnvironment/console/scenarioSelectionBus";
+import { injectComposerScaffold } from "../buildEnvironment/console/composerScaffoldBus";
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
 import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
@@ -97,6 +100,8 @@ import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
+import RlTrainingDrawer from "./rl/RlTrainingDrawer";
+import rlNotReadyReason from "./rl/rlNotReadyReason";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
@@ -407,8 +412,9 @@ export default function EnvironmentWorkspace() {
     env,
     jobQuery.isPending,
   );
-  // Where runs go through the run plan.
-  const planned = source === "harness" && Boolean(env?.versioning?.enabled);
+  // Where runs go through the run plan (every harness environment, whether
+  // versioning is enabled or not).
+  const planned = source === "harness";
   // The review of the unsaved changes; WorkspaceDraftBar keeps it in the URL.
   const [searchParams, setSearchParams] = useSearchParams();
   const changesReviewOpen = searchParams.has("reviewChanges");
@@ -540,28 +546,17 @@ export default function EnvironmentWorkspace() {
       return;
     }
     if (versioningPending) return;
-    if (env?.versioning?.enabled) {
-      runMutation.reset();
-      runRequests.current += 1;
-      setRunDialog({
-        ids,
-        exclude,
-        trials: effectiveTrials,
-        initialPicks,
-        seed,
-        maxCredits,
-        rerun,
-        request: runRequests.current,
-      });
-      return;
-    }
-    runMutation.mutate({
+    runMutation.reset();
+    runRequests.current += 1;
+    setRunDialog({
       ids,
-      trials: effectiveTrials,
-      seed,
       exclude,
+      trials: effectiveTrials,
+      initialPicks,
+      seed,
       maxCredits,
       rerun,
+      request: runRequests.current,
     });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
@@ -609,7 +604,7 @@ export default function EnvironmentWorkspace() {
     setReviewFoldedPlan(false);
   }, [changesReviewOpen, reviewFoldedPlan]);
   const fixChat = useFixInChat(env?.id, {
-    enabled: planned,
+    enabled: source === "harness" && Boolean(env?.versioning?.enabled),
     turns: chat.turns,
     locked: !roleCanRun,
     onOpenPlan: openRunPlan,
@@ -795,7 +790,9 @@ export default function EnvironmentWorkspace() {
           job={designJob.job}
           conversation={designJob.conversation}
           stage={designJob.status?.stage}
-          failure={designJob.status?.failure}
+          failure={
+            designJob.status?.failure ?? designJob.status?.public_failure
+          }
         />
       </Box>
     ) : null;
@@ -872,6 +869,17 @@ export default function EnvironmentWorkspace() {
 
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
+
+  // A message another page left for the builder (Add cases on the launch form):
+  // pinned once the chat is mounted, then dropped so a reload doesn't pin it again.
+  const location = useLocation();
+  const builderMessage = location.state?.builderMessage;
+  const chatMounted = !!env && !executionMatch && !improvementMatch;
+  useEffect(() => {
+    if (!builderMessage || !chatMounted) return;
+    injectComposerScaffold(builderMessage);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [builderMessage, chatMounted, location.pathname, location.search, navigate]);
 
   // Automatic preparation belongs to the existing Runs table. Until the
   // execution exists, it reads the job; it must never invent an execution ID.
@@ -996,7 +1004,7 @@ export default function EnvironmentWorkspace() {
           <Alert
             severity="warning"
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => jobQuery.refetch()}
@@ -1402,12 +1410,25 @@ export default function EnvironmentWorkspace() {
   const renamed = Boolean(env && backed && backedName);
   const addingApprovedSources =
     addingSources && approvedSourceReview?.state !== "accepted";
+  const waitingForCapacity =
+    building &&
+    !stopping &&
+    jobStatus?.capacity_queue?.state === "waiting_for_capacity";
   const displayEnv =
-    renamed || composition || designJob || addingSources
+    renamed || composition || designJob || addingSources || waitingForCapacity
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(waitingForCapacity
+            ? {
+                status: ENV_STATUS.WAITING_FOR_CAPACITY,
+                statusLabel: STATUS_META.waiting_for_capacity.label,
+                statusTooltip: waitingCapacityTooltip(
+                  jobStatus?.capacity_queue?.reason,
+                ),
+              }
+            : {}),
           ...(addingSources
             ? {
                 status: addingApprovedSources
@@ -1429,6 +1450,11 @@ export default function EnvironmentWorkspace() {
             : {}),
         }
       : env;
+  // rl-access and the lock routes exist only with versioning on (they 404 otherwise). The drawer,
+  // the header button and Training runs share it; rl-access itself says whether RL can train here.
+  const rlOn = backed && !locked && Boolean(displayEnv?.versioning?.enabled);
+  // Until the build is ready nothing can lock, so RL shows but stays disabled.
+  const rlBlockedReason = rlNotReadyReason(displayEnv?.buildStatus);
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives
@@ -1549,6 +1575,7 @@ export default function EnvironmentWorkspace() {
       graphData={graphData}
       contractChat={contractChat}
       contractScenarios={contractScenarios}
+      rlTraining={rlOn}
       tabWaits={waitsByTab}
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
@@ -1616,6 +1643,7 @@ export default function EnvironmentWorkspace() {
         )}
         locked={locked}
         backed={source === "harness"}
+        onReviewChanges={openReview}
         onFork={onFork}
         // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
         onStartRun={planned ? openRunPlan : startRun}
@@ -1627,6 +1655,8 @@ export default function EnvironmentWorkspace() {
           undefined
         }
         selectionActive={selectionActive}
+        rlTraining={rlOn}
+        rlBlockedReason={rlBlockedReason}
         scenarioCount={
           backedScenarioCount != null
             ? Math.max(0, backedScenarioCount - unscorable.size)
@@ -1817,6 +1847,7 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialogEl}
+      {rlOn && !rlBlockedReason && <RlTrainingDrawer env={displayEnv} />}
       {backed && (
         <LogsDrawer
           open={buildLogsOpen}

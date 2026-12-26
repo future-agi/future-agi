@@ -40,26 +40,45 @@ func NewPineconeBackend(baseURL, apiKey string, threshold float64, dims int, tim
 	}, nil
 }
 
+var _ TextAwareSemanticBackend = (*PineconeBackend)(nil)
+
 func (p *PineconeBackend) Search(scope string, vector []float32, model string) *SearchResult {
+	return p.search(scope, "", false, vector, model)
+}
+
+// SearchWithText queries Pinecone while requiring an exact match on the prompt's
+// distinctive-token guard. Legacy vectors lacking cache_entity_sig fail closed.
+func (p *PineconeBackend) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
+	return p.search(scope, EntityGuardToken(promptText), true, vector, model)
+}
+
+func (p *PineconeBackend) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
 	nowUnix := time.Now().Unix()
+
+	filter := map[string]interface{}{
+		// Tenant partition: a vector written under another scope (or
+		// before scoping existed) never matches.
+		scopePayloadKey: map[string]interface{}{
+			"$eq": scope,
+		},
+		"model": map[string]interface{}{
+			"$eq": model,
+		},
+		"expires_at": map[string]interface{}{
+			"$gt": nowUnix,
+		},
+	}
+	if checkEntity {
+		filter[entitySigPayloadKey] = map[string]interface{}{
+			"$eq": entitySig,
+		}
+	}
 
 	body := map[string]interface{}{
 		"vector":          vector,
 		"topK":            1,
 		"includeMetadata": true,
-		"filter": map[string]interface{}{
-			// Tenant partition: a vector written under another scope (or
-			// before scoping existed) never matches.
-			scopePayloadKey: map[string]interface{}{
-				"$eq": scope,
-			},
-			"model": map[string]interface{}{
-				"$eq": model,
-			},
-			"expires_at": map[string]interface{}{
-				"$gt": nowUnix,
-			},
-		},
+		"filter":          filter,
 	}
 
 	data, err := json.Marshal(body)
@@ -100,6 +119,12 @@ func (p *PineconeBackend) Search(scope string, vector []float32, model string) *
 	}
 
 	hit := result.Matches[0]
+	if checkEntity {
+		gotSig, ok := hit.Metadata[entitySigPayloadKey].(string)
+		if !ok || gotSig == "" || gotSig != entitySig {
+			return nil
+		}
+	}
 	responseJSON, ok := hit.Metadata["response"].(string)
 	if !ok {
 		return nil
@@ -117,6 +142,15 @@ func (p *PineconeBackend) Search(scope string, vector []float32, model string) *
 }
 
 func (p *PineconeBackend) Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	p.set(scope, key, "", vector, model, resp, ttl)
+}
+
+// SetWithText stores a vector together with the prompt's distinctive-token guard.
+func (p *PineconeBackend) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	p.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
+}
+
+func (p *PineconeBackend) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || resp == nil {
 		return
 	}
@@ -128,18 +162,23 @@ func (p *PineconeBackend) Set(scope, key string, vector []float32, model string,
 
 	expiresAt := time.Now().Add(ttl).Unix()
 
+	metadata := map[string]interface{}{
+		scopePayloadKey: scope,
+		"model":         model,
+		"cache_key":     key,
+		"response":      string(responseJSON),
+		"expires_at":    expiresAt,
+	}
+	if entitySig != "" {
+		metadata[entitySigPayloadKey] = entitySig
+	}
+
 	body := map[string]interface{}{
 		"vectors": []map[string]interface{}{
 			{
-				"id":     key,
-				"values": vector,
-				"metadata": map[string]interface{}{
-					scopePayloadKey: scope,
-					"model":         model,
-					"cache_key":     key,
-					"response":      string(responseJSON),
-					"expires_at":    expiresAt,
-				},
+				"id":       key,
+				"values":   vector,
+				"metadata": metadata,
 			},
 		},
 	}

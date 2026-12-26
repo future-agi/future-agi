@@ -24,12 +24,17 @@ import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infr
 import { useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../hooks/mcpRuntimeState";
+import {
+  isGatewayRuntimeSurfaceOff,
+  isHostedClosed,
+  isHostedDeployment,
+} from "../hooks/hostedAvailability";
 import RuntimeNotice from "../runtimeNotice";
 import CopyField from "../components/CopyField";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import StatTile from "../components/StatTile";
-import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { mcpEndpoint } from "../virtual/virtualServers";
 import {
   getMCPServerId,
@@ -91,7 +96,37 @@ export default function OverviewTab({ gatewayId }) {
   const { data: status, isLoading: statusLoading } = statusQuery;
   const statusError =
     statusQuery.isError || status?.reason === "gateway_unreachable";
-  const runtimeOff = isMCPRuntimeOff(status);
+  const noToolCount = (row) => getMCPServerToolCount(row) == null;
+  // So are they when the gateway reported on no saved server: each row is
+  // then {id, status: "configured"} alone.
+  const countsUnknown =
+    statusError ||
+    (status?.enabled === true &&
+      status.servers?.length > 0 &&
+      status.servers.every((row) => noToolCount(row) && !row.server_id));
+  // A server each person signs in to has no tool count (gateway_admin/mcp.py),
+  // so a total of 0 beside one says nothing.
+  const toolsUnknown =
+    countsUnknown ||
+    (status?.enabled === true &&
+      !Number(status.tools) &&
+      Boolean(status.servers?.some(noToolCount)));
+  const hostedDeployment = isHostedDeployment({
+    status,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const hostedClosed = isHostedClosed({
+    status,
+    isError: statusQuery.isError,
+    isLoading: statusLoading,
+    gatewayHosted: hosted,
+    deploymentModeConfirmed,
+  });
+  const runtimeOff =
+    isMCPRuntimeOff(status) ||
+    isGatewayRuntimeSurfaceOff(status) ||
+    hostedClosed;
   const configQuery = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
@@ -138,7 +173,7 @@ export default function OverviewTab({ gatewayId }) {
   const configUnavailable = configError && !config;
   const serversValue = configUnavailable
     ? "Unavailable"
-    : statusError
+    : countsUnknown
       ? COUNT_UNKNOWN
       : `${healthy} of ${serverIds.length}`;
   const goTab = (slug, extra = "") =>
@@ -155,7 +190,7 @@ export default function OverviewTab({ gatewayId }) {
 
   // The shell normally mounts SavedOverview instead; do not expose live
   // actions if this view retains a deployment-off status during a transition.
-  if (runtimeOff) return <RuntimeNotice />;
+  if (runtimeOff) return <RuntimeNotice hosted={hostedDeployment} status={status} />;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -164,6 +199,7 @@ export default function OverviewTab({ gatewayId }) {
           severity={config ? "warning" : "error"}
           action={
             <Button
+              variant="outlined"
               aria-label="Try loading server configuration again"
               disabled={configQuery.isFetching}
               onClick={() => configQuery.refetch()}
@@ -190,7 +226,7 @@ export default function OverviewTab({ gatewayId }) {
             actionLabel="Add server"
             onAction={canEdit ? () => goTab("servers", "&add=1") : undefined}
           />
-          {catalog && !isGatewayPageHidden("integrations") && (
+          {catalog && !hostedDeployment && !isGatewayPageHidden("integrations") && (
             <Box sx={{ display: "flex", justifyContent: "center" }}>
               <Button
                 variant="outlined"
@@ -206,16 +242,18 @@ export default function OverviewTab({ gatewayId }) {
           <StatTile
             label="Servers"
             value={serversValue}
-            note={configError || statusError ? "Refresh needed" : "healthy"}
+            note={configError || countsUnknown ? "Refresh needed" : "healthy"}
             loading={configLoading || statusLoading}
           />
           <StatTile
             label="Tools"
-            value={statusError ? COUNT_UNKNOWN : Number(status?.tools || 0)}
+            value={toolsUnknown ? COUNT_UNKNOWN : Number(status?.tools || 0)}
             note={
-              statusError
+              countsUnknown
                 ? "Refresh needed"
-                : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
+                : toolsUnknown
+                  ? "Each person signs in"
+                  : `${plural(status?.resources, "resource")}, ${plural(status?.prompts, "prompt")}`
             }
             loading={statusLoading}
           />
@@ -242,7 +280,9 @@ export default function OverviewTab({ gatewayId }) {
           )}
           {explorer && (
             <StatTile
-              label="Tool calls, last 24 h"
+              label={
+                canEdit ? "Tool calls, last 24 h" : "Your tool calls, last 24 h"
+              }
               value={
                 callsError && !firstPage
                   ? "Unavailable"
@@ -274,9 +314,15 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Button variant="text" onClick={() => goTab("servers")}>
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  typography="s2"
+                  onClick={() => goTab("servers")}
+                >
                   All servers
-                </Button>
+                </Link>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -325,7 +371,7 @@ export default function OverviewTab({ gatewayId }) {
                       color="text.secondary"
                       sx={{ overflowWrap: "anywhere" }}
                     >
-                      {`${urlHost(configured[id]?.url)}${row ? ` · ${getMCPServerToolCount(row)} tools` : ""}`}
+                      {`${urlHost(configured[id]?.url)}${getMCPServerToolCount(row) == null ? "" : ` · ${plural(getMCPServerToolCount(row), "tool")}`}`}
                     </Typography>
                     {row?.last_error && (
                       <Typography
@@ -390,9 +436,15 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Button variant="text" onClick={() => goTab("calls")}>
+                  <Link
+                    component="button"
+                    type="button"
+                    underline="always"
+                    typography="s2"
+                    onClick={() => goTab("calls")}
+                  >
                     View all
-                  </Button>
+                  </Link>
                 }
               />
               {callsError && (
@@ -400,6 +452,7 @@ export default function OverviewTab({ gatewayId }) {
                   severity={firstPage ? "warning" : "error"}
                   action={
                     <Button
+                      variant="outlined"
                       aria-label="Try loading tool calls again"
                       disabled={callsQuery.isFetching}
                       onClick={() => callsQuery.refetch()}
@@ -418,7 +471,9 @@ export default function OverviewTab({ gatewayId }) {
               ) : calls.length === 0 ? (
                 !callsError && (
                   <Typography typography="s2" color="text.secondary">
-                    No tool call in the last 24 hours.
+                    {canEdit
+                      ? "No tool call in the last 24 hours."
+                      : `You made no tool call in the last 24 hours. ${OWN_CALLS_ONLY}`}
                   </Typography>
                 )
               ) : (

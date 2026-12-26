@@ -2,11 +2,36 @@ package server
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// The release notes (C40) name the dimensions that stay the caller's. A
+// caller keeps sending those, so the gateway must not drop any of them.
+func TestReleaseNotesCallerMetadataNamesAreNotReserved(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/gateway/release-notes.md")
+	if os.IsNotExist(err) {
+		t.Skip("the release notes are not in this checkout")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lead = "\n- Still yours, although the gateway uses them too:"
+	_, item, found := strings.Cut(string(raw), lead)
+	if !found {
+		t.Fatalf("the release notes have no item %q", strings.TrimSpace(lead))
+	}
+	item, _, _ = strings.Cut(item, "\n- ")
+	// The names are in backticks, so they are the odd parts.
+	for i, name := range strings.Split(item, "`") {
+		if i%2 == 1 && isBlockedMetadataKey(name) {
+			t.Errorf("the release notes say %q stays the caller's, but the gateway drops it", name)
+		}
+	}
+}
 
 func TestIsBlockedMetadataKeyLicenseInspectionAndEdgeCache(t *testing.T) {
 	blocked := []string{

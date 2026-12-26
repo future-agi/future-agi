@@ -16,6 +16,7 @@ import WidgetEditorView, * as editor from "../WidgetEditorView";
 
 const h = vi.hoisted(() => ({
   dashboard: null,
+  dashboardLoading: false,
   workspaceId: "workspace",
   query: { mutate: vi.fn(), reset: vi.fn() },
   write: { mutateAsync: vi.fn(), mutate: vi.fn() },
@@ -29,10 +30,19 @@ const h = vi.hoisted(() => ({
   },
   agents: { data: [] },
   inventory: { filteredAttributes: [], inventoryControlProps: {} },
+  resolveWorkspace: {
+    data: undefined,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  },
 }));
 
 vi.mock("src/hooks/useDashboards", () => ({
-  useDashboardDetail: () => ({ data: h.dashboard, isLoading: false }),
+  useDashboardDetail: () => ({
+    data: h.dashboard,
+    isLoading: h.dashboardLoading,
+  }),
   useDashboardQuery: () => h.query,
   useCreateWidget: () => h.write,
   useUpdateWidget: () => h.write,
@@ -41,6 +51,7 @@ vi.mock("src/hooks/useDashboards", () => ({
   usePropertyCatalog: () => h.catalog,
   useLegacyDashboardMetricsPaginated: () => h.catalog,
   isPropertyCatalogNotReadyError: () => false,
+  useResolveDashboardWorkspace: () => h.resolveWorkspace,
 }));
 vi.mock("react-router-dom", async (original) => ({
   ...(await original()),
@@ -253,6 +264,8 @@ const enableSkillTraces = () => skillTracesFlag.setSkillTracesOverride(true);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.dashboard = null;
+  h.dashboardLoading = false;
   window.history.replaceState(
     {},
     "",
@@ -1434,4 +1447,18 @@ it("paints each horizontal preview bar with its legend dot color", async () => {
     return color;
   });
   expect(new Set(fillColors).size).toBe(2);
+});
+
+it("keeps the editor's inline loading shell while the dashboard is loading", () => {
+  h.dashboard = null;
+  h.dashboardLoading = true;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WidgetEditorView />
+    </QueryClientProvider>,
+  );
+  expect(
+    screen.queryByText("Looking for this dashboard…"),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
 });

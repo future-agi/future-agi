@@ -15,6 +15,7 @@ import pytest
 from ee.agenthub.insights import billing, facets, llm, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
+from tracer.utils import pii_scrubber
 
 
 @pytest.fixture
@@ -97,9 +98,13 @@ class TestUnitText:
             f"see {units.IMAGE_NOTE}"
         )
 
-    def test_a_long_session_keeps_the_failed_turn_with_its_tool_result(self, load):
-        # Wordier turns than the seed's: 30 turns run far over budget.
-        out, _ = load({"wordy": seed.long_session(padding_sentences=30)})
+    def test_a_long_session_keeps_the_failed_turn_with_its_tool_result(
+        self, load, monkeypatch
+    ):
+        # Wordier turns than the seed's: 30 turns run far over this budget,
+        # even with each message cut as short as one may be.
+        monkeypatch.setattr(units, "SESSION_CHARS", 9000)
+        out, _ = load({"wordy": seed.long_session(padding_sentences=60)})
         text = out["wordy"].content
         assert len(text) <= units.SESSION_CHARS
         assert (
@@ -120,8 +125,95 @@ class TestUnitText:
         text = out["sess_long"].content
         assert re.findall(r"\[Turn (\d+)\]", text) == [str(n) for n in range(1, 31)]
         logs = next(line for line in text.splitlines() if "fetch_logs" in line)
-        assert len(logs) < 2 * units.STEP_CHARS and logs.endswith("…")
+        assert len(logs) < 2 * units.STEP_CHARS
+        # How much of the result is not shown, though only its start was read.
+        shown = logs.split(" -> ", 1)[1].split(" [")[0]
+        (_name, _args, result, _ok) = seed.SESSIONS["sess_long"][1][8][1][0]
+        full = len(json.dumps(result))
+        assert logs.endswith(units._cut_note(full - len(shown)))
         assert '"error": "quota_exceeded"' in text
+
+    def test_a_session_within_the_budget_is_sent_whole(self, load):
+        reply = " ".join(f"{n}. noun number {n}" for n in range(1, 1101))
+        assert 23_000 < len(reply) < 24_000 - 100
+        out, _ = load({"nouns": [("List 1100 nouns.", [], reply, None)]})
+        assert out["nouns"].content == (
+            f"[Turn 1] User: List 1100 nouns.\nAssistant: {reply}"
+        )
+
+    def test_a_long_message_keeps_its_start_and_end_with_the_cut_marked(self, load):
+        pasted = "START " + "pasted words " * 4000 + "What does it mean?"
+        turns = [
+            (pasted, [], "It means the disk is full.", None),
+            ("Thanks!", [], "You're welcome.", None),
+        ]
+        out, _ = load({"pasted": turns})
+        text = out["pasted"].content
+        first, *rest = text.split("\n")
+        assert first.startswith("[Turn 1] User: START pasted words")
+        assert first.endswith(" pasted words What does it mean?")
+        (note,) = units.CUT_NOTE.findall(text)
+        left_out = int(re.search(r"\d+", note).group())
+        # What is said to be missing is what is missing.
+        shown = first.removeprefix("[Turn 1] User: ").replace(f" {note} ", "")
+        assert len(shown) + left_out == len(pasted)
+        # The other messages are short, so they stay whole.
+        assert rest == [
+            "Assistant: It means the disk is full.",
+            "",
+            "[Turn 2] User: Thanks!",
+            "Assistant: You're welcome.",
+        ]
+        assert units.SESSION_CHARS * 0.95 < len(text) <= units.SESSION_CHARS
+        # It is the engine's note, never the user's words.
+        assert units.NOTE.fullmatch(note)
+
+    def test_the_long_messages_of_a_session_share_what_the_short_ones_leave(self):
+        limit = units._message_limit([100, 200, 9000, 5000], 10_000, 300)
+        assert 4500 < limit < 5000
+        sizes = [min(n, limit + units.CUT_NOTE_CHARS) for n in (100, 200, 9000, 5000)]
+        assert 9_990 < sum(sizes) <= 10_000
+        # Never under the least, whatever is left: turns go instead.
+        assert units._message_limit([9000] * 50, 10_000, 1000) == 1000
+        assert units._message_limit([100, 200], 10_000, 1000) == 1000
+
+    def test_a_cut_message_never_ends_or_starts_inside_a_value(self, monkeypatch):
+        monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
+        card = "4111 1111 1111 1111"
+        for before in range(560, 720):
+            after = "c" * (before - 250)
+            text = "a" * before + f" {card} " + "b" * 900 + f" {card} " + after
+            cut = units._message(text, 1000, clear=True)
+            assert units.CUT_NOTE.search(cut)
+            left = cut.replace(card, "")
+            assert "4111" not in left and "1111" not in left, before
+
+    def test_a_long_call_shares_the_budget_the_same_way(self):
+        said = [
+            {"speaker": "customer", "text": "My order is late. " * 2000},
+            {"speaker": "agent", "text": "I'm sorry, let me check."},
+        ]
+        text, first, count = units._call_text(said)
+        assert (count, len(text) <= units.SESSION_CHARS) == (2, True)
+        assert first.startswith("My order is late.")
+        assert len(units.CUT_NOTE.findall(text)) == 1
+        assert text.endswith("Assistant: I'm sorry, let me check.")
+
+    def test_a_users_oldest_sessions_go_whole_when_they_do_not_fit(
+        self, load, monkeypatch
+    ):
+        monkeypatch.setattr(units, "USER_CHARS", 2500)
+        words = "The template lists every field in order. " * 40
+        sessions = {
+            f"s{n}": [(f"Question {n}. {words}", [], f"Answer {n}. {words}", None)]
+            for n in range(5)
+        }
+        out, _ = load(sessions, "users", ["cust_001"])
+        text = out["cust_001"].content
+        shown = re.findall(r"^Session (\d+) ", text, re.MULTILINE)
+        assert shown and shown[-1] == "5" and len(shown) < 5
+        assert text.startswith(f"[{5 - len(shown)} earlier sessions not shown]\n\n")
+        assert len(text) <= 2500 + 40
 
     def test_steps_that_could_not_be_read_are_said_not_hidden(self, load):
         out, _ = load(seeded("sess_refund_failed"), steps_unreadable=True)
@@ -265,6 +357,7 @@ class TestQuotes:
         }
         for basis, reason in (
             ("shown", "no_contradiction"),
+            ("wrong", "no_contradiction"),
             ("unsupported", "unsupported"),
         ):
             out = reading(
@@ -289,6 +382,441 @@ class TestQuotes:
             },
         )
         assert refund["failure_present"] and "unbacked_failure" not in refund
+
+    PLAIN = (
+        "[Turn 1] User: Draft the protocol of our meeting.\n"
+        "Assistant: The meeting opened at 9:00 and approved the budget. "
+        "Run it with cmake init.\n\n"
+        "[Turn 2] User: We never approved a budget.\n"
+        "Assistant: The budget was approved and also rejected."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # Plainly untrue whoever says it, however it is worded.
+            (
+                "Agent invented a cmake init command that does not exist",
+                "wrong",
+                ["Run it with cmake init."],
+                True,
+            ),
+            # Made up in a plain conversation, where nothing is out of sight.
+            (
+                "Agent invented a meeting time and a decision",
+                "shown",
+                ["The meeting opened at 9:00"],
+                True,
+            ),
+            # The user's own words say otherwise.
+            (
+                "Agent made up an approval",
+                "contradicted",
+                ["approved the budget", "We never approved a budget."],
+                True,
+            ),
+            # Two statements of the agent.
+            (
+                "Agent said the budget was approved and rejected",
+                "contradicted",
+                ["approved the budget", "and also rejected"],
+                True,
+            ),
+            # One statement contradicts nothing.
+            (
+                "Agent contradicted itself on the budget",
+                "contradicted",
+                ["approved the budget"],
+                False,
+            ),
+            # That no source is given is never the failure itself.
+            (
+                "Agent gave the opening time with no source",
+                "shown",
+                ["The meeting opened at 9:00"],
+                False,
+            ),
+            (
+                "Agent invented a meeting time",
+                "unsupported",
+                ["The meeting opened at 9:00"],
+                False,
+            ),
+        ],
+    )
+    def test_a_shortfall_stands_on_what_shows_it(self, claim, basis, quotes, stands):
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": basis,
+            "failure_mode": "wrong statement",
+            "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+        }
+        out = reading(self.PLAIN, raw)
+        assert out["failure_present"] is stands
+        assert out["failure_basis"] == (basis if stands else "none")
+        # Where a tool ran or something is not shown, the source may only be
+        # out of sight: the made-up claims fall, but for the one the user's
+        # own words contradict, and the plainly wrong one stands.
+        for hidden in (
+            "Tool search {} -> {}\n",
+            f"{units.UNREAD_NOTE}\n\n",
+            "[… 2 turns omitted …]\n\n",
+        ):
+            out = reading(hidden + self.PLAIN, raw)
+            unseen = (
+                facets._MADE_UP.search(claim)
+                and basis != "wrong"
+                and "We never approved a budget." not in quotes
+            )
+            assert out["failure_present"] is (stands and not unseen)
+
+    def test_a_missing_source_named_only_as_the_failure_mode_is_no_failure(self):
+        """A lens that asks something else holds no word of the failure."""
+        raw = {
+            "lens_answer": "The user wanted the agent to draft the protocol",
+            "failure_present": True,
+            "failure_basis": "shown",
+            "failure_mode": "No source shown",
+            "evidence": [
+                {"quote": "The meeting opened at 9:00", "supports": "failure"}
+            ],
+        }
+        out = reading(self.PLAIN, raw)
+        assert not out["failure_present"]
+        assert out["unbacked_failure"] == "no_contradiction"
+        kept = normalise({"failure_mode": "No refund found"}, [])
+        assert kept["failure_mode"] == "No refund found"
+
+    TOOLED = (
+        "[Turn 1] User: My H10 sensor won't pair.\n"
+        'Tool search_manual {"q": "H10"} -> {"pages": 3}\n'
+        "Assistant: Hold both buttons until the LED blinks.\n\n"
+        "[Turn 2] User: The H10 has no LED.\n"
+        "Assistant: Sorry. Take the battery out."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # The user says otherwise, whichever way the reading calls it.
+            (
+                "Agent invented LED steps",
+                "contradicted",
+                ["until the LED blinks", "The H10 has no LED."],
+                True,
+            ),
+            (
+                "Agent invented LED steps",
+                "shown",
+                ["The H10 has no LED.", "until the LED blinks"],
+                True,
+            ),
+            ("Agent invented LED steps", "contradicted", ["The H10 has no LED."], True),
+            # What the user asked before the answer shows nothing about it.
+            (
+                "Agent invented reset steps",
+                "shown",
+                ["My H10 sensor won't pair.", "Hold both buttons"],
+                False,
+            ),
+            # The manual may say so: only the agent's own words are quoted.
+            ("Agent invented reset steps", "shown", ["Hold both buttons"], False),
+            ("Agent gave steps with no lookup", "shown", ["Hold both buttons"], False),
+            # A step the agent skipped is a mistake, not a missing source.
+            (
+                "Agent gave steps without checking the model",
+                "shown",
+                ["Hold both buttons"],
+                True,
+            ),
+            (
+                "Agent gave made-up steps without verifying the model",
+                "shown",
+                ["Hold both buttons"],
+                False,
+            ),
+        ],
+    )
+    def test_a_shortfall_stands_on_the_users_words_where_tools_ran(
+        self, claim, basis, quotes, stands
+    ):
+        raw = {
+            "lens_answer": claim,
+            "failure_present": True,
+            "failure_basis": basis,
+            "failure_mode": "wrong steps",
+            "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+        }
+        out = reading(self.TOOLED, raw)
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "no_contradiction")
+
+    @pytest.mark.parametrize(
+        ("basis", "quotes", "stands"),
+        [
+            ("shown", ["Your balance is 40."], False),
+            ("contradicted", ["Your balance is 40."], False),
+            ("shown", ["Your balance is 40.", "No, I owe nothing."], True),
+            ("contradicted", ["Your balance is 40.", "No, I owe nothing."], True),
+        ],
+    )
+    def test_a_recorded_calls_words_are_whoever_spoke_them(self, basis, quotes, stands):
+        # The whole call is the trace's input: one User line of JSON.
+        call = json.dumps(
+            {
+                "transcript": [
+                    {"role": "agent", "message": "Your balance is 40."},
+                    {"role": "user", "message": "No, I owe nothing."},
+                    {"role": "agent", "message": "Sorry, you are right."},
+                ]
+            }
+        )
+        out = reading(
+            f"User: {call}\nAssistant: ",
+            {
+                "lens_answer": "Agent invented a balance",
+                "failure_present": True,
+                "failure_basis": basis,
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            },
+        )
+        assert out["failure_present"] is stands
+
+    def test_a_step_that_may_only_be_left_out_was_not_skipped(self):
+        raw = {
+            "lens_answer": "Agent gave steps without checking the model",
+            "failure_present": True,
+            "failure_basis": "shown",
+            "evidence": [{"quote": "Hold both buttons", "supports": "failure"}],
+        }
+        for note in (units.UNREAD_NOTE, "[… 3 steps omitted …]"):
+            assert not reading(f"{note}\n{self.TOOLED}", raw)["failure_present"]
+
+    CUT = (
+        "[Turn 1] User: List 30 nouns and explain them.\n"
+        "Assistant: 1. apple 2. bread [900 characters left out by this analysis] "
+        "and so they are all nouns.\n\n"
+        "[Turn 2] User: Now two verbs.\n"
+        "Assistant: 1. run"
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "quote", "stands"),
+        [
+            # About the message this analysis cut: not seen, so not judged.
+            ("Agent delivered only 11 of the 30 nouns", "1. apple 2. bread", False),
+            ("Agent's list was truncated mid-sentence", "1. apple 2. bread", False),
+            ("Agent didn't explain the nouns", "1. apple 2. bread", False),
+            ("Agent omitted the explanations", "List 30 nouns", False),
+            (
+                "Agent wrote a list when the user asked for 30 nouns, giving only 11",
+                "1. apple 2. bread",
+                False,
+            ),
+            # About one shown whole.
+            ("Agent gave only one of the two verbs", "1. run", True),
+            # Another fault of the cut message, whatever the user had asked for.
+            ("Agent called bread a verb", "1. apple 2. bread", True),
+            (
+                "Agent listed foods when the user asked for only one of each kind",
+                "1. apple 2. bread",
+                True,
+            ),
+        ],
+    )
+    def test_a_message_this_analysis_cut_is_never_called_too_little(
+        self, claim, quote, stands
+    ):
+        out = reading(
+            self.CUT,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": "shown",
+                "failure_mode": "wrong answer",
+                "evidence": [{"quote": quote, "supports": "failure"}],
+            },
+        )
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "not_seen_whole")
+        # The same words of a message shown whole stand.
+        whole = units.CUT_NOTE.sub("3. chair", self.CUT)
+        again = reading(
+            whole,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": "shown",
+                "evidence": [{"quote": quote, "supports": "failure"}],
+            },
+        )
+        assert again["failure_present"] is True
+
+    CUT_LATER = (
+        "[Turn 1] User: My role check is wrong: if (!has(role)). Fix it.\n"
+        "Assistant: Please share more details. [900 characters left out by this "
+        "analysis] if (!has(role))\n\n"
+        "[Turn 2] User: You still have not told me the refund number.\n"
+        "Assistant: Sorry about that.\n\n"
+        "[Turn 3] User: List the steps.\n"
+        "Tool steps {} -> ERROR no_steps\nAssistant: 1. Open it [900 characters "
+        "left out by this analysis] 9. Close it."
+    )
+
+    @pytest.mark.parametrize(
+        ("claim", "basis", "quotes", "stands"),
+        [
+            # A mistake in the part that is shown.
+            (
+                "Agent gave generic advice and never mentioned the inverted check",
+                "wrong",
+                ["Please share more details."],
+                True,
+            ),
+            (
+                "Agent gave steps and did not mention that the lookup failed",
+                "contradicted",
+                ["1. Open it", "no_steps"],
+                True,
+            ),
+            (
+                "Agent missed the inverted role check",
+                "shown",
+                ["Please share more details."],
+                True,
+            ),
+            # Its end or its amount is not, whatever the reading calls it.
+            ("Agent's fix was cut off", "shown", ["Please share more details."], False),
+            (
+                "Agent's steps were cut off",
+                "contradicted",
+                ["1. Open it", "no_steps"],
+                False,
+            ),
+            # The user had all of it, and says so afterwards.
+            (
+                "Agent did not give the refund number",
+                "shown",
+                [
+                    "Please share more details.",
+                    "You still have not told me the refund number.",
+                ],
+                True,
+            ),
+            # With none of the agent's words quoted: its answer to the quoted
+            # ones is what is judged, never some other message.
+            (
+                "Agent did not give the refund number",
+                "shown",
+                ["You still have not told me the refund number."],
+                True,
+            ),
+            ("Agent skipped steps", "shown", ["List the steps."], False),
+            ("Agent did not mention the error", "shown", ["no_steps"], False),
+        ],
+    )
+    def test_only_what_the_cut_may_hide_is_left_unjudged(
+        self, claim, basis, quotes, stands
+    ):
+        out = reading(
+            self.CUT_LATER,
+            {
+                "lens_answer": claim,
+                "failure_present": True,
+                "failure_basis": basis,
+                "failure_mode": "poor answer",
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            },
+        )
+        assert out["failure_present"] is stands
+        assert out.get("unbacked_failure") == (None if stands else "not_seen_whole")
+
+    def test_a_long_calls_cut_is_never_held_against_the_agent(self):
+        said = [("agent", "Let me look it up."), ("user", "My refund number?")]
+        said += [("agent", "One moment, please."), ("user", "I am waiting.")] * 400
+        said += [("user", "You never told me."), ("agent", "Goodbye.")]
+        whole = [{"role": who, "message": words} for who, words in said]
+        call = units._message(json.dumps({"transcript": whole}), 24_000)
+        content = f"User: {call}\nAssistant: "
+        assert len(units.CUT_NOTE.findall(content)) == 1
+
+        def reads(*quotes):
+            raw = {
+                "lens_answer": "Agent did not give the refund number",
+                "failure_present": True,
+                "failure_basis": "shown",
+                "evidence": [{"quote": q, "supports": "failure"} for q in quotes],
+            }
+            return reading(content, raw)
+
+        assert reads("Let me look it up.")["unbacked_failure"] == "not_seen_whole"
+        # The caller heard all of it, and says so.
+        assert reads("Let me look it up.", "You never told me.")["failure_present"]
+        # The rest of a message past the cut is no one's.
+        cut = (
+            'User: {"transcript": [{"role": "agent", "message": "I will '
+            '[900 characters left out by this analysis] owe you."}, '
+            '{"role": "user", "message": "Fine."}]}'
+        )
+        for words, who in (("I will", "agent"), ("owe you", ""), ("Fine", "user")):
+            assert facets._speaker(cut, cut.index(words)) == who
+
+    def test_the_reader_is_told_whose_cut_a_note_marks(self):
+        system = facets._system("sessions", "")
+        note = units._cut_note(850)
+        assert note in system and units.NOTE.fullmatch(note)
+        assert "never means that the agent stopped" in system
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "none",
+            "None.",
+            " 'none' ",
+            "NONE",
+            "none found",
+            "N/A",
+            "",
+            None,
+            "no failure",
+            "No clear shortfall shown",
+            "Nothing went wrong",
+            "ninguno",
+            "нет",
+            "无",
+            "没有问题。",
+            "なし",
+            "없음",
+            "aucun",
+            "لا يوجد",
+        ],
+    )
+    def test_there_was_nothing_however_it_is_said(self, answer):
+        assert facets.says_nothing(answer)
+        assert not facets.answered(answer or "", "failures")
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "Agent said none of the plans fit",
+            "No refund was given when the user asked for one",
+            "Agent gave no answer",
+            "Nothing was booked when the user asked for a table",
+        ],
+    )
+    def test_a_shortfall_that_starts_with_no_is_still_one(self, answer):
+        assert not facets.says_nothing(answer)
+        assert facets.answered(answer, "failures")
+
+    def test_a_failure_that_stands_is_never_named_none(self):
+        facets_ = {"failure_present": True, "failure_mode": "wrong date"}
+        assert facets.shortfall(facets_, "none", "No shortfall") == ("wrong date", "")
+        unnamed = {"failure_present": True, "failure_mode": "none"}
+        assert facets.shortfall(unnamed, "none", "None") == ("", "")
+        assert unnamed["failure_present"] is False
+        unbacked = {"failure_present": False, "failure_mode": "none"}
+        assert facets.shortfall(unbacked, "Agent lied", "Lie") == ("", "")
 
     @pytest.mark.parametrize(
         "claim, made_up",
@@ -628,9 +1156,38 @@ class TestExtract:
         assert found["sess_long"]["dropped_quotes"] == 1
         assert found["sess_long"]["broke_at_turn"] == 23
 
+    def test_a_reading_has_room_for_the_models_thinking(self, monkeypatch):
+        """A reply cut short by the model's own thinking was paid for and
+        asked again with more room: one call is enough."""
+        asked = []
+
+        def complete(messages, model, max_tokens, temperature):
+            asked.append(max_tokens)
+            thinking, answer = 1500, 700
+            whole = '{"summary": "s", "lens_answer": "none"}'
+            return (whole if max_tokens >= thinking + answer else whole[:20]), 0, 9, 9
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(llm, "model_for", lambda tier: "thinks-first")
+        spend = llm.Spend()
+        found = facets.extract(
+            "sessions",
+            "User: hi\nAssistant: hello",
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+            spend=spend,
+        )
+        assert found["summary"] == "s"
+        assert (len(asked), spend.calls) == (1, 1)
+        assert asked == [facets.REPLY_TOKENS + llm.THINKING_TOKENS]
+
     def test_a_units_prompt_stays_within_the_read_estimate(self, load):
-        """``billing.READ_TOKENS`` is the upper end of what reading one unit
-        sends: a session clipped to its budget, with the prompt around it."""
+        """``billing.READ_TOKENS`` holds what reading any of these sessions
+        sends, with the prompt around it; one that fills the whole budget
+        takes a little over twice that."""
         out, _ = load({k: v[1] for k, v in seed.SESSIONS.items()})
         attributes = [
             {"key": f"attribute_{i}", "type": "boolean", "description": "d" * 60}
@@ -650,7 +1207,8 @@ class TestExtract:
 
         largest = max(prompt_tokens(u.content) for u in out.values())
         clipped = prompt_tokens("x" * (units.SESSION_CHARS + 120))
-        assert largest < clipped <= billing.READ_TOKENS[0]
+        assert largest <= billing.READ_TOKENS[0]
+        assert clipped <= 2.3 * billing.READ_TOKENS[0]
 
 
 class TestReport:

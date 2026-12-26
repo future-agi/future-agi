@@ -235,7 +235,7 @@ def test_cancelled_caller_does_not_free_an_active_inference_slot(monkeypatch):
         def request(name):
             payload: dict[str, Any] = {"text": "hello"}
             if name == "huggingface":
-                payload["model_params"] = {"model": "example"}
+                payload["model_params"] = {"model": "all-mpnet-base-v2"}
             url = f"/model/v1/infer/{name}"
             return asyncio.create_task(cli.post(url, json=payload))
 

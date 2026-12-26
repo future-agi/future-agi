@@ -56,7 +56,7 @@ function AddToFeedBackModal({ open, handleClose, setOpenSubmitFeedback }) {
           }}
         >
           <Typography
-            sx={{ fontWeight: 600, fontSize: "16px", color: "text.primary" }}
+            sx={{ fontWeight: 600, fontSize: "14px", color: "text.primary" }}
           >
             Feedbacks for Auto Learning
           </Typography>
@@ -64,7 +64,7 @@ function AddToFeedBackModal({ open, handleClose, setOpenSubmitFeedback }) {
             <Iconify
               icon="solar:close-linear"
               color="text.primary"
-              width={20}
+              width={18}
             />
           </IconButton>
         </Box>
@@ -95,7 +95,7 @@ function AddToFeedBackModal({ open, handleClose, setOpenSubmitFeedback }) {
             <Typography variant="body2" sx={{ color: "text.primary" }}>
               <Iconify
                 icon="mdi:circle-medium"
-                width={12}
+                width={11}
                 color="text.primary"
               />
               Lack of actual content in question, context, and answer fields;
@@ -104,7 +104,7 @@ function AddToFeedBackModal({ open, handleClose, setOpenSubmitFeedback }) {
             <Typography variant="body2" sx={{ color: "text.primary" }}>
               <Iconify
                 icon="mdi:circle-medium"
-                width={12}
+                width={11}
                 color="text.primary"
               />
               Inability to assess relevance, accuracy, or alignment with
@@ -118,7 +118,7 @@ function AddToFeedBackModal({ open, handleClose, setOpenSubmitFeedback }) {
         <Box sx={{ pb: 2, pt: 1 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               color: "text.primary",
               mb: 1,
@@ -232,7 +232,7 @@ export function SubmitFeedBackModal({
           }}
         >
           <Typography
-            sx={{ fontWeight: 600, fontSize: "16px", color: "text.primary" }}
+            sx={{ fontWeight: 600, fontSize: "14px", color: "text.primary" }}
           >
             Your feedback is submitted
           </Typography>
@@ -240,7 +240,7 @@ export function SubmitFeedBackModal({
             <Iconify
               icon="solar:close-linear"
               color="text.primary"
-              width={20}
+              width={18}
             />
           </IconButton>
         </Box>
@@ -265,10 +265,10 @@ export function SubmitFeedBackModal({
             <Typography
               variant="s3"
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.primary",
                 mb: 1,
-                lineHeight: "22px",
+                lineHeight: "20px",
               }}
             >
               Measure whether the LLM’s response is supported by (or baked in)

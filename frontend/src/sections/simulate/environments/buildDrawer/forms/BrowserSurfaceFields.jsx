@@ -149,7 +149,7 @@ function FieldGroup({ label, hint, children }) {
       </Typography>
       {children}
       {hint ? (
-        <Typography sx={{ fontSize: 11, color: "text.secondary", mt: 0.5 }}>
+        <Typography sx={{ fontSize: 10, color: "text.secondary", mt: 0.5 }}>
           {hint}
         </Typography>
       ) : null}
@@ -261,11 +261,11 @@ export default function BrowserSurfaceFields({ value, onChange }) {
               aria-label="Works by"
             >
               <ToggleButton value="page" data-testid="works-by-page">
-                <Iconify icon="solar:global-linear" width={15} sx={{ mr: 0.75 }} />
+                <Iconify icon="solar:global-linear" width={14} sx={{ mr: 0.75 }} />
                 Page (Browser)
               </ToggleButton>
               <ToggleButton value="screen" data-testid="works-by-screen">
-                <Iconify icon="solar:monitor-linear" width={15} sx={{ mr: 0.75 }} />
+                <Iconify icon="solar:monitor-linear" width={14} sx={{ mr: 0.75 }} />
                 Screen (Computer use)
               </ToggleButton>
             </ToggleButtonGroup>

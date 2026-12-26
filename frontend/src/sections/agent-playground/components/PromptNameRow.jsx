@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
-import { Stack } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
 import { useWatch, useFormContext } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { EnhancedFormSelectField } from "src/components/FormSelectField/FormSelectField";
@@ -9,6 +9,7 @@ import {
   useGetPromptVersionsInfinite,
   useGetPromptVersionDetail,
 } from "src/api/agent-playground/agent-playground";
+import { isPromptGone } from "src/api/agent-playground/promptGone";
 import { mapVersionToFormConfig } from "../utils/promptVersionUtils";
 
 export default function PromptNameRow({ control }) {
@@ -30,7 +31,10 @@ export default function PromptNameRow({ control }) {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isError: versionsFailed,
+    error: versionsError,
   } = useGetPromptVersionsInfinite(promptTemplateId);
+  const promptGone = isPromptGone(versionsError);
 
   // Flatten all loaded pages into a single versions array
   const versions = useMemo(
@@ -45,10 +49,21 @@ export default function PromptNameRow({ control }) {
   );
 
   // Fetch selected version individually when it's not in the loaded pages
-  const { data: selectedVersionDetail } = useGetPromptVersionDetail(
-    selectedVersion,
-    { enabled: !!selectedVersion && !selectedInList },
-  );
+  const {
+    data: selectedVersionDetail,
+    error: selectedVersionError,
+    isLoading: selectedVersionLoading,
+  } = useGetPromptVersionDetail(selectedVersion, {
+    enabled: !!selectedVersion && !selectedInList && !promptGone,
+  });
+
+  // A saved version keeps the step of a deleted prompt, with its text.
+  let versionsNote = null;
+  if (!selectedInList && (promptGone || isPromptGone(selectedVersionError)))
+    versionsNote =
+      "This prompt was deleted from Prompts. The step keeps the text saved in it, and runs use that text.";
+  else if (versionsFailed && !selectedVersionLoading)
+    versionsNote = "Couldn't load the versions of this prompt.";
 
   // Build options — prepend selected version from detail fetch if not in list
   const versionOptions = useMemo(() => {
@@ -111,7 +126,7 @@ export default function PromptNameRow({ control }) {
       },
     );
     setValue("messages", formConfig.messages, { shouldDirty: true });
-    setValue("templateFormat", formConfig.templateFormat, {
+    setValue("templateFormat", formConfig.templateFormat || "mustache", {
       shouldDirty: true,
     });
     setValue("outputFormat", formConfig.outputFormat || "string", {
@@ -133,34 +148,41 @@ export default function PromptNameRow({ control }) {
   );
 
   return (
-    <Stack direction="row" gap={1} alignItems="center">
-      <FormTextFieldV2
-        fullWidth
-        size="small"
-        control={control}
-        fieldName="name"
-        label="Prompt Name"
-        required
-        rules={{ required: "Prompt name is required" }}
-        onChange={handleNameTransformation}
-        sx={{ "& .MuiInputBase-root": { height: "32px" } }}
-      />
-      {versionOptions.length > 0 && (
-        <EnhancedFormSelectField
-          control={control}
-          fieldName="prompt_version_id"
+    <Stack gap={0.5}>
+      <Stack direction="row" gap={1} alignItems="center">
+        <FormTextFieldV2
+          fullWidth
           size="small"
-          options={versionOptions}
-          onScrollEnd={handleScrollEnd}
-          loadingMoreOptions={isFetchingNextPage}
-          sx={{
-            minWidth: 80,
-            maxWidth: 80,
-            "& .MuiInputBase-root": { height: "32px" },
-          }}
+          control={control}
+          fieldName="name"
+          label="Prompt Name"
+          required
+          rules={{ required: "Prompt name is required" }}
+          onChange={handleNameTransformation}
+          sx={{ "& .MuiInputBase-root": { height: "32px" } }}
         />
+        {versionOptions.length > 0 && (
+          <EnhancedFormSelectField
+            control={control}
+            fieldName="prompt_version_id"
+            size="small"
+            options={versionOptions}
+            onScrollEnd={handleScrollEnd}
+            loadingMoreOptions={isFetchingNextPage}
+            sx={{
+              minWidth: 80,
+              maxWidth: 80,
+              "& .MuiInputBase-root": { height: "32px" },
+            }}
+          />
+        )}
+        {isDraft && <DraftBadge>Draft</DraftBadge>}
+      </Stack>
+      {versionsNote && (
+        <Typography role="status" variant="s2" color="text.secondary">
+          {versionsNote}
+        </Typography>
       )}
-      {isDraft && <DraftBadge>Draft</DraftBadge>}
     </Stack>
   );
 }

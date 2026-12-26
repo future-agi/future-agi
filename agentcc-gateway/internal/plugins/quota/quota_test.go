@@ -139,3 +139,202 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 		})
 	}
 }
+
+// A missing key and a broken connection in one read: the first answer says
+// "nothing there", so the second must not be lost behind it.
+func TestQuotaPlugin_ConnectionLostBeforeThePauseIsRead(t *testing.T) {
+	for _, lost := range []string{"pause:org-1:gateway_requests", "pause:org-1:total_spend"} {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+		client.AddHook(brokenAt(lost))
+		t.Cleanup(func() { _ = client.Close() })
+		result := New(client, true).ProcessRequest(context.Background(), &models.RequestContext{
+			Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"},
+		})
+		if result.Error == nil || result.Error.Code != "budget_state_unavailable" {
+			t.Errorf("%s was not read: %+v, want budget_state_unavailable", lost, result.Error)
+		}
+	}
+}
+
+// brokenAt answers "nothing there" for every key but one, whose read fails.
+type brokenAt string
+
+func (brokenAt) DialHook(next redis.DialHook) redis.DialHook          { return next }
+func (brokenAt) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+func (b brokenAt) ProcessPipelineHook(redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(_ context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			cmd.SetErr(redis.Nil)
+			if cmd.Args()[1] == string(b) {
+				cmd.SetErr(errors.New("connection reset"))
+			}
+		}
+		return redis.Nil
+	}
+}
+
+// fakeQuotaRedis answers the plugin's pipelined GETs from a map.
+type fakeQuotaRedis struct {
+	kv map[string]string
+}
+
+func (f *fakeQuotaRedis) Get(ctx context.Context, key string) *redis.StringCmd {
+	cmd := redis.NewStringCmd(ctx, "get", key)
+	if v, ok := f.kv[key]; ok {
+		cmd.SetVal(v)
+	} else {
+		cmd.SetErr(redis.Nil)
+	}
+	return cmd
+}
+
+type fakeQuotaPipe struct {
+	redis.Pipeliner
+	kv   map[string]string
+	cmds []*redis.StringCmd
+	keys []string
+}
+
+func (p *fakeQuotaPipe) Get(ctx context.Context, key string) *redis.StringCmd {
+	cmd := redis.NewStringCmd(ctx, "get", key)
+	p.cmds = append(p.cmds, cmd)
+	p.keys = append(p.keys, key)
+	return cmd
+}
+
+func (p *fakeQuotaPipe) Exec(_ context.Context) ([]redis.Cmder, error) {
+	out := make([]redis.Cmder, len(p.cmds))
+	for i, cmd := range p.cmds {
+		if v, ok := p.kv[p.keys[i]]; ok {
+			cmd.SetVal(v)
+		} else {
+			cmd.SetErr(redis.Nil)
+		}
+		out[i] = cmd
+	}
+	return out, nil
+}
+
+func (f *fakeQuotaRedis) Pipeline() redis.Pipeliner {
+	return &fakeQuotaPipe{kv: f.kv}
+}
+
+func TestQuotaCountsThisMonthOnly(t *testing.T) {
+	usageKey := "usage:org-1:gateway_requests:" + time.Now().UTC().Format("2006-01")
+	rdb := &fakeQuotaRedis{kv: map[string]string{
+		"quota:org-1:gateway_requests":          "0.0",
+		"usage:org-1:gateway_requests:lifetime": "5",
+	}}
+	p := New(rdb, true)
+	rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}
+	res := p.ProcessRequest(context.Background(), rc)
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
+		t.Fatalf("expected 429 quota_exceeded for a published zero allowance, got %+v", res)
+	}
+
+	// A free org far past 100,000 requests over its life keeps its monthly allowance.
+	rdb.kv["quota:org-1:gateway_requests"] = "100000.0"
+	rdb.kv["usage:org-1:gateway_requests:lifetime"] = "5000000"
+	rdb.kv[usageKey] = "99999"
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("expected request 100000 of the month allowed, got %+v", res.Error)
+	}
+	rdb.kv[usageKey] = "100000"
+	res2 := p.ProcessRequest(context.Background(), rc)
+	if res2.Error == nil || res2.Error.Code != "quota_exceeded" {
+		t.Fatalf("expected the monthly allowance to block at 100000, got %+v", res2)
+	}
+
+	rdb.kv[usageKey] = "0"
+	rdb.kv["pause:org-1:total_spend"] = "1"
+	res3 := p.ProcessRequest(context.Background(), rc)
+	if res3.Error == nil || res3.Error.Code != "usage_paused" {
+		t.Fatalf("expected usage_paused when pause:{org}:total_spend=1, got %+v", res3)
+	}
+}
+
+// The published limit expires an hour after an org's last usage event. A paid
+// org ("-1") must not fall back to the free limit then.
+func TestQuotaMissingOrUnreadableLimitAdmits(t *testing.T) {
+	period := time.Now().UTC().Format("2006-01")
+	for name, quota := range map[string]string{"missing": "", "unreadable": "not-a-number"} {
+		t.Run(name, func(t *testing.T) {
+			kv := map[string]string{
+				"usage:org-paid:gateway_requests:lifetime":  "5000000",
+				"usage:org-paid:gateway_requests:" + period: "250000",
+			}
+			if quota != "" {
+				kv["quota:org-paid:gateway_requests"] = quota
+			}
+			p := New(&fakeQuotaRedis{kv: kv}, true)
+			rc := &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-paid"}}
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("expected request admitted without a known limit, got %+v", res.Error)
+			}
+
+			// A pause still refuses, whatever the limit.
+			kv["pause:org-paid:total_spend"] = "1"
+			res := p.ProcessRequest(context.Background(), rc)
+			if res.Error == nil || res.Error.Code != "usage_paused" {
+				t.Fatalf("expected usage_paused, got %+v", res)
+			}
+		})
+	}
+}
+
+func TestSpendPaused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key  string
+		want bool
+	}{
+		"credit budget":       {"pause:org-1:managed_spend", true},
+		"monthly spend limit": {"pause:org-1:total_spend", true},
+		"another budget":      {"pause:org-1:gateway_requests", false},
+		"another org":         {"pause:org-2:managed_spend", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := New(newFakeRedis(t, fakeRedisHook{tc.key: "2026-12"}), true).SpendPaused(context.Background(), "org-1")
+			if got != tc.want || err != nil {
+				t.Fatalf("SpendPaused = %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTotalSpendPaused(t *testing.T) {
+	for key, want := range map[string]bool{
+		"pause:org-1:total_spend":      true,
+		"pause:org-1:managed_spend":    false,
+		"pause:org-1:gateway_requests": false,
+		"pause:org-2:total_spend":      false,
+	} {
+		got, err := New(newFakeRedis(t, fakeRedisHook{key: "2026-12"}), true).TotalSpendPaused(context.Background(), "org-1")
+		if got != want || err != nil {
+			t.Errorf("%s: TotalSpendPaused = %v, %v, want %v", key, got, err, want)
+		}
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _ = client.Close() })
+	if paused, err := New(client, true).TotalSpendPaused(context.Background(), "org-1"); err == nil {
+		t.Errorf("no server: TotalSpendPaused = %v without an error", paused)
+	}
+}
+
+// "Not paused" is only said after both pauses were read.
+func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
+	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend"} {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+		client.AddHook(brokenAt(lost))
+		t.Cleanup(func() { _ = client.Close() })
+		if paused, err := New(client, true).SpendPaused(context.Background(), "org-1"); err == nil {
+			t.Errorf("%s was not read: SpendPaused = %v without an error", lost, paused)
+		}
+	}
+	for retries := range 3 {
+		client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: retries, MinRetryBackoff: time.Microsecond, MaxRetryBackoff: time.Microsecond})
+		t.Cleanup(func() { _ = client.Close() })
+		if paused, err := New(client, true).SpendPaused(context.Background(), "org-1"); err == nil {
+			t.Errorf("no server, %d retries: SpendPaused = %v without an error", retries, paused)
+		}
+	}
+}

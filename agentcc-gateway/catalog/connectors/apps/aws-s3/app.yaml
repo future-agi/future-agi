@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-s3"
-version: "1.0.0"
+version: "1.0.1"
 name: "AWS S3"
 description: "List S3 buckets, enumerate objects with ListObjectsV2, read object metadata, upload, and delete."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/AmazonS3/latest/API/Welcome.html"

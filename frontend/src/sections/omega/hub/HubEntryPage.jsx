@@ -227,7 +227,7 @@ function TabLabel({ text, count }) {
           bgcolor: "background.neutral",
           color: "text.secondary",
           typography: "s3",
-          lineHeight: "18px",
+          lineHeight: "16px",
         }}
       >
         {count}

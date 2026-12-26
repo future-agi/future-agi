@@ -15,6 +15,8 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import {
   useGetWorkspaceSavedViews,
   useCreateWorkspaceSavedView,
@@ -45,6 +47,7 @@ const UsersPageTabBar = ({
   const { mutate: deleteSavedView } =
     useDeleteWorkspaceSavedView(USERS_TAB_TYPE);
 
+  const readOnly = !useCanStartRuns();
   // Save-view popover state
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
   const [isSavingView, setIsSavingView] = useState(false);
@@ -197,8 +200,10 @@ const UsersPageTabBar = ({
               isActive={activeTab === `view-${view.id}`}
               isRenaming={renamingId === view.id}
               onClick={onTabChange}
-              onClose={handleClose}
-              onContextMenu={(x, y, id) => setRenamingId(id)}
+              onClose={readOnly ? undefined : handleClose}
+              onContextMenu={
+                readOnly ? undefined : (x, y, id) => setRenamingId(id)
+              }
               onRenameSubmit={handleRenameSubmit}
               onRenameCancel={() => setRenamingId(null)}
             />
@@ -208,7 +213,9 @@ const UsersPageTabBar = ({
         {/* Create view button */}
         <CustomTooltip
           show
-          title="Save current view"
+          title={
+            readOnly ? viewerCant("save or share views") : "Save current view"
+          }
           placement="bottom"
           arrow
           size="small"
@@ -216,8 +223,13 @@ const UsersPageTabBar = ({
         >
           <ButtonBase
             data-create-view-btn
-            onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+            aria-disabled={readOnly || undefined}
+            disableRipple={readOnly}
+            onClick={(e) => {
+              if (!readOnly) setSaveViewAnchor(e.currentTarget);
+            }}
             sx={{
+              ...(readOnly && { opacity: 0.5, cursor: "not-allowed" }),
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
@@ -233,7 +245,7 @@ const UsersPageTabBar = ({
           >
             <Iconify
               icon="solar:add-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.primary" }}
             />
           </ButtonBase>

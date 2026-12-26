@@ -51,6 +51,7 @@ describe("Debug failures on a run still in progress", () => {
       disabled: true,
       reason:
         "The test run is still running. You can debug its failures once it finishes.",
+      checking: false,
     });
   });
 });
@@ -69,7 +70,7 @@ describe("Debug failures on a finished run", () => {
           total_calls: 20,
           debug_failures_connected_calls: 14,
         }),
-      ).toEqual({ disabled: true, reason: BLOCKED_REASON });
+      ).toEqual({ disabled: true, reason: BLOCKED_REASON, checking: false });
     },
   );
 
@@ -82,7 +83,7 @@ describe("Debug failures on a finished run", () => {
           total_calls: 20,
           debug_failures_connected_calls: 15,
         }),
-      ).toEqual({ disabled: false, reason: "" });
+      ).toEqual({ disabled: false, reason: "", checking: false });
     },
   );
 
@@ -93,7 +94,7 @@ describe("Debug failures on a finished run", () => {
         total_calls: 20,
         debug_failures_connected_calls: 14,
       }),
-    ).toEqual({ disabled: true, reason: BLOCKED_REASON });
+    ).toEqual({ disabled: true, reason: BLOCKED_REASON, checking: false });
   });
 
   it("is blocked on a failed text run with no connected calls", () => {
@@ -103,7 +104,7 @@ describe("Debug failures on a finished run", () => {
         total_calls: 20,
         debug_failures_connected_calls: 0,
       }),
-    ).toEqual({ disabled: true, reason: BLOCKED_REASON });
+    ).toEqual({ disabled: true, reason: BLOCKED_REASON, checking: false });
   });
 
   it("is open on a failed run with 15 connected calls", () => {
@@ -113,7 +114,7 @@ describe("Debug failures on a finished run", () => {
         total_calls: 20,
         debug_failures_connected_calls: 15,
       }),
-    ).toEqual({ disabled: false, reason: "" });
+    ).toEqual({ disabled: false, reason: "", checking: false });
   });
 
   it("is blocked on a completed run with 15 connected calls and none failing", () => {
@@ -124,7 +125,11 @@ describe("Debug failures on a finished run", () => {
         debug_failures_connected_calls: 15,
         failing_calls: 0,
       }),
-    ).toEqual({ disabled: true, reason: NOTHING_FAILED_REASON });
+    ).toEqual({
+      disabled: true,
+      reason: NOTHING_FAILED_REASON,
+      checking: false,
+    });
   });
 
   it("is open on a completed run with 15 connected calls and one failing", () => {
@@ -135,7 +140,7 @@ describe("Debug failures on a finished run", () => {
         debug_failures_connected_calls: 15,
         failing_calls: 1,
       }),
-    ).toEqual({ disabled: false, reason: "" });
+    ).toEqual({ disabled: false, reason: "", checking: false });
   });
 
   it("names the call count first on a run with 14 connected calls and none failing", () => {
@@ -146,7 +151,7 @@ describe("Debug failures on a finished run", () => {
         debug_failures_connected_calls: 14,
         failing_calls: 0,
       }),
-    ).toEqual({ disabled: true, reason: BLOCKED_REASON });
+    ).toEqual({ disabled: true, reason: BLOCKED_REASON, checking: false });
   });
 
   it.each([
@@ -163,7 +168,7 @@ describe("Debug failures on a finished run", () => {
           failing_calls,
           has_debug_failures_analysis: true,
         }),
-      ).toEqual({ disabled: false, reason: "" });
+      ).toEqual({ disabled: false, reason: "", checking: false });
     },
   );
 
@@ -181,13 +186,13 @@ describe("Debug failures on a finished run", () => {
           failing_calls,
           has_debug_failures_analysis: false,
         }),
-      ).toEqual({ disabled: true, reason });
+      ).toEqual({ disabled: true, reason, checking: false });
     },
   );
 
   it.each([
-    [15, 14, { disabled: true, reason: BLOCKED_REASON }],
-    [14, 15, { disabled: false, reason: "" }],
+    [15, 14, { disabled: true, reason: BLOCKED_REASON, checking: false }],
+    [14, 15, { disabled: false, reason: "", checking: false }],
   ])(
     "judges by the rule's count when the Connected card shows %s",
     (connected_calls, debug_failures_connected_calls, decision) => {
@@ -207,12 +212,13 @@ describe("Debug failures on a finished run", () => {
     expect(run("completed", { agent_type: "voice", total_calls: 3 })).toEqual({
       disabled: false,
       reason: "",
+      checking: false,
     });
   });
 });
 
 describe("Debug failures while it checks", () => {
-  const CHECKING = { disabled: true, reason: "" };
+  const CHECKING = { disabled: true, reason: "", checking: true };
   const fifteen = {
     agent_type: "voice",
     total_calls: 20,
@@ -261,6 +267,7 @@ describe("Debug failures while it checks", () => {
     ).toEqual({
       disabled: true,
       reason: "Couldn't load the call count. Refresh to try again.",
+      checking: false,
     });
   });
 });

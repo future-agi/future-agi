@@ -2,7 +2,6 @@ import structlog
 from django.core.cache import cache
 
 from tfc.utils import client_ip
-from tfc.utils.path_redaction import redact_request_path
 
 logger = structlog.get_logger(__name__)
 
@@ -23,12 +22,16 @@ class AuthMonitoringMiddleware:
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
-            message = (
-                f"Auth failure: {redact_request_path(request)} - "
-                f"User: {getattr(request.user, 'username', 'anonymous')} - "
-                f"IP: {self.get_client_ip(request)}"
+            # Explicit nulls keep request context from restoring identifying values.
+            logger.warning(
+                "auth_failure",
+                status_code=response.status_code,
+                route=getattr(getattr(request, "resolver_match", None), "route", None),
+                http_path=None,
+                client_ip=None,
+                ip=None,
+                user_email=None,
             )
-            logger.warning(message)
 
         return response
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "quay-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Red Hat Quay"
 description: "Manage Red Hat Quay container repositories, tags, robot accounts, image builds, and Clair scans."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.quay.io/api/swagger/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.quay.io/api/swagger/"

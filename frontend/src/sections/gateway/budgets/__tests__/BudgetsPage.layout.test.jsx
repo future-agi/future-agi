@@ -201,6 +201,7 @@ describe("Budgets page layout", () => {
           limit: 50,
           on_exceed: "block",
           saved_at: "2026-10-22T08:00:00.000Z",
+          in_force: true,
         },
       },
       org_sections_enforced: ["budgets"],

@@ -1119,6 +1119,46 @@ def test_id_query_ceiling_ignored_without_floor():
     assert "start_time >= %(start_date)s" in _squash(sql)
 
 
+@pytest.mark.unit
+def test_v2_id_and_count_queries_compile_content_filters_like_the_page():
+    """In a scope that can hold compacted rows, the eval resolver's id set and
+    the list total select what the v2 page lists: an input filter reads the
+    logical text through the page's compiler instead of being refused."""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        VoiceCallListQueryBuilderV2,
+    )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    filters = [
+        {
+            "column_id": "input",
+            "filter_config": {
+                "col_type": "NORMAL",
+                "filter_type": "text",
+                "filter_op": "contains",
+                "filter_value": "refund",
+            },
+        }
+    ]
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(True),
+    ):
+        builder = VoiceCallListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
+        page_sql, _ = builder.build()
+        id_sql, id_params = builder.build_id_query()
+        count_sql, count_params = builder.build_count_query()
+
+    assert "payload_envelope" in page_sql
+    for sql, params in ((id_sql, id_params), (count_sql, count_params)):
+        assert "payload_envelope" in sql
+        assert any(value == "refund" for value in params.values())
+
+
 # ---------------------------------------------------------------------------
 # build_content_query — heavy attribute columns for a page of span ids
 # ---------------------------------------------------------------------------
@@ -1151,6 +1191,10 @@ def test_v2_content_query_uses_valid_latest_json_aggregate():
     from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
         VoiceCallListQueryBuilderV2,
     )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
 
     builder = VoiceCallListQueryBuilderV2(project_id=PROJECT_ID)
     row = _voice_root_row(
@@ -1161,7 +1205,9 @@ def test_v2_content_query_uses_valid_latest_json_aggregate():
         }
     )
     identities = builder.content_root_identities_for_rows([row])
-    sql, params = builder.build_content_query(["s1"], root_identities=identities)
+    # The dev statement, built with no read-state probe (no database here).
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        sql, params = builder.build_content_query(["s1"], root_identities=identities)
 
     assert "argMax(tuple(" in sql
     assert "AS _root" in sql
@@ -1311,10 +1357,21 @@ def test_annotation_query_none_label_ids_returns_empty():
 # ---------------------------------------------------------------------------
 
 
+def _dev_read_state():
+    """Pin NOT_READY: the dev statement, built with no read-state probe."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    return pinned_read_state(TrajectoryReadState.NOT_READY)
+
+
 @pytest.mark.unit
 def test_child_spans_query_fetches_non_root_spans():
     qb = VoiceCallListQueryBuilder(project_id=PROJECT_ID)
-    sql, params = qb.build_child_spans_query(["t1", "t2"])
+    with _dev_read_state():
+        sql, params = qb.build_child_spans_query(["t1", "t2"])
     s = _squash(sql)
     assert "FROM spans" in s
     assert "parent_span_id IS NOT NULL" in s
@@ -1329,7 +1386,8 @@ def test_child_spans_query_fetches_non_root_spans():
 @pytest.mark.unit
 def test_child_spans_query_selects_heavy_columns():
     qb = VoiceCallListQueryBuilder(project_id=PROJECT_ID)
-    sql, _ = qb.build_child_spans_query(["t1"])
+    with _dev_read_state():
+        sql, _ = qb.build_child_spans_query(["t1"])
     s = _squash(sql)
     for col in ("span_attributes_raw", "input", "output", "metadata_map", "tags"):
         assert col in s
@@ -1341,6 +1399,32 @@ def test_child_spans_query_empty_trace_ids_returns_empty():
     sql, params = qb.build_child_spans_query([])
     assert sql == ""
     assert params == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("state_value", ["ready", "killed"])
+@pytest.mark.parametrize("use_v2", [False, True])
+def test_child_spans_query_refuses_while_pointers_are_projected(state_value, use_v2):
+    """The statement selects stored input/output and no pointers, so a
+    compacted child would come back as its preview: it refuses instead."""
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        VoiceCallListQueryBuilderV2,
+    )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    cls = VoiceCallListQueryBuilderV2 if use_v2 else VoiceCallListQueryBuilder
+    qb = cls(project_id=PROJECT_ID)
+    with (
+        pinned_read_state(TrajectoryReadState(state_value)),
+        pytest.raises(TrajectoryHydrationUnavailable) as caught,
+    ):
+        qb.build_child_spans_query(["t1"])
+    assert caught.value.code == "logical_voice_child_spans_unsupported"
+    assert not caught.value.retryable
 
 
 # ---------------------------------------------------------------------------

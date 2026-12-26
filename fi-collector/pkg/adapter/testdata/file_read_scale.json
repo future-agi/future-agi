@@ -1,0 +1,135 @@
+{
+  "description": "Shared boundary cases for skill file-read evidence. The Go adapter and Python ingestion tests load the same attributes and compare the bounded ordinal/count results. Holder text is decoded through at most two JSON layers; holder lists have no entry cap and are checked at 32 and 33 items. A list under a container key that names the file-read namespace is dropped whole by the Go adapter and cleaned item by item by Python ingestion; neither keeps the evidence.",
+  "limits": {
+    "max_entries": 32,
+    "max_ordinal": 999999,
+    "max_count": 2147483647,
+    "max_unescapes": 16,
+    "max_escaped_length": 1048576,
+    "container_text_layers": 2,
+    "holder_items_at_limit": 32
+  },
+  "cases": [
+    {
+      "name": "every bounded value at its limit",
+      "attributes": {
+        "fi.skill.files_read.ordinal": [999999, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+        "fi.skill.files_read.unmanaged_count": 2147483647,
+        "fi.skill.files_read.dropped_count": 2147483647,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "fi.skill": "{\"files_read\": {\"path\": \"/Users/example/private/notes.md\"}, \"load\": \"skill-kept\"}",
+        "kept": "span-kept"
+      },
+      "eval_attributes": {
+        "fi.skill.files_read.ordinal": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 999999],
+        "fi.skill.files_read.unmanaged_count": 2147483647,
+        "fi.skill.files_read.dropped_count": 0,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "fi": {"skill": {"files_read": {"path": "/Users/example/private/notes.md"}, "load": "eval-fi-kept"}},
+        "kept": "eval-kept"
+      },
+      "span": {
+        "ordinal": [999999, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+        "unmanaged_count": 2147483647,
+        "dropped_count": 2147483647
+      },
+      "eval": {
+        "ordinal": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 999999],
+        "unmanaged_count": 2147483647,
+        "dropped_count": 0,
+        "fi": {"skill": {"load": "eval-fi-kept"}},
+        "kept": "eval-kept"
+      }
+    },
+    {
+      "name": "one past the ordinal entry limit",
+      "attributes": {
+        "fi.skill.files_read.ordinal": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32],
+        "fi.skill.files_read.unmanaged_count": 1,
+        "fi.skill.files_read.dropped_count": 2,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "fi.skill": "{\"files_read\": {\"path\": \"/Users/example/private/notes.md\"}, \"load\": \"skill-kept\"}",
+        "kept": "span-kept"
+      },
+      "eval_attributes": {
+        "fi.skill.files_read.ordinal": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32],
+        "fi.skill.files_read.unmanaged_count": 3,
+        "fi.skill.files_read.dropped_count": 4,
+        "fi": {"skill": {"files_read": {"path": "/Users/example/private/notes.md"}, "load": "eval-fi-kept"}},
+        "kept": "eval-kept"
+      },
+      "span": {"ordinal": null, "unmanaged_count": 1, "dropped_count": 2},
+      "eval": {
+        "ordinal": null,
+        "unmanaged_count": 3,
+        "dropped_count": 4,
+        "fi": {"skill": {"load": "eval-fi-kept"}},
+        "kept": "eval-kept"
+      }
+    },
+    {
+      "name": "one past the ordinal value limit",
+      "attributes": {
+        "fi.skill.files_read.ordinal": [1000000],
+        "fi.skill.files_read.unmanaged_count": 0,
+        "fi.skill.files_read.dropped_count": 0,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "kept": "span-kept"
+      },
+      "eval_attributes": {
+        "fi.skill.files_read.ordinal": [0, 1000000],
+        "fi.skill.files_read.unmanaged_count": 0,
+        "fi.skill.files_read.dropped_count": 0,
+        "kept": "eval-kept"
+      },
+      "span": {"ordinal": null, "unmanaged_count": 0, "dropped_count": 0},
+      "eval": {
+        "ordinal": null,
+        "unmanaged_count": 0,
+        "dropped_count": 0,
+        "kept": "eval-kept"
+      }
+    },
+    {
+      "name": "one past the count limit with sibling count retained",
+      "attributes": {
+        "fi.skill.files_read.ordinal": [7],
+        "fi.skill.files_read.unmanaged_count": 2147483648,
+        "fi.skill.files_read.dropped_count": 2147483647,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "kept": "span-kept"
+      },
+      "eval_attributes": {
+        "fi.skill.files_read.ordinal": [7],
+        "fi.skill.files_read.unmanaged_count": 2147483647,
+        "fi.skill.files_read.dropped_count": 2147483648,
+        "kept": "eval-kept"
+      },
+      "span": {"ordinal": [7], "unmanaged_count": null, "dropped_count": 2147483647},
+      "eval": {
+        "ordinal": [7],
+        "unmanaged_count": 2147483647,
+        "dropped_count": null,
+        "kept": "eval-kept"
+      }
+    },
+    {
+      "name": "empty ordinal list at the lower boundary",
+      "attributes": {
+        "fi.skill.files_read.ordinal": [],
+        "fi.skill.files_read.unmanaged_count": 0,
+        "fi.skill.files_read.dropped_count": 0,
+        "fi.skill.files_read.path": "/Users/example/private/notes.md",
+        "kept": "span-kept"
+      },
+      "eval_attributes": {
+        "fi.skill.files_read.ordinal": [],
+        "fi.skill.files_read.unmanaged_count": 0,
+        "fi.skill.files_read.dropped_count": 0,
+        "kept": "eval-kept"
+      },
+      "span": {"ordinal": [], "unmanaged_count": 0, "dropped_count": 0},
+      "eval": {"ordinal": [], "unmanaged_count": 0, "dropped_count": 0, "kept": "eval-kept"}
+    }
+  ]
+}

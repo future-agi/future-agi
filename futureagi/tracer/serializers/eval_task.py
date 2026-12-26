@@ -16,6 +16,15 @@ from tracer.models.eval_task import (
 )
 from tracer.models.project import Project
 from tracer.serializers.eval_sampling import SamplingPolicySerializer
+from tracer.serializers.eval_task_conditions import (
+    RunConditionSerializer,
+    validate_run_condition,
+)
+from tracer.serializers.eval_task_webhook import (
+    WebhookConditionSerializer,
+    WebhookURLField,
+    validate_task_webhook,
+)
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
@@ -36,6 +45,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.user_filter_capabilities import is_native_user_id_filter
 
 EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE
 EVAL_TASK_USAGE_MAX_PAGE_SIZE = settings.EVAL_TASK_USAGE_MAX_PAGE_SIZE
@@ -47,6 +57,18 @@ EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
 EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
 # A DST rollback can add two elapsed hours between the picker's local midnights.
 EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
+
+RUN_CONDITION_HELP = (
+    "Evaluate a row only when another task's result for the same row meets this "
+    "condition. Null evaluates every row. Not available for session tasks."
+)
+WEBHOOK_URL_HELP = (
+    "Public HTTPS address that receives each matching span or trace result of the "
+    "task, signed. Write-only; an empty string turns delivery off."
+)
+WEBHOOK_CONDITION_HELP = (
+    "Which results are sent. Required while a webhook URL is set; null clears it."
+)
 
 
 def _in_sent_offset(raw, value):
@@ -314,6 +336,12 @@ class EvalTaskDetailsEvalSerializer(serializers.Serializer):
     evalType = serializers.CharField(allow_null=True, allow_blank=True)
     templateType = serializers.CharField(allow_null=True, allow_blank=True)
     outputType = serializers.CharField(allow_null=True, allow_blank=True)
+    pinned_version = serializers.UUIDField(
+        allow_null=True,
+        required=False,
+        help_text="The evaluator version runs use; null is its default version.",
+    )
+    pinned_version_number = serializers.IntegerField(allow_null=True, required=False)
 
 
 class EvalTaskDetailsSamplingPolicySerializer(SamplingPolicySerializer):
@@ -330,6 +358,7 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=[*EvalTaskStatus.choices, ("", "")], allow_null=True, allow_blank=True
     )
+    failure_reason = serializers.CharField(allow_null=True, required=False)
     filters_applied = eval_task_filters_field(allow_null=True)
     created_at = serializers.DateTimeField()
     evals_applied = EvalTaskDetailsEvalSerializer(many=True)
@@ -341,11 +370,82 @@ class EvalTaskDetailsResultSerializer(serializers.Serializer):
         choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
     )
     row_type = serializers.ChoiceField(choices=RowType.choices)
+    weekly_spend_limit_usd = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="The weekly limit in USD; null when there is none.",
+    )
+    spend_limit_reached = serializers.BooleanField(
+        required=False, help_text="Whether the limit holds new evaluations back now."
+    )
+    spend_limit_reason = serializers.ChoiceField(
+        choices=("limit_reached", "spend_unknown"),
+        allow_null=True,
+        required=False,
+        help_text="Why new evaluations are held back; null when they are not.",
+    )
+    spend_limit_holds_rows = serializers.BooleanField(
+        required=False,
+        help_text="Whether the limit left rows of this task unevaluated.",
+    )
+    run_condition = RunConditionSerializer(allow_null=True, required=False)
+    webhook_configured = serializers.BooleanField(
+        required=False,
+        help_text="Whether a result webhook is set. Its URL is never returned.",
+    )
+    webhook_condition = WebhookConditionSerializer(allow_null=True, required=False)
+    webhook_signing_secret = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text=(
+            "The key that signs the task's deliveries: X-FutureAGI-Signature is "
+            '"v1=" and the hex HMAC-SHA256 of X-FutureAGI-Timestamp, a dot and '
+            "the request body. Null without a webhook, or without edit access."
+        ),
+    )
 
 
 class EvalTaskDetailsResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = EvalTaskDetailsResultSerializer()
+
+
+class EvalTaskLogsErrorGroupSerializer(serializers.Serializer):
+    normalized = serializers.CharField()
+    count = serializers.IntegerField()
+    sample = serializers.CharField(allow_blank=True)
+
+
+class EvalTaskLogsWarningGroupSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    empty_keys = serializers.ListField(child=serializers.CharField(allow_blank=True))
+    filled_keys = serializers.ListField(child=serializers.CharField(allow_blank=True))
+    message = serializers.CharField(allow_blank=True)
+    count = serializers.IntegerField()
+
+
+class EvalTaskLogsResultSerializer(serializers.Serializer):
+    start_time = serializers.DateTimeField(allow_null=True)
+    end_time = serializers.DateTimeField(allow_null=True)
+    status = serializers.CharField(allow_null=True, allow_blank=True)
+    failure_reason = serializers.CharField(allow_null=True, required=False)
+    run_type = serializers.CharField(allow_null=True, allow_blank=True)
+    errors_count = serializers.IntegerField()
+    success_count = serializers.IntegerField()
+    skipped_count = serializers.IntegerField()
+    warnings_count = serializers.IntegerField()
+    total_count = serializers.IntegerField()
+    target_count = serializers.IntegerField()
+    error_groups = EvalTaskLogsErrorGroupSerializer(many=True)
+    warning_groups = EvalTaskLogsWarningGroupSerializer(many=True)
+    error_groups_truncated = serializers.BooleanField()
+    warning_groups_truncated = serializers.BooleanField()
+    row_type = serializers.CharField()
+
+
+class EvalTaskLogsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = EvalTaskLogsResultSerializer()
 
 
 class PaginationQuerySerializer(PageSizeQuerySerializer):
@@ -390,6 +490,15 @@ class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
 
 class EvalTaskCreateResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    matched_status = serializers.ChoiceField(
+        choices=EvalTaskStatus.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Set only when reuse_existing handed back a matching live task "
+            "instead of saving one: that task's status."
+        ),
+    )
 
 
 class EvalTaskCreateResponseSerializer(serializers.Serializer):
@@ -419,6 +528,27 @@ class EvalTaskUpdateResponseSerializer(serializers.Serializer):
     result = EvalTaskUpdateResultSerializer()
 
 
+def _reject_empty_user_selection(filters):
+    """A User ID filter that must match a user but names none is refused: read
+    as the Sessions view reads it, it would match every row."""
+
+    if not isinstance(filters, dict):
+        return
+    for key in ("filters", "span_attributes_filters"):
+        for item in filters.get(key) or []:
+            if not isinstance(item, dict) or not is_native_user_id_filter(item):
+                continue
+            config = item.get("filter_config") or {}
+            if (config.get("filter_op") or "in") not in ("in", "equals"):
+                continue
+            values = config.get("filter_value")
+            values = values if isinstance(values, list) else [values]
+            if all(value in (None, "") for value in values):
+                raise serializers.ValidationError(
+                    "A User ID filter needs at least one user."
+                )
+
+
 class EvalTaskSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
@@ -431,6 +561,31 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     name = serializers.CharField(min_length=1, max_length=255)
     sampling_rate = serializers.FloatField(min_value=1.0, max_value=100.0)
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        min_value=0,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
+    run_condition = RunConditionSerializer(
+        required=False, allow_null=True, help_text=RUN_CONDITION_HELP
+    )
+    webhook_url = WebhookURLField(
+        required=False,
+        allow_blank=True,
+        max_length=2048,
+        write_only=True,
+        help_text=WEBHOOK_URL_HELP,
+    )
+    webhook_condition = WebhookConditionSerializer(
+        required=False, allow_null=True, help_text=WEBHOOK_CONDITION_HELP
+    )
     spans_limit = serializers.IntegerField(
         min_value=1, max_value=1000000, required=False, allow_null=True
     )
@@ -440,12 +595,18 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         required=False,
         default=RowType.SPANS,
     )
+    failure_reason = serializers.CharField(
+        source="visible_failure_reason", read_only=True, allow_null=True
+    )
     # Progress block so the UI can render an "X of Y complete" bar while a
     # historical task is draining. Not persisted — computed on read from the
     # task's entry status counts. ``None`` for continuous tasks, which run
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+    # Create only, never stored: hand back a live task with the same row type,
+    # evaluators, filters and sampling instead of saving a second one.
+    reuse_existing = serializers.BooleanField(required=False, write_only=True)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -473,6 +634,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
 
+        _reject_empty_user_selection(value)
         request = self.context.get("request")
         try:
             return bind_request_my_annotations_principal(request, value)
@@ -488,11 +650,16 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "filters",
             "sampling_rate",
             "sampling_policy",
+            "weekly_spend_limit_usd",
+            "run_condition",
+            "webhook_url",
+            "webhook_condition",
             "last_run",
             "spans_limit",
             "run_type",
             "row_type",
             "status",
+            "failure_reason",
             "start_time",
             "end_time",
             "created_at",
@@ -501,6 +668,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "evals",
             "failed_spans",
             "progress",
+            "reuse_existing",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -511,9 +679,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # until a future time.
         validated_data.pop("start_time", None)
         validated_data.pop("end_time", None)
+        validated_data.pop("reuse_existing", None)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):
@@ -628,6 +798,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             )
         if run_type == RunType.CONTINUOUS:
             attrs.pop("spans_limit", None)
+        if not self.context.get("sampling_edit_preflight"):
+            # The preflight has no stored task to check these against; the
+            # scoped instance serializer checks them before any save.
+            validate_run_condition(attrs, self.instance)
+            validate_task_webhook(attrs, self.instance)
         return attrs
 
 
@@ -643,6 +818,31 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
 
 class EditEvalTaskSerializer(serializers.Serializer):
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
+    weekly_spend_limit_usd = serializers.DecimalField(
+        max_digits=18,
+        decimal_places=6,
+        min_value=0,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Soft weekly spend limit in USD: new evaluation runs stop once recorded "
+            "spend reaches this limit. Runs already in progress finish and can take "
+            "spend past it. Null means no limit. Resets Monday 00:00 UTC."
+        ),
+    )
+    run_condition = RunConditionSerializer(
+        required=False, allow_null=True, help_text=RUN_CONDITION_HELP
+    )
+    webhook_url = WebhookURLField(
+        required=False,
+        allow_blank=True,
+        max_length=2048,
+        write_only=True,
+        help_text=WEBHOOK_URL_HELP,
+    )
+    webhook_condition = WebhookConditionSerializer(
+        required=False, allow_null=True, help_text=WEBHOOK_CONDITION_HELP
+    )
     name = serializers.CharField(
         required=False, allow_blank=False, min_length=1, max_length=255
     )
@@ -669,6 +869,10 @@ class EditEvalTaskSerializer(serializers.Serializer):
             "row_type cannot be changed after task creation. "
             "Create a new evaluation task with the desired row_type instead."
         )
+
+    def validate_filters(self, value):
+        _reject_empty_user_selection(value)
+        return value
 
     def validate_evals(self, value):
         # The view checks each id in the caller's scope and against the task's

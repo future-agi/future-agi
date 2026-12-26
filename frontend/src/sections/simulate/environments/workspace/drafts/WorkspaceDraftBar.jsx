@@ -120,7 +120,7 @@ export default function WorkspaceDraftBar({
           </Stack>
         )}
         {summary.isError && (
-          <Button onClick={summary.refetch}>
+          <Button variant="outlined" onClick={summary.refetch}>
             Retry loading source changes
           </Button>
         )}

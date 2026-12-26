@@ -105,6 +105,36 @@ export function withTimeWindow(filters, minutes, now = new Date()) {
   };
 }
 
+// These filters can name a large part of an organization's requests, so the
+// API takes them only with a start time or a run (agentcc/views/request_log.py
+// _apply_fact_filters). Refused tool calls alone (category denied) are few.
+const FILTERS_WITH_A_START = ["agentId", "step", "policyVariant", "errorClass"];
+const needsStart = (filters) =>
+  FILTERS_WITH_A_START.some((key) => filters[key]) ||
+  splitList(filters.errorCategory).some((category) => category !== "denied");
+const REQUIRED_START_DAYS = 30;
+const HOUR_MS = 3600000;
+
+/**
+ * The filters, with a start 30 days back when one of them needs a start and
+ * none is applied. It reads as an applied From filter, which can be changed.
+ */
+export function withRequiredStart(filters, now = Date.now()) {
+  if (filters.startedAfter || filters.runId || !needsStart(filters)) {
+    return filters;
+  }
+  const end = Date.parse(filters.startedBefore);
+  // On the hour, so opening a request later does not ask for a new list.
+  const hour =
+    Math.floor((Number.isFinite(end) ? end : now) / HOUR_MS) * HOUR_MS;
+  return {
+    ...filters,
+    startedAfter: new Date(
+      hour - REQUIRED_START_DAYS * 24 * HOUR_MS,
+    ).toISOString(),
+  };
+}
+
 /** The minutes of the time-range chip whose window is applied, else null. */
 export function activeTimeWindow(filters) {
   const span =

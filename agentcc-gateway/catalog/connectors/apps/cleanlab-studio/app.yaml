@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cleanlab-studio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cleanlab Studio"
 description: "Automated label error detection, outlier curation, and trust scoring for AI data."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.cleanlab.ai"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.cleanlab.ai"

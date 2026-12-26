@@ -16,6 +16,7 @@ from functools import lru_cache
 import structlog
 from django.conf import settings
 
+from agentic_eval.core.utils.paid_dispatch import mark_paid_dispatch
 from ee.jev.mapping import JevMappingError, check_input_size
 from tfc.ee_gates import is_jev_model
 
@@ -209,6 +210,7 @@ class JevSystemOneClient:
             # The headers are built in the call and never bound to a name: the
             # errors raised below keep this frame, and Sentry reports a
             # frame's locals, where its scrubber knows only some key names.
+            mark_paid_dispatch()
             response = httpx.post(
                 url,
                 json=body,

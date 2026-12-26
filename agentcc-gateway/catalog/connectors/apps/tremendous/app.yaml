@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tremendous"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tremendous"
 description: "Global payouts and rewards API supporting prepaid cards, bank transfers, and gift cards."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.tremendous.com/reference/core-introduction"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.tremendous.com/reference/core-introduction"

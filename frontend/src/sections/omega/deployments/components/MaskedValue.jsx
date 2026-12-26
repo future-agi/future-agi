@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const MASK = "••••••••";
 
@@ -26,6 +27,7 @@ export default function MaskedValue({ name, value }) {
       }}
     >
       <Box
+        {...replayBlockProps()}
         component="span"
         data-testid="env-value"
         data-masked={shown || empty ? "false" : "true"}

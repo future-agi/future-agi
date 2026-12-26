@@ -26,8 +26,8 @@ describe("ByokOverviewStrip", () => {
       />,
     );
 
-    expect(screen.getByText("Connected Providers")).toBeInTheDocument();
-    expect(screen.getByText("Available Models")).toBeInTheDocument();
+    expect(screen.getByText("Connected providers")).toBeInTheDocument();
+    expect(screen.getByText("Available models")).toBeInTheDocument();
     expect(screen.queryByText("Shared Across")).not.toBeInTheDocument();
     expect(screen.queryByText("Key Security")).not.toBeInTheDocument();
     expect(screen.queryByText("Encrypted at Rest")).not.toBeInTheDocument();

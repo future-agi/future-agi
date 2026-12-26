@@ -246,6 +246,14 @@ describe("EvalPickerCreateNew — onReadyChange wiring (TH-5013 regression)", ()
     expect(capturedProps.dataset).not.toBeNull();
     expect(typeof capturedProps.dataset.onReadyChange).toBe("function");
   });
+
+  it("tells DatasetTestMode the evaluator type, so it offers the ranked run only where the server takes it", () => {
+    renderWithSource("dataset");
+    expect(capturedProps.dataset).toMatchObject({
+      evalType: "agent",
+      isComposite: false,
+    });
+  });
 });
 
 describe("EvalPickerCreateNew — task preview time window", () => {
@@ -474,5 +482,29 @@ describe("EvalPickerCreateNew — working copy prop", () => {
     renderWithSource("simulation");
     fireEvent.click(screen.getByRole("tab", { name: "Composite" }));
     expect(capturedProps.simulation?.useWorkingCopy).toBe(false);
+  });
+});
+
+describe("EvalPickerCreateNew — simulation source forwarding", () => {
+  it("forwards sourceId and sourceColumns to SimulationTestMode so runs without executions keep declared mapping options", () => {
+    capturedProps.simulation = null;
+    const declaredColumns = [
+      {
+        field: "call.transcript",
+        headerName: "call.transcript",
+        dataType: "text",
+      },
+      {
+        field: "call.agent_prompt",
+        headerName: "call.agent_prompt",
+        dataType: "text",
+      },
+    ];
+    renderWithSource("simulation", {
+      sourceId: "run-test-empty-1",
+      sourceColumns: declaredColumns,
+    });
+    expect(capturedProps.simulation?.initialRunTestId).toBe("run-test-empty-1");
+    expect(capturedProps.simulation?.sourceColumns).toBe(declaredColumns);
   });
 });

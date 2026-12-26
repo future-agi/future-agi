@@ -62,13 +62,11 @@ def _make_2fa_org_and_members(*, grace_expired: bool):
         OrganizationMembership.objects.create(
             user=member,
             organization=org,
-            role="member",
             is_active=True,
         )
         WorkspaceMembership.objects.create(
             user=member,
             workspace=ws,
-            role="member",
             is_active=True,
         )
     UserTOTPDevice.objects.create(

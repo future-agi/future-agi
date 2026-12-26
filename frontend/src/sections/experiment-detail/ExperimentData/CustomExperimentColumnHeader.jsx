@@ -11,6 +11,7 @@ import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import { getUniqueColorPalette } from "src/utils/utils";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
@@ -65,14 +66,14 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (originType === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
         />
       );
     } else if (
@@ -82,7 +83,7 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (originType === "annotation_label") {
@@ -94,10 +95,10 @@ export const CustomExperimentColumnHeader = (props) => {
     } else if (dataType === "integer") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
       );
     } else if (dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
@@ -107,14 +108,14 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -145,7 +146,7 @@ export const CustomExperimentColumnHeader = (props) => {
         {renderIcon()}
         <Typography
           fontWeight={600}
-          fontSize="12px"
+          fontSize="11px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",
@@ -414,9 +415,9 @@ export const ResultPreferenceColumnHeader = ({
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         <Iconify
           icon={
-            source === "judge" ? "mdi:robot-outline" : "mdi:account-outline"
+            source === "judge" ? "solar:cpu-bolt-linear" : "solar:user-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s1" fontWeight="fontWeightSemiBold" noWrap>

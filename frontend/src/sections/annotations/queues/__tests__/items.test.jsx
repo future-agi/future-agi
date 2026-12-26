@@ -159,6 +159,7 @@ describe("SourceBadge", () => {
     ["observation_span", "Span"],
     ["prototype_run", "Prototype"],
     ["call_execution", "Simulation"],
+    ["pairwise", "Pair"],
   ])("renders %s source as '%s'", (type, label) => {
     render(<SourceBadge sourceType={type} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -260,6 +261,43 @@ describe("QueueItemsTable", () => {
     );
   });
 
+  it("previews both sources of a pair, also when one is gone", () => {
+    const pair = (id, source_a, source_b) => ({
+      ...MOCK_ITEMS[0],
+      id,
+      source_type: "pairwise",
+      source_id: null,
+      source_preview: { type: "pairwise", source_a, source_b },
+    });
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={[
+          pair("pair-1", MOCK_ITEMS[0].source_preview, {
+            type: "trace",
+            name: "Hello trace",
+          }),
+          pair(
+            "pair-2",
+            {
+              type: "trace_session",
+              session_id: "0123456789ab",
+              name: "",
+            },
+            { type: "dataset_row", deleted: true },
+          ),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText("A: My Dataset - Row 1 · B: Hello trace"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("A: Session 01234567 · B: Source deleted"),
+    ).toBeInTheDocument();
+  });
+
   it("renders table headers", () => {
     render(<QueueItemsTable {...tableProps} />);
     expect(screen.getByText("Source")).toBeInTheDocument();
@@ -277,7 +315,8 @@ describe("QueueItemsTable", () => {
     render(<QueueItemsTable {...tableProps} />);
     expect(screen.getByText("Dataset Row")).toBeInTheDocument();
     expect(screen.getByText("Trace")).toBeInTheDocument();
-    expect(screen.getByText(/My Dataset - Row 0/)).toBeInTheDocument();
+    // The first row (row_order 0) is Row 1 in the dataset's table.
+    expect(screen.getByText(/My Dataset - Row 1/)).toBeInTheDocument();
     expect(screen.getByText("Hello trace")).toBeInTheDocument();
   });
 
@@ -445,6 +484,47 @@ describe("QueueItemsTable", () => {
       action: "set",
     });
   });
+
+  it.each([
+    ["alone", [], ["user-2"]],
+    [
+      "with a current annotator",
+      [{ id: "user-1", name: "Alice" }],
+      ["user-1", "user-2"],
+    ],
+  ])(
+    "hands over an item held by someone who left the queue, %s",
+    async (_, others, userIds) => {
+      const user = userEvent.setup();
+      const onAssign = vi.fn();
+      render(
+        <QueueItemsTable
+          {...tableProps}
+          data={[
+            {
+              ...MOCK_ITEMS[0],
+              assigned_users: [{ id: "user-9", name: "Gone" }, ...others],
+            },
+          ]}
+          onAssign={onAssign}
+          annotators={[
+            { user_id: "user-1", name: "Alice", role: "annotator" },
+            { user_id: "user-2", name: "Bob", role: "annotator" },
+          ]}
+        />,
+      );
+
+      await user.click(screen.getByText("G"));
+      await user.click(await screen.findByText("Bob"));
+      await user.click(screen.getByText("Apply"));
+
+      expect(onAssign).toHaveBeenCalledWith({
+        itemIds: ["item-1"],
+        userIds,
+        action: "set",
+      });
+    },
+  );
 
   it("shows the annotator name in auto-assign mode when only one annotator exists", () => {
     render(

@@ -115,28 +115,16 @@ describe("api surface contract", () => {
       .sort();
     expect(nonAgentcc).toEqual([
       "/accounts/omega/session-exchange/",
-      "/model-hub/dataset-folders/",
-      "/model-hub/dataset-folders/move-datasets/",
-      "/model-hub/datasets/{dataset_id}/classification/",
-      "/model-hub/datasets/{dataset_id}/result-reviews/",
-      "/model-hub/datasets/{dataset_id}/schema/",
-      "/model-hub/datasets/{dataset_id}/trace-runs/",
-      "/model-hub/datasets/{dataset_id}/transfer/",
-      "/model-hub/eval-mapping-preview/",
-      "/model-hub/eval-templates/dag/inputs/",
-      "/model-hub/eval-templates/{template_id}/composite/jury/",
-      "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+      "/accounts/organization/audit-logs/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/",
-      "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
-      "/model-hub/experiments/v2/{experiment_id}/run-control/",
-      "/model-hub/r4/endpoints/test/",
-      "/omega-rollout/early-access/",
-      "/tracer/dataset/preview_sources/",
     ]);
+    for (const contractedFolderPath of [
+      "/model-hub/dataset-folders/",
+      "/model-hub/dataset-folders/move-datasets/",
+    ]) {
+      expect(isContractedApiPath(contractedFolderPath)).toBe(true);
+    }
     for (const [template, meta] of entries) {
       expect(isContractedApiPath(template)).toBe(false);
       expect(meta.status).toBe("active_uncontracted");

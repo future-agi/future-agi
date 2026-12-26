@@ -1,4 +1,5 @@
 import axios from 'src/utils/axios';
+import { paramsSerializer } from 'src/utils/utils';
 import { apiPath, getContractedApiMethods } from 'src/api/contracts/api-surface';
 import { mapChecks, mapVersion, mapLabel } from './mappers';
 import { mapV11Page } from './v11-mappers';
@@ -82,8 +83,10 @@ export function requireAcknowledgedDraft(receipt, draft) {
   }
   return draft;
 }
-export function useContexts(params = {}, { enabled = true } = {}) {
-  return useSkillV11Query({ parts: contextParts(null, 'list', params), url: contextEndpoints.list, params: v11PageParams(params), mapper: (value) => mapV11Page(value, mapContextSummary), enabled: enabled && contextAuthoringReady() });
+// The list's `tag` and `label` each take a list, any of whose values matches; the repeat-key serializer sends one as
+// tag=a&tag=b, the shape the list API reads, and an empty list not at all.
+export function useContexts(params = {}, { enabled = true, keepPrevious = false } = {}) {
+  return useSkillV11Query({ parts: contextParts(null, 'list', params), url: contextEndpoints.list, params: v11PageParams(params), paramsSerializer: paramsSerializer(), mapper: (value) => mapV11Page(value, mapContextSummary), enabled: enabled && contextAuthoringReady(), keepPrevious });
 }
 export function useContextDetail(contextId, { enabled = true } = {}) {
   return useSkillV11Query({ parts: contextParts(contextId, 'detail'), url: () => contextEndpoints.detail(contextId), mapper: mapContextDetail, enabled: enabled && Boolean(contextId) && contextAuthoringReady() });

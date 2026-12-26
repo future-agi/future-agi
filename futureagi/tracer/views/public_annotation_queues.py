@@ -13,7 +13,6 @@ with nothing added, never "not found".
 
 from __future__ import annotations
 
-import re
 from typing import Any, cast
 
 import structlog
@@ -55,7 +54,6 @@ logger = structlog.get_logger(__name__)
 WRITE_ORG_RATE_SETTING = "TRACER_PUBLIC_QUEUE_WRITE_ORG_THROTTLE_RATE"
 WRITE_KEY_RATE_SETTING = "TRACER_PUBLIC_QUEUE_WRITE_KEY_THROTTLE_RATE"
 
-_NOT_FOUND_ERROR = re.compile(r"^Not found: ([a-z_]+)=(.+)$")
 _PUBLIC_TYPE_OF_SOURCE = {source: name for name, (source, _) in OBJECT_TYPES.items()}
 _UNAVAILABLE_MESSAGE = "Annotation queues are temporarily unavailable."
 
@@ -241,15 +239,16 @@ class PublicQueueItemsView(_QueueView):
                 )
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_add_failed", exc)
-        if response.status_code != status.HTTP_200_OK:
+        # When no object could be added the app answers 400 with the same counts
+        # and errors; this route names each such object instead.
+        result = response.data.get("result")
+        if not isinstance(result, dict) or "errors" not in result:
             return response
-        result = response.data["result"]
         not_found = []
-        for message in result["errors"]:
-            match = _NOT_FOUND_ERROR.match(message)
-            kind = _PUBLIC_TYPE_OF_SOURCE.get(match.group(1)) if match else None
-            if match is not None and kind:
-                not_found.append({"object_type": kind, "object_id": match.group(2)})
+        for error in result["errors"]:
+            kind = _PUBLIC_TYPE_OF_SOURCE.get(error["source_type"])
+            if error["code"] == "not_found" and kind:
+                not_found.append({"object_type": kind, "object_id": error["source_id"]})
         # The app gives only a reason for these, so name them from the sources
         # read above. It checks availability first: none is also in not_found.
         unavailable = []
@@ -275,6 +274,66 @@ class PublicQueueItemsView(_QueueView):
                 "unavailable": unavailable,
             }
         )
+
+
+def _fallback_complete_item_state(item_viewset, request, item):
+    """Fallback item completion matching QueueItemViewSet.complete_item on dev."""
+    from model_hub.models.choices import AnnotatorRole, QueueItemStatus
+    from model_hub.views import annotation_queues as aq_views
+
+    queue = item.queue
+    queue_id = queue.pk
+    if aq_views._targeted_rework_denies_user(
+        item, request.user, allow_reviewer_override=True
+    ):
+        return item_viewset._gm.forbidden_response(
+            "This item was sent back to a different annotator."
+        )
+    has_role = getattr(aq_views, "_has_queue_role", None)
+    if has_role is not None and not has_role(
+        queue_id,
+        request.user,
+        AnnotatorRole.ANNOTATOR.value,
+        AnnotatorRole.MANAGER.value,
+    ):
+        return item_viewset._gm.forbidden_response(
+            "Only queue annotators or managers can annotate items."
+        )
+    item_scores = aq_views._scores_for_queue_item(item)
+    if not item_scores.filter(annotator=request.user).exists():
+        return item_viewset._gm.bad_request(
+            "You must submit annotations before completing."
+        )
+    annotation_count = item_scores.values("annotator").distinct().count()
+    has_required_label_coverage = aq_views._item_has_required_label_coverage(item)
+    if annotation_count >= queue.annotations_required and has_required_label_coverage:
+        if queue.requires_review:
+            if aq_views._has_open_rework_for_user(item, request.user):
+                aq_views._mark_review_threads_addressed(
+                    item,
+                    request.user,
+                    request.organization,
+                    getattr(request, "workspace", None),
+                )
+            item.status = QueueItemStatus.IN_PROGRESS.value
+            item.review_status = "pending_review"
+        else:
+            item.status = QueueItemStatus.COMPLETED.value
+    else:
+        item.status = QueueItemStatus.IN_PROGRESS.value
+    item_viewset._clear_reservation(item)
+    item.save(
+        update_fields=[
+            "status",
+            "review_status",
+            "reserved_by",
+            "reserved_at",
+            "reservation_expires_at",
+            "updated_at",
+        ]
+    )
+    item_viewset._maybe_auto_complete_queue(queue_id)
+    return None
 
 
 class PublicQueueItemCompleteView(_QueueView):
@@ -316,8 +375,14 @@ class PublicQueueItemCompleteView(_QueueView):
             with application_read_context(execution_cap_ms=_timeout_ms()):
                 # The app's checks and saved state, without the next item
                 # the app's screen moves on to.
-                complete_item_state = cast(Any, QueueItemViewSet())._complete_item_state
-                denied = complete_item_state(request, item)
+                item_viewset = cast(Any, QueueItemViewSet())
+                complete_item_state = getattr(
+                    item_viewset, "_complete_item_state", None
+                )
+                if complete_item_state is not None:
+                    denied = complete_item_state(request, item)
+                else:
+                    denied = _fallback_complete_item_state(item_viewset, request, item)
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_complete_failed", exc)
         if denied is not None:

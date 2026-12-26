@@ -36,8 +36,46 @@ def test_missing_recorder_is_pending(migration_history):
     _, table, applied = migration_history
     table.return_value = False
 
-    assert SchemaReadinessChecker().check() is SchemaState.PENDING
+    checker = SchemaReadinessChecker()
+    assert checker.has_no_migrations_table() is False
+    assert checker.check() is SchemaState.PENDING
+    assert checker.has_no_migrations_table() is True
     applied.assert_not_called()
+
+
+def test_has_no_migrations_table_clears_when_table_exists_or_db_unavailable(
+    migration_history, monkeypatch
+):
+    disk, table, applied = migration_history
+    clock = Mock(return_value=0)
+    monkeypatch.setattr(schema, "monotonic", clock)
+    checker = SchemaReadinessChecker()
+
+    table.return_value = False
+    assert checker.check() is SchemaState.PENDING
+    assert checker.has_no_migrations_table() is True
+
+    table.return_value = True
+    clock.return_value += schema.RECHECK_SECONDS
+    assert checker.check() is SchemaState.PENDING
+    assert checker.has_no_migrations_table() is False
+
+    table.return_value = False
+    clock.return_value += schema.RECHECK_SECONDS
+    assert checker.check() is SchemaState.PENDING
+    assert checker.has_no_migrations_table() is True
+
+    table.side_effect = DatabaseError("db down")
+    clock.return_value += schema.RECHECK_SECONDS
+    assert checker.check() is SchemaState.UNAVAILABLE
+    assert checker.has_no_migrations_table() is False
+
+    table.side_effect = None
+    table.return_value = True
+    applied.return_value = dict.fromkeys(disk)
+    clock.return_value += schema.RECHECK_SECONDS
+    assert checker.check() is SchemaState.READY
+    assert checker.has_no_migrations_table() is False
 
 
 @pytest.mark.parametrize(

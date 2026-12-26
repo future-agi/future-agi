@@ -15,9 +15,16 @@ import {
   useMCPTools,
   useRemoveMCPServer,
 } from "../hooks/useMCPConfig";
+import {
+  HOSTED_UNAVAILABLE_MESSAGE,
+  HOSTED_UNAVAILABLE_TITLE,
+  isHostedClosed,
+  useOptionalGatewayContext,
+} from "../hooks/hostedAvailability";
 import FilterSelect from "../components/FilterSelect";
 import McpIcon from "../components/McpIcon";
 import { hasStoredCredential, stripSecrets } from "../utils";
+import { catalogTag } from "../virtual/virtualServers";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 import { REGISTRY_PREFILL_STATE } from "./registryPrefill";
 import ServerCatalog from "./ServerCatalog";
@@ -39,6 +46,25 @@ import {
 
 const EMPTY_FILTERS = { search: "", status: "", auth: "" };
 
+// Where agents get the servers' tools, by the organization's saved access
+// (resolveVirtualServer in the gateway's hook_vserver.go): the tools of the
+// default virtual server at /mcp; with none, every server's under the access
+// default "allow", except those added from the connector catalog; else none.
+function toolReach(mcp) {
+  const isDefault = (server) => server?.access?.default_for_org === true;
+  if (Object.values(mcp?.virtual_servers || {}).some(isDefault)) {
+    return "The organization's MCP endpoint serves the tools of its default virtual server. Agents get any other server's tools through a virtual server that includes it.";
+  }
+  if (mcp?.access?.default !== "allow") {
+    return "The organization's MCP endpoint serves no tools by default. Agents get a server's tools through a virtual server that includes it, or at the endpoint once that virtual server is the Organization default.";
+  }
+  const reach =
+    "Each server's tools reach agents as <server>__<tool> at the organization's MCP endpoint; virtual servers narrow them per agent.";
+  return Object.values(mcp.servers || {}).some((server) => catalogTag(server))
+    ? `${reach} Agents get a connector's tools through its own virtual server only.`
+    : reach;
+}
+
 // The org's MCP servers as a catalog: a card per server with its health,
 // auth and tools, filters for connection status and auth, a detail drawer,
 // and the connect flow (Add server, with Test connection). A server's
@@ -53,7 +79,19 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
     isError,
     refetch,
   } = useGatewayConfig(gatewayId);
-  const { data: mcpStatus, isError: statusError } = useMCPStatus(gatewayId);
+  const gwCtx = useOptionalGatewayContext();
+  const {
+    data: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+  } = useMCPStatus(gatewayId);
+  const hostedClosed = isHostedClosed({
+    status: mcpStatus,
+    isError: statusError,
+    isLoading: statusLoading,
+    gatewayHosted: gwCtx?.hosted,
+    deploymentModeConfirmed: gwCtx?.deploymentModeConfirmed,
+  });
   const {
     data: mcpTools,
     isLoading: toolsLoading,
@@ -104,7 +142,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const open = rows.find((row) => row.id === openId) || null;
 
   const openAdd = () => {
-    if (!canEdit) return;
+    if (!canEdit || hostedClosed) return;
     setEditServer(null);
     setPrefill(null);
     setDialogOpen(true);
@@ -117,7 +155,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
   const registryEntry = location.state?.[REGISTRY_PREFILL_STATE] || null;
   useEffect(() => {
     if (!wantsAdd) return;
-    if (canEdit) {
+    if (canEdit && !hostedClosed) {
       setEditServer(null);
       setPrefill(registryEntry);
       setDialogOpen(true);
@@ -212,6 +250,14 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         ))}
       </Box>
     );
+  } else if (hostedClosed && empty) {
+    body = (
+      <GatewayEmptyState
+        icon="mcp"
+        title={HOSTED_UNAVAILABLE_TITLE}
+        description={HOSTED_UNAVAILABLE_MESSAGE}
+      />
+    );
   } else if (empty) {
     body = (
       <GatewayEmptyState
@@ -255,17 +301,19 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
           onSearchChange={set("search")}
           searchPlaceholder="Search servers"
           actions={
-            <GatewayAdminOnly allowed={canEdit}>
-              <Button
-                variant="contained"
-                color="primary"
-                startIcon={<McpIcon name="plus" size={16} />}
-                onClick={openAdd}
-                disabled={!canEdit}
-              >
-                Add server
-              </Button>
-            </GatewayAdminOnly>
+            !hostedClosed ? (
+              <GatewayAdminOnly allowed={canEdit}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  startIcon={<McpIcon name="plus" size={16} />}
+                  onClick={openAdd}
+                  disabled={!canEdit}
+                >
+                  Add server
+                </Button>
+              </GatewayAdminOnly>
+            ) : undefined
           }
         >
           <FilterSelect
@@ -291,7 +339,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         <Typography typography="s2" color="text.secondary">
           {runtimeOff
             ? MCP_SAVED_SERVER_NOTICE
-            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}. Each server's tools reach agents as <server>__<tool> at the organization's MCP endpoint; virtual servers narrow them per agent.`}
+            : `${shown.length} of ${rows.length} ${rows.length === 1 ? "server" : "servers"}. ${toolReach(config?.mcp)}`}
         </Typography>
       )}
 

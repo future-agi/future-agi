@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "teleport-access"
-version: "1.0.0"
+version: "1.0.1"
 name: "Teleport"
 description: "Identity-native infrastructure access plane issuing short-lived certificates for SSH and K8s."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://goteleport.com/docs/api/introduction/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://goteleport.com/docs/api/introduction/"

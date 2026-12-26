@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 )
@@ -185,5 +187,72 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	for range servers {
 		errs = append(errs, <-results)
 	}
+	// net/http does not wait for a WebSocket session. The handler of a voice
+	// session ends now, and records what the session used.
+	if s.endVoiceSessions != nil {
+		s.endVoiceSessions()
+	}
+	s.waitVoiceSessions(s.cancelGraceTimeout())
 	return errors.Join(errs...)
+}
+
+const defaultShutdownCancelGrace = 5 * time.Second
+
+func (s *Server) cancelGraceTimeout() time.Duration {
+	if s.shutdownCancelGrace > 0 {
+		return s.shutdownCancelGrace
+	}
+	return defaultShutdownCancelGrace
+}
+
+// serverStopKey holds the context that ends when the gateway stops, for a
+// handler that goes on after the time limit of its request: the request's own
+// context has ended by then and cannot tell it of a stop.
+type serverStopKey struct{}
+
+func serverStop(ctx context.Context) context.Context {
+	stop, _ := ctx.Value(serverStopKey{}).(context.Context)
+	return stop
+}
+
+// trackVoiceSession tells next, a voice route, of a stop, and counts it from
+// before its WebSocket opens until it has recorded what the session used.
+func (s *Server) trackVoiceSession(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.voiceMu.Lock()
+		s.voiceOpen++
+		s.voiceMu.Unlock()
+		defer func() {
+			s.voiceMu.Lock()
+			s.voiceOpen--
+			if s.voiceOpen == 0 && s.voiceDone != nil {
+				close(s.voiceDone)
+				s.voiceDone = nil
+			}
+			s.voiceMu.Unlock()
+		}()
+		next(w, r.WithContext(context.WithValue(r.Context(), serverStopKey{}, s.voiceStop)))
+	}
+}
+
+// waitVoiceSessions waits until no voice session is open, for at most grace.
+func (s *Server) waitVoiceSessions(grace time.Duration) {
+	s.voiceMu.Lock()
+	if s.voiceOpen == 0 {
+		s.voiceMu.Unlock()
+		return
+	}
+	if s.voiceDone == nil {
+		s.voiceDone = make(chan struct{})
+	}
+	done := s.voiceDone
+	s.voiceMu.Unlock()
+
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("shutdown: voice sessions did not end in time")
+	}
 }

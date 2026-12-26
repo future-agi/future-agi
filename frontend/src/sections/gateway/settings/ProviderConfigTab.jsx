@@ -66,13 +66,13 @@ const ProviderConfigTab = ({
         <Typography
           variant="subtitle1"
           component="h3"
-          sx={{ fontSize: 14, fontWeight: 600 }}
+          sx={{ fontSize: 13, fontWeight: 600 }}
         >
           Providers
         </Typography>
         <Button
           variant="outlined"
-          startIcon={<Iconify icon="solar:arrow-right-up-bold" width={20} />}
+          startIcon={<Iconify icon="solar:arrow-right-up-bold" width={18} />}
           component={RouterLink}
           href={paths.dashboard.gateway.providers}
           target="_blank"
@@ -94,7 +94,7 @@ const ProviderConfigTab = ({
         <Alert
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => refetch()}
               disabled={isFetching || !gatewayId}
@@ -160,7 +160,7 @@ const ProviderConfigTab = ({
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <Iconify
                     icon="solar:server-bold-duotone"
-                    width={20}
+                    width={18}
                     sx={{ color: "primary.main" }}
                   />
                   <Typography variant="subtitle2">{name}</Typography>

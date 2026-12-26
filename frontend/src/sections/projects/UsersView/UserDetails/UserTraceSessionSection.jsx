@@ -276,7 +276,7 @@ const UserTraceSessionSection = () => {
           >
             <SvgColor
               src={`/assets/icons/action_buttons/${button.icon}.svg`}
-              sx={{ width: 16, height: 16, color: "text.primary" }}
+              sx={{ width: 14, height: 14, color: "text.primary" }}
             />
           </IconButton>
         </CustomTooltip>

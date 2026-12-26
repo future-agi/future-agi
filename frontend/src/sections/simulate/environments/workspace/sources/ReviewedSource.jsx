@@ -309,6 +309,7 @@ export function SourceRepairs({ source, choices, repair, change, editable }) {
             </TextField>
             {key === "text_fields" && text.length > 1 && (
               <Button
+                variant="outlined"
                 size="small"
                 sx={{ alignSelf: "flex-start" }}
                 onClick={() => change(key, text)}

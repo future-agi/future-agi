@@ -1,0 +1,237 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { Box, ButtonBase, Stack, Typography, useTheme } from "@mui/material";
+import { seriesColor } from "src/theme/data-colors";
+import { metric, shortDay } from "./exploreModel";
+
+// Keep the visual comparison readable even with hundreds of taxonomy rows.
+// The full daily table, and its individual topic links, stay below.
+export default function TopicTimeline({ topics, measure }) {
+  const theme = useTheme();
+  const [focus, setFocus] = useState(null);
+  const [index, setIndex] = useState(null);
+  const visible = topics.slice(0, 5);
+  const days = [
+    ...new Set(
+      visible.flatMap((topic) => topic.sparkline.map((point) => point.date)),
+    ),
+  ]
+    .sort()
+    .slice(-14);
+  if (days.length < 2) return null;
+  const measured = visible.some((topic) =>
+    topic.daily.some((p) => Number.isFinite(p.value)),
+  );
+  const unit = measured ? measure.unit : "count";
+  const series = visible.map((topic, i) => {
+    const values = new Map(
+      (measured ? topic.daily : topic.sparkline).map((d) => [d.date, d.value]),
+    );
+    return {
+      topic,
+      color: seriesColor(theme, i),
+      values: days.map((day) => values.get(day)),
+    };
+  });
+  const observed = series.flatMap((s) => s.values).filter(Number.isFinite);
+  if (!observed.length) return null;
+  const lo = Math.min(0, ...observed);
+  const hi = unit === "pct" ? 1 : Math.max(...observed, 0) || 1;
+  const at = Math.min(index ?? days.length - 1, days.length - 1);
+  const x = (i) => (100 * i) / (days.length - 1);
+  const y = (value) => (100 * (hi - value)) / (hi - lo);
+  const description = series
+    .map((s) => `${s.topic.name} ${metric(s.values[at], unit)}`)
+    .join(", ");
+  return (
+    <Box component="section" aria-label="Topic trends" sx={{ p: 2 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1.5}
+        flexWrap="wrap"
+        sx={{ mb: 2 }}
+      >
+        <Typography variant="s1" color="text.secondary">
+          {shortDay(days[at])}
+        </Typography>
+        {series.map(({ topic, color, values }) => (
+          <ButtonBase
+            key={topic.id}
+            aria-pressed={focus === topic.id}
+            onClick={() => setFocus(focus === topic.id ? null : topic.id)}
+            sx={{
+              px: 1,
+              py: 0.5,
+              typography: "s1",
+              gap: 0.75,
+              borderRadius: "4px",
+              maxWidth: "100%",
+              bgcolor: focus === topic.id ? "action.selected" : "transparent",
+              "&:hover": { bgcolor: "action.hover" },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "border.focus",
+              },
+            }}
+          >
+            <Box
+              sx={{
+                height: 8,
+                width: 8,
+                borderRadius: "50%",
+                bgcolor: color,
+                flexShrink: 0,
+              }}
+            />
+            <Typography variant="s1" noWrap>
+              {topic.name}
+            </Typography>
+            <strong>{metric(values[at], unit)}</strong>
+          </ButtonBase>
+        ))}
+      </Stack>
+      <Box sx={{ display: "flex", gap: 1.5 }}>
+        <Stack
+          justifyContent="space-between"
+          sx={{
+            height: 196,
+            textAlign: "right",
+            color: "text.secondary",
+            fontSize: 10,
+          }}
+        >
+          {[1, 0.75, 0.5, 0.25, 0].map((f) => (
+            <span key={f}>{metric(lo + (hi - lo) * f, unit)}</span>
+          ))}
+        </Stack>
+        <Box
+          role="slider"
+          tabIndex={0}
+          aria-label={measured ? measure.label : "Daily sessions"}
+          aria-valuenow={at + 1}
+          aria-valuemin={1}
+          aria-valuemax={days.length}
+          aria-valuetext={`${shortDay(days[at])} · ${description}`}
+          onPointerMove={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setIndex(
+              Math.max(
+                0,
+                Math.round(
+                  ((event.clientX - rect.left) * (days.length - 1)) /
+                    rect.width,
+                ),
+              ),
+            );
+          }}
+          onKeyDown={(event) => {
+            const next = {
+              ArrowLeft: at - 1,
+              ArrowRight: at + 1,
+              Home: 0,
+              End: days.length - 1,
+            }[event.key];
+            if (next != null) {
+              event.preventDefault();
+              setIndex(Math.min(days.length - 1, Math.max(0, next)));
+            }
+          }}
+          sx={{
+            height: 184,
+            mt: 0.75,
+            position: "relative",
+            flex: 1,
+            minWidth: 0,
+            cursor: "crosshair",
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          }}
+        >
+          <Box
+            component="svg"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            sx={{ width: "100%", height: "100%", overflow: "visible" }}
+          >
+            {[0, 25, 50, 75, 100].map((v) => (
+              <line
+                key={v}
+                x1={0}
+                x2={100}
+                y1={v}
+                y2={v}
+                stroke={theme.palette.divider}
+                strokeDasharray="4 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            {series.map(({ topic, values, color }) => (
+              <path
+                key={topic.id}
+                d={values
+                  .map((value, i) =>
+                    Number.isFinite(value)
+                      ? `${Number.isFinite(values[i - 1]) ? "L" : "M"}${x(i)},${y(value)}`
+                      : "",
+                  )
+                  .join(" ")}
+                stroke={color}
+                strokeWidth={focus === topic.id ? 3 : 2}
+                opacity={!focus || focus === topic.id ? 1 : 0.14}
+                fill="none"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+            <line
+              x1={x(at)}
+              x2={x(at)}
+              y1={0}
+              y2={100}
+              stroke={theme.palette.text.disabled}
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          </Box>
+          {series.map(
+            ({ topic, color, values }) =>
+              Number.isFinite(values[at]) &&
+              (!focus || focus === topic.id) && (
+                <Box
+                  key={topic.id}
+                  sx={{
+                    position: "absolute",
+                    left: `${x(at)}%`,
+                    top: `${y(values[at])}%`,
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    bgcolor: color,
+                    border: "1px solid",
+                    borderColor: "background.paper",
+                    transform: "translate(-50%,-50%)",
+                  }}
+                />
+              ),
+          )}
+        </Box>
+      </Box>
+      <Stack
+        direction="row"
+        justifyContent="space-between"
+        sx={{ ml: 5, color: "text.secondary", fontSize: 10 }}
+      >
+        <span>{shortDay(days[0])}</span>
+        <span>{shortDay(days.at(-1))}</span>
+      </Stack>
+    </Box>
+  );
+}
+TopicTimeline.propTypes = {
+  topics: PropTypes.array.isRequired,
+  measure: PropTypes.object.isRequired,
+};

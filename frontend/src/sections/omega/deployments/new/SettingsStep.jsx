@@ -18,7 +18,8 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import DeployIcon from "../components/DeployIcon";
 import ObserveTracingSection from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { DEFAULT_SCALING, DEFAULT_TRACING } from "../lib/scalingTracing";
+import { DEFAULT_TRACING, defaultScalingForPlan } from "../lib/scalingTracing";
+import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import SecretsField from "./SecretsField";
 
 const SECRETS_HINT =
@@ -118,7 +119,7 @@ function EnvRows({ rows, problems, onChange }) {
                         )
                       }
                     >
-                      <Typography component="span" sx={{ fontSize: 12 }}>
+                      <Typography component="span" sx={{ fontSize: 11 }}>
                         {visibleIndex === index ? "Hide" : "Show"}
                       </Typography>
                     </IconButton>
@@ -164,10 +165,15 @@ EnvRows.propTypes = {
 export default function SettingsStep({
   value,
   checks,
+  plan,
+  grandfatheredMaxReplicas,
   nameLocked,
   existing,
+  keepsTracing = false,
   onChange,
 }) {
+  const workspacePlan = useDeploymentPlan(plan);
+  const defaultScaling = defaultScalingForPlan(workspacePlan);
   const [studioNote, setStudioNote] = useState("");
   const set = (patch) => onChange({ ...value, ...patch });
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);
@@ -187,7 +193,7 @@ export default function SettingsStep({
   };
 
   const handleStudioToggle = (checked) => {
-    const currentScaling = value.scaling || DEFAULT_SCALING;
+    const currentScaling = value.scaling || defaultScaling;
     if (checked && (currentScaling.minReplicas ?? 0) < 1) {
       setStudioNote(
         "Minimum replicas was raised to 1 because Studio is served by replica 0 and cannot run with scale-to-zero (~$28/mo for 1 warm replica).",
@@ -253,7 +259,9 @@ export default function SettingsStep({
         )}
       />
       <ScalingControlsSection
-        value={value.scaling || DEFAULT_SCALING}
+        value={value.scaling || defaultScaling}
+        plan={workspacePlan}
+        grandfatheredMaxReplicas={grandfatheredMaxReplicas}
         problems={checks.scalingProblems}
         editableReplicaPolicy={false}
         onChange={handleScalingChange}
@@ -264,6 +272,13 @@ export default function SettingsStep({
         problems={checks.tracingProblems}
         onChange={(tracing) => set({ tracing })}
       />
+      {keepsTracing && (
+        <Alert severity="info" data-testid="tracing-kept-note">
+          {value.name} already exists and keeps the tracing setting it has now,
+          whatever the switch above shows. Once you use the switch, your choice
+          replaces that setting; on also records inputs and outputs.
+        </Alert>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <FormControlLabel
           control={
@@ -317,7 +332,11 @@ SettingsStep.propTypes = {
     tracing: PropTypes.object,
   }).isRequired,
   checks: PropTypes.object.isRequired,
+  plan: PropTypes.string,
+  grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
+  /** The request leaves the deployment's stored tracing setting alone. */
+  keepsTracing: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };

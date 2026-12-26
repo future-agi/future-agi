@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 from temporalio import workflow
@@ -20,6 +21,8 @@ _LOOK_RETRY = RetryPolicy(
 )
 _OUTAGE_PAUSE = timedelta(seconds=30)
 _MAX_OUTAGE_ERRORS = 10
+_MAX_POLL_TURNS = 500
+_BOUNDED_HISTORY_PATCH = "agent-fix-verify-bounded-history-v1"
 
 
 @workflow.defn
@@ -72,8 +75,20 @@ class AgentFixVerifyWorkflow:
                 return
             if prep.done:
                 return
+        use_bounded_history = workflow.patched(_BOUNDED_HISTORY_PATCH)
         consecutive_errors = 0
+        poll_turns = 0
         while not self.cancel_requested:
+            if (
+                use_bounded_history
+                and poll_turns > 0
+                and consecutive_errors == 0
+                and (
+                    poll_turns >= _MAX_POLL_TURNS
+                    or workflow.info().is_continue_as_new_suggested()
+                )
+            ):
+                workflow.continue_as_new(replace(input, needs_recheck_prepare=False))
             try:
                 look = await workflow.execute_activity(
                     "advance_agent_fix_verify",
@@ -114,6 +129,7 @@ class AgentFixVerifyWorkflow:
             consecutive_errors = 0
             if look.done:
                 return
+            poll_turns += 1
             await self._wait(timedelta(seconds=AGENT_FIX_VERIFY_TICK_SECONDS))
         await workflow.execute_activity(
             "close_agent_fix_run",

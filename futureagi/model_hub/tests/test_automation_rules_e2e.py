@@ -2230,6 +2230,8 @@ class TestAutomationRulesE2E:
         )
         Row.objects.create(dataset=ds1, order=1, metadata={})
         Row.objects.create(dataset=ds1, order=2, metadata={})
+        # The grid does not show an archived row, and no annotator gets it.
+        Row.objects.create(dataset=ds1, order=3, metadata={"status": "archived"})
         Row.objects.create(dataset=ds2, order=1, metadata={})
 
         queue_id = _create_queue(auth_client, name="Dataset scope-only Q")
@@ -2374,17 +2376,18 @@ class TestAutomationRulesE2E:
         rule.last_triggered_at = None
         assert is_automation_rule_due(rule, now=now) is True
 
-        rule.last_triggered_at = now - timedelta(minutes=59)
+        rule.last_triggered_at = now - timedelta(minutes=29)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(hours=1, seconds=1)
+        # The hourly check after a run that ended a minute into its own check.
+        rule.last_triggered_at = now - timedelta(minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.DAILY.value
-        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
+        rule.last_triggered_at = now - timedelta(hours=22, minutes=59)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(days=1, seconds=1)
+        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.WEEKLY.value

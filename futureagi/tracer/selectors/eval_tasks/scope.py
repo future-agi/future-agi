@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from django.db.models import Q, QuerySet
 
+from tracer.models.why import RESCORE_CONFIG_KEY
+
 
 def project_workspace_scope_q(
     organization_id,
@@ -52,6 +54,37 @@ def project_workspace_scope_q(
     return Q(**{f"{project_prefix}workspace": workspace})
 
 
+def public_eval_config_scope(request) -> Q:
+    """Saved configs the caller may discover or supply to an ordinary run.
+
+    The scope is the custom eval config views' own
+    (``observation_span._project_workspace_scope_q``): the request's
+    organization, else the user's; a request that sends a workspace sees the
+    configs of projects in that workspace, and one that sends none sees every
+    config of its organization unless it reads no workspace rows, when it sees
+    none. A re-score's own copies (a config holding the re-score key) are never
+    in scope. A request whose organization cannot be resolved sees nothing.
+    """
+    # Imported here: the views that use this scope are imported by
+    # tracer.views, so a load-time import of a views module could cycle.
+    from tracer.views.observation_span import (
+        _get_request_organization,
+        _project_workspace_scope_q,
+    )
+
+    authenticated = getattr(getattr(request, "user", None), "is_authenticated", False)
+    if getattr(request, "organization", None) is None and not authenticated:
+        # The helper reads request.user.organization, which an anonymous
+        # user (such as the schema generator's fake request) does not have.
+        return Q(pk__in=[])
+    if _get_request_organization(request) is None:
+        return Q(pk__in=[])
+    workspace_scope: Q = _project_workspace_scope_q(request)
+    return (
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
+    ) & workspace_scope
+
+
 def eval_tasks_in_scope(
     queryset: QuerySet,
     *,
@@ -60,7 +93,9 @@ def eval_tasks_in_scope(
     reads_every_workspace: bool = False,
 ) -> QuerySet:
     """Narrow ``queryset`` to the tasks ``organization`` may act on in
-    ``workspace``: its own, in a live project, in that workspace.
+    ``workspace``: its own, in a live project, in that workspace. No
+    workspace narrows to the organization only. A re-score's own task is
+    never in scope.
 
     No organization means nothing. With no workspace the default is deny; a
     trusted caller may pass ``reads_every_workspace=True`` for the one org it
@@ -76,6 +111,7 @@ def eval_tasks_in_scope(
     return queryset.filter(
         project__organization_id=organization.id,
         project__deleted=False,
+        why_rescores__isnull=True,
     ).filter(
         project_workspace_scope_q(
             organization.id,
@@ -85,4 +121,8 @@ def eval_tasks_in_scope(
     )
 
 
-__all__ = ["eval_tasks_in_scope", "project_workspace_scope_q"]
+__all__ = [
+    "eval_tasks_in_scope",
+    "project_workspace_scope_q",
+    "public_eval_config_scope",
+]

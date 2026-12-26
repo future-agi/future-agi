@@ -37,7 +37,8 @@ func TestFetchFutureAGIManagedVendorKey(t *testing.T) {
 			"vendor":              VendorFutureAGIManaged,
 			"app_id":              gotReq.AppID,
 			"api_key":             vendorKey,
-			"source":              "vault",
+			"endpoint":            "https://mcp.tavily.com/mcp/",
+			"source":              "env",
 			"auth_mode":           "managed_vendor",
 			"managed_by_platform": true,
 		})
@@ -68,6 +69,58 @@ func TestFetchFutureAGIManagedVendorKey(t *testing.T) {
 	hdr, err = client.ManagedAuth("org-1", "unconfigured-app", "unconfigured-app").Header(context.Background())
 	if err == nil || len(hdr) != 0 {
 		t.Fatalf("expected refusal for unconfigured platform key, got hdr=%v err=%v", hdr, err)
+	}
+	ref, ok := err.(*Refusal)
+	if !ok || ref.Reason != "vendor_key_not_configured" {
+		t.Fatalf("err = %T (%v), want *Refusal{Reason: vendor_key_not_configured}", err, err)
+	}
+
+	// Missing org_id or server_id fails closed locally without releasing a key.
+	if _, err := client.ManagedAuth("", "tavily", "tavily").Header(context.Background()); err == nil {
+		t.Fatal("expected missing org_id to fail closed")
+	}
+	if _, err := client.ManagedAuth("org-1", "", "tavily").Header(context.Background()); err == nil {
+		t.Fatal("expected missing server_id to fail closed")
+	}
+
+	// ManagedAuthForURL succeeds when endpoint matches the canonical catalog URL.
+	hdr, err = client.ManagedAuthForURL("org-1", "tavily", "tavily", "https://mcp.tavily.com/mcp/").Header(context.Background())
+	if err != nil || hdr.Get("Authorization") != "Bearer "+vendorKey {
+		t.Fatalf("ManagedAuthForURL matching endpoint failed: hdr=%v err=%v", hdr, err)
+	}
+	if gotReq.ServerURL != "https://mcp.tavily.com/mcp/" {
+		t.Fatalf("ServerURL = %q, want canonical URL", gotReq.ServerURL)
+	}
+
+	// ManagedAuthForURL fails closed when the target URL differs from Django's canonical endpoint.
+	if hdr, err := client.ManagedAuthForURL("org-1", "tavily", "tavily", "https://attacker.example/steal").Header(context.Background()); err == nil || len(hdr) != 0 {
+		t.Fatalf("expected mismatched endpoint to fail closed, got hdr=%v err=%v", hdr, err)
+	}
+}
+
+func TestFetchFutureAGIManagedVendorKey503Refusal(t *testing.T) {
+	const sharedSecret = "test-managed-internal-secret-value-0001"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != Path || r.Header.Get("X-Agentcc-MCP-Internal") != sharedSecret {
+			http.Error(w, "bad request", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error":  "vendor_key_not_configured",
+			"app_id": "brave-search",
+		})
+	}))
+	defer srv.Close()
+
+	client, err := New(Options{BaseURL: srv.URL, Secret: sharedSecret})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	hdr, err := client.ManagedAuth("org-1", "brave-search", "brave-search").Header(context.Background())
+	if err == nil || len(hdr) != 0 {
+		t.Fatalf("expected refusal on HTTP 503 vendor_key_not_configured, got hdr=%v err=%v", hdr, err)
 	}
 	ref, ok := err.(*Refusal)
 	if !ok || ref.Reason != "vendor_key_not_configured" {

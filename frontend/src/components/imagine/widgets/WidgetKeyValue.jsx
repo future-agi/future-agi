@@ -31,7 +31,7 @@ export default function WidgetKeyValue({ config }) {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontWeight: 500,
               flexShrink: 0,
@@ -42,7 +42,7 @@ export default function WidgetKeyValue({ config }) {
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               fontWeight: 600,
               textAlign: "right",
@@ -59,7 +59,7 @@ export default function WidgetKeyValue({ config }) {
 
       {items.length === 0 && (
         <Box sx={{ p: 2, textAlign: "center" }}>
-          <Typography variant="body2" color="text.disabled" fontSize={12}>
+          <Typography variant="body2" color="text.disabled" fontSize={11}>
             No data
           </Typography>
         </Box>

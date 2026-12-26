@@ -55,6 +55,7 @@ from simulate.serializers.test_execution import (
 )
 from simulate.services import harness_evals
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
+from simulate.utils.ended_reason import CALL_METADATA_SECRET_KEYS
 
 pytestmark = pytest.mark.django_db
 
@@ -103,9 +104,10 @@ def _fields_payload(serializer):
     its own after them: what a run that keeps its recordings is served."""
     payload = serializers.Serializer.to_representation(serializer, serializer.instance)
     meta = payload.get("call_metadata")
-    if isinstance(meta, dict) and "user_api_key" in meta:
+    if isinstance(meta, dict):
+        # Credentials stored in the metadata are never served.
         payload["call_metadata"] = {
-            k: v for k, v in meta.items() if k != "user_api_key"
+            k: v for k, v in meta.items() if k not in CALL_METADATA_SECRET_KEYS
         }
     return payload
 
@@ -317,8 +319,11 @@ def test_a_call_serves_no_url_of_its_provider_data_or_metadata_where_none_is_kep
         assert serializer.data["recording_url"] == RECORDING_URL
         assert serializer.data["provider_call_data"] == _provider_call_data()
         assert "user_api_key" not in serializer.data["call_metadata"]
+        assert "customer_livekit_api_secret" not in serializer.data["call_metadata"]
         assert serializer.data["call_metadata"] == {
-            k: v for k, v in _call_metadata().items() if k != "user_api_key"
+            k: v
+            for k, v in _call_metadata().items()
+            if k not in CALL_METADATA_SECRET_KEYS
         }
 
 

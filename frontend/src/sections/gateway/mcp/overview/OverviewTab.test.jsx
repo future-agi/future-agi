@@ -302,6 +302,24 @@ describe("OverviewTab", () => {
     expect(await within(calls).findByText("1+")).toBeInTheDocument();
   });
 
+  // The API answers a Member with their own calls only
+  // (futureagi/agentcc/views/mcp_tool_calls.py).
+  it("tells a member the call count is of their own calls", async () => {
+    api.admin = false;
+    api.state.calls = { next: null, previous: null, results: [] };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const calls = await screen.findByRole("group", {
+      name: "Your tool calls, last 24 h",
+    });
+    expect(await within(calls).findByText("0")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "You made no tool call in the last 24 hours. Only an organization Owner or Admin sees other people's calls.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No tool call in the last 24 hours.")).toBeNull();
+  });
+
   it("starts an org with no servers at adding one", async () => {
     api.state.mcp = { servers: {} };
     api.state.status = { enabled: false, servers: [] };
@@ -402,5 +420,113 @@ describe("OverviewTab while the MCP status cannot be read", () => {
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.queryByText("Status unknown")).toBeNull();
     expect(screen.queryByText("Unknown")).toBeNull();
+  });
+
+  // The rows mcp-status answers (test_mcp_console_live_values.py): the saved
+  // server with the gateway's row, or alone when the gateway gave no status.
+  it("counts the servers and tools of the gateway's answer", async () => {
+    api.state.status = {
+      ...STATUS,
+      tools: 1,
+      resources: 0,
+      prompts: 0,
+      servers: [
+        {
+          id: "crm-tools",
+          status: "configured",
+          server_id: "crm-tools",
+          era: "auto",
+          transport: "http",
+          healthy: true,
+          tool_count: 1,
+          last_refreshed_at: "2026-12-24T10:00:00Z",
+        },
+        // Saved a moment ago: the gateway has not reached it yet.
+        {
+          id: "support-tools",
+          status: "configured",
+          server_id: "support-tools",
+          era: "auto",
+          transport: "http",
+          tool_count: 0,
+        },
+      ],
+    };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    await waitFor(() =>
+      expect(tile("Servers").getByText("1 of 2")).toBeInTheDocument(),
+    );
+    expect(tile("Tools").getByText("1")).toBeInTheDocument();
+    expect(await screen.findByText(/ · 1 tool$/)).toBeInTheDocument();
+    expect(screen.getByText(/ · 0 tools$/)).toBeInTheDocument();
+    expect(screen.getByText("Configured")).toBeInTheDocument();
+    expect(screen.queryByText("Unhealthy")).toBeNull();
+  });
+
+  // The row mcp-status answers for a per_user server with one person signed in.
+  const perUserRow = {
+    id: "crm-tools",
+    status: "configured",
+    server_id: "crm-tools",
+    era: "auto",
+    transport: "http",
+    healthy: true,
+  };
+  const noTools = { ...STATUS, tools: 0, resources: 0, prompts: 0 };
+
+  it("gives no tool count for a server each person signs in to", async () => {
+    api.state.mcp = oneServer;
+    api.state.status = { ...noTools, servers: [perUserRow] };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    await waitFor(() =>
+      expect(tile("Servers").getByText("1 of 1")).toBeInTheDocument(),
+    );
+    expect(tile("Tools").getByText("Unknown")).toBeInTheDocument();
+    expect(tile("Tools").getByText("Each person signs in")).toBeInTheDocument();
+    expect(await screen.findByText("Healthy")).toBeInTheDocument();
+    expect(screen.queryByText(/ tools$/)).toBeNull();
+  });
+
+  it("does not add up to 0 tools beside a server each person signs in to", async () => {
+    api.state.status = {
+      ...noTools,
+      servers: [
+        perUserRow,
+        {
+          ...perUserRow,
+          id: "support-tools",
+          server_id: "support-tools",
+          healthy: false,
+          tool_count: 0,
+          last_error: "initialize: http 404",
+        },
+      ],
+    };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    await waitFor(() =>
+      expect(tile("Servers").getByText("1 of 2")).toBeInTheDocument(),
+    );
+    expect(tile("Tools").getByText("Unknown")).toBeInTheDocument();
+    expect(await screen.findByText(/ · 0 tools$/)).toBeInTheDocument();
+  });
+
+  it("says the counts are unknown when the gateway gave no server's status", async () => {
+    api.state.status = {
+      ...STATUS,
+      tools: 0,
+      resources: 0,
+      prompts: 0,
+      servers: [
+        { id: "crm-tools", status: "configured" },
+        { id: "support-tools", status: "configured" },
+      ],
+    };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    await waitFor(() =>
+      expect(tile("Servers").getByText("Unknown")).toBeInTheDocument(),
+    );
+    expect(tile("Tools").getByText("Unknown")).toBeInTheDocument();
+    expect(await screen.findAllByText("Configured")).toHaveLength(2);
+    expect(screen.queryByText(/null/)).toBeNull();
   });
 });

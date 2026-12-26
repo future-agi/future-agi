@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lithic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Lithic"
 description: "Developer-focused card issuing API with real-time Authorization Stream Access and spend rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.lithic.com/reference/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.lithic.com/reference/overview"

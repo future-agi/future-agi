@@ -15,7 +15,11 @@ const TestAnalyticsView = () => {
   const theme = useTheme();
 
   const { selectedExecutions } = useSelectedExecutionsStore();
-  const [currentExecution, setCurrentExecution] = useState(null);
+  const [chosenId, setChosenId] = useState(null);
+  // By id, not by place: an execution can be taken out of "Executions" while
+  // it, or one after it, is on screen. Without it the page compares.
+  const chosenIndex = selectedExecutions.findIndex((e) => e.id === chosenId);
+  const currentExecution = chosenIndex === -1 ? null : chosenIndex;
   const { testId } = useParams();
   const { role } = useAuthContext();
 
@@ -124,7 +128,7 @@ const TestAnalyticsView = () => {
               "&:hover": { backgroundColor: theme.palette.action.hover },
             }}
             onClick={() => {
-              setCurrentExecution(null);
+              setChosenId(null);
             }}
           >
             Compare
@@ -148,7 +152,7 @@ const TestAnalyticsView = () => {
                   alignItems: "center",
                 }}
                 onClick={() => {
-                  setCurrentExecution(index);
+                  setChosenId(selectedExecution.id);
                 }}
               >
                 <CompareDatasetSummaryIcon index={index} />

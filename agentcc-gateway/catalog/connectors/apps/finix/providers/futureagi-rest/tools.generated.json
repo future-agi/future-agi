@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_finix_identities",
-      "title": "List Finix finix identities",
+      "title": "List Finix identities",
       "description": "Retrieve a paginated list of finix identities from Finix.",
       "annotations": {
         "readOnlyHint": true,
@@ -43,8 +43,8 @@
     },
     {
       "name": "get_finix_identity",
-      "title": "Get Finix finix identity",
-      "description": "Fetch full details for one Finix finix identity by finix_identity_id.",
+      "title": "Get Finix identity",
+      "description": "Fetch full details for one Finix identity by finix_identity_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -80,7 +80,7 @@
     },
     {
       "name": "create_finix_identity",
-      "title": "Create Finix finix identity",
+      "title": "Create Finix identity",
       "description": "Create a new finix identity record in Finix.",
       "annotations": {
         "readOnlyHint": false,
@@ -124,8 +124,8 @@
     },
     {
       "name": "update_finix_identity",
-      "title": "Update Finix finix identity",
-      "description": "Update fields on an existing Finix finix identity.",
+      "title": "Update Finix identity",
+      "description": "Update fields on an existing Finix identity.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -172,7 +172,7 @@
     },
     {
       "name": "list_finix_instruments",
-      "title": "List Finix finix instruments",
+      "title": "List Finix instruments",
       "description": "Retrieve a paginated list of finix instruments from Finix.",
       "annotations": {
         "readOnlyHint": true,
@@ -204,8 +204,8 @@
     },
     {
       "name": "get_finix_instrument",
-      "title": "Get Finix finix instrument",
-      "description": "Fetch full details for one Finix finix instrument by finix_instrument_id.",
+      "title": "Get Finix instrument",
+      "description": "Fetch full details for one Finix instrument by finix_instrument_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -237,7 +237,7 @@
     },
     {
       "name": "create_finix_instrument",
-      "title": "Create Finix finix instrument",
+      "title": "Create Finix instrument",
       "description": "Create a new finix instrument record in Finix.",
       "annotations": {
         "readOnlyHint": false,
@@ -275,8 +275,8 @@
     },
     {
       "name": "update_finix_instrument",
-      "title": "Update Finix finix instrument",
-      "description": "Update fields on an existing Finix finix instrument.",
+      "title": "Update Finix instrument",
+      "description": "Update fields on an existing Finix instrument.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -316,7 +316,7 @@
     },
     {
       "name": "list_finix_transfers",
-      "title": "List Finix finix transfers",
+      "title": "List Finix transfers",
       "description": "Retrieve a paginated list of finix transfers from Finix.",
       "annotations": {
         "readOnlyHint": true,
@@ -352,8 +352,8 @@
     },
     {
       "name": "get_finix_transfer",
-      "title": "Get Finix finix transfer",
-      "description": "Fetch full details for one Finix finix transfer by finix_transfer_id.",
+      "title": "Get Finix transfer",
+      "description": "Fetch full details for one Finix transfer by finix_transfer_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -389,8 +389,8 @@
     },
     {
       "name": "search_finix_transfers",
-      "title": "Search Finix finix transfers",
-      "description": "Search and filter Finix finix transfers by query criteria.",
+      "title": "Search Finix transfers",
+      "description": "Search and filter Finix transfers by query criteria.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -426,7 +426,7 @@
     },
     {
       "name": "create_finix_transfer",
-      "title": "Create Finix finix transfer",
+      "title": "Create Finix transfer",
       "description": "Create a new finix transfer record in Finix.",
       "annotations": {
         "readOnlyHint": false,
@@ -473,8 +473,8 @@
     },
     {
       "name": "update_finix_transfer",
-      "title": "Update Finix finix transfer",
-      "description": "Update fields on an existing Finix finix transfer.",
+      "title": "Update Finix transfer",
+      "description": "Update fields on an existing Finix transfer.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -522,7 +522,7 @@
     },
     {
       "name": "list_finix_settlements",
-      "title": "List Finix finix settlements",
+      "title": "List Finix settlements",
       "description": "Retrieve a paginated list of finix settlements from Finix.",
       "annotations": {
         "readOnlyHint": true,
@@ -558,8 +558,8 @@
     },
     {
       "name": "get_finix_settlement",
-      "title": "Get Finix finix settlement",
-      "description": "Fetch full details for one Finix finix settlement by finix_settlement_id.",
+      "title": "Get Finix settlement",
+      "description": "Fetch full details for one Finix settlement by finix_settlement_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -595,8 +595,8 @@
     },
     {
       "name": "search_finix_settlements",
-      "title": "Search Finix finix settlements",
-      "description": "Search and filter Finix finix settlements by query criteria.",
+      "title": "Search Finix settlements",
+      "description": "Search and filter Finix settlements by query criteria.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,

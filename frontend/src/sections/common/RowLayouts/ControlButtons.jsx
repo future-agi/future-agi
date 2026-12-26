@@ -29,6 +29,7 @@ const same = (a, b) => String(a ?? "") === String(b ?? "");
  *   datasetId: string, rowId: string, rowLabel: string,
  *   layout: {id: string, name: string}, viewer?: boolean,
  *   asOfVersion?: string|number|null, pendingDelete?: boolean,
+ *   canEdit?: boolean,
  *   rowStatus?: {status: string, reason?: string}|null}} props
  *   `rowStatus` = the row's saved status (W3 A `row_meta`).
  */
@@ -43,6 +44,7 @@ const ControlButtons = ({
   viewer,
   asOfVersion,
   pendingDelete,
+  canEdit,
   rowStatus,
 }) => {
   const changeSet = useChangeSet(datasetId);
@@ -50,16 +52,13 @@ const ControlButtons = ({
   const statusLabel = rowStatusLabels();
   const runnable = (controls ?? []).filter((c) => kinds.includes(c.kind));
   if (!runnable.length) return null;
-  const reason = controlsDisabledReason({ viewer, asOfVersion, pendingDelete });
+  const reason = controlsDisabledReason({
+    viewer,
+    asOfVersion,
+    pendingDelete,
+    canEdit,
+  });
   const press = (control) => {
-    const cur = cells?.[control.column_id];
-    if (control.kind === "set_field" && cur && same(cur.value, control.value)) {
-      const col = columns.find((c) => c.id === control.column_id);
-      notify(`${rowLabel} · ${col?.name ?? "This field"} already reads that`, {
-        key: `layout-btn-${control.id}`,
-      });
-      return;
-    }
     if (control.kind === "set_status") {
       const now = changeSet.pendingStatus?.[rowId] ?? rowStatus;
       if (
@@ -85,9 +84,19 @@ const ControlButtons = ({
       notify(res.error, { variant: "error", key: `layout-btn-${control.id}` });
       return;
     }
+    const cur = cells?.[res.op.column_id];
+    // The value as the column stores it: ` 3 ` is no change to 3.
+    if (cur && same(cur.value, res.op.value)) {
+      const col = columns.find((c) => c.id === res.op.column_id);
+      notify(`${rowLabel} · ${col?.name ?? "This field"} already reads that`, {
+        key: `layout-btn-${control.id}`,
+      });
+      return;
+    }
     const op = { ...res.op, id: layoutOpId() };
     const plan = undoPlan(changeSet.ops, op);
-    changeSet.addOp(op);
+    // Refused changes say so themselves; nothing is pending then.
+    if (changeSet.addOp(op) === false) return;
     notify(res.toast, {
       variant: "success",
       key: `layout-btn-${control.id}`,
@@ -149,6 +158,7 @@ ControlButtons.propTypes = {
   viewer: PropTypes.bool,
   asOfVersion: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   pendingDelete: PropTypes.bool,
+  canEdit: PropTypes.bool,
   rowStatus: PropTypes.shape({
     status: PropTypes.string,
     reason: PropTypes.string,

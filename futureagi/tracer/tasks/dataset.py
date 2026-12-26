@@ -6,22 +6,59 @@ Tasks for creating datasets from observation spans.
 
 import json
 import uuid
+from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
+from django.utils import timezone
 
 from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import (
     ConflictingSpanOwnerError,
     UnscopedSpanReadError,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    content_unavailable_sides,
+)
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 logger = structlog.get_logger(__name__)
+
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+class SpansUnavailableForExport(RuntimeError):
+    """Raised when one or more requested spans cannot be read for export."""
+
+
+class RowsRefusedBySchema(ValueError):
+    """A dataset set to reject does not accept these spans' rows.
+
+    Its text is safe to show: a column and a reason, never a span's content.
+    """
+
 
 CHUNK_SIZE = 500  # Process 500 spans at a time
 CH_EXPORT_READ_BATCH_SIZE = 25
 CH_CHILD_TREE_TRACE_BATCH_SIZE = 5
+DATASET_IMPORT_CHUNK_KEY = "_dataset_import_chunk"
+_DATASET_IMPORT_USAGE_NAMESPACE = uuid.UUID("14b691f7-b00d-42df-a7ce-1eeecf863fe8")
+_IMPORT_CHUNK_DRAIN_AGE = timedelta(minutes=5)
+_IMPORT_CHUNK_DRAIN_LIMIT = 100
+
+# Raw attribute columns a mapping can name directly: the typed maps and the
+# overflow JSON hold the same attributes as ``span_attributes``.
+_STORED_ATTRIBUTE_COLUMNS = frozenset(
+    {"attributes_extra", "attrs_string", "attrs_number", "attrs_bool"}
+)
 
 # Fields to include when serializing a child span
 _CHILD_SPAN_FIELDS = [
@@ -74,7 +111,10 @@ def _chspan_field_value(span, field_name):
         extra = CHSpanReader.attributes_extra_as_dict(span)
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
     if field_name == "span_attributes":
         from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
@@ -93,22 +133,16 @@ def _chspan_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[k] = v
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
     if field_name == "metadata":
-        try:
-            return json.loads(span.metadata) if span.metadata else {}
-        except (json.JSONDecodeError, TypeError):
-            return {}
+        return nonspan_attributes(span.metadata)
     if field_name == "tags":
         try:
             return json.loads(span.tags) if span.tags else []
         except (json.JSONDecodeError, TypeError):
             return []
     if field_name == "span_events":
-        try:
-            return json.loads(span.span_events) if span.span_events else []
-        except (json.JSONDecodeError, TypeError):
-            return []
+        return stored_events(span.span_events)
     if field_name == "input":
         try:
             return json.loads(span.input) if span.input else None
@@ -119,7 +153,26 @@ def _chspan_field_value(span, field_name):
             return json.loads(span.output) if span.output else None
         except (json.JSONDecodeError, TypeError):
             return span.output
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(getattr(span, field_name, None), ch_numbers=True)
+    if field_name == "resource_attrs":
+        return nonspan_attributes(span.resource_attrs)
+    if field_name in ("session_id", "trace_session_id"):
+        raw = getattr(span, "trace_session_id", None)
+        if raw is None:
+            trace = getattr(span, "trace", None)
+            raw = getattr(trace, "session_id", None)
+        return _normalize_nullable_uuid(raw)
     return getattr(span, field_name, None)
+
+
+def _normalize_nullable_uuid(value):
+    if value in (None, "", "NULL", _NIL_UUID):
+        return None
+    text = str(value).strip()
+    if text in ("", "NULL", _NIL_UUID):
+        return None
+    return text
 
 
 def _json_value(raw, default=None):
@@ -149,7 +202,10 @@ def _export_span_field_value(span, field_name):
         extra = _json_value(span.get("attributes_extra"), default={})
         if not isinstance(extra, dict):
             return None
-        return extra.get(field_name)
+        value = extra.get(field_name)
+        if field_name == "eval_attributes" and value is not None:
+            return stored_file_attributes(value)
+        return value
 
     if field_name == "span_attributes":
         extra = _json_value(span.get("attributes_extra"), default={})
@@ -167,16 +223,17 @@ def _export_span_field_value(span, field_name):
                 "eval_attributes",
             ):
                 merged[key] = value
-        return merged
+        return stored_file_attributes(merged, ch_numbers=True)
 
-    if field_name in ("metadata", "resource_attributes"):
-        source_field = (
-            "resource_attrs" if field_name == "resource_attributes" else field_name
-        )
-        return _json_value(span.get(source_field), default={})
+    if field_name in ("metadata", "resource_attributes", "resource_attrs"):
+        source_field = "resource_attrs" if field_name != "metadata" else field_name
+        return nonspan_attributes(span.get(source_field))
 
-    if field_name in ("tags", "span_events"):
-        return _json_value(span.get(field_name), default=[])
+    if field_name == "span_events":
+        return stored_events(span.get("span_events"))
+
+    if field_name == "tags":
+        return _json_value(span.get("tags"), default=[])
 
     if field_name in ("input", "output"):
         parsed = _json_value(span.get(field_name), default=None)
@@ -188,14 +245,26 @@ def _export_span_field_value(span, field_name):
     if field_name == "trace":
         return span.get("trace_id")
 
+    if field_name in _STORED_ATTRIBUTE_COLUMNS:
+        return stored_file_attributes(span.get(field_name), ch_numbers=True)
+
+    if field_name in ("session_id", "trace_session_id"):
+        return _normalize_nullable_uuid(span.get("trace_session_id"))
+
     return span.get(field_name)
+
+
+def _mapping_field_name(mapping):
+    if "span_field" in mapping:
+        return mapping["span_field"]
+    return mapping.get("column_name")
 
 
 def _mapped_span_fields(column_span_mapping_data):
     virtual_fields = {"child_spans", "eval_metrics", "annotation_metrics"}
     fields = set()
     for mapping in column_span_mapping_data:
-        field_name = mapping.get("span_field") or mapping.get("column_name")
+        field_name = _mapping_field_name(mapping)
         if field_name and field_name not in virtual_fields:
             fields.add(field_name)
     return fields
@@ -214,8 +283,10 @@ def _export_span_rows(
             project_id=str(project_id) if project_id else None,
             org_id=str(org_id) if org_id else None,
         )
-    except UnscopedSpanReadError:
-        raise  # a missing scope fails every half too: never bisect it
+    except (UnscopedSpanReadError, TrajectoryHydrationUnavailable):
+        # A missing scope fails every half too, and a hydration failure is
+        # retried as a whole: never bisect either.
+        raise
     except Exception:
         if len(span_ids) == 1:
             raise
@@ -253,6 +324,8 @@ def _child_tree_spans_by_trace_ids(
         )
     except (UnscopedSpanReadError, ConflictingSpanOwnerError):
         raise  # a missing scope or another owner's span fails every half too
+    except TrajectoryHydrationUnavailable:
+        raise  # never bisect a retryable hydration failure: retry it whole
     except Exception:
         if len(trace_ids) == 1:
             raise
@@ -291,7 +364,7 @@ def _org_project_ids(org_id) -> list[str]:
 
 
 def _serialize_span_trees_batch(
-    span_ids, project_id=None, org_id=None
+    span_ids, project_id=None, org_id=None, rejected: set[str] | None = None
 ) -> dict[str, list]:
     """Batch-serialize child trees for multiple span IDs in minimal CH queries.
 
@@ -307,6 +380,10 @@ def _serialize_span_trees_batch(
     for an org-wide export: the same trace id can exist in another tenant.
     With ``org_id``, a span of those traces tagged with another organization
     fails the read (``ConflictingSpanOwnerError``); a NULL tag is accepted.
+
+    A subtree holding a child span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable``; with ``rejected`` given, that span id
+    is added to it instead and left out of the result.
     """
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -357,7 +434,12 @@ def _serialize_span_trees_batch(
             continue
 
         children_map = trace_children_maps.get(trace_id, {})
-        result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
+        try:
+            result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
+        except TrajectoryContentUnavailable:
+            if rejected is None:
+                raise
+            rejected.add(str_span_id)
 
     return result
 
@@ -368,6 +450,14 @@ def _build_subtree_from_dicts(children_map, parent_id, depth=0) -> list[dict]:
     children = children_map.get(parent_id, [])
     result = []
     for child in children:
+        if content_unavailable_sides(child):
+            # A child span whose full content is gone would land in the
+            # dataset as its preview: the row is refused instead.
+            raise TrajectoryContentUnavailable(
+                "child span content unavailable",
+                span_ids=(str(child.get("id", "")),),
+                surface="dataset_child_spans",
+            )
         child_data = {}
         for field_name in _CHILD_SPAN_FIELDS:
             value = _export_span_field_value(child, field_name)
@@ -384,10 +474,43 @@ def _build_subtree_from_dicts(children_map, parent_id, depth=0) -> list[dict]:
     return result
 
 
-def _serialize_cell_value(value):
-    """Serialize a value for storage in a Cell's TextField."""
+def _is_json_container(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "[{":
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(parsed, (dict, list))
+
+
+def _serialize_cell_value(value, *, data_type=None, field_name=None, json_text=False):
+    """Serialize a value for storage in a Cell's TextField.
+
+    Text is stored as it is, in a json column too: prompts and evaluators read
+    the cell's text. ``json_text`` stores a json column's text as a JSON string
+    instead, for a dataset that refuses a json cell which does not parse.
+    """
+    from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
+
     if value is None:
         return None
+    if data_type != "json":
+        value = unwrap_single_key_text_envelope(value)
+    elif json_text:
+        if value == "":
+            return None
+        if isinstance(value, str):
+            if field_name not in ("input", "output") and _is_json_container(value):
+                return value
+            try:
+                value.encode()
+            except UnicodeEncodeError:
+                # Half of an emoji can only be stored escaped.
+                return json.dumps(value)
+            return json.dumps(value, ensure_ascii=False)
+        return json.dumps(value, default=str)
     if isinstance(value, (dict, list)):
         return json.dumps(value, default=str)
     return str(value)
@@ -542,6 +665,520 @@ def _annotation_metrics_by_pair(pairs, project_id, org_id):
     return by_pair
 
 
+def _column_data_types(column_span_mapping_data):
+    from model_hub.models.develop_dataset import Column
+
+    column_ids = [
+        str(m["column_id"]) for m in column_span_mapping_data if m.get("column_id")
+    ]
+    types = {}
+    if column_ids:
+        try:
+            for cid, data_type in Column.no_workspace_objects.filter(
+                id__in=column_ids
+            ).values_list("id", "data_type"):
+                types[str(cid)] = data_type
+        except (DatabaseError, InterfaceError):
+            logger.debug("column_data_types_lookup_skipped")
+    for mapping in column_span_mapping_data:
+        cid = mapping.get("column_id")
+        if cid and mapping.get("data_type") and str(cid) not in types:
+            types[str(cid)] = mapping["data_type"]
+    return types
+
+
+def _parse_import_chunk(import_chunk):
+    """Normalize a serialized chunk pair, treating malformed identities as absent."""
+    if not isinstance(import_chunk, (list, tuple)) or len(import_chunk) != 2:
+        return None
+    operation_id, chunk_index = import_chunk
+    if type(chunk_index) is not int or not 0 <= chunk_index <= 2**31 - 1:
+        return None
+    if isinstance(operation_id, str):
+        try:
+            operation_id = uuid.UUID(operation_id)
+        except ValueError:
+            return None
+    if not isinstance(operation_id, uuid.UUID):
+        return None
+    return operation_id, chunk_index
+
+
+def _emit_dataset_storage_usage(
+    dataset_id, data_size, rows_created, *, event_id=None, organization_id=None
+):
+    """Publish after commit and report whether the publisher returned normally."""
+    try:
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+
+        if organization_id is None:
+            from model_hub.models.develop_dataset import Dataset
+
+            organization_id = (
+                Dataset.objects.only("organization_id")
+                .get(id=dataset_id)
+                .organization_id
+            )
+        emit(
+            UsageEvent(
+                **({"event_id": event_id} if event_id else {}),
+                org_id=str(organization_id),
+                event_type="dataset_row_from_spans",
+                amount=data_size,
+                properties={
+                    "source": "dataset_from_spans",
+                    "source_id": str(dataset_id),
+                    "rows_created": rows_created,
+                },
+            )
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("emit_dataset_storage_event_failed", dataset_id=str(dataset_id))
+        return False
+    return True
+
+
+def _import_chunk_receipts():
+    from tracer.models.dataset_import import DatasetImportChunkReceipt
+
+    # This is both the idempotency lookup and the outbox; a replica could miss
+    # a committed receipt just when a worker or the drain needs to find it.
+    return DatasetImportChunkReceipt.objects.using("default")
+
+
+def _publish_import_chunk_receipt(receipt_id):
+    pending = _import_chunk_receipts().filter(pk=receipt_id, published_at__isnull=True)
+    with transaction.atomic(using=pending.db):
+        # Claim only the receipt, so a drain and a redelivery cannot both emit
+        # it and publishers for other receipts of the same dataset can proceed.
+        # Resolve the owner via the join even if the dataset is soft deleted.
+        receipt = (
+            pending.select_for_update(of=("self",), skip_locked=True)
+            .select_related("dataset")
+            .only("dataset__organization_id", "data_size", "rows_created", "event_id")
+            .first()
+        )
+        if receipt is None:
+            return False
+        if not _emit_dataset_storage_usage(
+            receipt.dataset_id,
+            receipt.data_size,
+            receipt.rows_created,
+            event_id=str(receipt.event_id),
+            organization_id=receipt.dataset.organization_id,
+        ):
+            return False
+        # A crash after emit but before commit can still lead to a retry;
+        # the consumer handles it using the same event ID.
+        return bool(pending.update(published_at=timezone.now()))
+
+
+def publish_pending_import_chunk_receipts(limit):
+    """In autocommit, retry up to ``limit`` intents older than five minutes.
+
+    Return the number of receipts marked as published by this drain.
+    """
+    if limit <= 0:
+        return 0
+    receipt_ids = list(
+        _import_chunk_receipts()
+        .filter(
+            published_at__isnull=True,
+            created_at__lt=timezone.now() - _IMPORT_CHUNK_DRAIN_AGE,
+        )
+        .order_by("created_at", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    return sum(_publish_import_chunk_receipt(receipt_id) for receipt_id in receipt_ids)
+
+
+@temporal_activity(time_limit=120, queue="tasks_s", max_retries=0)
+def drain_pending_import_chunk_receipts() -> int:
+    """Retry a bounded batch of stale receipts without chunk redelivery."""
+    return int(publish_pending_import_chunk_receipts(limit=_IMPORT_CHUNK_DRAIN_LIMIT))
+
+
+def _schedule_import_chunk_publish(receipt):
+    receipt_id = receipt.pk
+    transaction.on_commit(lambda: _publish_import_chunk_receipt(receipt_id))
+
+
+def _replay_import_chunk(receipt, dataset_id):
+    if receipt.dataset_id != uuid.UUID(str(dataset_id)):
+        raise ValueError("Import chunk identity already belongs to another dataset")
+    if receipt.published_at is None:
+        _schedule_import_chunk_publish(receipt)
+    return {
+        "rows_created": receipt.rows_created,
+        "cells_created": receipt.cells_created,
+        # The activity exposes counts only. Unkeyed direct callers still get
+        # the row IDs from the writes they perform.
+        "row_ids": [],
+    }
+
+
+def _rejecting_dataset(dataset_id):
+    """The dataset when it is set to reject rows that don't match its schema."""
+    from model_hub.models.develop_dataset import Dataset
+    from model_hub.services.dataset_schema import rejecting_schema
+
+    dataset = (
+        Dataset.no_workspace_objects.filter(id=dataset_id)
+        .only("id", "dataset_config")
+        .first()
+    )
+    if dataset is None or rejecting_schema(dataset) is None:
+        return None
+    return dataset
+
+
+def _schema_mismatches(dataset_id, column_mappings, rows):
+    """``{row index: reason}`` of the rows a dataset set to reject refuses.
+
+    Raises ``RowsRefusedBySchema`` when the dataset can take no row at all.
+    """
+    from model_hub.models.develop_dataset import Column
+    from model_hub.services.dataset_schema import SchemaMismatch, added_row_mismatches
+
+    dataset = _rejecting_dataset(dataset_id)
+    if dataset is None:
+        return {}
+    ids = [str(mapping["column_id"]) for mapping in column_mappings]
+    names = {
+        str(column_id): name
+        for column_id, name in Column.no_workspace_objects.filter(
+            id__in=ids
+        ).values_list("id", "name")
+    }
+    try:
+        return added_row_mismatches(
+            dataset,
+            (
+                {
+                    names[key]: value
+                    for key, value in zip(ids, row, strict=True)
+                    if key in names
+                }
+                for row in rows
+            ),
+        )
+    except SchemaMismatch as error:
+        reason = str(error.detail[0])  # type: ignore[index]
+        raise RowsRefusedBySchema(reason) from None
+
+
+def _write_span_rows_and_cells(
+    span_ids,
+    dataset_id,
+    column_span_mapping_data,
+    *,
+    project_id=None,
+    org_id=None,
+    source_context=None,
+    before_write=None,
+    rejected: set[str] | None = None,
+    import_chunk_identity=None,
+):
+    """Read ``span_ids`` and write one dataset row (and its cells) per span.
+
+    A span whose full input/output, or a mapped child span's, is unavailable
+    would be written as its preview, which is never done. With ``rejected``
+    given, that row is refused and logged, its id is added to ``rejected``
+    and the other rows are still created. Without it (a caller that pairs
+    every span with a row), ``TrajectoryContentUnavailable`` is raised before
+    anything is written.
+    """
+    from model_hub.models.develop_dataset import Cell, Row
+    from tracer.services.clickhouse.v2 import get_reader
+
+    needs_eval_metrics = any(
+        _mapping_field_name(m) == "eval_metrics" for m in column_span_mapping_data
+    )
+    needs_annotation_metrics = any(
+        _mapping_field_name(m) == "annotation_metrics" for m in column_span_mapping_data
+    )
+    needs_metrics = needs_eval_metrics or needs_annotation_metrics
+
+    mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
+    mapped_span_fields.update({"trace_id", "trace_session_id"})
+    with get_reader() as reader:
+        by_id = {}
+        for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
+            chunk = span_ids[start : start + CH_EXPORT_READ_BATCH_SIZE]
+            by_id.update(
+                _export_span_rows(
+                    reader,
+                    chunk,
+                    mapped_span_fields,
+                    project_id=project_id,
+                    org_id=org_id,
+                )
+            )
+    observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
+    # A span whose full input/output is unavailable would be written as
+    # its preview: that row is refused (never a silent preview), and the
+    # chunk's other rows are still created. The condition is permanent,
+    # so it is not raised for a retry.
+    rejected_ids: set[str] = {
+        str(span["id"]) for span in observation_spans if content_unavailable_sides(span)
+    }
+
+    if len(observation_spans) != len(span_ids):
+        missing = [str(s) for s in span_ids if str(s) not in by_id]
+        logger.error(
+            "dataset_chunk_ch_spans_missing",
+            requested=len(span_ids),
+            found=len(observation_spans),
+            missing_count=len(missing),
+            missing_sample=missing[:10],
+            dataset_id=str(dataset_id),
+        )
+        raise SpansUnavailableForExport(
+            f"CH missing {len(missing)} of {len(span_ids)} requested spans "
+            f"for dataset {dataset_id}; refusing to silently drop rows. "
+            f"Sample missing ids: {missing[:5]}. "
+            f"Action: let Celery retry, OR re-run after rebackfill if "
+            f"misses are sustained beyond the dual-write window."
+        )
+    if rejected_ids and rejected is None:
+        raise TrajectoryContentUnavailable(
+            "span content unavailable",
+            span_ids=tuple(sorted(rejected_ids)[:10]),
+            surface="dataset",
+        )
+
+    rows_to_create = []
+    cells_to_create = []
+
+    # After the last row, not after as many as there are: rows may have been
+    # deleted, and a dataset exported from a queue used to start at order 1.
+    last_order = Row.objects.filter(dataset_id=dataset_id, deleted=False).aggregate(
+        last=Max("order")
+    )["last"]
+    next_order = 0 if last_order is None else last_order + 1
+
+    needs_child_spans = any(
+        _mapping_field_name(m) == "child_spans" for m in column_span_mapping_data
+    )
+    child_spans_cache = {}
+    if needs_child_spans:
+        child_spans_cache = _serialize_span_trees_batch(
+            span_ids,
+            project_id=project_id,
+            org_id=org_id,
+            # Without ``rejected`` an unavailable child span raises.
+            rejected=rejected_ids if rejected is not None else None,
+        )
+    if rejected_ids:
+        logger.error(
+            "dataset_chunk_span_content_unavailable",
+            dataset_id=str(dataset_id),
+            span_ids=sorted(rejected_ids)[:10],
+            count=len(rejected_ids),
+            surface="dataset",
+        )
+        observation_spans = [
+            span for span in observation_spans if str(span["id"]) not in rejected_ids
+        ]
+    if rejected is not None:
+        rejected.update(rejected_ids)
+
+    row_pairs: dict = {}
+    if needs_metrics:
+        row_pairs = _row_metric_pairs(observation_spans)
+    pairs = set(row_pairs.values())
+    eval_metrics_cache: dict = {}
+    if needs_eval_metrics:
+        eval_metrics_cache = _eval_metrics_by_pair(pairs, project_id, org_id)
+    annotation_metrics_cache: dict = {}
+    if needs_annotation_metrics:
+        annotation_metrics_cache = _annotation_metrics_by_pair(
+            pairs, project_id, org_id
+        )
+
+    column_types = _column_data_types(column_span_mapping_data)
+    json_text = (
+        "json" in column_types.values() and _rejecting_dataset(dataset_id) is not None
+    )
+
+    def stored_values(observation_span):
+        """One span's cell texts, in the order of the column mapping."""
+        values = []
+        for column_mapping in column_span_mapping_data:
+            field_name = _mapping_field_name(column_mapping)
+            observation_span_id = str(observation_span["id"])
+            metric_pair = row_pairs.get(observation_span_id)
+            value: Any
+            if not field_name:
+                value = None
+            elif field_name == "child_spans":
+                value = child_spans_cache.get(observation_span_id, [])
+            elif field_name == "eval_metrics":
+                value = dict(eval_metrics_cache.get(metric_pair, {}))
+            elif field_name == "annotation_metrics":
+                value = dict(annotation_metrics_cache.get(metric_pair, {}))
+            else:
+                value = _export_span_field_value(observation_span, field_name)
+            values.append(
+                _serialize_cell_value(
+                    value,
+                    data_type=column_types.get(str(column_mapping["column_id"])),
+                    field_name=field_name,
+                    json_text=json_text,
+                )
+            )
+        return values
+
+    span_values = [stored_values(span) for span in observation_spans]
+    mismatches = _schema_mismatches(dataset_id, column_span_mapping_data, span_values)
+    if mismatches:
+        if rejected is None:
+            # Every span is paired with a row here, so none can be left out. The
+            # row number counts only this call's spans, so the ids are named too.
+            index, reason = next(iter(mismatches.items()))
+            span = observation_spans[index]
+            raise RowsRefusedBySchema(
+                f"{reason} (trace {span.get('trace_id')}, span {span['id']})"
+            )
+        logger.warning(
+            "dataset_chunk_rows_out_of_schema",
+            dataset_id=str(dataset_id),
+            count=len(mismatches),
+            reasons=list(mismatches.values())[:3],
+        )
+        rejected.update(str(observation_spans[index]["id"]) for index in mismatches)
+        kept = [i for i in range(len(observation_spans)) if i not in mismatches]
+        observation_spans = [observation_spans[index] for index in kept]
+        span_values = [span_values[index] for index in kept]
+
+    base_metadata: dict[str, Any] = (
+        {"source_context": dict(source_context)}
+        if isinstance(source_context, dict)
+        else {}
+    )
+    for i, observation_span in enumerate(observation_spans):
+        metadata = dict(base_metadata)
+        source_trace_id = observation_span.get("trace_id")
+        if source_trace_id not in (None, ""):
+            metadata["source_trace_id"] = str(source_trace_id)
+        source_session_id = observation_span.get(
+            "trace_session_id"
+        ) or observation_span.get("session_id")
+        if source_session_id not in (None, ""):
+            metadata["source_session_id"] = str(source_session_id)
+        row = Row(
+            id=uuid.uuid4(),
+            dataset_id=dataset_id,
+            order=next_order + i,
+            metadata=metadata,
+        )
+        rows_to_create.append(row)
+
+    with transaction.atomic():
+        if before_write is not None:
+            before_write()
+
+        receipt = None
+        if import_chunk_identity is not None:
+            operation_id, chunk_index = import_chunk_identity
+            # The receipt is the first write. A concurrent insert waits on the
+            # unique key; get_or_create then retries the lookup after rolling
+            # back its savepoint, without writing duplicate rows.
+            receipt, created = _import_chunk_receipts().get_or_create(
+                operation_id=operation_id,
+                chunk_index=chunk_index,
+                defaults={
+                    "dataset_id": dataset_id,
+                    "event_id": uuid.uuid5(
+                        _DATASET_IMPORT_USAGE_NAMESPACE,
+                        f"{operation_id}:{chunk_index}",
+                    ),
+                    "rows_created": 0,
+                    "cells_created": 0,
+                    "data_size": 0,
+                },
+            )
+            if not created:
+                return None, _replay_import_chunk(receipt, dataset_id)
+
+        created_rows = Row.objects.bulk_create(rows_to_create)
+
+        for values, row in zip(span_values, created_rows, strict=True):
+            for column_mapping, value in zip(
+                column_span_mapping_data, values, strict=True
+            ):
+                cell = Cell(
+                    id=uuid.uuid4(),
+                    dataset_id=dataset_id,
+                    column_id=column_mapping["column_id"],
+                    row=row,
+                    value=value,
+                )
+                cells_to_create.append(cell)
+
+        Cell.objects.bulk_create(cells_to_create, batch_size=1000)
+
+        if receipt is not None:
+            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
+            receipt.data_size = data_size
+            receipt.rows_created = len(created_rows)
+            receipt.cells_created = len(cells_to_create)
+            receipt.save(
+                using="default",
+                update_fields=["data_size", "rows_created", "cells_created"],
+            )
+            _schedule_import_chunk_publish(receipt)
+
+    return created_rows, cells_to_create
+
+
+def write_spans_to_dataset(
+    span_ids,
+    dataset_id,
+    column_span_mapping_data,
+    project_id=None,
+    org_id=None,
+    *,
+    source_context=None,
+    import_chunk=None,
+):
+    """Synchronously write ClickHouse spans into dataset rows and cells.
+
+    Every span gets a row (callers pair ``row_ids`` with ``span_ids``), so a
+    span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable`` before anything is written.
+    """
+    identity = _parse_import_chunk(import_chunk)
+    if identity is not None:
+        operation_id, chunk_index = identity
+        # A redelivery may arrive after the source spans have aged out.
+        committed = (
+            _import_chunk_receipts()
+            .filter(operation_id=operation_id, chunk_index=chunk_index)
+            .first()
+        )
+        if committed is not None:
+            return _replay_import_chunk(committed, dataset_id)
+
+    created_rows, cells_to_create = _write_span_rows_and_cells(
+        span_ids,
+        dataset_id,
+        column_span_mapping_data,
+        project_id=project_id,
+        org_id=org_id,
+        source_context=source_context,
+        import_chunk_identity=identity,
+    )
+    if created_rows is None:
+        return cells_to_create
+    return {
+        "row_ids": [row.id for row in created_rows],
+        "rows_created": len(created_rows),
+        "cells_created": len(cells_to_create),
+    }
+
+
 @temporal_activity(
     max_retries=3,
     time_limit=1800,
@@ -555,6 +1192,7 @@ def process_spans_chunk_task(
     org_id=None,
     *,
     scope=None,
+    import_chunk=None,
 ):
     """
     Process a chunk of observation spans and create rows + cells.
@@ -583,8 +1221,6 @@ def process_spans_chunk_task(
     Returns:
         Dict with rows_created and cells_created counts
     """
-    from model_hub.models.develop_dataset import Cell, Row
-    from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.dataset_export_scope import (
         is_export_refusal,
         mark_refused_export_columns_failed,
@@ -600,152 +1236,45 @@ def process_spans_chunk_task(
             scope, dataset_id=dataset_id, project_id=project_id, org_id=org_id
         )
 
-        # Check if any mapping needs virtual eval/annotation fields
-        needs_eval_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "eval_metrics"
-            for m in column_span_mapping_data
-        )
-        needs_annotation_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "annotation_metrics"
-            for m in column_span_mapping_data
-        )
-        needs_metrics = needs_eval_metrics or needs_annotation_metrics
-
-        # Span data comes from ClickHouse. Fetch only columns that are mapped to
-        # dataset cells; hydrating full CHSpan rows reads fat payload columns
-        # and can exceed CH memory limits on large exports.
-        mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-        if needs_metrics:
-            # A metric is matched to the trace of the row it is copied to.
-            mapped_span_fields.add("trace_id")
-        with get_reader() as reader:
-            by_id = {}
-            for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
-                chunk = span_ids[start : start + CH_EXPORT_READ_BATCH_SIZE]
-                by_id.update(
-                    _export_span_rows(
-                        reader,
-                        chunk,
-                        mapped_span_fields,
-                        project_id=project_id,
-                        org_id=org_id,
-                    )
-                )
-        observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
-
-        # Codex consolidated review P0 (2026-05-26): silently dropping
-        # missing-CH spans is data loss. Caller derived span_ids from a
-        # PG queryset — the legacy ORM path would have built dataset rows
-        # for ALL of them. We FAIL FAST so Celery retry can absorb
-        # transient CH lag; sustained misses surface as a real divergence
-        # the operator must triage (rebackfill or rerun once CH catches up).
-        if len(observation_spans) != len(span_ids):
-            missing = [str(s) for s in span_ids if str(s) not in by_id]
-            logger.error(
-                "dataset_chunk_ch_spans_missing",
-                requested=len(span_ids),
-                found=len(observation_spans),
-                missing_count=len(missing),
-                missing_sample=missing[:10],
-                dataset_id=str(dataset_id),
+        if import_chunk is None and column_span_mapping_data:
+            import_chunk = column_span_mapping_data[0].get(DATASET_IMPORT_CHUNK_KEY)
+        identity = _parse_import_chunk(import_chunk)
+        if identity is not None:
+            operation_id, chunk_index = identity
+            committed = (
+                _import_chunk_receipts()
+                .filter(operation_id=operation_id, chunk_index=chunk_index)
+                .first()
             )
-            raise RuntimeError(
-                f"CH missing {len(missing)} of {len(span_ids)} requested spans "
-                f"for dataset {dataset_id}; refusing to silently drop rows. "
-                f"Sample missing ids: {missing[:5]}. "
-                f"Action: let Celery retry, OR re-run after rebackfill if "
-                f"misses are sustained beyond the dual-write window."
-            )
+            if committed is not None:
+                replay = _replay_import_chunk(committed, dataset_id)
+                return {
+                    "rows_created": replay["rows_created"],
+                    "cells_created": replay["cells_created"],
+                }
 
-        rows_to_create = []
-        cells_to_create = []
-
-        rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
-
-        # Check if any mapping needs child_spans
-        needs_child_spans = any(
-            (m.get("span_field") or m.get("column_name")) == "child_spans"
-            for m in column_span_mapping_data
-        )
-
-        # Pre-fetch child span trees if needed (batch to avoid N+1 CH queries)
-        child_spans_cache = {}
-        if needs_child_spans:
-            child_spans_cache = _serialize_span_trees_batch(
-                span_ids, project_id=project_id, org_id=org_id
-            )
-
-        # Pre-fetch eval (EvalLogger) and annotation (Score) metrics if needed,
-        # one bulk query each (no N+1). A row gets only the records of its own
-        # trace and span in the export's project and organization.
-        row_pairs: dict = {}
-        if needs_metrics:
-            row_pairs = _row_metric_pairs(observation_spans)
-        pairs = set(row_pairs.values())
-        eval_metrics_cache: dict = {}
-        if needs_eval_metrics:
-            eval_metrics_cache = _eval_metrics_by_pair(pairs, project_id, org_id)
-        annotation_metrics_cache: dict = {}
-        if needs_annotation_metrics:
-            annotation_metrics_cache = _annotation_metrics_by_pair(
-                pairs, project_id, org_id
-            )
-
-        # Create all Row objects for this chunk (in memory - no DB operation)
-        for i, observation_span in enumerate(observation_spans):
-            row = Row(id=uuid.uuid4(), dataset_id=dataset_id, order=rows_count + i)
-            rows_to_create.append(row)
-
-        # Create all Rows and Cells in a single transaction for atomicity
-        # If either fails, both roll back - prevents orphaned rows without cells
-        with transaction.atomic():
-            # The scope is checked again with the dataset and then the project
-            # row locked, so neither can leave it before these rows commit.
-            verify_export_scope(
+        rejected_ids: set[str] = set()
+        created_rows, cells_to_create = _write_span_rows_and_cells(
+            span_ids,
+            dataset_id,
+            column_span_mapping_data,
+            project_id=project_id,
+            org_id=org_id,
+            rejected=rejected_ids,
+            before_write=lambda: verify_export_scope(
                 scope,
                 dataset_id=dataset_id,
                 project_id=project_id,
                 org_id=org_id,
                 lock=True,
-            )
-
-            # Bulk create rows (DB operation)
-            created_rows = Row.objects.bulk_create(rows_to_create)
-
-            # Create all Cell objects (in memory - no DB operation yet)
-            for observation_span, row in zip(observation_spans, created_rows):
-                for column_mapping in column_span_mapping_data:
-                    column_id = column_mapping["column_id"]
-                    span_field = column_mapping["span_field"]
-                    column_name = column_mapping["column_name"]
-
-                    # Use span_field if provided, otherwise fall back to column_name
-                    field_name = span_field or column_name
-
-                    observation_span_id = str(observation_span["id"])
-                    metric_pair = row_pairs.get(observation_span_id)
-                    if field_name == "child_spans":
-                        # Virtual field: recursively collected child span data
-                        value = child_spans_cache.get(observation_span_id, [])
-                    elif field_name == "eval_metrics":
-                        value = dict(eval_metrics_cache.get(metric_pair, {}))
-                    elif field_name == "annotation_metrics":
-                        value = dict(annotation_metrics_cache.get(metric_pair, {}))
-                    else:
-                        value = _export_span_field_value(observation_span, field_name)
-
-                    # Use ForeignKey _id fields directly - no need to fetch objects!
-                    cell = Cell(
-                        id=uuid.uuid4(),
-                        dataset_id=dataset_id,
-                        column_id=column_id,
-                        row=row,  # Uses row with ID from bulk_create
-                        value=_serialize_cell_value(value),
-                    )
-                    cells_to_create.append(cell)
-
-            # Bulk create all cells (DB operation)
-            Cell.objects.bulk_create(cells_to_create, batch_size=1000)
+            ),
+            import_chunk_identity=identity,
+        )
+        if created_rows is None:
+            return {
+                "rows_created": cells_to_create["rows_created"],
+                "cells_created": cells_to_create["cells_created"],
+            }
 
         logger.info(
             f"dataset_chunk_processed: chunk_size={len(span_ids)}, "
@@ -753,42 +1282,48 @@ def process_spans_chunk_task(
             f"dataset_id={dataset_id}"
         )
 
-        # Emit storage usage event for dataset row creation
-        try:
-            from model_hub.models.develop_dataset import Database
-
+        # Emit storage usage event for unkeyed callers; keyed chunks publish via their receipt outbox.
+        if identity is None:
             try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
+                from model_hub.models.develop_dataset import Database
 
-            dataset = Database.objects.only("organization_id").get(id=dataset_id)
-            data_size = sum(len(str(c.value or "").encode()) for c in cells_to_create)
-            emit(
-                UsageEvent(
-                    org_id=str(dataset.organization_id),
-                    event_type="dataset_row_from_spans",
-                    amount=data_size,
-                    properties={
-                        "source": "dataset_from_spans",
-                        "source_id": str(dataset_id),
-                        "rows_created": len(created_rows),
-                    },
+                try:
+                    from ee.usage.schemas.events import UsageEvent
+                except ImportError:
+                    UsageEvent = None
+                try:
+                    from ee.usage.services.emitter import emit
+                except ImportError:
+                    emit = None
+
+                dataset = Database.objects.only("organization_id").get(id=dataset_id)
+                data_size = sum(
+                    len(str(c.value or "").encode()) for c in cells_to_create
                 )
-            )
-        except Exception:
-            logger.debug(
-                "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
-            )
+                emit(
+                    UsageEvent(
+                        org_id=str(dataset.organization_id),
+                        event_type="dataset_row_from_spans",
+                        amount=data_size,
+                        properties={
+                            "source": "dataset_from_spans",
+                            "source_id": str(dataset_id),
+                            "rows_created": len(created_rows),
+                        },
+                    )
+                )
+            except Exception:
+                logger.debug(
+                    "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
+                )
 
-        return {
+        summary = {
             "rows_created": len(created_rows),
             "cells_created": len(cells_to_create),
         }
+        if rejected_ids:
+            summary["rows_rejected"] = len(rejected_ids)
+        return summary
 
     except Exception as exc:
         logger.exception(

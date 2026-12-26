@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   Stack,
   Tooltip,
@@ -13,6 +12,7 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -92,7 +92,7 @@ const CommentItem = ({ comment, onDelete }) => (
               aria-label="Delete comment"
               onClick={() => onDelete(comment)}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -157,7 +157,7 @@ const ObserveCommentsDrawer = ({
   };
 
   return (
-    <Drawer
+    <SideDrawer
       anchor="right"
       open={Boolean(open)}
       onClose={onClose}
@@ -183,7 +183,7 @@ const ObserveCommentsDrawer = ({
           </Typography>
         </Box>
         <IconButton size="small" aria-label="Close comments" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       <Divider />
@@ -238,7 +238,7 @@ const ObserveCommentsDrawer = ({
           </Button>
         }
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

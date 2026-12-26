@@ -31,6 +31,17 @@ describe("failureText for a model error", () => {
     expect(text).toContain("check the model key");
   });
 
+  it("explains that the gateway key is not allowed for a gateway denial", () => {
+    const text = failureText(
+      modelError({ providerFailure: "gateway_denied" }),
+    );
+
+    expect(text).toContain("gateway key is not allowed");
+    expect(text).not.toContain("provider refused");
+    expect(text).not.toContain("temporary limit");
+    expect(text).not.toMatch(/\b(40\d|50\d)\b/);
+  });
+
   it("keeps the generic text and points to Retry read when it can be retried", () => {
     expect(failureText(modelError({ providerFailure: null }))).toBe(
       "The model reading the agent returned an error. Try Retry read.",
@@ -67,9 +78,12 @@ describe("failureText", () => {
     const text = failureText({
       code,
       message: "RuntimeError: provider said 401 for key sk-live-123",
-      retryable: false,
     });
-    expect(text).toBe(FAILURE_TEXT[code]);
+    expect(text).toBe(
+      code === "agent_reading_model_error"
+        ? `${FAILURE_TEXT[code]} Try Retry read.`
+        : FAILURE_TEXT[code],
+    );
     expect(text).not.toMatch(/sk-live|RuntimeError/);
   });
 
@@ -183,6 +197,16 @@ describe("canRetry", () => {
       ).toBe(false);
     },
   );
+
+  it("offers Retry for a passed version only when its connector can be settled", () => {
+    expect(canRetry({ check: "passed", canSettleConnector: true }, now)).toBe(
+      true,
+    );
+    expect(canRetry({ check: "passed", canSettleConnector: false }, now)).toBe(
+      false,
+    );
+    expect(canRetry({ check: "passed" }, now)).toBe(false);
+  });
 });
 
 describe("missingCredentials", () => {

@@ -1,5 +1,5 @@
 // The Add-data sheet's open state (R2-SPEC P5). One global sheet is mounted
-// in routes/sections/dashboard.jsx; every entry point (Observe bulk bars,
+// in layouts/dashboard (AddDataSheetHost); every entry point (Observe bulk bars,
 // trace drawers, Add row, New dataset, the annotate workspace, Observe
 // compare, the task-suite dialog) opens it with openAddData(...). Zustand;
 // not persisted and not part of resetAllStates().

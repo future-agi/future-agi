@@ -193,7 +193,7 @@ const NewAnnotationCellRenderer = ({
                 <Typography
                   typography="s2_1"
                   color="text.secondary"
-                  sx={{ fontSize: 12, lineHeight: 1 }}
+                  sx={{ fontSize: 11, lineHeight: 1 }}
                 >
                   {count}
                 </Typography>
@@ -243,7 +243,7 @@ const NewAnnotationCellRenderer = ({
                   <Typography
                     typography="s2_1"
                     color="text.secondary"
-                    sx={{ fontSize: 12, lineHeight: 1 }}
+                    sx={{ fontSize: 11, lineHeight: 1 }}
                   >
                     {count}
                   </Typography>
@@ -336,7 +336,7 @@ const NewAnnotationCellRenderer = ({
             key={index}
             icon="solar:star-bold"
             sx={{ fontSize: "inherit", flexShrink: 0 }}
-            width={25}
+            width={23}
             color="status.warning.solid"
           />
         ))}
@@ -345,7 +345,7 @@ const NewAnnotationCellRenderer = ({
             <Iconify
               key={index}
               icon="solar:star-linear"
-              width={25}
+              width={23}
               sx={{
                 fontSize: "inherit",
                 color: "status.warning.solid",

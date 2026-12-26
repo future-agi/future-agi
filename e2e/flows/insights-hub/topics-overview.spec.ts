@@ -1,0 +1,150 @@
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
+import { seedCompletedInsightsReport } from '../../lib/insights-report-seed';
+import { E2E } from '../../lib/env';
+import { flowAnnotation } from '../../lib/flow-meta';
+import { HUB, openLicensedTopics, hubTab, insightsTabs, topicsPath, topicPath } from './hub-seed';
+
+const UI_READY = 60_000;
+const ui = expect.configure({ timeout: UI_READY });
+const ORDER_TOPIC = 'Order lookups stall';
+const REPORT = 'Where does the agent fall short?';
+
+// A saved report whose aggregates outlive the individual sessions. This is
+// intentionally different from the full-session map in the support demo.
+const result = {
+  totals: { count: 5, sessions: 5, outcomes: { unresolved: 4, escalated: 1 } },
+  excluded: 0, failed: 0, skipped: 0,
+  categories: [
+    { id: 'e2e-orders', name: ORDER_TOPIC, description: '', level: 1, parent_id: null,
+      status: 'active', stats: { count: 3, share: 0.6, sessions: 3, outcomes: { unresolved: 3 } }, notable: [] },
+    { id: 'e2e-shipping', name: 'Shipping questions go unanswered', description: '', level: 1,
+      parent_id: null, status: 'active', stats: { count: 2, share: 0.4, sessions: 2,
+        outcomes: { unresolved: 1, escalated: 1 } }, notable: [] },
+  ],
+  summary: { title: REPORT, findings: [], highlights: [], examples: [] },
+  engine: { kind: 'omega', contract: 'insights-agent/v2' },
+};
+
+test.use({ viewport: { width: 1600, height: 1100 } });
+
+test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three Insights tabs', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'INSIGHTSHUB-E2E-024', area: 'insights-hub',
+    userGoal: 'Read the saved topic totals, check whether sessions are still available, and open the original report.',
+    steps: [
+      'Create a project with a completed five-session report and no retained session rows.',
+      'Sign in, open Insights in the sidebar and select the project.',
+      'Inspect Map, switch back to Outcome bars and open Order lookups stall.',
+      'Follow the sample link to Reports, switch to Ask, then return to Topics and open the original project Insights page.',
+    ],
+    backendChecks: [
+      'Postgres holds the completed run for this organization and project with five analyzed sessions.',
+      'The browser reads that run and both categories through the Insights API.',
+    ],
+    browserChecks: [
+      'The failures overview lists two topics. Map reports that no sessions are available.',
+      'The detail page opens the right project, lens and topic.',
+      'The sample link opens its exact report and run. All three tabs retain the project and the original Observe page still works.',
+    ],
+  }),
+}, async ({ page, actor, probe }, testInfo) => {
+  // Sign-in and project selection each allow two browser actions. The
+  // remaining budget covers the seed and four view transitions.
+  test.setTimeout(9 * UI_READY);
+  page.setDefaultTimeout(UI_READY);
+  const seed = await test.step('Seed a completed report in this workspace', async () => {
+    const saved = seedCompletedInsightsReport({
+      organizationId: actor.organizationId,
+      workspaceId: actor.workspaceId,
+      projectName: `e2e-topics-overview-${testInfo.workerIndex}-${Date.now().toString(36)}`,
+      question: REPORT, result,
+    });
+    const rows = await probe.pg<{ id: string; status: string; n: number }>(
+      `SELECT id::text AS id, status, analysed_count::int AS n
+       FROM tracer_insight_run
+       WHERE config_id = $1 AND project_id = $2 AND organization_id = $3 AND deleted = false`,
+      [saved.configId, saved.projectId, actor.organizationId]);
+    expect(rows).toEqual([{ id: saved.runId, status: 'completed', n: 5 }]);
+    return saved;
+  });
+
+  await test.step('Sign in through the page', async () => {
+    await signInThroughPage(page, actor);
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('Open the failures overview and check the source run', async () => {
+    const [read] = await Promise.all([
+      page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return url.origin === new URL(E2E.apiUrl).origin && r.request().method() === 'GET'
+          && url.pathname === `/tracer/insights/runs/${seed.runId}/`;
+      }, { timeout: 2 * UI_READY }),
+      openLicensedTopics(page, seed.projectId, seed.projectName),
+    ]);
+    expect(read.status()).toBe(200);
+    expect((await read.json()).result).toMatchObject({
+      id: seed.runId, status: 'completed',
+      result: { categories: result.categories.map(({ id, name }) => ({ id, name })) },
+    });
+    await ui(page.getByRole('heading', { name: 'Where it falls short · 2 topics', exact: true })).toBeVisible();
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('Inspect Map without inferring points from the aggregate totals', async () => {
+    await page.getByRole('button', { name: 'View: Outcome bars', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Map', exact: true }).click();
+    await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId) && url.searchParams.get('view') === 'map');
+    await ui(hubTab(page, 'Topics')).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByText('No sessions to map', { exact: true })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Session clusters' })).toHaveCount(0);
+  }, { timeout: UI_READY });
+
+  await test.step('Return to Outcome bars and open the named topic', async () => {
+    await page.getByRole('button', { name: 'View: Map', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Outcome bars', exact: true }).click();
+    const path = topicPath(seed.projectId, 'short', 'e2e-orders');
+    const row = page.getByRole('link', { name: /^Order lookups stall/ }).first();
+    await ui(row).toHaveAttribute('href', path);
+    await row.click();
+    await ui(page).toHaveURL(url => url.pathname === path);
+    await ui(page.getByRole('heading', { name: ORDER_TOPIC, level: 2, exact: true })).toBeVisible();
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('Open the exact report in the Reports tab', async () => {
+    await page.getByRole('link', { name: /^From report · sample of 5 ·/ }).click();
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/${seed.projectId}/reports`
+      && url.searchParams.get('report') === seed.configId && url.searchParams.get('run') === seed.runId);
+    await ui(page.getByRole('link', { name: `Open report ${REPORT}`, exact: true }))
+      .toHaveAttribute('aria-current', 'page');
+    await ui(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
+  }, { timeout: UI_READY });
+
+  await test.step('Move between all three tabs within this project', async () => {
+    const picker = page.getByRole('combobox', { name: 'Project', exact: true });
+    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Reports)$/ });
+    await ui(buttons).toHaveCount(3);
+    for (const [index, label] of ['Topics', 'Ask', 'Reports'].entries()) {
+      await ui(buttons.nth(index)).toHaveAccessibleName(label);
+    }
+    await hubTab(page, 'Ask').click();
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/${seed.projectId}/ask`);
+    await ui(hubTab(page, 'Ask')).toHaveAttribute('aria-pressed', 'true');
+    await ui(page.getByRole('button', { name: 'Ask about recent traces' })).toBeVisible();
+    await ui(picker).toHaveValue(seed.projectName);
+    await hubTab(page, 'Topics').click();
+    await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId));
+    await ui(picker).toHaveValue(seed.projectName);
+    await ui(page.getByRole('heading', { name: 'Where it falls short · 2 topics', exact: true })).toBeVisible();
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('The original project Insights URL still opens the same run', async () => {
+    const query = new URLSearchParams({ tab: 'insights', report: seed.configId, run: seed.runId });
+    const path = `/dashboard/observe/${seed.projectId}/insights`;
+    await page.goto(`${path}?${query}`, { waitUntil: 'domcontentloaded' });
+    await ui(page.getByRole('link', { name: `Open report ${REPORT}`, exact: true })).toHaveAttribute('aria-current', 'page');
+    await ui(page).toHaveURL(url => url.pathname === path && url.searchParams.get('run') === seed.runId);
+    await expect(insightsTabs(page)).toHaveCount(0);
+    await ui(page.getByRole('link', { name: 'Open in Insights hub', exact: true })).toHaveAttribute('href', topicsPath(seed.projectId));
+  }, { timeout: UI_READY });
+});

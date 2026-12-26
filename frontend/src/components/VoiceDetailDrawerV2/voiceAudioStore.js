@@ -77,6 +77,10 @@ const audioState = (set, get) => ({
 
   setIsPlaying: (playing) => set({ isPlaying: playing }),
 
+  // Drop any seek queued while a recording was still loading (e.g. when the
+  // voice drawer closes so reopening the same call does not jump unexpectedly).
+  clearPendingSeek: () => set({ pendingSeek: null }),
+
   seekTo: (time) => {
     const { multitrack, wavesurfers } = get();
     // If no player is ready yet (e.g. user is on a path tab and the

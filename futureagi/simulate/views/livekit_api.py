@@ -1503,15 +1503,28 @@ class LiveKitWebhookView(AsyncAPIView):
         TokenVerifier, WebhookReceiver = _lk_api.TokenVerifier, _lk_api.WebhookReceiver
 
         try:
-            verifier = TokenVerifier(
-                api_key=settings.LIVEKIT_API_KEY,
-                api_secret=settings.LIVEKIT_API_SECRET,
-            )
-            receiver = WebhookReceiver(verifier)
-            event = receiver.receive(
-                body=request.body.decode("utf-8"),
-                auth_token=token,
-            )
+            body_text = request.body.decode("utf-8")
+            key_pairs = _livekit_webhook_key_pairs()
+            if not key_pairs:
+                raise ValueError("No LiveKit webhook credentials configured")
+            event = None
+            last_exc: Exception | None = None
+            for api_key, api_secret in key_pairs:
+                try:
+                    verifier = TokenVerifier(
+                        api_key=api_key,
+                        api_secret=api_secret,
+                    )
+                    receiver = WebhookReceiver(verifier)
+                    event = receiver.receive(
+                        body=body_text,
+                        auth_token=token,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001 - try next configured key pair
+                    last_exc = exc
+            if event is None:
+                raise last_exc or ValueError("Webhook verification failed")
         except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
             logger.warning(
                 "livekit_webhook_verification_failed",
@@ -1547,6 +1560,20 @@ class LiveKitWebhookView(AsyncAPIView):
         return Response({"ok": True})
 
 
+def _livekit_webhook_key_pairs() -> list[tuple[str, str]]:
+    """Return configured (api_key, api_secret) pairs for LiveKit webhook verification."""
+    pairs: list[tuple[str, str]] = []
+    for key_attr, secret_attr in (
+        ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        ("LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"),
+    ):
+        api_key = getattr(settings, key_attr, "") or ""
+        api_secret = getattr(settings, secret_attr, "") or ""
+        if api_key and api_secret and (api_key, api_secret) not in pairs:
+            pairs.append((api_key, api_secret))
+    return pairs
+
+
 def _extract_call_id(room_name: str) -> str | None:
     """Extract call_id UUID from room name ``call_{uuid}``."""
     match = _ROOM_NAME_RE.match(room_name)
@@ -1575,6 +1602,17 @@ async def _handle_room_started(event) -> None:
             call_id=call_id,
             started_at=started_at.isoformat(),
         )
+
+
+def _room_finished_already_recorded(livekit_data: object, event_room_sid: str) -> bool:
+    if not isinstance(livekit_data, dict):
+        return False
+    if not livekit_data.get("room_finished_recorded"):
+        return False
+    recorded_sid = str(livekit_data.get("room_finished_sid") or "").strip()
+    if recorded_sid and event_room_sid and recorded_sid != event_room_sid:
+        return False
+    return True
 
 
 async def _handle_room_finished(event) -> None:
@@ -1616,6 +1654,14 @@ async def _handle_room_finished(event) -> None:
         )
         return
 
+    if _room_finished_already_recorded(lk_data, event_room_sid):
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
+
     # Use agent worker's ended_reason if already written, otherwise default
     ended_reason = config.get("ended_reason", "") or "call_completed"
 
@@ -1642,17 +1688,31 @@ async def _handle_room_finished(event) -> None:
         else:
             duration_seconds = 0
 
-    # Update lifecycle
-    update_kwargs = {
+    # Update lifecycle once per room completion so provider retries do not
+    # overwrite the first completion timestamps or re-signal Temporal.
+    room_finished_marker: dict[str, Any] = {"room_finished_recorded": True}
+    if event_room_sid:
+        room_finished_marker["room_finished_sid"] = event_room_sid
+    update_kwargs: dict[str, Any] = {
         "completed_at": now,
         "ended_at": now,
         "duration_seconds": duration_seconds,
         "ended_reason": ended_reason,
+        "provider_call_data": {ProviderChoices.LIVEKIT: room_finished_marker},
+        "skip_if_room_finished": True,
+        "room_finished_sid": event_room_sid,
     }
     if started_at:
         update_kwargs["started_at"] = started_at
 
-    await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    updated = await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    if not updated:
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
 
     logger.info(
         "livekit_webhook_room_finished_ok",

@@ -55,7 +55,7 @@ export function ReviewSection({
                 color: "text.secondary",
                 typography: "s2",
                 fontWeight: 500,
-                lineHeight: "18px",
+                lineHeight: "16px",
               }}
             >
               {count}

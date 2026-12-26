@@ -38,6 +38,9 @@ import {
   useDownloadAnnotationQueueExport,
   useUpdateAnnotationQueueStatus,
 } from "src/api/annotation-queues/annotation-queues";
+import QueueLoadError, {
+  isQueueUnavailable,
+} from "../components/queue-load-error";
 import StatusBadge from "../components/status-badge";
 import QueueItemsTable from "../items/queue-items-table";
 import QueueItemsEmpty from "../items/queue-items-empty";
@@ -45,12 +48,20 @@ import AddItemsDialog from "../items/add-items-dialog";
 import QueueSettingsTab from "./queue-settings-tab";
 import QueueAnalyticsTab from "./queue-analytics-tab";
 import QueueAgreementTab from "./queue-agreement-tab";
+import PairwiseResultsSummary from "./pairwise-results-summary";
 import ExportToDatasetDialog from "./export-to-dataset-dialog";
 import AutomationRulesTab from "./automation-rules-tab";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
-import { QUEUE_ROLES, hasQueueRole, isQueueAnnotatorRole } from "../constants";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import {
+  QUEUE_ROLES,
+  hasQueueRole,
+  isPairwiseQueue,
+  isQueueAnnotatorRole,
+} from "../constants";
 import {
   canOpenSubmissionWorkspace,
   resolveQueueItemWorkspaceMode,
@@ -80,14 +91,21 @@ export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuthContext();
+  const { user, role } = useAuthContext();
+  // Writing a dataset, changing the queue and adding or removing its items need
+  // workspace write access, whatever the queue role. Assigning and reviewing
+  // items do not (ANNOTATION_QUEUE_ROLE_SCOPED_WRITE_PATHS).
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role])
+    : true;
   const [filters, setFilters] = useState({
     status: ALL_STATUS_VALUES,
     source_type: ALL_SOURCE_VALUES,
     assigned_to: "",
     review_status: "",
   });
-  const [activeTab, setActiveTab] = useState(0);
+  // By name: the manager's tabs come in once the role is known.
+  const [activeTab, setActiveTab] = useState("items");
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
@@ -97,7 +115,11 @@ export default function QueueDetailView() {
   const [itemOrdering, setItemOrdering] = useState("-created_at");
   const gridRef = useRef(null);
 
-  const { data: queue } = useAnnotationQueueDetail(queueId);
+  const {
+    data: queue,
+    error: queueError,
+    refetch: refetchQueue,
+  } = useAnnotationQueueDetail(queueId, { meta: { errorHandled: true } });
   const itemQueryFilters = useMemo(
     () => buildQueueItemQueryFilters(filters),
     [filters],
@@ -145,6 +167,7 @@ export default function QueueDetailView() {
     return annotators.find((a) => String(a.user_id) === currentUserId) || null;
   }, [queue, user, currentUserId]);
 
+  const isPairwise = isPairwiseQueue(queue);
   const isManager = hasQueueRole(myQueueMembership, QUEUE_ROLES.MANAGER);
   const canAnnotateQueue =
     hasQueueRole(myQueueMembership, QUEUE_ROLES.ANNOTATOR) || isManager;
@@ -196,24 +219,14 @@ export default function QueueDetailView() {
     [items, selectedIds],
   );
 
-  // Ordered tab labels based on role — items is always 0
-  const tabLabels = useMemo(
-    () =>
-      [
-        "items",
-        isManager && "settings",
-        "analytics",
-        "agreement",
-        isManager && "rules",
-      ].filter(Boolean),
-    [isManager],
-  );
-
-  const currentTab = tabLabels[activeTab] || "items";
+  const currentTab =
+    !isManager && (activeTab === "settings" || activeTab === "rules")
+      ? "items"
+      : activeTab;
 
   const handleBack = useCallback(() => {
     if (currentTab === "settings") {
-      setActiveTab(0);
+      setActiveTab("items");
       return;
     }
     navigate(paths.dashboard.annotations.queues);
@@ -399,6 +412,10 @@ export default function QueueDetailView() {
     !filters.assigned_to &&
     !filters.review_status;
 
+  if (queueError && (!queue || isQueueUnavailable(queueError))) {
+    return <QueueLoadError error={queueError} onRetry={refetchQueue} />;
+  }
+
   return (
     <Box
       sx={{
@@ -433,14 +450,19 @@ export default function QueueDetailView() {
         {queue?.status && <StatusBadge status={queue.status} />}
         <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
         {isManager && queue?.status && queue.status !== "active" && (
-          <Button
-            variant="outlined"
-            disabled={isUpdatingStatus}
-            startIcon={<Iconify icon="solar:play-circle-linear" />}
-            onClick={() => updateStatus({ id: queueId, status: "active" })}
+          <ViewerLock
+            locked={!canWrite}
+            title="Viewers can't change a queue. Ask a workspace admin for Member access."
           >
-            Activate
-          </Button>
+            <Button
+              variant="outlined"
+              disabled={isUpdatingStatus || !canWrite}
+              startIcon={<Iconify icon="solar:play-circle-linear" />}
+              onClick={() => updateStatus({ id: queueId, status: "active" })}
+            >
+              Activate
+            </Button>
+          </ViewerLock>
         )}
         <Button
           variant="outlined"
@@ -460,10 +482,15 @@ export default function QueueDetailView() {
             <Iconify icon="solar:download-minimalistic-linear" sx={{ mr: 1 }} />
             Download
           </MenuItem>
-          <MenuItem onClick={handleOpenDatasetExport}>
-            <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
-            Export to Dataset
-          </MenuItem>
+          <ViewerLock
+            locked={!canWrite}
+            title="Viewers can't add items to a dataset. Ask a workspace admin for Member access."
+          >
+            <MenuItem disabled={!canWrite} onClick={handleOpenDatasetExport}>
+              <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
+              Export to Dataset
+            </MenuItem>
+          </ViewerLock>
         </Menu>
         {canOpenSubmissions && (
           <Button
@@ -553,7 +580,7 @@ export default function QueueDetailView() {
       {/* Design system tab rail: full-width hairline under the tabs, 12px to the toolbar. */}
       <Box sx={{ mb: 1.5, px: 3 }}>
         <Tabs
-          value={activeTab}
+          value={currentTab}
           onChange={(_, v) => setActiveTab(v)}
           sx={{
             boxShadow: "none",
@@ -561,11 +588,11 @@ export default function QueueDetailView() {
             borderColor: "divider",
           }}
         >
-          <Tab label="Items" />
-          {isManager && <Tab label="Settings" />}
-          <Tab label="Analytics" />
-          <Tab label="Agreement" />
-          {isManager && <Tab label="Rules" />}
+          <Tab label="Items" value="items" />
+          {isManager && <Tab label="Settings" value="settings" />}
+          <Tab label="Analytics" value="analytics" />
+          <Tab label="Agreement" value="agreement" />
+          {isManager && <Tab label="Rules" value="rules" />}
         </Tabs>
       </Box>
 
@@ -580,7 +607,18 @@ export default function QueueDetailView() {
       )}
       {currentTab === "analytics" && (
         <Box sx={{ px: 3, overflow: "auto", flex: 1 }}>
-          <QueueAnalyticsTab queueId={queueId} />
+          {/* The votes are read by queue members only, as the server has it. */}
+          {isPairwise && myQueueMembership && (
+            <PairwiseResultsSummary
+              queueId={queueId}
+              canViewSubmissions={canViewSubmissions}
+            />
+          )}
+          <QueueAnalyticsTab
+            queueId={queueId}
+            review={queue?.review}
+            isManager={isManager}
+          />
         </Box>
       )}
       {currentTab === "agreement" && (
@@ -645,24 +683,27 @@ export default function QueueDetailView() {
                   showClear={false}
                   sx={{ minWidth: 160, flex: "1 1 170px" }}
                 />
-                <FormSearchSelectFieldState
-                  size="small"
-                  value={filters.source_type}
-                  onChange={(e) =>
-                    handleMultiFilterChange("source_type", e.target.value)
-                  }
-                  options={ITEM_SOURCE_FILTER_OPTIONS.map((o) => ({
-                    label: o.label,
-                    value: o.value,
-                  }))}
-                  placeholder="All Sources"
-                  multiple
-                  checkbox
-                  selectAll
-                  multipleAllLabel="All Sources"
-                  showClear={false}
-                  sx={{ minWidth: 160, flex: "1 1 170px" }}
-                />
+                {/* Every item of a pairwise queue is a pair. */}
+                {!isPairwise && (
+                  <FormSearchSelectFieldState
+                    size="small"
+                    value={filters.source_type}
+                    onChange={(e) =>
+                      handleMultiFilterChange("source_type", e.target.value)
+                    }
+                    options={ITEM_SOURCE_FILTER_OPTIONS.map((o) => ({
+                      label: o.label,
+                      value: o.value,
+                    }))}
+                    placeholder="All Sources"
+                    multiple
+                    checkbox
+                    selectAll
+                    multipleAllLabel="All Sources"
+                    showClear={false}
+                    sx={{ minWidth: 160, flex: "1 1 170px" }}
+                  />
+                )}
                 {queue?.requires_review && (
                   <FormSearchSelectFieldState
                     size="small"
@@ -725,16 +766,21 @@ export default function QueueDetailView() {
                     >
                       Assign Selected ({selectedIds.size})
                     </LoadingButton>
-                    <LoadingButton
-                      color="error"
-                      variant="outlined"
-                      size="medium"
-                      onClick={handleBulkRemove}
-                      loading={isBulkRemoving}
-                      disabled={isAssigningItems}
+                    <ViewerLock
+                      locked={!canWrite}
+                      title="Viewers can't remove items from a queue. Ask a workspace admin for Member access."
                     >
-                      Remove Selected ({selectedIds.size})
-                    </LoadingButton>
+                      <LoadingButton
+                        color="error"
+                        variant="outlined"
+                        size="medium"
+                        onClick={handleBulkRemove}
+                        loading={isBulkRemoving}
+                        disabled={isAssigningItems || !canWrite}
+                      >
+                        Remove Selected ({selectedIds.size})
+                      </LoadingButton>
+                    </ViewerLock>
                   </>
                 )}
                 {canViewSubmissions && selectedReviewableItems.length > 0 && (
@@ -750,14 +796,20 @@ export default function QueueDetailView() {
                   </LoadingButton>
                 )}
                 {isManager && (
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    startIcon={<Iconify icon="solar:add-linear" />}
-                    onClick={() => setAddDialogOpen(true)}
+                  <ViewerLock
+                    locked={!canWrite}
+                    title="Viewers can't add items to a queue. Ask a workspace admin for Member access."
                   >
-                    Add Items
-                  </Button>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      disabled={!canWrite}
+                      startIcon={<Iconify icon="solar:add-linear" />}
+                      onClick={() => setAddDialogOpen(true)}
+                    >
+                      {isPairwise ? "Add pair" : "Add Items"}
+                    </Button>
+                  </ViewerLock>
                 )}
               </Stack>
             </Stack>
@@ -774,6 +826,8 @@ export default function QueueDetailView() {
               }}
             >
               <QueueItemsEmpty
+                isPairwise={isPairwise}
+                canWrite={canWrite}
                 onAddClick={
                   isManager ? () => setAddDialogOpen(true) : undefined
                 }
@@ -794,8 +848,15 @@ export default function QueueDetailView() {
               onRemove={isManager ? handleRemove : undefined}
               onItemClick={(item) => {
                 const assignedUsers = item?.assigned_users || [];
+                // Default queue items start unassigned, so its annotators may
+                // take any item that nobody is assigned to.
+                const isOpenDefaultItem =
+                  queue?.is_default &&
+                  canAnnotateQueue &&
+                  assignedUsers.length === 0;
                 const assignedToOther =
                   queue?.auto_assign === false &&
+                  !isOpenDefaultItem &&
                   !assignedUsers?.some((a) => String(a.id) === currentUserId);
                 if (assignedToOther && !canViewSubmissions && !isManager) {
                   enqueueSnackbar(
@@ -826,7 +887,7 @@ export default function QueueDetailView() {
               annotators={queueAnnotators}
               onAssign={isManager ? handleAssign : undefined}
               autoAssign={queue?.auto_assign ?? false}
-              canManageItems={isManager}
+              canManageItems={isManager && canWrite}
               canSelectItems={isManager || canViewSubmissions}
               addedSortDirection={
                 itemOrdering === "created_at" ? "asc" : "desc"

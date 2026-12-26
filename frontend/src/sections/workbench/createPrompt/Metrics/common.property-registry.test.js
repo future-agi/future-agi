@@ -13,7 +13,14 @@ vi.hoisted(() => {
   });
 });
 
-import { buildFilterDefinitions, normalizeFilters } from "./common";
+import {
+  buildFilterDefinitions,
+  getMetricsListColumnDefs,
+  normalizeFilters,
+} from "./common";
+import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
+import CustomTraceRenderer from "src/sections/projects/LLMTracing/Renderers/CustomTraceRenderer";
+import { CONTENT_UNAVAILABLE_VALUE } from "src/components/traceDetailDrawer/contentUnavailable";
 
 describe("prompt metric property registry definitions", () => {
   it("retains the registry identity separately from the native column id", () => {
@@ -193,5 +200,82 @@ describe("prompt metric property registry definitions", () => {
     expect(
       definition.overrideOperators.map((operator) => operator.value),
     ).toEqual(["equals", "not_equals"]);
+  });
+});
+
+describe("prompt metric input/output cells with content_unavailable", () => {
+  const column = (id) => ({ id, name: id, is_visible: true });
+
+  // AG Grid hands the selector the column's own colDef. Pass only its
+  // `context`, so the column must be read from context.sourceColumn.
+  const select = (colDef, value, data) =>
+    colDef.cellRendererSelector({
+      value,
+      data,
+      colDef: { context: colDef.context },
+    });
+
+  // A trace whose full input could not be read: `input` holds only the
+  // stored preview and the backend lists the side in `content_unavailable`.
+  const PREVIEW = "[preview] the first 200 characters";
+  const FLAGGED = Object.freeze({
+    trace_id: "t-1",
+    input: PREVIEW,
+    output: "",
+    content_unavailable: Object.freeze(["input"]),
+  });
+
+  const MARKER_CELL = { component: IPOPCell, params: { subject: "trace" } };
+
+  it("routes a flagged input to IPOPCell, even when its preview is empty", () => {
+    const input = getMetricsListColumnDefs(column("input"));
+
+    expect(select(input, PREVIEW, FLAGGED)).toEqual(MARKER_CELL);
+    expect(select(input, "", FLAGGED)).toEqual(MARKER_CELL);
+    expect(select(input, null, FLAGGED)).toEqual(MARKER_CELL);
+  });
+
+  it("reads the column from context for unflagged input and output", () => {
+    const input = getMetricsListColumnDefs(column("input"));
+    const output = getMetricsListColumnDefs(column("output"));
+
+    expect(select(input, "hello", { input: "hello" })).toEqual(MARKER_CELL);
+    expect(select(input, "", { input: "" })).toBeNull();
+
+    // The flagged input does not affect the output side of the same row.
+    expect(select(output, "", FLAGGED)).toBeNull();
+    expect(select(output, "done", FLAGGED)).toEqual(MARKER_CELL);
+  });
+
+  it("leaves other columns of a flagged row unchanged", () => {
+    const model = getMetricsListColumnDefs(column("model"));
+
+    expect(select(model, "gpt-4.1", FLAGGED)).toEqual({
+      component: CustomTraceRenderer,
+    });
+    expect(select(model, "", FLAGGED)).toBeNull();
+    expect(model.tooltipValueGetter).toBeUndefined();
+  });
+
+  it("hands the tooltip the marker, never the preview", () => {
+    const input = getMetricsListColumnDefs(column("input"));
+    expect(input.tooltipComponentParams).toEqual({ subject: "trace" });
+
+    for (const value of [PREVIEW, JSON.stringify({ a: 1 }), "", null]) {
+      const tooltip = input.tooltipValueGetter({ value, data: FLAGGED });
+      expect(tooltip).toBe(CONTENT_UNAVAILABLE_VALUE);
+      expect(tooltip).not.toBe(PREVIEW);
+    }
+
+    expect(
+      input.tooltipValueGetter({ value: "hello", data: { input: "hello" } }),
+    ).toBe("hello");
+    const json = '{"a":1}';
+    expect(
+      input.tooltipValueGetter({ value: json, data: { input: json } }),
+    ).toEqual({ a: 1 });
+    expect(
+      input.tooltipValueGetter({ value: "", data: { input: "" } }),
+    ).toBeNull();
   });
 });

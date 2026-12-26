@@ -26,13 +26,24 @@ def agentcc_headers(headers: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def _playground_outcome(status_code: int, headers: Mapping[str, Any]) -> dict[str, Any]:
+def _is_guardrail_block(status_code: int, body: object) -> bool:
+    if status_code == 446:
+        return True
+    if status_code != 403 or not isinstance(body, Mapping):
+        return False
+    error = body.get("error")
+    return isinstance(error, Mapping) and error.get("type") == "guardrail_error"
+
+
+def _playground_outcome(
+    status_code: int, headers: Mapping[str, Any], body: object = None
+) -> dict[str, Any]:
     guardrail_headers = agentcc_headers(headers)
     triggered = any(
         k.lower() == "x-agentcc-guardrail-triggered" and v.lower() == "true"
         for k, v in guardrail_headers.items()
     )
-    blocked = status_code in (403, 446)
+    blocked = _is_guardrail_block(status_code, body)
     warned = status_code == 246 or (triggered and not blocked and status_code < 400)
     return {
         "status_code": status_code,
@@ -93,15 +104,19 @@ def relay_chat_stream(response: Any, model: str) -> Iterator[str]:
     """
     content_type = str(response.headers.get("content-type", "")).lower()
     streamed = "text/event-stream" in content_type
+    if not (200 <= response.status_code < 300) or not streamed:
+        body = _json_body(response)
+        outcome = {
+            **_playground_outcome(response.status_code, response.headers, body=body),
+            "model": model,
+        }
+        yield sse("result", {**outcome, "body": body})
+        return
+
     base_outcome = {
         **_playground_outcome(response.status_code, response.headers),
         "model": model,
     }
-
-    if not (200 <= response.status_code < 300) or not streamed:
-        body = _json_body(response)
-        yield sse("result", {**base_outcome, "body": body})
-        return
 
     yield sse("meta", base_outcome)
     usage: dict[str, Any] = {}

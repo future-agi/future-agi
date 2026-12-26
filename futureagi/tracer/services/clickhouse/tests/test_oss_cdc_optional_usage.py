@@ -56,6 +56,8 @@ CDC002 = "cdc_002_usage_eval_fields.sql"
 CDC003 = "cdc_003_agent_definition_fields.sql"
 CDC004 = "cdc_004_call_execution_fields.sql"
 CDC005 = "cdc_005_eval_logger_retry_fields.sql"
+CDC006 = "cdc_006_datasets_experiments_v2_fields.sql"
+CDC007 = "cdc_007_dataset_status_and_failure_reason.sql"
 ENV = {"PG_DB": "source_db", "CH_DATABASE": "offline_native"}
 
 
@@ -285,9 +287,9 @@ def test_config_rejects_non_bool_selection(monkeypatch, value):
 def test_closed_table_and_migration_selectors_and_definitions(include_usage_schema):
     expected = selected_tables(include_usage_schema)
     migrations = (
-        (CDC001, CDC002, CDC003, CDC004, CDC005)
+        (CDC001, CDC002, CDC003, CDC004, CDC005, CDC006, CDC007)
         if include_usage_schema
-        else (CDC001, CDC003, CDC004, CDC005)
+        else (CDC001, CDC003, CDC004, CDC005, CDC006, CDC007)
     )
     assert core.landing_tables(include_usage_schema=include_usage_schema) == expected
     assert core.migration_names(include_usage_schema=include_usage_schema) == migrations
@@ -301,7 +303,15 @@ def test_closed_table_and_migration_selectors_and_definitions(include_usage_sche
         core._source_definitions(snapshot, include_usage_schema=include_usage_schema)
     ) == set(expected)
     assert core.landing_tables() == EE_TABLES
-    assert core.migration_names() == (CDC001, CDC002, CDC003, CDC004, CDC005)
+    assert core.migration_names() == (
+        CDC001,
+        CDC002,
+        CDC003,
+        CDC004,
+        CDC005,
+        CDC006,
+        CDC007,
+    )
     assert tuple(core.LANDING) == EE_TABLES
 
 
@@ -427,10 +437,14 @@ def test_source_owned_oss_bootstrap_needs_no_usage_ddl_or_receipt_and_repeats_no
         ("RECORD", CDC004),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
         ("RECORD", CDC005),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC006]],
+        ("RECORD", CDC006),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC007]],
+        ("RECORD", CDC007),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert USAGE not in client.tables and "schema_versions" in client.tables
-    assert set(client.versions) == {CDC003, CDC004, CDC005}
+    assert set(client.versions) == {CDC003, CDC004, CDC005, CDC006, CDC007}
     assert all(client.columns[name] == columns for name, columns in before.items())
     assert inspect(client, require_complete=True) == core.Inspection((), True, True)
     writes = list(client.writes)
@@ -767,6 +781,10 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
         ("RECORD", CDC004),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
         ("RECORD", CDC005),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC006]],
+        ("RECORD", CDC006),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC007]],
+        ("RECORD", CDC007),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     writes = list(client.writes)
@@ -784,7 +802,7 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
     }
     assert client.writes == writes
     assert USAGE not in client.tables and "schema_versions" in client.tables
-    assert raw.insert.call_count == 3
+    assert raw.insert.call_count == 5
     assert raw.close.call_count == pg.close.call_count == 4
 
 
@@ -811,9 +829,13 @@ def test_canonical_oss_bootstrap_selects_only_cdc001_and_repeat_is_noop():
         ("RECORD", CDC004),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
         ("RECORD", CDC005),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC006]],
+        ("RECORD", CDC006),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC007]],
+        ("RECORD", CDC007),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
-    assert set(client.versions) == {CDC001, CDC003, CDC004, CDC005}
+    assert set(client.versions) == {CDC001, CDC003, CDC004, CDC005, CDC006, CDC007}
     assert USAGE not in client.tables
     writes = list(client.writes)
     assert core.inspect_bootstrap(

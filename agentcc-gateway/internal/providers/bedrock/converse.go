@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -381,12 +380,13 @@ func dataURLToConverseImage(dataURL string) *converseImagePart {
 	return &converseImagePart{Format: format, Source: converseImageSource{Bytes: raw}}
 }
 
-func newConverseStreamState(model string) *converseStreamState {
+func newConverseStreamState(model string, secrets ...string) *converseStreamState {
 	return &converseStreamState{
 		messageID:              fmt.Sprintf("bedrock-%d", time.Now().UnixNano()),
 		model:                  model,
 		created:                time.Now().Unix(),
 		blockIndexToToolCallIx: make(map[int]int),
+		secrets:                secrets,
 	}
 }
 
@@ -471,7 +471,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody)
+		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 	}
 
 	var cr2 converseResponse
@@ -530,11 +530,11 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			errs <- parseBedrockError(resp.StatusCode, respBody)
+			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
 
-		state := newConverseStreamState(modelID)
+		state := newConverseStreamState(modelID, p.errorSecrets()...)
 		for {
 			select {
 			case <-ctx.Done():
@@ -585,11 +585,14 @@ type converseStreamState struct {
 	created                int64
 	toolCallIndex          int
 	blockIndexToToolCallIx map[int]int
+	// secrets are the provider's own keys, removed exactly from a stream
+	// error's text.
+	secrets []string
 }
 
 func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*models.StreamChunk, bool, error) {
 	if msg.Headers[":message-type"] == "exception" {
-		return nil, false, fmt.Errorf("bedrock converse exception: %s", privacy.RedactCredentials(string(msg.Payload), common.ProviderRedacted))
+		return nil, false, fmt.Errorf("bedrock converse exception: %s", common.RedactProviderText(string(msg.Payload), s.secrets...))
 	}
 	if msg.Headers[":message-type"] != "event" {
 		return nil, false, nil

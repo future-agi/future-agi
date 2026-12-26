@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "semantic-scholar"
-version: "1.0.0"
+version: "1.0.1"
 name: "Semantic Scholar"
 description: "AI2 academic citation graph and 200M+ scientific literature search MCP server."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.semanticscholar.org/api-docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.semanticscholar.org/api-docs"

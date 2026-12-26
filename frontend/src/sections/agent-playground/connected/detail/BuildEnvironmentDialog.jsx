@@ -43,6 +43,12 @@ import {
   createHarnessJob,
   harnessIdempotencyKey,
 } from "src/api/harness/harness";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MAX_SCENARIO_COUNT } from "src/pages/dashboard/harness/requestMapper";
@@ -175,7 +181,7 @@ function PreflightCard({
       >
         <Iconify
           icon="solar:danger-triangle-bold"
-          width={16}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0 }}
         />
         <Typography
@@ -297,7 +303,7 @@ function PreflightCard({
         ) : (
           <Iconify
             icon={headerIcon}
-            width={16}
+            width={14}
             sx={{ color: headerColor, flexShrink: 0 }}
           />
         )}
@@ -312,7 +318,7 @@ function PreflightCard({
           color="inherit"
           disabled={Boolean(isRefreshing ?? preflight.isFetching)}
           onClick={() => (onRerun ? onRerun() : preflight.refetch?.())}
-          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           Re-run
@@ -373,6 +379,13 @@ PreflightCard.propTypes = {
   confirmReady: PropTypes.bool,
 };
 
+// Append "environment" unless the base name already ends with that word.
+export function defaultEnvironmentName(agentName) {
+  const base = String(agentName ?? "").trim();
+  if (!base) return "Environment";
+  return /(?:^|[\s_-])environment$/i.test(base) ? base : `${base} environment`;
+}
+
 /**
  * Build an environment from this agent: name it, describe what it should test,
  * pick a checked version and starting scenario count, attach files or a
@@ -417,10 +430,34 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(open && agent.id),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+      (!event.agent_definition_id ||
+        event.agent_definition_id === String(agent.id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-definition-versions", agent.id],
+      });
+    },
+  });
   // Polls while a version is checked, so one that passes becomes pickable.
   const list = useAgentDefinitionVersions({
     selectedAgentId: agent.id,
-    refetchInterval: pollWhileChecking,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const baseMs = pollWhileChecking(queryState);
+      // With the socket up too: when another environment ends its reading of a
+      // version, the update names that environment, not this agent.
+      if (connected && baseMs !== false) return baseMs;
+      return fallbackRefetchInterval(queryState, {
+        active: baseMs !== false,
+        baseMs: baseMs || MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
   const allVersions = useMemo(
     () =>
@@ -441,7 +478,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     return newest?.check === "pending" ? newest : null;
   }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
-  const [name, setName] = useState(`${agent.name} environment`);
+  const [name, setName] = useState(() => defaultEnvironmentName(agent.name));
   const [scenarioText, setScenarioText] = useState(
     String(DEFAULT_SCENARIO_COUNT),
   );

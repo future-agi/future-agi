@@ -4,6 +4,7 @@ These types define the structured interface between VoiceServiceManager
 (thin router) and the engine implementations (VapiService, LivekitService, etc.).
 """
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -112,6 +113,8 @@ class FindClientCallInput(BaseModel):
     our_call_data: Any = Field(..., description="FAGICallData instance")
     customer_voice_service_provider: Optional[str] = None
     time_window_seconds: int = 10
+    excluded_call_ids: list[str] | None = None
+    claimed_call_ids_lookup: Callable[[Iterable[str]], set[str]] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -216,3 +219,9 @@ class RecordingUrls:
     assistant_recording_url: str | None = None
     customer_recording_url: str | None = None
     provider_call_data: dict[str, Any] | None = None
+    # Set when some tracks could not be made: {"code", "message", "tracks"}.
+    # ``code`` is "ffmpeg_unavailable" when ffmpeg is missing from the image.
+    error: dict[str, Any] | None = None
+    # When true, URLs above describe engine tracks, NOT a request to replace
+    # authoritative playback columns. The engine already merged or preserved them.
+    recording_fields_persisted: bool = False

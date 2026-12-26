@@ -154,6 +154,51 @@ class TestListAgentVersions:
 # ============================================================================
 
 
+def _aged(agent_id):
+    """Set the agent's updated time far in the past and return it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(id=agent_id).update(updated_at=long_ago)
+    return long_ago
+
+
+def _updated_at(agent_id):
+    return AgentDefinition.no_workspace_objects.get(id=agent_id).updated_at
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMakingAVersionMovesTheAgent:
+    """The Agents list orders by ``updated_at``, so a new version of an agent
+    has to move that agent, whichever column the request changed."""
+
+    def test_the_model_call_moves_it(self, agent_definition, agent_version):
+        long_ago = _aged(agent_definition.id)
+
+        agent_definition.create_version(
+            description="Another", commit_message="Another", status="draft"
+        )
+
+        assert _updated_at(agent_definition.id) > long_ago
+
+    def test_a_commit_message_only_version_moves_it(
+        self, auth_client, agent_definition, agent_version
+    ):
+        long_ago = _aged(agent_definition.id)
+
+        response = auth_client.post(
+            _url(agent_definition.id, "create/"),
+            {"commit_message": "Reworded only"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert _updated_at(agent_definition.id) > long_ago
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestCreateAgentVersion:
@@ -1529,7 +1574,9 @@ class TestCreateAgentVersionObservability:
 
         assert response.status_code == status.HTTP_201_CREATED
         written = agent_update_columns(seen)
-        assert written == [{"description", "updated_at"}]
+        # The edit's own columns, then the version's move of the agent in the
+        # list, which writes the time alone.
+        assert written == [{"description", "updated_at"}, {"updated_at"}]
         stored = _stored_agent(agent)
         assert stored.description == "Changed"
         assert stored.model == "written-meanwhile"
@@ -1550,7 +1597,7 @@ class TestCreateAgentVersionObservability:
         assert response.status_code == status.HTTP_201_CREATED
         assert _stored_agent(agent).knowledge_base_id == knowledge_base.id
 
-    def test_version_without_changed_fields_does_not_update_the_agent(
+    def test_version_without_changed_fields_writes_only_the_update_time(
         self, auth_client, organization, workspace
     ):
         agent = _agent(organization, workspace, api_key="")
@@ -1559,4 +1606,4 @@ class TestCreateAgentVersionObservability:
             response = _create_version(auth_client, agent, {})
 
         assert response.status_code == status.HTTP_201_CREATED
-        assert agent_update_columns(seen) == []
+        assert agent_update_columns(seen) == [{"updated_at"}]

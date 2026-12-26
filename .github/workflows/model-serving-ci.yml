@@ -106,8 +106,18 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           python -m pip install --quiet uv==0.11.33
-          uv pip install --system --torch-backend=cpu . pytest==8.3.4 pytest-xdist==3.6.1
+          uv pip install --system --torch-backend=cpu . pytest==9.2.0 pytest-xdist==3.9.0
           python -c "import torch; assert torch.version.cuda is None, 'CPU build expected'; print('torch', torch.__version__)"
+      - name: Vulnerability audit (pip-audit)
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          uv venv /tmp/pip-audit-venv --quiet
+          uv pip install --python /tmp/pip-audit-venv/bin/python pip-audit==2.10.1
+          for backend in cpu cu126; do
+            uv pip compile pyproject.toml -p 3.11 --torch-backend="$backend" --quiet -o "/tmp/audit-${backend}.txt"
+            python -c "import pathlib, re, sys; p = pathlib.Path(sys.argv[1]); p.write_text(re.sub(r'\+(?:cpu|cu\d+)\b', '', p.read_text()))" "/tmp/audit-${backend}.txt"
+            /tmp/pip-audit-venv/bin/pip-audit -r "/tmp/audit-${backend}.txt" --disable-pip --no-deps --progress-spinner off
+          done
       - name: Tests
         if: steps.scope.outputs.run == 'true'
         run: python -m pytest tests/ -m "not network"

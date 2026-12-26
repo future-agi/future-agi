@@ -7,6 +7,13 @@ import MCPGuardrailsTab from "./MCPGuardrailsTab";
 const mockMutate = vi.fn();
 let mockMutationState = {};
 
+// The reader's level in the organization: Owner 15, Admin 8, Member 3,
+// Viewer 1 (tfc/constants/levels.py). The server takes this save from 8 up.
+const { org } = vi.hoisted(() => ({ org: { level: 15 } }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: org.level }),
+}));
+
 vi.mock("./hooks/useMCPConfig", () => ({
   useUpdateMCPGuardrails: () => ({
     mutate: mockMutate,
@@ -30,6 +37,50 @@ describe("MCPGuardrailsTab", () => {
   beforeEach(() => {
     mockMutate.mockClear();
     mockMutationState = {};
+    org.level = 15;
+  });
+
+  it.each([1, 3])(
+    "shows the stored settings and changes nothing at level %s",
+    (level) => {
+      org.level = level;
+      render(
+        <MCPGuardrailsTab
+          config={storedConfig}
+          mcpStatus={{ servers: [] }}
+          gatewayId="default"
+        />,
+      );
+
+      expect(screen.getByLabelText("Enable MCP Guardrails")).toBeChecked();
+      expect(screen.getByText("shell")).toBeInTheDocument();
+      for (const name of [
+        "Enable MCP Guardrails",
+        "Validate tool outputs",
+        "Tool Name",
+      ])
+        expect(screen.getByLabelText(name)).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Save Guardrails" }),
+      ).toBeDisabled();
+      expect(screen.getByLabelText("Owner or Admin only")).toBeInTheDocument();
+    },
+  );
+
+  it.each([8, 15])("lets level %s save", async (level) => {
+    org.level = level;
+    const user = userEvent.setup();
+    render(
+      <MCPGuardrailsTab
+        config={storedConfig}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save Guardrails" }));
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Owner or Admin only")).toBeNull();
   });
 
   it("shows the reason when the save is rejected", () => {

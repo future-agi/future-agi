@@ -19,10 +19,12 @@ import re
 import shlex
 import shutil
 import subprocess
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .admin_tokens import DIRECTORY, admin_environment, stable_config
 from .envfile import read_env
 from .manifest import ImageRef, ManifestError, parse_image_ref
 
@@ -31,10 +33,10 @@ DISTRIBUTED_FILE = "docker-compose.distributed.yml"
 PRODUCTION_OVERLAY = "deploy/docker-compose.production.yml"
 PRODUCTION_ENV = "deploy/.env.production"
 
-# deploy/setup.sh's SECRET_NAMES: never let a shell export shadow them in
-# production (tests keep this list equal to setup.sh's).
+# Credentials cleared by deploy/setup.sh before it invokes production Compose.
 SETUP_SECRET_NAMES = (
-    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "AGENTCC_WEBHOOK_SECRET",
+    "SECRET_KEY", "FI_API_SECRET_PEPPER", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
     "PG_PASSWORD", "CH_PASSWORD", "REDIS_PASSWORD", "MINIO_ROOT_PASSWORD",
     "PEERDB_CATALOG_PASSWORD", "PEERDB_MINIO_ROOT_PASSWORD", "PEERDB_SERVER_PASSWORD",
     "PEERDB_UI_PASSWORD", "PEERDB_UI_NEXTAUTH_SECRET",
@@ -42,7 +44,7 @@ SETUP_SECRET_NAMES = (
     "PROPERTY_CATALOG_CONSUMER_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY",
     "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY", "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY",
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
-    "GOOGLE_APPLICATION_CREDENTIALS", "CODE_EXECUTOR_API_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS", "CODE_EXECUTOR_API_TOKEN", "FI_COLLECTOR_ADMIN_TOKEN",
 )
 
 # Image repository path -> manifest component. serving's -gpu tags map to
@@ -450,6 +452,7 @@ class Installation:
         if name != words[0] and self._on_path(name, words[0]):
             words[0] = name
         if self.production:
+            words = ["python3", "-I", "deploy/update/production_compose.py", *words]
             words += ["--env-file", self.relative(self.env_file), "-f", DISTRIBUTED_FILE, "-f", PRODUCTION_OVERLAY]
             if getattr(self, 'status_overlay', None) is not None:
                 words += ['-f', self.relative(self.status_overlay)]
@@ -506,7 +509,7 @@ class Installation:
     def subprocess_env(self) -> Dict[str, str]:
         env = dict(self.environ)
         if self.production:
-            # The env file is authoritative over ambient exports (deploy/setup.sh itself unsets only SECRET_NAMES).
+            # The installed file is authoritative for Compose interpolation.
             for key in set(SETUP_SECRET_NAMES) | set(read_env(self.env_file)) | set(VERSION_VARIABLES):
                 env.pop(key, None)
             env.pop("COMPOSE_FILE", None)
@@ -529,13 +532,20 @@ class Installation:
 
         env = self.subprocess_env()
         env.update(extra_env or {})
-        kwargs: Dict[str, Any] = {"cwd": str(self.root), "env": env, "check": False, "text": True}
+        kwargs: Dict[str, Any] = {"cwd": str(self.root), "check": False, "text": True}
         if timeout is not None:
             kwargs["timeout"] = timeout
         if not stream:
             kwargs["capture_output"] = True
         try:
-            result = self.runner(list(args), **kwargs)
+            compose = self.production and list(args[: len(self.compose)]) == self.compose
+            context = (
+                admin_environment(self.env_file, env) if compose else nullcontext(env)
+            )
+            with context as selected:
+                # The projection directory of this call, for config() (see stable_config).
+                self._admin_env_dir = selected.get(DIRECTORY) if compose else None
+                result = self.runner(list(args), env=selected, **kwargs)
         except FileNotFoundError as exc:
             raise InstallError(f"cannot run {args[0]}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
@@ -611,11 +621,12 @@ class Installation:
 
         if self._config is None or refresh:
             result = self.compose_run("config", "--format", "json")
+            directory = getattr(self, "_admin_env_dir", None)
             try:
                 model = json.loads(result.stdout)
             except json.JSONDecodeError as exc:
                 raise InstallError(f"docker compose config returned invalid JSON: {exc}") from exc
-            self._config = self._active_only(model)
+            self._config = self._active_only(stable_config(model, directory))
         return self._config
 
     def _active_only(self, model: Any) -> Any:
@@ -971,6 +982,8 @@ class Installation:
                 "started_at": state.get("StartedAt", ""),
                 "command": [*((record.get("Config") or {}).get("Entrypoint") or []),
                             *((record.get("Config") or {}).get("Cmd") or [])],
+                # Configured port bindings, as `docker inspect` gives them (host_binds reads them).
+                "published": (record.get("HostConfig") or {}).get("PortBindings") or {},
             }
             if labels.get("com.docker.compose.oneoff") == "True":
                 container["oneoff"] = True

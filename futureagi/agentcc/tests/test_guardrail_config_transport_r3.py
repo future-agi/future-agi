@@ -15,7 +15,9 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.config_push import (
     _build_key_policy,
     _build_payload,
+    clear_last_bulk_sync,
     push_org_config,
+    remember_last_bulk_sync,
 )
 from agentcc.tests.test_guardrail_builtin_config_r3 import FAMILIES
 from agentcc.tests.test_guardrail_key_policies_round5 import _key
@@ -172,8 +174,12 @@ def test_real_payload_and_push_keep_failed_policy_sibling_and_database_unchanged
         organization=organization, version=1, is_active=True, guardrails={"checks": {}}
     )
     before = copy.deepcopy(policy.checks)
-    with patch("agentcc.services.config_push.get_gateway_client") as client:
-        assert push_org_config(str(organization.id), config)
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch("agentcc.services.config_push.get_gateway_client") as client:
+            assert push_org_config(str(organization.id), config)
+    finally:
+        clear_last_bulk_sync()
     payload = client.return_value.set_org_config.call_args.args[1]
     assert payload == _build_payload(str(organization.id), config)
     live = {item["id"]: item for item in payload["guardrails"]["key_policies"]}

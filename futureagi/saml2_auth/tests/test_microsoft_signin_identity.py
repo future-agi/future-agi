@@ -282,6 +282,7 @@ def _assert_refused(client, response, before, reason):
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
     assert urlsafe_base64_decode(query["reason"][0]) == reason
+    assert "sso_code" not in query
     assert "sso_token" not in query
     assert "_auth_user_id" not in client.session
     assert AuthToken.objects.count() == before
@@ -289,8 +290,11 @@ def _assert_refused(client, response, before, reason):
 
 def _assert_signed_in(response, user, before, *, new_user="false"):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
-    assert query["sso_token"]
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
+    assert query["sso_code"]
+    assert "sso_token" not in query
     assert query["is_new_user"] == [new_user]
     assert "denied" not in query
     assert AuthToken.objects.filter(user=user, is_active=True).count() == before + 1
@@ -360,6 +364,30 @@ def test_verified_domain_match_ignores_case(identity_server, existing_user):
     _, response = _callback()
     _assert_signed_in(response, existing_user, before)
     assert _linked_user() == existing_user
+
+
+@pytest.mark.django_db
+def test_proven_address_on_accounts_differing_only_by_case_is_refused(
+    identity_server, existing_user
+):
+    # The directory proves the address, but two live accounts hold it in
+    # different cases, so neither is picked, linked or signed in.
+    User.objects.create_user(
+        email=f"MS-Owner@{DOMAIN}",
+        name="Synthetic Owner Case",
+        password="synthetic-password",
+        organization=existing_user.organization,
+    )
+    before, users = AuthToken.objects.count(), User.objects.count()
+    links = MicrosoftIdentityLink.objects.count()
+    client, response = _callback()
+    _assert_refused(
+        client, response, before, views.OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE.encode()
+    )
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["reason_code"] == ["account_ambiguous"]
+    assert User.objects.count() == users
+    assert MicrosoftIdentityLink.objects.count() == links
 
 
 @pytest.mark.django_db
@@ -752,6 +780,9 @@ def test_personal_account_signup_keeps_work_email_rule(identity_server, monkeypa
     before, users = AuthToken.objects.count(), User.objects.count()
     client, response = _callback()
     _assert_refused(client, response, before, WORK_EMAIL_REQUIRED_MESSAGE.encode())
+    assert parse_qs(urlparse(response["Location"]).query)["reason_code"] == [
+        "work_email_required"
+    ]
     assert User.objects.count() == users
     assert not User.objects.filter(email=personal).exists()
     assert not MicrosoftIdentityLink.objects.exists()
@@ -906,7 +937,9 @@ def test_rotated_signing_key_refreshes_cached_keys_once(
 ):
     # Pins the one refetch on an unknown kid when the cached keys are warm.
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert (
+        "sso_code=" in response["Location"] and "sso_token=" not in response["Location"]
+    )
     identity_server["keys"] = [signing_keys[0][1], signing_keys[1][1]]
     identity_server["issue"](key=1, kid="rotated")
     identity_server["requests"].clear()
@@ -920,7 +953,9 @@ def test_rotated_signing_key_refreshes_cached_keys_once(
 def test_signing_keys_are_cached_between_sign_ins(identity_server, existing_user):
     # Pins the signing-key cache: a known kid needs no second key fetch.
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert (
+        "sso_code=" in response["Location"] and "sso_token=" not in response["Location"]
+    )
     identity_server["issue"]()
     identity_server["requests"].clear()
     before = AuthToken.objects.filter(user=existing_user).count()
@@ -971,7 +1006,10 @@ def test_callback_keeps_tokens_and_ids_out_of_logs(
     before = AuthToken.objects.count()
     client, response = _callback()
     if outcome == "signed-in":
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
     else:
         reason = REFUSED if outcome == "refused" else GENERIC
         _assert_refused(client, response, before, reason)
@@ -1058,7 +1096,10 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
         file_log = (tmp_path / "logs" / "wsgi.log").read_text()
     if outcome == "signed-in":
         assert response.status_code == 302
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
         assert AuthToken.objects.filter(user=existing_user).count() == before + 1
     else:
         reason = REFUSED if outcome == "refused" else GENERIC

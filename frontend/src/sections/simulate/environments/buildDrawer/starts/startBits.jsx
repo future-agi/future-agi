@@ -1,18 +1,23 @@
 import PropTypes from "prop-types";
+import { replayBlockProps } from "src/utils/replay-block";
 import { useEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
   ButtonBase,
   IconButton,
+  Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
+import { useAuthContext } from "src/auth/hooks";
 import CopyField from "../../components/CopyField";
 import DisabledReason from "../../components/DisabledReason";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { DISABLED_FALLBACK } from "../../panels/preflightCopy";
 import { MONO } from "../forms/formBits";
 import {
@@ -132,18 +137,24 @@ StartCard.propTypes = {
 
 /**
  * The start's own bottom row: why it can't go yet, then its action. It
- * sticks to the drawer's bottom edge.
+ * sticks to the drawer's bottom edge. A Viewer's action stays off and says
+ * so, as in the other setup forms.
  */
 export function StartFooter({
-  hint,
+  hint: ownHint,
   alwaysShowHint = false,
-  disabled,
+  disabled: ownDisabled,
   onClick,
   label = "Build environment",
   icon = "solar:magic-stick-3-linear",
   sticky = true,
   sx,
 }) {
+  const { role } = useAuthContext();
+  const { canEdit } = useSimulationAccess();
+  const cannotBuild = Boolean(role) && !canEdit;
+  const disabled = ownDisabled || cannotBuild;
+  const hint = cannotBuild ? WORKSPACE_COPY.viewer.create : ownHint;
   return (
     <Stack
       direction="row"
@@ -172,8 +183,8 @@ export function StartFooter({
           color="primary"
           disabled={disabled}
           onClick={onClick}
-          startIcon={<Iconify icon={icon} width={14} />}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          startIcon={<Iconify icon={icon} width={13} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
           sx={BTN_SX}
         >
           {label}
@@ -202,7 +213,7 @@ export function TagChip({ icon, label, tag, on, disabled, onClick }) {
       onClick={onClick}
       sx={{ ...chipSx(on), "&.Mui-focusVisible": focusRing }}
     >
-      {icon && <Iconify icon={icon} width={14} />}
+      {icon && <Iconify icon={icon} width={13} />}
       <Box
         component="span"
         sx={{ color: disabled ? "text.disabled" : "inherit" }}
@@ -224,19 +235,60 @@ TagChip.propTypes = {
 
 const COPIED_RESET_MS = 1500;
 
-/** Code in a muted box with a copy button at its top right. */
-export function CodeBlock({ code, wrap = false }) {
+/** An icon button that copies `value`, then shows a tick for a moment. */
+export function CopyButton({ value, label = "Copy code", placement, sx }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    const ok = await copyToClipboard(code);
+    const ok = await copyToClipboard(value);
     if (!ok) return;
     setCopied(true);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
   };
-  const label = copied ? "Copied" : "Copy code";
+  return (
+    <CustomTooltip
+      show
+      title={copied ? "Copied" : "Copy"}
+      arrow
+      size="small"
+      placement={placement}
+    >
+      <IconButton
+        size="small"
+        onClick={copy}
+        aria-label={copied ? "Copied" : label}
+        sx={sx}
+      >
+        <Iconify
+          icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
+          width={14}
+        />
+      </IconButton>
+    </CustomTooltip>
+  );
+}
+CopyButton.propTypes = {
+  value: PropTypes.string.isRequired,
+  label: PropTypes.string,
+  // The tooltip's side; MUI's default (bottom) when unset.
+  placement: PropTypes.string,
+  sx: PropTypes.object,
+};
+
+/**
+ * Code in a muted box with a copy button. `dense` is the RL drawer's compact size:
+ * 11px code that never wraps (a long line scrolls inside the box), the button in its own
+ * top-right gutter so no text runs under it. `loading` shows a bar over each line instead.
+ */
+export function CodeBlock({
+  code,
+  wrap = false,
+  dense = false,
+  loading = false,
+}) {
+  const lines = code.split("\n");
   return (
     <Box
       sx={{
@@ -244,51 +296,100 @@ export function CodeBlock({ code, wrap = false }) {
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "6px",
-        bgcolor: "action.hover",
+        bgcolor: dense ? "background.neutral" : "action.hover",
+        ...(dense && {
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 1,
+          pl: 1.5,
+          pr: 0.5,
+          py: 0.5,
+        }),
       }}
     >
-      <CustomTooltip show title={copied ? "Copied" : "Copy"} arrow size="small">
-        <IconButton
-          size="small"
-          onClick={copy}
-          aria-label={label}
-          sx={{ position: "absolute", top: 6, right: 6 }}
-        >
-          <Iconify
-            icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
-          />
-        </IconButton>
-      </CustomTooltip>
+      {!dense && (
+        <CopyButton
+          value={code}
+          sx={{
+            position: "absolute",
+            top: 6,
+            right: 6,
+            visibility: loading ? "hidden" : "visible",
+          }}
+        />
+      )}
       <Box
         component="pre"
         sx={{
           m: 0,
-          p: 1.5,
-          pr: 5,
           fontFamily: MONO,
-          fontSize: 12,
-          lineHeight: "18px",
           color: "text.primary",
           overflowX: "auto",
-          whiteSpace: wrap ? "pre-wrap" : "pre",
+          ...(dense
+            ? {
+                flex: 1,
+                minWidth: 0,
+                typography: "s2",
+                whiteSpace: "pre",
+                // With the box's 4px, 8px round the code, and the first line level
+                // with the 24px copy button.
+                py: 0.5,
+              }
+            : {
+                p: 1.5,
+                pr: 5,
+                fontSize: 11,
+                lineHeight: "16px",
+                whiteSpace: wrap ? "pre-wrap" : "pre",
+              }),
         }}
       >
-        {code}
+        {loading
+          ? lines.map((line, i) =>
+              !line ? (
+                <Box key={i} sx={{ height: "1lh" }} />
+              ) : (
+                <Skeleton
+                  key={i}
+                  variant="text"
+                  sx={{
+                    bgcolor: "divider",
+                    width: "fit-content",
+                    maxWidth: "100%",
+                  }}
+                >
+                  <span>{line}</span>
+                </Skeleton>
+              ),
+            )
+          : code}
       </Box>
+      {dense && (
+        // hidden, not removed, so the box keeps its loaded width
+        <CopyButton
+          value={code}
+          sx={{
+            p: 0.5,
+            flexShrink: 0,
+            visibility: loading ? "hidden" : "visible",
+          }}
+        />
+      )}
     </Box>
   );
 }
 CodeBlock.propTypes = {
   code: PropTypes.string.isRequired,
   wrap: PropTypes.bool,
+  dense: PropTypes.bool,
+  loading: PropTypes.bool,
 };
 
 /**
  * Numbered terminal steps: a title, a line on what it does and the command
  * to copy, joined by a rule.
  */
-export function LocalSteps({ steps }) {
+export function LocalSteps({ steps, dense = false, loading = false }) {
   return (
     <Stack spacing={0}>
       {steps.map((s, i) => (
@@ -325,18 +426,37 @@ export function LocalSteps({ steps }) {
           <Box
             sx={{ flex: 1, minWidth: 0, pb: i < steps.length - 1 ? 2.25 : 0 }}
           >
-            <Typography sx={{ ...T13, fontWeight: 600 }}>{s.title}</Typography>
+            <Typography
+              sx={{
+                ...(dense ? { typography: "s2" } : T13),
+                fontWeight: "fontWeightSemiBold",
+              }}
+            >
+              {s.title}
+            </Typography>
             <Typography
               component="div"
-              sx={{ ...T12, color: "text.secondary", mb: 1 }}
+              sx={{
+                ...T12,
+                color: dense ? "text.tertiary" : "text.secondary",
+                mb: 1,
+              }}
             >
               {s.body}
             </Typography>
             {s.extra}
-            {s.cmd.includes("\n") ? (
-              <CodeBlock code={s.cmd} />
-            ) : (
-              <CopyField value={s.cmd} wrap />
+            {s.cmd == null ? null : (
+              <Box {...(s.blocked && replayBlockProps())}>
+                {dense || s.cmd.includes("\n") ? (
+                  <CodeBlock
+                    code={s.cmd}
+                    dense={dense}
+                    loading={loading || Boolean(s.loading)}
+                  />
+                ) : (
+                  <CopyField value={s.cmd} wrap />
+                )}
+              </Box>
             )}
             {s.hint && (
               <Typography sx={{ ...T12, color: "text.secondary", mt: 0.75 }}>
@@ -350,6 +470,12 @@ export function LocalSteps({ steps }) {
   );
 }
 LocalSteps.propTypes = {
-  // [{ title, body, hint?, cmd, extra? }]; `extra` sits above the command.
+  // [{ title, body, hint?, cmd?, extra?, loading?, blocked? }]; `extra` sits above the command, a
+  // step with no `cmd` has none, `loading` holds bars over that step's command alone, and
+  // `blocked` keeps a command holding a secret out of session replay.
   steps: PropTypes.arrayOf(PropTypes.object).isRequired,
+  // The RL drawer's compact size (11px titles and code); the build drawer keeps today's.
+  dense: PropTypes.bool,
+  // Bars over each command line until its values are known.
+  loading: PropTypes.bool,
 };

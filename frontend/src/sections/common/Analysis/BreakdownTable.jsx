@@ -62,7 +62,7 @@ const BreakdownTable = ({
   return (
     <AnalysisCard
       id="analysis-breakdown"
-      icon="mdi:table-split-cell"
+      icon="solar:table-linear"
       title="Breakdown"
       actions={
         <Stack direction="row" gap={1} alignItems="center">

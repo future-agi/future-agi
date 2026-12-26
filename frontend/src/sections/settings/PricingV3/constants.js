@@ -57,8 +57,36 @@ export const ADDON_ICONS = {
   boost: "solar:bolt-linear",
   scale: "solar:speedometer-middle-linear",
   enterprise: "solar:buildings-linear",
+  security_pack: "solar:shield-check-linear",
+  sandbox_burst: "solar:layers-linear",
 };
 
+// ── Security Pack contents ──────────────────────────────────────────────
+// What the Security Pack turns on, in billing.yaml order. The plans reply
+// sends these keys as the add-on's `included_features`; this list is the
+// fallback when it does not. IP allow-listing is not listed here: no
+// Security Pack entitlement enforces it, so it shows only when the reply
+// names it.
+export const SECURITY_PACK_FEATURE_KEYS = Object.freeze([
+  "saml_sso",
+  "hipaa_baa",
+  "audit_logs",
+  "data_masking",
+  "custom_roles",
+  "zdr_attestation",
+  "siem_export",
+]);
+
+export const SECURITY_PACK_FEATURE_LABELS = Object.freeze({
+  saml_sso: "SAML SSO",
+  hipaa_baa: "HIPAA BAA",
+  audit_logs: "audit-log export",
+  data_masking: "PII masking",
+  custom_roles: "custom roles",
+  ip_allowlist: "IP allow-listing",
+  zdr_attestation: "ZDR attestation",
+  siem_export: "SIEM/data-lake export",
+});
 // ── Add-on purchase availability ────────────────────────────────────────
 
 // Every key the billing API and the Plans page use for the Dedicated Warm Pool.
@@ -112,7 +140,6 @@ export const ADDON_DESCRIPTIONS = {
   scale: [
     "Everything in Boost",
     "Unlimited resources",
-    "Custom roles",
     "Optimization",
     "1-year data retention",
   ],
@@ -246,6 +273,123 @@ export function getFeatureGroups(formatCompact) {
   ];
 }
 
+// Comparison rows for the Developer / Team / Business / Enterprise plans.
+// Limits read the keys the plans reply sends for each V2 plan (or the
+// pricing_v2 catalog entry); "allPlans" rows are the capabilities
+// billing.yaml turns on for every plan.
+const formatV2Count = (v) =>
+  v === -1 ? "Unlimited" : v.toLocaleString("en-US");
+const formatV2Custom = (v) => (v === -1 ? "Custom" : v.toLocaleString("en-US"));
+const formatV2Days = (days) =>
+  days >= 365 && days % 365 === 0
+    ? `${days / 365} year${days >= 730 ? "s" : ""}`
+    : `${days} days`;
+
+export function getV2FeatureGroups() {
+  return [
+    {
+      name: "Included on every plan",
+      features: [
+        { label: "Traces & dashboards", allPlans: true },
+        { label: "Evaluations & Agentic Evaluation", allPlans: true },
+        { label: "Voice Simulation", allPlans: true },
+        { label: "Synthetic Data Generation", allPlans: true },
+        { label: "Knowledge Bases", allPlans: true },
+        { label: "Review Workflow", allPlans: true },
+        { label: "Optimization", allPlans: true },
+        { label: "Project RBAC", allPlans: true },
+        { label: "OAuth SSO", allPlans: true },
+      ],
+    },
+    {
+      name: "Plan limits",
+      features: [
+        {
+          label: "Workspaces",
+          key: "workspaces",
+          type: "v2",
+          format: (v) => formatV2Count(v),
+        },
+        {
+          label: "Concurrent sandboxes",
+          key: "sandbox_concurrency",
+          type: "v2",
+          format: (v, plan) => {
+            const burst = plan.sandbox_elastic_concurrency;
+            return typeof burst === "number" && burst > v
+              ? `${formatV2Count(v)} (burst ${formatV2Count(burst)})`
+              : formatV2Count(v);
+          },
+        },
+        {
+          label: "Concurrent GPUs",
+          key: "gpu_concurrency",
+          type: "v2",
+          format: (v) => formatV2Custom(v),
+        },
+        {
+          label: "Max session length",
+          key: "max_session_hours",
+          type: "v2",
+          format: (v) => (v === -1 ? "Unlimited" : `${v} h`),
+        },
+        {
+          label: "AI Gateway rate limit",
+          key: "gateway_rpm",
+          type: "v2",
+          format: (v) => (v === -1 ? "Custom" : `${formatV2Count(v)} RPM`),
+        },
+        {
+          label: "MCP servers",
+          key: "mcp_servers_limit",
+          type: "v2",
+          format: (v) => formatV2Count(v),
+        },
+        // The next six are checked when one is created. Team and Business do
+        // not raise them, so each plan shows its number, not a tick.
+        ...[
+          ["Monitors & alerts", "monitors"],
+          ["Annotation queues", "queues"],
+          ["Automation rules", "automation_rules"],
+          ["Shadow experiments", "shadow_experiments"],
+          ["Gateway webhooks", "gateway_webhooks"],
+          ["Gateway email alerts", "gateway_email_alerts"],
+        ].map(([label, key]) => ({
+          label,
+          key,
+          type: "v2",
+          format: formatV2Count,
+        })),
+        {
+          label: "Included retention",
+          key: "retention_included_days",
+          type: "v2",
+          format: (v, plan) =>
+            `${formatV2Days(v)}${plan.retention_contract ? "+" : ""}`,
+        },
+      ],
+    },
+    {
+      name: "Security Pack",
+      features: [
+        { label: "SAML SSO", key: "has_saml_sso", type: "securityPack" },
+        { label: "HIPAA BAA", key: "has_hipaa_baa", type: "securityPack" },
+        { label: "Audit Logs", key: "has_audit_logs", type: "securityPack" },
+        {
+          label: "Data Masking",
+          key: "has_data_masking",
+          type: "securityPack",
+        },
+        {
+          label: "Custom Roles",
+          key: "has_custom_roles",
+          type: "securityPack",
+        },
+      ],
+    },
+  ];
+}
+
 // Keys to skip when building the dialog feature list
 export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
 
@@ -269,15 +413,8 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     key: "rl_environments",
     surface: "RL Environments & Simulate",
     rate: "Active sandbox compute + model credits + Evals",
-    allowance: "Active sandbox compute rates",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
-  }),
-  Object.freeze({
-    key: "voice_simulation",
-    surface: "Voice Simulation",
-    rate: "$0.25/min Dev & Team · $0.20/min Business",
-    allowance: "Billed per second (10s min)",
-    rule: "All AI tokens included · real-call scoring $0.02/min",
+    allowance: "Includes Text & Voice Simulation",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals · real-call scoring $0.02/min",
   }),
   Object.freeze({
     key: "evals",

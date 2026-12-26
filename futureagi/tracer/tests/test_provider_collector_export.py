@@ -188,6 +188,95 @@ def test_retell_rehost_uploads_are_billed_with_project_aware_normalization(
     ]
 
 
+@pytest.fixture
+def repolled(monkeypatch):
+    """Polls Retell calls that an earlier poll stored. ``deleted`` and ``tags``
+    are what ClickHouse says of their traces; ``normalized`` and ``sent`` are
+    the calls that were read and exported."""
+    from tracer.services import trace_tags
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    project = SimpleNamespace(id="project-1", organization_id="org-1")
+    provider = SimpleNamespace(
+        provider=op.ProviderChoices.RETELL, project=project, id="provider-1"
+    )
+    poll = SimpleNamespace(deleted=set(), tags={}, normalized=[], sent=[], reads=[])
+
+    def trace_id(call_id):
+        return str(
+            op._provider_collector_trace_id(project.id, provider.provider, call_id)
+        )
+
+    def deleted(project_id, trace_ids, **producer):
+        poll.reads.append((project_id, producer))
+        if isinstance(poll.deleted, Exception):
+            raise poll.deleted
+        return {trace_id(call_id) for call_id in poll.deleted} & set(trace_ids)
+
+    def tags(project_id, trace_ids):
+        known = {trace_id(call_id): names for call_id, names in poll.tags.items()}
+        return {key: known[key] for key in trace_ids if key in known}
+
+    def normalize(log, *, project_id):
+        poll.normalized.append(log["call_id"])
+        return {"id": log["call_id"], "span_attributes": {"call.status": "ended"}}
+
+    def build(_project, _provider, normalized, *_args):
+        return SimpleNamespace(call=normalized["id"], attrs=normalized)
+
+    def export(span, *_args):
+        poll.sent.append((span.call, span.attrs["span_attributes"]))
+        return 1
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(collector_tombstones, "deleted_trace_ids", deleted)
+    monkeypatch.setattr(trace_tags, "collector_trace_tag_names", tags)
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
+    monkeypatch.setattr(op, "normalize_retell_data", normalize)
+    monkeypatch.setattr(op, "_create_observation_span", build)
+    monkeypatch.setattr(op, "_export_provider_call_to_collector", export)
+
+    def run(*call_ids):
+        logs = [{"call_id": call_id} for call_id in call_ids]
+        return op.process_and_store_logs(logs, provider)
+
+    poll.run = run
+    return poll
+
+
+@pytest.mark.unit
+def test_a_poll_does_not_store_a_call_whose_trace_was_deleted(repolled):
+    repolled.deleted = {"call-1"}
+    outcome = repolled.run("call-1", "call-2")
+    # Not even normalised: that step downloads and stores the recording again.
+    assert repolled.normalized == ["call-2"]
+    assert [call for call, _attrs in repolled.sent] == ["call-2"]
+    # Neither stored nor a failure, so a page of deleted calls is not retried.
+    assert outcome == op.StoreOutcome(stored=1, malformed=0, export_failed=0)
+    assert repolled.run("call-1") == op.StoreOutcome(0, 0, 0)
+    # The two columns name exactly the rows the collector stores for a pull.
+    producer = {"observation_type": "conversation", "service_name": "fi-provider"}
+    assert repolled.reads[0] == ("project-1", producer)
+
+
+@pytest.mark.unit
+def test_a_poll_sends_the_saved_tags_of_a_trace_with_its_call(repolled):
+    repolled.tags = {"call-1": ["vip", "refund due"]}
+    repolled.run("call-1", "call-2")
+    assert repolled.sent == [
+        ("call-1", {"call.status": "ended", "tag.tags": '["vip", "refund due"]'}),
+        ("call-2", {"call.status": "ended"}),
+    ]
+
+
+@pytest.mark.unit
+def test_a_poll_that_cannot_tell_deleted_calls_stores_none(repolled):
+    repolled.deleted = RuntimeError("clickhouse unavailable")
+    with pytest.raises(RuntimeError):
+        repolled.run("call-1")
+    assert repolled.normalized == repolled.sent == []
+
+
 @pytest.mark.unit
 def test_to_epoch_ns_handles_datetime_seconds_and_ns():
     dt = datetime(2026, 6, 19, 12, 0, 0, tzinfo=UTC)
@@ -400,6 +489,61 @@ def test_export_stamps_error_status_for_failed_call(monkeypatch):
     assert captured["spans"][0].get("status_code") == "ERROR"
 
 
+@pytest.mark.unit
+def test_export_names_vapi_the_provider_of_a_call_on_an_openai_model(monkeypatch):
+    # fi-collector fills spans.provider from the first of gen_ai.provider.name,
+    # llm.system and gen_ai.system (providerKeys in pkg/adapter/adapter.go). A
+    # Vapi call's root must not carry the assistant's LLM provider above
+    # gen_ai.system, or the Voice list and chart simulator toggle misses it.
+    from tracer.utils import vapi
+
+    captured = {}
+
+    def _fake_emit(spans, **kwargs):
+        captured["spans"] = spans
+        return len(spans)
+
+    import tracer.services.collector_ingest as ci
+
+    monkeypatch.setattr(ci, "emit_spans_to_collector", _fake_emit)
+    monkeypatch.setattr(vapi, "metrics_calculator", None)
+    log = {
+        "id": "c3",
+        "costs": [
+            {
+                "type": "model",
+                "model": {"provider": "openai", "model": "gpt-4o"},
+                "promptTokens": 10,
+                "completionTokens": 5,
+            }
+        ],
+    }
+    span = SimpleNamespace(
+        project=SimpleNamespace(
+            id=SimpleNamespace(hex="0" * 32),
+            name="pull-vapi",
+            trace_type="observe",
+            organization_id="org-1",
+            workspace_id=None,
+        ),
+        trace=SimpleNamespace(id=SimpleNamespace(hex="f" * 32)),
+        name="Vapi Call Log",
+        input=None,
+        output=None,
+        start_time=None,
+        end_time=None,
+        span_attributes=vapi._extract_eval_attributes(log, include_call_logs=False),
+    )
+
+    op._export_provider_call_to_collector(span, "vapi", "c3")
+
+    attributes = captured["spans"][0]["attributes"]
+    assert attributes["gen_ai.request.model"] == "gpt-4o"
+    assert attributes["gen_ai.system"] == "vapi"
+    assert "gen_ai.provider.name" not in attributes
+    assert "llm.system" not in attributes
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_export_sends_with_the_key_of_the_projects_own_workspace(
@@ -429,7 +573,11 @@ def test_export_sends_with_the_key_of_the_projects_own_workspace(
         def shutdown(self):
             pass
 
-    monkeypatch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+    monkeypatch.setattr(
+        sim_emit,
+        "span_exporter",
+        lambda protocol, **kwargs: _KeepingExporter(**kwargs),
+    )
 
     # The default workspace is ``workspace``; the org's system key names none,
     # so the collector would read it as the default workspace.

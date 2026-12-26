@@ -13,7 +13,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -305,8 +304,10 @@ func translateMessage(msg models.Message) bedrockMessage {
 		Role: msg.Role,
 	}
 
-	// Handle tool result messages.
+	// Handle tool result messages. The Messages API accepts only the user and
+	// assistant roles, so a tool result travels as a user message.
 	if msg.Role == "tool" {
+		bm.Role = "user"
 		block := bedrockContentBlock{
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
@@ -767,7 +768,7 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseBedrockError(status int, body []byte) *models.APIError {
+func parseBedrockError(status int, body []byte, secrets ...string) *models.APIError {
 	// Try Bedrock error format.
 	var errResp struct {
 		Message string `json:"message"`
@@ -778,17 +779,14 @@ func parseBedrockError(status int, body []byte) *models.APIError {
 			Status:         mapBedrockStatus(status),
 			Type:           mapBedrockErrorType(status),
 			Code:           fmt.Sprintf("provider_%d", status),
-			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
+			Message:        common.RedactProviderText(errResp.Message, secrets...),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e

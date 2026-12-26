@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { ObjectFilterPanel } from "src/components/filter";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import {
@@ -23,6 +24,7 @@ import {
 import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
 import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
+import EmptyState from "../../../components/EmptyState";
 import { useRunsSummary } from "./useRunsSummary";
 import SummaryGraph from "./SummaryGraph";
 import SummaryLegend from "./SummaryLegend";
@@ -324,7 +326,14 @@ export default function RunsSummary({
             flexShrink: 0,
           }}
         >
-          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+          <Typography
+            sx={{
+              typography: "s1",
+              fontWeight: 500,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
             Runs (
             {filterCount
               ? `${count ?? 0} of ${filterIndex.count ?? count ?? 0}`
@@ -372,17 +381,26 @@ export default function RunsSummary({
                   ? `changes vs ${activeBaseline.label} (baseline)`
                   : "changes vs the first run on each version"}
               </Typography>
-              <Typography
-                sx={{
-                  typography: "s2",
-                  color: "text.secondary",
-                  flexShrink: 0,
-                }}
+              <OverflowTooltip
+                title={
+                  selected.length
+                    ? COMPARE_COPY.picked(selected.length)
+                    : COMPARE_COPY.pick
+                }
               >
-                {selected.length
-                  ? COMPARE_COPY.picked(selected.length)
-                  : COMPARE_COPY.pick}
-              </Typography>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s2",
+                    color: "text.secondary",
+                    minWidth: 0,
+                  }}
+                >
+                  {selected.length
+                    ? COMPARE_COPY.picked(selected.length)
+                    : COMPARE_COPY.pick}
+                </Typography>
+              </OverflowTooltip>
               {selected.length > 0 && (
                 <Button
                   size="small"
@@ -398,7 +416,7 @@ export default function RunsSummary({
                   size="small"
                   onClick={setAsBaseline}
                   startIcon={
-                    <Iconify icon="solar:transfer-vertical-linear" width={15} />
+                    <Iconify icon="solar:transfer-vertical-linear" width={14} />
                   }
                   sx={{ flexShrink: 0 }}
                 >
@@ -410,7 +428,7 @@ export default function RunsSummary({
                   variant="outlined"
                   size="small"
                   onClick={removeBaseline}
-                  startIcon={<Iconify icon="solar:close-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:close-linear" width={13} />}
                   sx={{ flexShrink: 0 }}
                 >
                   Remove baseline
@@ -435,11 +453,11 @@ export default function RunsSummary({
                 }}
               />
               <Button
-                variant={filterCount > 0 ? "contained" : "outlined"}
+                variant="outlined"
                 color={filterCount > 0 ? "primary" : undefined}
                 size="small"
                 onClick={(e) => setFilterAnchor(e.currentTarget)}
-                startIcon={<Iconify icon="solar:filter-linear" width={15} />}
+                startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                 sx={{ flexShrink: 0 }}
               >
                 Filter{filterCount ? ` (${filterCount})` : ""}
@@ -495,7 +513,7 @@ export default function RunsSummary({
                 size="small"
                 onClick={() => onGo?.("evals")}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={15} />
+                  <Iconify icon="solar:add-circle-linear" width={14} />
                 }
                 sx={{ flexShrink: 0 }}
               >
@@ -513,7 +531,7 @@ export default function RunsSummary({
                     size="small"
                     disabled
                     startIcon={
-                      <Iconify icon="solar:cup-star-linear" width={15} />
+                      <Iconify icon="solar:cup-star-linear" width={14} />
                     }
                   >
                     Choose winner
@@ -524,41 +542,33 @@ export default function RunsSummary({
           )}
         </Stack>
 
-        {filterCount > 0 && !isLoading && count === 0 && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{
-              px: 2.5,
-              py: 2,
-              borderTop: "1px solid",
-              borderColor: "divider",
-              flexShrink: 0,
-            }}
-          >
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              No runs match these filters.
-            </Typography>
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => applyFilters({})}
-            >
-              Clear filters
-            </Button>
-          </Stack>
+        {filterCount > 0 && !isLoading && count === 0 ? (
+          <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+            <EmptyState
+              icon="solar:filter-linear"
+              title="No runs match these filters"
+              action={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => applyFilters({})}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          </Box>
+        ) : (
+          <SummaryTable
+            rows={rows}
+            baselineRun={activeBaseline}
+            evals={evals}
+            onOpenRun={onOpenRun}
+            selectedIds={selectedIds}
+            canSelect={canSelect}
+            onToggleSelect={preparingOnly ? undefined : toggleSelect}
+          />
         )}
-
-        <SummaryTable
-          rows={rows}
-          baselineRun={activeBaseline}
-          evals={evals}
-          onOpenRun={onOpenRun}
-          selectedIds={selectedIds}
-          canSelect={canSelect}
-          onToggleSelect={preparingOnly ? undefined : toggleSelect}
-        />
         {count > RUNS_PAGE_SIZE && (
           <Box
             sx={{

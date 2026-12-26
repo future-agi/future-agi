@@ -91,6 +91,7 @@ describe("AddProviderDialog with discovery on: every saved model held back", () 
       screen.getByText("2 model IDs were omitted for safety."),
     ).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "Update key" }));
     fireEvent.change(screen.getByLabelText(/^API key/), {
       target: { value: "fixture-typed-key" },
     });

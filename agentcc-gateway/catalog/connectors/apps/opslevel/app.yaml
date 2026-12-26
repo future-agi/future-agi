@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "opslevel"
-version: "1.0.0"
+version: "1.0.1"
 name: "OpsLevel"
 description: "Operate OpsLevel service catalogs, ownership teams, maturity checks, rubrics, and campaigns."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.opslevel.com/docs/api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.opslevel.com/docs/api-overview"

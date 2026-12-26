@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nutshell"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nutshell CRM"
 description: "B2B sales CRM for tracking leads, competitors, sources, and pipeline stages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.nutshell.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.nutshell.com/"

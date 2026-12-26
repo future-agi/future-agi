@@ -9,6 +9,7 @@ from model_hub.services.skills_hub.v11.principals import (
 )
 from model_hub.views.skills_hub import SkillsView, contract
 from model_hub.views.skills_hub_runtime import invalid_runtime_request
+from tfc.utils.api_contracts import read_only_post
 from tracer.serializers.trace_skills import TraceSkillsRequest, TraceSkillsResult
 from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
@@ -27,6 +28,8 @@ class TraceProjectionPermission(BasePermission):
 class TraceSkillsView(SkillsView):
     permission_classes = [IsAuthenticated, TraceProjectionPermission]
 
+    # The sign-in's own workspace write check runs before the permission above.
+    @read_only_post
     @contract(
         TraceSkillsResult,
         body=TraceSkillsRequest,

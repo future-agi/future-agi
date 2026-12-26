@@ -329,7 +329,7 @@ describe("RunLogsTab wiring", () => {
 });
 
 describe("AgentLogsPane & turn markers wiring", () => {
-  it("renders sandbox + world + host note and infraFailed excerpt", () => {
+  it("renders world + host note and infraFailed excerpt without raw sandbox ID", () => {
     const log = sampleLog({
       kind: "trial",
       host: { kind: "platform", label: "Vapi" },
@@ -337,9 +337,11 @@ describe("AgentLogsPane & turn markers wiring", () => {
     });
     render(<AgentLogsPane trialLog={log} infraFailed />);
     expect(
-      screen.getByText(
-        "Run sandbox sbx-42 · world w1 · Its own logs stay in Vapi.",
-      ),
+      screen.getByText("world w1 · Its own logs stay in Vapi."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sbx-42/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("log-excerpt")).toBeInTheDocument();
   });
@@ -612,7 +614,10 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
       "ImportError: missing sdk",
     );
     await user.click(screen.getByRole("button", { name: "Logs" }));
-    expect(screen.getByText("sbx-preflight")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("sbx-preflight")).not.toBeInTheDocument();
   });
 });
 

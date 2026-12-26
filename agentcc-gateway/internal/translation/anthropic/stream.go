@@ -56,9 +56,10 @@ type streamState struct {
 // same time as the error channel.
 func (t *Translator) StreamEventsFromCanonical(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
-	return streamEvents(ctx, chunks, nil)
+	return streamEvents(ctx, rc, chunks, nil)
 }
 
 // StreamEventsFromCanonicalWithMapping is the streaming counterpart of
@@ -69,17 +70,20 @@ func (t *Translator) StreamEventsFromCanonical(
 // can use StreamEventsFromCanonical.
 func (t *Translator) StreamEventsFromCanonicalWithMapping(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 	toolNameMapping map[string]string,
 ) (<-chan []byte, <-chan error) {
-	return streamEvents(ctx, chunks, toolNameMapping)
+	return streamEvents(ctx, rc, chunks, toolNameMapping)
 }
 
 func streamEvents(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 	toolNameMapping map[string]string,
 ) (<-chan []byte, <-chan error) {
+	redactForCaller := models.CallerRedactor(ctx, rc)
 	events := make(chan []byte, 64)
 	errs := make(chan error, 1)
 
@@ -107,7 +111,7 @@ func streamEvents(
 					// End every indexed tool, including split identity/name prefixes.
 					if err := finishTools(ctx, state, events); err != nil {
 						errs <- err
-						emitStreamError(ctx, events, err)
+						emitStreamError(ctx, redactForCaller, events, err)
 						return
 					}
 					// Stream closed — flush any pending stop reason.
@@ -130,7 +134,7 @@ func streamEvents(
 				if err := handleChunk(ctx, state, chunk, events); err != nil {
 					errs <- err
 					// Emit a format-native error event before closing.
-					emitStreamError(ctx, events, err)
+					emitStreamError(ctx, redactForCaller, events, err)
 					return
 				}
 			}
@@ -281,12 +285,15 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 }
 
 // emitStreamError sends a format-native error event onto the events channel.
-func emitStreamError(ctx context.Context, events chan<- []byte, err error) {
+func emitStreamError(ctx context.Context, redact func(string) string, events chan<- []byte, err error) {
+	if redact == nil {
+		redact = models.RedactForCaller
+	}
 	evt := StreamErrorEvent{
 		Type: "error",
 		Error: StreamError{
 			Type:    "api_error",
-			Message: models.RedactForCaller(err.Error()),
+			Message: redact(err.Error()),
 		},
 	}
 	emit(ctx, events, sseFrame("error", evt))

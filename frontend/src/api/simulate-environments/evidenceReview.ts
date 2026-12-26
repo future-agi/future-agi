@@ -12,6 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import type {
   ObserveKind,
   ObserveSelection as PanelSelection,
@@ -28,6 +29,10 @@ import type {
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 import {
   EVIDENCE_REQUEST_TIMEOUT_MS,
   REVIEW_POLL_MS,
@@ -156,12 +161,31 @@ export function useEvidenceReview(
   importId?: string | null,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(enabled && envId && importId);
+  const queryKey = evidenceReviewKey(envId, importId);
+  useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
+        (event.import_id === String(importId) ||
+          event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.environment_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: evidenceReviewKey(envId, importId),
+    queryKey,
     queryFn: ({ signal }) =>
       getEvidenceReview(envId, importId as string, { signal }),
-    enabled: Boolean(enabled && envId && importId),
+    enabled: isEnabled,
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    // Polled with the socket up too: a draft's verdict and an Epoch's launch are
+    // written by background ticks that send this screen no event.
     refetchInterval: (query) =>
       reviewMoving(query.state.data as EvidenceReview | undefined)
         ? REVIEW_POLL_MS
@@ -418,11 +442,19 @@ const oneLine = (text: string | null) =>
 const isError = (status: unknown) =>
   typeof status === "string" && /error|fail/i.test(status);
 
+// A session whose first message could not be read in full holds only its
+// stored, shortened preview there, so the preview never titles it: its name
+// does, else its id.
+const sessionTitle = (row: Row) =>
+  isSideUnavailable(row, "first_message")
+    ? (str(row.session_name) ?? String(row.session_id ?? row.id))
+    : (oneLine(str(row.first_message)) ?? str(row.session_name) ?? "");
+
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
     return {
       id: String(row.session_id ?? row.id),
-      title: oneLine(str(row.first_message)) ?? str(row.session_name) ?? "",
+      title: sessionTitle(row),
       startedAt: str(row.start_time),
       // Session durations come in seconds.
       durationMs:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from simulate.models.run_policy import MAX_RUN_CREDITS
@@ -12,10 +14,13 @@ class SimulationRunPolicySerializer(serializers.Serializer):
     """Per-workspace simulation run credit policy."""
 
     # Workspace maximum credits per simulation run at list rates; null means no ceiling.
-    max_run_credits = serializers.IntegerField(
+    max_run_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
         allow_null=True,
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
     )
     updated_at = serializers.DateTimeField(allow_null=True)
     # Whether the current user can change the workspace run credit limit.
@@ -28,8 +33,11 @@ class SimulationRunPolicyWriteSerializer(StrictInputSerializer):
     """Request body for updating the workspace simulation run credit limit."""
 
     # Maximum credits per run at list rates; null removes the ceiling.
-    max_run_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+    max_run_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
         allow_null=True,
     )

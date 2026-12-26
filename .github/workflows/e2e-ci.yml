@@ -144,14 +144,16 @@ jobs:
     # read-only token: forks=false only when the same fork check as queue-pool
     # proves every queued pull request comes from this repository (its
     # pool=blacksmith answer). It runs on every merge group here, whatever
-    # BACKEND_QUEUE_RUNNER says, and picks no runner. Any other answer (a fork
-    # member, an error, a timeout, a target branch without the script) is
-    # forks=true, and a skipped, failed or lost job leaves no output: the
-    # image builds read forks == 'false' only, so all of those build cold
-    # without logging in. Only the four image-building jobs need it. It runs
-    # beside changes and lock-wheels, which they wait for too, so it delays
-    # them only if it outlasts both (at most its 5-minute timeout). No
-    # verdict reads its result. !cancelled() first, as for queue-pool.
+    # BACKEND_QUEUE_RUNNER says. Any other answer (a fork member, an error, a
+    # timeout, a target branch without the script) is forks=true, and a skipped,
+    # failed or lost job leaves no output: the image builds read forks ==
+    # 'false' only (so they build cold without logging in), and skills-journeys
+    # reads it for allow_blacksmith (so fork or unresolvable merge groups stay
+    # on ubuntu-24.04). Only the four image-building jobs and skills-journeys
+    # wait for it. It runs beside changes, skill-packages and lock-wheels, so
+    # it delays them only if it outlasts all of them (at most its 5-minute
+    # timeout). No verdict reads its result. !cancelled() first, as for
+    # queue-pool.
     name: Queue fork check
     if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
@@ -227,6 +229,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts
+            .github/actions/release-pointer
       - name: One latest migration per app
         # Django refuses to migrate an app that has two latest migrations, so
         # every leg would build its images, boot and fail (the verdict came
@@ -288,6 +291,33 @@ jobs:
           fi
           cd "$RUNNER_TEMP/candidate"
           python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi "${queue[@]}"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when E2E CI selects no test suites.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          policy=${BASE_SHA:-$GITHUB_SHA}
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=
+          elif [[ $GITHUB_EVENT_NAME == merge_group && -n ${BASE_REF:-} ]]; then
+            policy=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}")
+          fi
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/e2e-release-pointer.py
+          if [[ -n $policy ]] && git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif [[ -n $policy ]] && git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/e2e-release-pointer.out" python3 -I "$copy"
       - name: One spec per flow id
         # Two spec files that claim one flow id fail the flow catalog check, but
         # that check runs on each stack's last shard, after every image is built:
@@ -692,8 +722,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        # Registered journeys each take a whole runner (hosted by default, Blacksmith
-        # only on the SKILLS_JOURNEY_RUNNER override). A pull request or queue
+        # Registered journeys each take a whole runner (hosted by default; Blacksmith
+        # only on SKILLS_JOURNEY_RUNNER when merge-group fork verification passes). A pull request or queue
         # group runs the ones its diff can affect; dev pushes, nightly and dispatches
         # run all seven, and so does any change to what all of them share. Fork PRs
         # run none (their dev push covers them).
@@ -787,6 +817,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -I .github/scripts/test_release_pointer.py
           python3 -I .github/scripts/release-pointer.py
@@ -1134,6 +1165,9 @@ jobs:
       # Observe pages with the flag on, so existing flows keep their URLs.
       # Production keeps the default (off).
       VITE_INSIGHTS_HUB: "on"
+      VITE_TOPICS_TAB: "on"
+      VITE_TOPICS_EXPLORE: "on"
+      VITE_WHY_EXPLAINER: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
       # In a run that restores this stack's saved database, shard 2 boots
@@ -1261,7 +1295,7 @@ jobs:
               peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
               peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
               property-catalog-kafka property-catalog-topic-init
-              property-catalog-runtime-volume-init)
+              property-catalog-runtime-volume-init attachments-origin)
           fi
           : > /tmp/e2e-pull.log
           rm -f /tmp/e2e-pull.status
@@ -1363,6 +1397,11 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
+      - name: Verify the release image carries no E2E-only modules
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: |
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
         run: >
@@ -1370,6 +1409,12 @@ jobs:
           --build-arg BASE_TAG="$IMAGE_TAG"
           -t "futureagi/future-agi:$IMAGE_TAG"
           -f e2e/stack/backend/Dockerfile .
+
+      # After the overlay: the image handoff proof reads the first step that
+      # builds from e2e/stack/backend/Dockerfile as the overlay recipe.
+      - name: Build the local attachment byte store
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: docker build --target attachments-s3 -t "futureagi-e2e-attachments-s3:$IMAGE_TAG" -f e2e/stack/backend/Dockerfile .
 
       # Never select :latest for a PR: it cannot contain the unmerged source.
       - name: Select the source-built executor in both stacks
@@ -1697,6 +1742,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
       - name: Resolve the futureagi-sdk ref
         id: sdk-ref
@@ -2164,7 +2210,7 @@ jobs:
               peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
               peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
               property-catalog-kafka property-catalog-topic-init
-              property-catalog-runtime-volume-init)
+              property-catalog-runtime-volume-init attachments-origin)
           fi
           : > /tmp/e2e-pull.log
           rm -f /tmp/e2e-pull.status
@@ -2242,6 +2288,11 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
+      - name: Verify the release image carries no E2E-only modules
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: |
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
         run: >
@@ -2249,6 +2300,12 @@ jobs:
           --build-arg BASE_TAG="$IMAGE_TAG"
           -t "futureagi/future-agi:$IMAGE_TAG"
           -f e2e/stack/backend/Dockerfile .
+
+      # After the overlay: the image handoff proof reads the first step that
+      # builds from e2e/stack/backend/Dockerfile as the overlay recipe.
+      - name: Build the local attachment byte store
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: docker build --target attachments-s3 -t "futureagi-e2e-attachments-s3:$IMAGE_TAG" -f e2e/stack/backend/Dockerfile .
 
       # Never select :latest for a PR: it cannot contain the unmerged source.
       - name: Select the source-built executor in both stacks
@@ -2632,7 +2689,7 @@ jobs:
               peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
               peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
               property-catalog-kafka property-catalog-topic-init
-              property-catalog-runtime-volume-init)
+              property-catalog-runtime-volume-init attachments-origin)
           fi
           : > /tmp/e2e-pull.log
           rm -f /tmp/e2e-pull.status
@@ -2710,6 +2767,11 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/ghcr-ro"
 
+      - name: Verify the release image carries no E2E-only modules
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: |
+          docker run --rm --network none --entrypoint python "futureagi/future-agi:$IMAGE_TAG" -c 'from importlib.util import find_spec; assert find_spec("e2e_attachment_storage") is None and find_spec("tfc.settings.e2e") is None'
+
       - name: Add E2E-only fixtures and telemetry isolation to backend image
         if: env.BUILD_BACKEND == 'true'
         run: >
@@ -2717,6 +2779,12 @@ jobs:
           --build-arg BASE_TAG="$IMAGE_TAG"
           -t "futureagi/future-agi:$IMAGE_TAG"
           -f e2e/stack/backend/Dockerfile .
+
+      # After the overlay: the image handoff proof reads the first step that
+      # builds from e2e/stack/backend/Dockerfile as the overlay recipe.
+      - name: Build the local attachment byte store
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: docker build --target attachments-s3 -t "futureagi-e2e-attachments-s3:$IMAGE_TAG" -f e2e/stack/backend/Dockerfile .
 
       # Never select :latest for a PR: it cannot contain the unmerged source.
       - name: Select the source-built executor in both stacks
@@ -2949,8 +3017,9 @@ jobs:
           fi
 
   skills-journeys:
-    needs: [changes, skill-packages]
-    # Its needs read queue-pool, which is usually skipped: name their results.
+    needs: [changes, skill-packages, queue-forks]
+    # Its needs read queue-pool and queue-forks, which are skipped off merge
+    # groups: name changes/skill-packages results without naming queue-forks.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
       && needs.skill-packages.outputs.application_result == 'success'
@@ -2966,6 +3035,7 @@ jobs:
       pair_sha256: ${{ needs.skill-packages.outputs.pair_sha256 }}
       application_sha256: ${{ needs.skill-packages.outputs.application_sha256 }}
       journeys: ${{ needs.changes.outputs.journeys }}
+      allow_blacksmith: ${{ github.event_name != 'merge_group' || needs.queue-forks.outputs.forks == 'false' }}
 
   # One verdict for every Skills job: each passed (the registered journeys only
   # when this run selected any), and every required case has a receipt from this

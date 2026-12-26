@@ -771,7 +771,17 @@ def _freeze_span_page(
             or size + retired_bytes > SPAN_CAPTURE_BYTES
         ):
             raise MetricVisibilityError("span replacement exceeds its capture budget")
-        writer.freeze(attempt, FIELD_VALUES, tombstones, params, collect_payloads=False)
+        # A capture may hold up to 64 MiB, above the 16 MiB transport cap of
+        # one frozen page, so both freezes page by bytes as well as rows, in
+        # 4 MiB pages (MAX_COMPACTION_BYTES) under the INSERT memory cap.
+        writer.freeze(
+            attempt,
+            FIELD_VALUES,
+            tombstones,
+            params,
+            collect_payloads=False,
+            byte_paged=True,
+        )
         writer.freeze(
             attempt,
             FIELD_VALUES,
@@ -785,4 +795,5 @@ def _freeze_span_page(
                 "field_version": "toUInt32(%(span_field_version)s)",
             },
             collect_payloads=False,
+            byte_paged=True,
         )

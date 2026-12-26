@@ -14,7 +14,6 @@ export const PickerGroupTitle = ({ children }) => (
     typography="s3"
     sx={{
       fontWeight: "fontWeightRegular",
-      textTransform: "uppercase",
       color: "text.disabled",
       letterSpacing: "0.5px",
       px: 1,
@@ -82,8 +81,8 @@ export const RunPickerRow = ({
         <Box sx={{ width: 16, display: "flex", flexShrink: 0 }}>
           {selected && (
             <Iconify
-              icon="mdi:check"
-              width={16}
+              icon="solar:check-linear"
+              width={14}
               sx={{ color: "primary.main" }}
             />
           )}

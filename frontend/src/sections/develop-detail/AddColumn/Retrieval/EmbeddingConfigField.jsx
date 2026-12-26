@@ -56,7 +56,7 @@ const EmbeddingConfigField = ({ control }) => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-      <Typography fontSize="12px" fontWeight={500} color="text.secondary">
+      <Typography fontSize="11px" fontWeight={500} color="text.secondary">
         Embedding Configuration
       </Typography>
       <Box sx={{ display: "flex", gap: 1 }}>
@@ -88,7 +88,7 @@ const EmbeddingConfigField = ({ control }) => {
       {modelHint && (
         <Typography
           data-testid="embedding-model-hint"
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
         >
           {modelHint}
@@ -98,13 +98,13 @@ const EmbeddingConfigField = ({ control }) => {
         <Typography
           key={option.value}
           data-testid="embedding-type-reason"
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
         >
           {option.reason}
         </Typography>
       ))}
-      <Typography data-testid="embedding-managed-disclosure" fontSize="12px" color="text.secondary">
+      <Typography data-testid="embedding-managed-disclosure" fontSize="11px" color="text.secondary">
         {EMBEDDING_CREDITS_DISCLOSURE}{" "}
         <Link
           component="button"
@@ -119,7 +119,7 @@ const EmbeddingConfigField = ({ control }) => {
       {isManagedType && (
         <Typography
           data-testid="embedding-payer-hint"
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
         >
           {EMBEDDING_PAYER_HINT}

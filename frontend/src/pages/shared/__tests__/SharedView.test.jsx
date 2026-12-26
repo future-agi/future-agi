@@ -158,7 +158,56 @@ describe("SharedView dashboard rendering", () => {
     expect(screen.getByText("p95 Latency")).toBeInTheDocument();
   });
 
-  it("renders a resolved project share with an open project action", () => {
+  it("omits dashboard resource_id from the header and renders widgets without widget.id", () => {
+    mocks.useResolveSharedLink.mockReturnValue({
+      data: {
+        resource_type: "dashboard",
+        resource_id: "dashboard-9999999999",
+        data: {
+          name: "Public Overview",
+          description: "No internal ids shown",
+          widget_count: 2,
+          widgets: [
+            {
+              name: "Error rate",
+              description: "Errors per minute",
+              width: 6,
+              height: 4,
+              query_config: { time_range: { preset: "24H" }, metrics: [] },
+              chart_config: { chart_type: "bar" },
+            },
+            {
+              name: "Request volume",
+              description: "Requests per minute",
+              width: 6,
+              height: 4,
+              query_config: { time_range: { preset: "24H" }, metrics: [] },
+              chart_config: { chart_type: "line" },
+            },
+          ],
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<SharedView />);
+
+    expect(screen.getByText("Shared dashboard")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Public Overview" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Error rate")).toBeInTheDocument();
+    expect(screen.getByText("Request volume")).toBeInTheDocument();
+    expect(screen.queryByText("dashboard-9999999999")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy ID" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders a resolved project share with an open project action for signed-in viewers", () => {
+    mocks.auth = { authenticated: true, loading: false };
     mocks.useResolveSharedLink.mockReturnValue({
       data: {
         resource_type: "project",
@@ -192,6 +241,38 @@ describe("SharedView dashboard rendering", () => {
       "href",
       "/dashboard/observe/project-1234567890/llm-tracing",
     );
+  });
+
+  it("hides the Open project dashboard link for unauthenticated shared viewers", () => {
+    mocks.useResolveSharedLink.mockReturnValue({
+      data: {
+        resource_type: "project",
+        resource_id: "project-1234567890",
+        data: {
+          id: "project-1234567890",
+          name: "Production observe",
+          trace_type: "observe",
+          model_type: "GenerativeLLM",
+          workspace: "workspace-123",
+          created_at: "2026-05-30T10:00:00Z",
+          updated_at: "2026-05-30T11:00:00Z",
+          url_path: "/dashboard/observe/project-1234567890/llm-tracing",
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<SharedView />);
+
+    expect(screen.getByText("Shared project")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Production observe" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Open project/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps unsupported shared resource types bounded instead of crashing", () => {
@@ -540,6 +621,8 @@ describe("SharedView error states", () => {
     [403, "Access denied"],
     [404, "Link not found"],
     [410, "Link expired"],
+    [413, "Trace too large"],
+    [503, "Something went wrong"],
   ])(
     "shows the %s screen from the interceptor's status",
     (statusCode, title) => {

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loyaltylion"
-version: "1.0.0"
+version: "1.0.1"
 name: "LoyaltyLion"
 description: "Data-driven ecommerce loyalty platform powering points balances, VIP tiers, and reward vouchers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.loyaltylion.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.loyaltylion.com/"

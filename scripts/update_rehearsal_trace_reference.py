@@ -1,10 +1,11 @@
 """Source-only PostgreSQL Trace/ObservationSpan qualification fixture.
 
-v1.56.1 and v1.58.0 have the same four model inventories checked below (including
-0080/0082's soft telemetry FKs). Actual source columns/constraints are checked
-before writes. Real project-scoped TraceSession rows are supplied even though
-Trace.session is decoupled. Nothing here imports target migrations or accesses
-publication tables, and bulk_create does not call product publication hooks.
+Each of the four models must equal one reviewed field shape
+(TRACE_REFERENCE_INVENTORY), whichever seedable release is the source. Actual
+source columns/constraints are checked before writes. Real project-scoped
+TraceSession rows are supplied even though Trace.session is decoupled. Nothing
+here imports target migrations or accesses publication tables, and bulk_create
+does not call product publication hooks.
 
 Per 100k traces: 80k otherwise-live traces, and 5k each deleted-trace,
 deleted-project, null-session, and no-PG-span controls. Only the FIRST 1,250 of
@@ -25,6 +26,14 @@ from __future__ import annotations
 
 import time
 
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
+
 
 TRACE_REFERENCE_MODELS = {
     ('tracer', 'Trace'): 'tracer_trace',
@@ -33,6 +42,42 @@ TRACE_REFERENCE_MODELS = {
 CHUNK_TRACES = 2500
 ELIGIBLE_TRACES = 1250
 COHORTS = ('eligible', 'non_demo', 'deleted_trace', 'deleted_project', 'null_session', 'no_span')
+# Reviewed field shapes per model class, labelled by the first release with each
+# shape; the last is dev's (scripts/update_rehearsal_inventory.py). The seed
+# writes only the fields every shape shares. It never writes Project's
+# analysis_source_generation or sampling_contact_attribute: the ORM fills their
+# Python defaults (0, ''), so expected objects and inserted rows agree.
+TRACE_REFERENCE_INVENTORY = check_shapes({
+    'Project': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'organization', 'workspace',
+            'model_type', 'name', 'trace_type', 'metadata', 'analysis_source_generation', 'config',
+            'session_config', 'sampling_contact_attribute', 'user', 'source', 'tags', 'simulation_agent',
+        ),
+    },
+    'TraceSession': {
+        'v1.66.0': ('id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'bookmarked', 'name'),
+    },
+    'Trace': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'project_version',
+            'name', 'metadata', 'input', 'output', 'error', 'session', 'external_id', 'tags',
+            'error_analysis_status',
+        ),
+    },
+    'ObservationSpan': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'project', 'project_version',
+            'trace', 'parent_span_id', 'name', 'observation_type', 'operation_name', 'start_time',
+            'end_time', 'input', 'output', 'model', 'model_parameters', 'latency_ms', 'org_id',
+            'org_user_id', 'prompt_tokens', 'completion_tokens', 'total_tokens', 'response_time',
+            'eval_id', 'cost', 'status', 'status_message', 'tags', 'metadata', 'span_events',
+            'provider', 'input_images', 'eval_input', 'eval_attributes', 'custom_eval_config',
+            'eval_status', 'end_user', 'prompt_version', 'prompt_label', 'span_attributes',
+            'resource_attributes', 'semconv_source',
+        ),
+    },
+})
 
 
 def trace_reference_plan(scale):
@@ -147,22 +192,16 @@ def check_context(context):
     matching(Project,expected_objects(Project,project_payloads(context)))
 """
 
-SCHEMA_CHECK = """
-# Reviewed inventories are identical in the two supported source tags. Do not
-# silently drop unknown required fields, accept missing tables, or weaken FKs.
+SCHEMA_CHECK = shape_check('trace') + '\nINVENTORY = ' + repr(TRACE_REFERENCE_INVENTORY) + '\n' + """
+# Each model must equal one reviewed shape exactly (TRACE_REFERENCE_INVENTORY).
+# Do not silently drop unknown required fields, accept missing tables, or weaken FKs.
 assert connection.vendor=='postgresql', 'trace_reference: PostgreSQL required'
-expected_fields={
-    Project:'id created_at updated_at deleted deleted_at organization workspace model_type name trace_type metadata config session_config user source tags simulation_agent',
-    Session:'id created_at updated_at deleted deleted_at project bookmarked name',
-    Trace:'id created_at updated_at deleted deleted_at project project_version name metadata input output error session external_id tags error_analysis_status',
-    Span:'id created_at updated_at deleted deleted_at project project_version trace parent_span_id name observation_type operation_name start_time end_time input output model model_parameters latency_ms org_id org_user_id prompt_tokens completion_tokens total_tokens response_time eval_id cost status status_message tags metadata span_events provider input_images eval_input eval_attributes custom_eval_config eval_status end_user prompt_version prompt_label span_attributes resource_attributes semconv_source',
-}
 expected_tables={Project:'tracer_project',Session:'trace_session',Trace:'tracer_trace',Span:'tracer_observation_span'}
 project_unique=models.UniqueConstraint(fields=['name','trace_type','organization','workspace'],
     condition=Q(deleted=False),name='unique_project_per_org_type')
-for model,names in expected_fields.items():
+for model in (Project,Session,Trace,Span):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'trace_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(names.split()), 'trace_reference: field inventory drift'
+    inventory_shape(model,INVENTORY[model.__name__])
     assert model._meta.pk.get_internal_type()==('CharField' if model==Span else 'UUIDField'), 'trace_reference: pk type drift'
     if model==Span: assert model._meta.pk.max_length==255, 'trace_reference: span id drift'
     assert not model._meta.unique_together, 'trace_reference: uniqueness drift'
@@ -176,10 +215,14 @@ for model,names in expected_fields.items():
         assert {f.column for f in model._meta.concrete_fields}<=columns, 'trace_reference: missing physical column'
         constraints=connection.introspection.get_constraints(cursor,model._meta.db_table)
     assert any(c.get('primary_key') and c['columns']==[model._meta.pk.column] for c in constraints.values()), 'trace_reference: physical pk missing'
+    # Django declares "column" >= 0 for a Positive*Field (Project.analysis_source_generation);
+    # PostgreSQL names that column check <table>_<column>_check. No other check is accepted.
+    positive={(model._meta.db_table+'_'+f.column+'_check')[:63]:[f.column] for f in model._meta.concrete_fields
+        if f.get_internal_type().startswith('Positive')}
     for name,c in constraints.items():
         if c.get('unique') and not c.get('primary_key'):
             assert model==Project and ((name==project_unique.name and c['columns']==['name','trace_type','organization_id','workspace_id']) or c['columns']==['simulation_agent_id']), 'trace_reference: physical unique drift'
-        assert not c.get('check'), 'trace_reference: unexpected physical check'
+        assert not c.get('check') or (name in positive and positive[name]==c.get('columns')), 'trace_reference: unexpected physical check'
     if model==Project:
         assert constraints.get(project_unique.name,{}).get('unique'), 'trace_reference: physical project unique missing'
         assert any(c.get('unique') and c['columns']==['simulation_agent_id'] for c in constraints.values()), 'trace_reference: physical simulation unique missing'

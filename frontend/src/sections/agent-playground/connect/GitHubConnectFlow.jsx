@@ -44,6 +44,8 @@ import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/cons
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
 import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
   FormFooter,
   PreflightRow,
@@ -78,6 +80,8 @@ import {
   draftHasProgress,
   preflightMissingFileNames,
   preflightMissingNames,
+  mergeEnvSources,
+  preflightEnvSources,
   preflightRejectedNames,
   preflightChoiceGroups,
   preflightRequiredNames,
@@ -235,7 +239,7 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
               color="inherit"
               disabled={!canInstall || waiting || requested}
               onClick={onInstall}
-              startIcon={<Iconify icon="simple-icons:github" width={14} />}
+              startIcon={<Iconify icon="simple-icons:github" width={13} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
             >
               Install GitHub App
@@ -597,6 +601,7 @@ export default function GitHubConnectFlow({
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -987,6 +992,7 @@ export default function GitHubConnectFlow({
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const connectable = check.keys ? check.keys.proceed : check.ready;
+  const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
     if (connecting.current) return;
@@ -1205,6 +1211,7 @@ export default function GitHubConnectFlow({
           />
         )}
         {found}
+        {showLocalAlk && <RunWithAlk path={alkRepoPath(source?.repository)} />}
       </>
     );
     const ready =
@@ -1233,7 +1240,7 @@ export default function GitHubConnectFlow({
         color="primary"
         disabled={actionDisabled}
         onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
         sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
@@ -1262,6 +1269,11 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          envSources={mergeEnvSources(
+            picked?.envSources,
+            picked?.env_sources,
+            preflightEnvSources(checkResult),
+          )}
           choiceGroups={preflightChoiceGroups(checkResult)}
           requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
@@ -1319,7 +1331,7 @@ export default function GitHubConnectFlow({
               status: check.status,
               result: check.result,
               error: check.error,
-              readyToSubmit: check.ready,
+              readyToSubmit: readyToConnect,
             }}
             canRun={!!name.trim() && !entryProblem && canConnect}
             blockedReason={
@@ -1334,7 +1346,7 @@ export default function GitHubConnectFlow({
             }}
             readyTitle="Ready to connect"
           />
-          {!check.ready &&
+          {!readyToConnect &&
             check.keys?.proceed &&
             check.keys.unchecked.length > 0 && (
               <KeysNotChecked names={check.keys.unchecked} />
@@ -1380,7 +1392,7 @@ export default function GitHubConnectFlow({
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
@@ -1404,7 +1416,7 @@ export default function GitHubConnectFlow({
               color="inherit"
               onClick={backToPick}
               startIcon={
-                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={13} />
               }
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >
@@ -1429,4 +1441,5 @@ GitHubConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };

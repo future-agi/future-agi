@@ -29,10 +29,10 @@ export default function SwitchPrompt({
       data-testid={`run-switch-${piece}`}
       action={
         <>
-          <Button size="small" onClick={onSwitch}>
+          <Button variant="outlined" size="small" onClick={onSwitch}>
             {COPY.switchVersion(named(saved))}
           </Button>
-          <Button size="small" color="inherit" onClick={onKeep}>
+          <Button variant="outlined" size="small" color="inherit" onClick={onKeep}>
             {COPY.keepVersion}
           </Button>
         </>

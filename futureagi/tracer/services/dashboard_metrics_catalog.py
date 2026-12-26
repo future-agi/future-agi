@@ -24,6 +24,7 @@ from django.db import DatabaseError, connection, transaction
 from tracer.constants.dashboard import TEXT_ANNOTATION_AGGREGATIONS
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project, ProjectSourceChoices
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
 from tracer.services.clickhouse.attribute_reads import ATTRIBUTE_READ_MAX_PROJECTS
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
@@ -285,6 +286,7 @@ def _eval_config_metric_entry(config: dict, *, source: str = "all") -> dict:
 
 def _annotation_label_metric_entry(annotation_label: dict) -> dict:
     label_type = annotation_label.get("type", "numeric")
+    normalized_type = (label_type or "").lower()
     label_settings = annotation_label.get("settings") or {}
     metric_entry = {
         "name": str(annotation_label["id"]),
@@ -293,8 +295,13 @@ def _annotation_label_metric_entry(annotation_label: dict) -> dict:
         "source": "both",
         "sources": ["datasets", "traces"],
         "output_type": label_type,
+        "type": (
+            "string"
+            if normalized_type in ("categorical", "choice", "thumbs_up_down", "text")
+            else "number"
+        ),
     }
-    if (label_type or "").lower() == "text":
+    if normalized_type == "text":
         metric_entry["allowed_aggregations"] = list(TEXT_ANNOTATION_AGGREGATIONS)
     if label_type == "categorical":
         legacy_choices = []
@@ -345,14 +352,19 @@ def build_eval_metric_entries(
     if per_eval_config:
         org_id = workspace_organization_id(workspace)
         ws_id = scope_entity_id(workspace)
-        eval_cfg_qs = CustomEvalConfig.no_workspace_objects.filter(
-            eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
-            deleted=False,
-            project__organization_id=org_id,
-            project__workspace_id=ws_id,
-            project__deleted=False,
-            eval_template__deleted=False,
-        ).select_related("eval_template")
+        # A change explanation's re-score copies are its own, not the project's.
+        eval_cfg_qs = (
+            CustomEvalConfig.no_workspace_objects.filter(
+                eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+                deleted=False,
+                project__organization_id=org_id,
+                project__workspace_id=ws_id,
+                project__deleted=False,
+                eval_template__deleted=False,
+            )
+            .exclude(config__has_key=RESCORE_CONFIG_KEY)
+            .select_related("eval_template")
+        )
         if filter_by_project:
             eval_cfg_qs = eval_cfg_qs.filter(project_id__in=project_ids)
 
@@ -782,6 +794,22 @@ def build_metrics_catalog(
             {
                 "name": "provider",
                 "display_name": "Provider",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
+                "name": "environment",
+                "display_name": "Environment",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
+                "name": "release",
+                "display_name": "Release",
                 "category": "system_metric",
                 "source": "traces",
                 "type": "string",
@@ -1724,8 +1752,9 @@ def _annotate_metric_roles(metrics: list[dict]) -> list[dict]:
     Derived from ``type`` (not a name whitelist) unless an entry explicitly
     declares a role. This keeps relational boolean filter-only definitions out
     of the Y-axis picker without pretending they are strings.
-    Entries without ``type`` (eval / annotation / custom_column) default to
-    ``metric`` — they are all numeric aggregatable today.
+    Annotation labels remain metrics even when string-typed because categorical,
+    thumbs-up/down, and text labels support count aggregation as well as
+    filter/breakdown use.
 
     Also applies the ``user_count → Users`` family of display renames — the
     frontend already groups these under a "Users"/"Sessions" tab, so the
@@ -1735,9 +1764,10 @@ def _annotate_metric_roles(metrics: list[dict]) -> list[dict]:
         name = m.get("name", "")
         if name in _COUNT_METRIC_RENAMES:
             m["display_name"] = _COUNT_METRIC_RENAMES[name]
-        m["role"] = m.get("role") or (
-            "dimension" if m.get("type") == "string" else "metric"
+        is_string_dimension = (
+            m.get("type") == "string" and m.get("category") != "annotation_metric"
         )
+        m["role"] = m.get("role") or ("dimension" if is_string_dimension else "metric")
     return metrics
 
 
@@ -2016,6 +2046,8 @@ def build_metrics_catalog_page(
                 project__deleted=False,
                 eval_template__deleted=False,
             )
+            # A change explanation's re-score copies are its own, not the project's.
+            eval_queryset = eval_queryset.exclude(config__has_key=RESCORE_CONFIG_KEY)
             if filter_by_project:
                 eval_queryset = eval_queryset.filter(project_id__in=project_ids)
             display_name = Coalesce(

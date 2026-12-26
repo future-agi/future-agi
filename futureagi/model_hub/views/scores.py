@@ -29,10 +29,14 @@ from model_hub.serializers.scores import (
     UpdateScoreSerializer,
 )
 from model_hub.utils.annotation_queue_helpers import (
+    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    DefaultQueueArchived,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
+    resolve_source_organization_and_workspace,
     source_project,
+    source_read_project_ids,
     span_source_trace_id,
     tracer_project_id_for_source,
 )
@@ -65,13 +69,14 @@ def _span_source_trace_id(source_type, source_obj):
     return span_source_trace_id(source_type, source_obj)
 
 
-def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
+def _resolve_queue_item(queue_item_id, source_type, source_obj, request):
     """Return a ``QueueItem`` to attribute a score to.
 
     If the request includes ``queue_item_id``, validate and return it.
     Otherwise fall back to the source's default queue, creating both the
     queue and the item if necessary.
     """
+    organization = request.organization
     if queue_item_id:
         try:
             queue_item = QueueItem.objects.get(
@@ -99,7 +104,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
             return None
         return queue_item
     return resolve_default_queue_item_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, request.user, request=request
     )
 
 
@@ -229,13 +234,17 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
 
 
 def _auto_create_queue_items_for_default_queues(
-    source_type, source_obj, label_ids, organization=None
+    source_type, source_obj, label_ids, organization=None, *, score_project_id=None
 ):
     """
     For default queues: auto-create a QueueItem when someone annotates a source
     that belongs to the queue's scope (project, dataset, or agent_definition).
     This enables lazy queue item creation — labels show up for all sources in
     the scope, but queue items are only created when someone actually annotates.
+
+    ``score_project_id`` limits the scores attached to the item to those stored
+    for that tracer project (or with none), for a span id that has a copy in
+    several projects.
     """
     from model_hub.models.annotation_queues import (
         SOURCE_TYPE_FK_MAP,
@@ -243,9 +252,30 @@ def _auto_create_queue_items_for_default_queues(
     )
     from model_hub.models.choices import AnnotationQueueStatusChoices
 
+    if organization is None:
+        return
+
     fk_field = SOURCE_TYPE_FK_MAP.get(source_type)
     if not fk_field:
         return
+
+    source_org, source_workspace = resolve_source_organization_and_workspace(
+        source_type, source_obj, organization=organization
+    )
+    if source_org is None:
+        return
+    if source_org.pk != organization.pk:
+        logger.warning(
+            "auto_create_queue_items_source_org_mismatch",
+            source_type=source_type,
+            expected_org=str(organization.pk),
+            actual_org=str(source_org.pk),
+        )
+        return
+    if source_workspace is not None:
+        source_ws_org_id = getattr(source_workspace, "organization_id", None)
+        if source_ws_org_id != source_org.pk:
+            return
 
     # Build scope filters for default queues this source belongs to
     scope_q = Q()
@@ -253,13 +283,13 @@ def _auto_create_queue_items_for_default_queues(
     # Project-scoped: trace, observation_span, trace_session. Their CH duck-typed
     # sources carry only ``project_id`` (no ``.project`` relation), so resolve the
     # Project row org-scoped rather than reading a relation that's always None.
-    project = source_project(source_obj, organization)
+    project = source_project(source_obj, source_org)
     if project:
         scope_q |= Q(project=project)
 
     # Dataset-scoped: dataset_row has dataset FK
     dataset = getattr(source_obj, "dataset", None)
-    if dataset:
+    if dataset and getattr(dataset, "organization_id", None) == source_org.pk:
         scope_q |= Q(dataset=dataset)
 
     # Agent-definition-scoped: call_execution → test_execution → agent_definition
@@ -268,7 +298,9 @@ def _auto_create_queue_items_for_default_queues(
         if test_execution:
             agent_definition = getattr(test_execution, "agent_definition", None)
             if agent_definition:
-                scope_q |= Q(agent_definition=agent_definition)
+                agent_org_id = getattr(agent_definition, "organization_id", None)
+                if agent_org_id == source_org.pk:
+                    scope_q |= Q(agent_definition=agent_definition)
 
     # Agent-definition-scoped via voice observability:
     # trace/span → project → observability_provider → agent_definition
@@ -277,8 +309,9 @@ def _auto_create_queue_items_for_default_queues(
             from simulate.models.agent_definition import AgentDefinition
 
             agent_def_ids = list(
-                AgentDefinition.objects.filter(
+                AgentDefinition.no_workspace_objects.filter(
                     observability_provider__project=project,
+                    organization=source_org,
                     deleted=False,
                 ).values_list("id", flat=True)
             )
@@ -293,9 +326,22 @@ def _auto_create_queue_items_for_default_queues(
     if not scope_q:
         return
 
+    if source_workspace is not None:
+        workspace_q = Q(workspace=source_workspace)
+        if getattr(source_workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+    else:
+        default_ws_q = Q(
+            workspace__is_default=True,
+            workspace__organization=source_org,
+        )
+        workspace_q = Q(workspace__isnull=True) | default_ws_q
+
     # Find default queues for this scope that include any of these labels
-    default_queues = AnnotationQueue.objects.filter(
+    default_queues = AnnotationQueue.no_workspace_objects.filter(
         scope_q,
+        workspace_q,
+        organization=source_org,
         is_default=True,
         deleted=False,
         status=AnnotationQueueStatusChoices.ACTIVE.value,
@@ -304,13 +350,13 @@ def _auto_create_queue_items_for_default_queues(
     ).distinct()
 
     for queue in default_queues:
-        item, _ = QueueItem.objects.get_or_create(
+        item, _ = QueueItem.no_workspace_objects.get_or_create(
             queue=queue,
             source_type=source_type,
             **{f"{fk_field}_id": source_obj.pk},
             deleted=False,
             defaults={
-                "organization": queue.organization,
+                "organization": source_org,
                 "workspace": queue.workspace,
                 "project_id": (
                     getattr(project, "id", None)
@@ -319,16 +365,28 @@ def _auto_create_queue_items_for_default_queues(
                 "status": QueueItemStatus.PENDING.value,
             },
         )
-        Score.no_workspace_objects.filter(
+        scores = Score.no_workspace_objects.filter(
             source_type=source_type,
             **{f"{fk_field}_id": source_obj.pk},
             label_id__in=queue.queue_labels.filter(deleted=False).values_list(
                 "label_id", flat=True
             ),
-            organization=queue.organization,
+            organization=source_org,
             queue_item__isnull=True,
             deleted=False,
-        ).update(queue_item=item)
+        )
+        if score_project_id is not None:
+            scores = scores.filter(
+                Q(tracer_project_id=score_project_id)
+                | Q(tracer_project_id__isnull=True)
+            )
+        scores.update(queue_item=item)
+
+
+class _ScorePagination(ExtendedPageNumberPagination):
+    """``ScoreListQuerySerializer`` accepts ``limit`` up to 1000; keep that cap."""
+
+    max_page_size = 1000
 
 
 class ScoreViewSet(viewsets.ModelViewSet):
@@ -343,7 +401,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
     permission_classes = [IsAuthenticated]
     serializer_class = ScoreSerializer
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = _ScorePagination
     _gm = GeneralMethods()
 
     def get_queryset(self):
@@ -435,13 +493,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
         # (queue-flow annotation), otherwise we attribute it to the source's
         # default queue (auto-created if missing). Per product decision:
         # there is no truly "inline" score; everything lives in a queue.
-        queue_item = _resolve_queue_item(
-            data.get("queue_item_id"),
-            source_type,
-            source_obj,
-            request.organization,
-            request.user,
-        )
+        try:
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"), source_type, source_obj, request
+            )
+        except DefaultQueueArchived:
+            return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
         if queue_item is None:
             return self._gm.bad_request(
                 "Cannot resolve a default annotation queue for this source. "
@@ -511,9 +568,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # ``TransactionManagementError``. ``on_commit`` runs the work
             # outside the transaction, so a failure there can't poison the
             # write that already happened.
+            # A trace / span id can have a copy in several projects: attach
+            # only the resolved copy's scores (or unattributed ones) to its
+            # project's default queue items.
             transaction.on_commit(
                 lambda: _safe_auto_create_queue_items_for_default_queues(
-                    source_type, source_obj, [label_id], request.organization
+                    source_type,
+                    source_obj,
+                    [label_id],
+                    request.organization,
+                    score_project_id=tracer_project_id or None,
                 )
             )
             transaction.on_commit(
@@ -610,13 +674,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
             ):
                 return self._gm.success_response({"scores": [], "errors": []})
 
-            queue_item = _resolve_queue_item(
-                data.get("queue_item_id"),
-                source_type,
-                source_obj,
-                request.organization,
-                request.user,
-            )
+            try:
+                queue_item = _resolve_queue_item(
+                    data.get("queue_item_id"), source_type, source_obj, request
+                )
+            except DefaultQueueArchived:
+                return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
             if queue_item is None:
                 return self._gm.bad_request(
                     "Cannot resolve a default annotation queue for this source. "
@@ -738,9 +801,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # Score rows. Single hooks per side-effect (not N) since both
             # operate on the source object, not per-score.
             if active_label_ids:
+                # Only the resolved copy's scores; see create().
                 transaction.on_commit(
                     lambda: _safe_auto_create_queue_items_for_default_queues(
-                        source_type, source_obj, active_label_ids, request.organization
+                        source_type,
+                        source_obj,
+                        active_label_ids,
+                        request.organization,
+                        score_project_id=tracer_project_id or None,
                     )
                 )
                 transaction.on_commit(
@@ -903,9 +971,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # FK that's still in PG). Read the lean ``scope_by_ids`` projection
             # (project_id + trace_id only): pulling the full span row here blows
             # the shared ClickHouse memory limit (code 241) on fat voice spans.
+            read_project_ids = source_read_project_ids(
+                pinned_project_ids,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+            )
             with get_reader() as reader:
                 span_scope = reader.scope_by_ids(
-                    [str(source_id)], project_ids=pinned_project_ids
+                    [str(source_id)], project_ids=read_project_ids
                 ).get(str(source_id))
             span_belongs_to_org = False
             trace_id = None

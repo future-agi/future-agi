@@ -5,6 +5,35 @@ import SvgColor from "src/components/svg-color";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { actionMenusByStatus } from "./constant";
 
+const EDIT_ACTIONS = [
+  "edit-role",
+  "edit-ws-role",
+  "remove-member",
+  "cancel-invite",
+];
+const RESEND_ACTIONS = ["resend-invite", "reactivate-member"];
+
+export const getVisibleActionMenus = ({
+  status,
+  menusByStatus,
+  canEdit = true,
+  canRemove = canEdit,
+  canResend = true,
+  canCancel = canEdit,
+  disabledReasons,
+}) => {
+  const activeMenus = menusByStatus || actionMenusByStatus;
+  return (activeMenus[status] || []).filter((item) => {
+    // Shown disabled, with its reason, rather than left out.
+    if (disabledReasons?.[item.action]) return true;
+    if (item.action === "remove-ws-member") return canRemove;
+    if (item.action === "cancel-invite") return canCancel;
+    if (EDIT_ACTIONS.includes(item.action)) return canEdit;
+    if (RESEND_ACTIONS.includes(item.action)) return canResend;
+    return true;
+  });
+};
+
 const ShowActionMenus = ({
   id,
   actionRef,
@@ -36,23 +65,14 @@ const ShowActionMenus = ({
     };
   }, [popperRef, open, onClose]);
 
-  const editActions = [
-    "edit-role",
-    "edit-ws-role",
-    "remove-member",
-    "cancel-invite",
-  ];
-  const resendActions = ["resend-invite", "reactivate-member"];
-
-  const activeMenus = menusByStatus || actionMenusByStatus;
-  const menuItems = (activeMenus[data.status] || []).filter((item) => {
-    // Shown disabled, with its reason, rather than left out.
-    if (disabledReasons?.[item.action]) return true;
-    if (item.action === "remove-ws-member") return canRemove;
-    if (item.action === "cancel-invite") return canCancel;
-    if (editActions.includes(item.action)) return canEdit;
-    if (resendActions.includes(item.action)) return canResend;
-    return true;
+  const menuItems = getVisibleActionMenus({
+    status: data?.status,
+    menusByStatus,
+    canEdit,
+    canRemove,
+    canResend,
+    canCancel,
+    disabledReasons,
   });
   const reasons = [
     ...new Set(
@@ -61,6 +81,8 @@ const ShowActionMenus = ({
   ];
   const reasonId = (reason) =>
     `${reasonIdPrefix}-reason-${reasons.indexOf(reason)}`;
+
+  if (menuItems.length === 0) return null;
 
   return (
     <Portal>
@@ -129,8 +151,8 @@ const ShowActionMenus = ({
                   src={item.image}
                   sx={{
                     color: disabledReason ? "text.disabled" : item.color,
-                    width: "16px",
-                    height: "16px",
+                    width: "14px",
+                    height: "14px",
                   }}
                 />
                 <Typography

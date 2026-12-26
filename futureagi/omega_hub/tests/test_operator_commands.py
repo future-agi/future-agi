@@ -287,18 +287,36 @@ def test_the_daily_rules_notice_is_a_no_op_once_announced(world, settings):
 
 
 @pytest.mark.django_db
-def test_a_page_with_no_maintainer_is_logged_every_check(world, monkeypatch):
+def test_unrouted_ops_alert_warns_once_per_cooldown_and_delivers_later(
+    world, monkeypatch, settings
+):
     from django.contrib.auth.models import Permission
+    from django.core.cache import cache
 
     from omega_hub.services import notify
 
+    cache.clear()
     Permission.objects.filter(codename="hub_maintainer").delete()
-    logged = []
+    errors = []
+    warnings = []
     monkeypatch.setattr(
-        notify.logger, "error", lambda event, **kw: logged.append((event, kw))
+        notify.logger, "error", lambda event, **kw: errors.append((event, kw))
+    )
+    monkeypatch.setattr(
+        notify.logger, "warning", lambda event, **kw: warnings.append((event, kw))
     )
     alert = {"id": "omega_hub_checker_stalled"}
+    other_alert = {"id": "omega_hub_storage_unprovisioned"}
     assert ops.page([alert]) == 0
     assert ops.page([alert]) == 0
-    assert [event for event, _ in logged] == ["omega_hub_ops_alert_unrouted"] * 2
+    assert ops.page([other_alert]) == 0
+    assert errors == []
+    assert [(event, kw.get("alert")) for event, kw in warnings] == [
+        ("omega_hub_ops_alert_unrouted", "omega_hub_checker_stalled"),
+        ("omega_hub_ops_alert_unrouted", "omega_hub_storage_unprovisioned"),
+    ]
     assert EmailOutbox.objects.count() == 0
+
+    settings.OMEGA_HUB_OPS_ALERT_EMAILS = "ops@example.com"
+    assert ops.page([alert]) == 1
+    assert EmailOutbox.objects.filter(template="ops_alert").count() == 1

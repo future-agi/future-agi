@@ -10,7 +10,7 @@ import {
   Skeleton,
   Button,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -36,6 +36,7 @@ import ImageDatapointCard from "src/sections/common/ImageDatapointCard";
 import ImagesDatapointCard from "src/sections/common/ImagesDatapointCard";
 import DocumentDatapointCard from "src/sections/common/DocumentDatapointCard";
 import AgentFlowRenderer from "./AgentFlowRenderer";
+import { toExcelLetters } from "./Common";
 import { useParams } from "react-router";
 import ExperimentFeedbackDialog from "../ExperimentFeedbackDialog";
 
@@ -63,7 +64,7 @@ export const StatusCellRenderer = (props) => {
         sx={{
           marginLeft: theme.spacing(1),
           color: theme.palette.error.main,
-          fontSize: "13px",
+          fontSize: "12px",
         }}
       >
         Error
@@ -153,7 +154,7 @@ StatusCellRenderer.propTypes = {
 const EXPERIMENT_DRAWER_THEME_PARAMS = {
   headerColumnBorder: { width: "0px" },
   headerBackgroundColor: "background.paper",
-  fontSize: "14px",
+  fontSize: "13px",
 };
 
 export default function ExperimentDetailDrawerContent({
@@ -234,10 +235,9 @@ export default function ExperimentDetailDrawerContent({
           }
         } else {
           // Sort to match grid order: alphabetical by base name, -reason after base
-          const firstCol = value[0];
-          const rest = value.slice(1);
+          const sorted = [...value];
           // eslint-disable-next-line no-shadow
-          rest.sort((a, b) => {
+          sorted.sort((a, b) => {
             const nameA = a?.name || "";
             const nameB = b?.name || "";
             const baseA = nameA.replace(/-reason.*/, "");
@@ -250,7 +250,7 @@ export default function ExperimentDetailDrawerContent({
             return 0;
           });
 
-          datasetCols.push(firstCol, ...rest);
+          datasetCols.push(...sorted);
         }
       }
     }
@@ -301,7 +301,7 @@ export default function ExperimentDetailDrawerContent({
         padding: 2,
         textAlign: "center",
         color: "text.primary",
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: 400,
       }}
     >
@@ -611,7 +611,7 @@ export default function ExperimentDetailDrawerContent({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <Typography variant="m3" fontWeight={700} color="text.primary">
+            <Typography variant="m3" fontWeight={600} color="text.primary">
               Experiments
             </Typography>
             <ShowComponent condition={!!rowId}>
@@ -639,8 +639,8 @@ export default function ExperimentDetailDrawerContent({
                   src="/assets/icons/ic_copy.svg"
                   alt="Copy"
                   sx={{
-                    width: "12px",
-                    height: "12px",
+                    width: "11px",
+                    height: "11px",
                     color: "text.disabled",
                     cursor: "pointer",
                     flexShrink: 0,
@@ -655,7 +655,7 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "status.danger.fg" }}
+                  sx={{ height: "14px", width: "14px", color: "status.danger.fg" }}
                 />
                 <Typography
                   variant="s3"
@@ -668,7 +668,7 @@ export default function ExperimentDetailDrawerContent({
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <SvgColor
                   src="/icons/datasets/diff_pencil.svg"
-                  sx={{ height: "16px", width: "16px", color: "status.success.fg" }}
+                  sx={{ height: "14px", width: "14px", color: "status.success.fg" }}
                 />
                 <Typography
                   variant="s3"
@@ -728,8 +728,8 @@ export default function ExperimentDetailDrawerContent({
                 arrow
               >
                 <Iconify
-                  width={16}
-                  icon="material-symbols:info-outline-rounded"
+                  width={14}
+                  icon="solar:info-circle-linear"
                   sx={{ color: "text.disabled", marginLeft: 0.5 }}
                 />
               </CustomTooltip>
@@ -810,7 +810,7 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-less-rounded"
+                icon="solar:alt-arrow-up-linear"
               />
             </LoadingButton>
             <LoadingButton
@@ -840,11 +840,11 @@ export default function ExperimentDetailDrawerContent({
                   color: "text.primary",
                   fontWeight: "fontWeightRegular",
                 }}
-                icon="material-symbols:expand-more-rounded"
+                icon="solar:alt-arrow-down-linear"
               />
             </LoadingButton>
             <IconButton onClick={onClose} size="small">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
         </Box>
@@ -920,8 +920,13 @@ export default function ExperimentDetailDrawerContent({
                             variant="s2"
                             fontWeight={"fontWeightSemiBold"}
                           >
-                            {String.fromCharCode(
-                              65 + (index > 0 ? index - 1 : 0),
+                            {/* As in the grid: the dataset's own columns
+                                carry no letter and take none. */}
+                            {toExcelLetters(
+                              datasetCols
+                                .slice(0, index)
+                                .filter((c) => c?.group?.origin !== "Dataset")
+                                .length,
                             )}
                           </Typography>
                         </Box>

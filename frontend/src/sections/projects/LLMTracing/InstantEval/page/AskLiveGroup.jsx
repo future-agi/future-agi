@@ -1,0 +1,274 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import { useNavigate } from "react-router-dom";
+import StatusBadge from "src/components/status-badge";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import {
+  VIEWER_CANT_RUN,
+  useCanStartRuns,
+} from "src/sections/projects/runPermission";
+import { unitMeta } from "../instantEvalUnits";
+import {
+  LIVE_TASKS_KEY,
+  stopLiveTask,
+  useLiveQuestions,
+  useLiveTaskCount,
+} from "../useInstantEval";
+
+// One live question: its pulsing dot, how many answers it has saved, and
+// Stop. The card opens the task, where its answers and logs are.
+function LiveCard({ task, onStop, stopping, canStop }) {
+  const navigate = useNavigate();
+  // Counted while it answers, and again every minute it stays shown.
+  const count = useLiveTaskCount(task.taskId, {
+    enabled: task.status === "running",
+  });
+  const noun = unitMeta(task.unit).noun;
+  const running = task.status === "running";
+  // One question: rows answered. Several: answers, a row giving one each.
+  const word =
+    task.questions > 1 ? (count === 1 ? "answer" : "answers") : "answered";
+  const answered = count == null ? null : `${count.toLocaleString()} ${word}`;
+  const open = () => navigate(`/dashboard/tasks/${task.taskId}`);
+  return (
+    <Box
+      role="link"
+      tabIndex={0}
+      aria-label={`Open the live question: ${task.question}`}
+      onClick={open}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target === event.currentTarget)
+          open();
+      }}
+      sx={{
+        p: 1.5,
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        cursor: "pointer",
+        transition: "border-color 120ms",
+        "&:hover": { borderColor: "border.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+          outlineOffset: 2,
+        },
+      }}
+    >
+      <Typography
+        variant="subtitle2"
+        title={task.question}
+        sx={{
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          minWidth: 0,
+        }}
+      >
+        {task.question}
+      </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mt: 0.75, minWidth: 0 }}
+      >
+        {/* Green and pulsing while it answers. */}
+        <StatusBadge
+          variant="dot"
+          status={running ? "running" : "pending"}
+          role={running ? "success" : undefined}
+          label={
+            running
+              ? ["Live", answered].filter(Boolean).join(" · ")
+              : "Starting"
+          }
+          title={`Answers every new ${noun} as it arrives`}
+          sx={{ fontVariantNumeric: "tabular-nums" }}
+        />
+        <Tooltip
+          title={
+            !canStop
+              ? VIEWER_CANT_RUN
+              : !running
+                ? "It can be stopped once it starts"
+                : ""
+          }
+          arrow
+        >
+          <span>
+            <Button
+              size="small"
+              color="inherit"
+              disabled={!canStop || !running || stopping}
+              aria-label={`${stopping ? "Stopping" : "Stop answering"}: ${task.question}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onStop(task);
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              {stopping ? "Stopping…" : "Stop answering"}
+            </Button>
+          </span>
+        </Tooltip>
+      </Stack>
+    </Box>
+  );
+}
+
+LiveCard.propTypes = {
+  task: PropTypes.object.isRequired,
+  onStop: PropTypes.func.isRequired,
+  stopping: PropTypes.bool,
+  canStop: PropTypes.bool,
+};
+
+/**
+ * The project's live questions above the rail's day groups: each answers
+ * every new row as it arrives. Hidden when there are none.
+ */
+export default function AskLiveGroup({ projectId, query = "" }) {
+  // The task list a page at a time, with Previous and Next: a live question
+  // behind a page of stopped ones is still reached, and each card shown
+  // reads its own count.
+  const [paged, setPaged] = useState({ projectId, page: 0 });
+  const page = paged.projectId === projectId ? paged.page : 0;
+  const live = useLiveQuestions(projectId, { page });
+  const queryClient = useQueryClient();
+  const canRun = useCanStartRuns();
+  const [stopping, setStopping] = useState(null);
+  const [error, setError] = useState(null);
+  const needle = query.trim().toLowerCase();
+  const tasks = needle
+    ? live.tasks.filter((task) => task.question.toLowerCase().includes(needle))
+    : live.tasks;
+  // Hidden only once the whole list was read with nothing live on it: a list
+  // that couldn't be read says so, and one that goes on offers Next.
+  if (!live.isError && !tasks.length && !live.hasMore && page === 0)
+    return null;
+  const turn = (next) => setPaged({ projectId, page: next });
+  const stop = async (task) => {
+    setStopping(task.taskId);
+    setError(null);
+    try {
+      await stopLiveTask(task.taskId);
+      enqueueSnackbar("Stopped. The answers so far are kept.");
+    } catch (stopError) {
+      setError(
+        getSafeActionErrorMessage(stopError, "Couldn't stop it. Try again."),
+      );
+    } finally {
+      // Read again either way: a Stop that failed on the way back may have
+      // stopped it, and the task may have changed since it was listed.
+      await queryClient.invalidateQueries({
+        queryKey: [LIVE_TASKS_KEY, projectId],
+      });
+      setStopping(null);
+    }
+  };
+  return (
+    <Box component="section" aria-label="Always on" sx={{ mb: 2 }}>
+      <Tooltip
+        title="Answers every new row as it arrives"
+        placement="right"
+        describeChild
+      >
+        <Typography
+          variant="s3"
+          color="text.secondary"
+          component="h2"
+          fontWeight="fontWeightMedium"
+          sx={{ display: "inline-block", mb: 0.75 }}
+        >
+          Always on
+        </Typography>
+      </Tooltip>
+      {error && (
+        <Typography
+          variant="caption"
+          color="status.danger.fg"
+          role="alert"
+          component="p"
+          sx={{ mb: 0.75 }}
+        >
+          {error}
+        </Typography>
+      )}
+      {/* A read that failed says so; cards read before it stay. */}
+      {live.isError && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ mb: tasks.length ? 0.75 : 0 }}
+        >
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            Live questions couldn&apos;t be loaded.
+          </Typography>
+          <Button size="small" color="inherit" onClick={() => live.refetch()}>
+            Retry
+          </Button>
+        </Stack>
+      )}
+      {tasks.length ? (
+        <Stack spacing={1}>
+          {tasks.map((task) => (
+            <LiveCard
+              key={task.taskId}
+              task={task}
+              onStop={stop}
+              stopping={stopping === task.taskId}
+              canStop={canRun}
+            />
+          ))}
+        </Stack>
+      ) : (
+        !live.isLoading &&
+        !live.isError && (
+          <Typography variant="caption" color="text.secondary" component="p">
+            {needle
+              ? "No live questions on this page match the search."
+              : "No live questions on this page."}
+          </Typography>
+        )
+      )}
+      {(page > 0 || live.hasMore) && (
+        <Stack direction="row" justifyContent="space-between" sx={{ mt: 1 }}>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={page === 0}
+            onClick={() => turn(page - 1)}
+          >
+            Previous
+          </Button>
+          <Button
+            size="small"
+            color="inherit"
+            disabled={!live.hasMore}
+            onClick={() => turn(page + 1)}
+          >
+            Next
+          </Button>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+AskLiveGroup.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  // The rail's search: only live questions that match it are listed.
+  query: PropTypes.string,
+};

@@ -37,7 +37,6 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
@@ -45,12 +44,14 @@ from simulate.pydantic_schemas.agent_fix import (
     Ending,
     EngineReport,
     FailureOwner,
+    FixRequest,
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     answers_request,
     check_run_parallelism,
+    check_run_status,
     committed_usd,
     effective_usd_per_execution,
     fix_lineage,
@@ -71,7 +72,7 @@ from simulate.services.hosted_harness import (
     FIX_SIBLING_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
-    fail_unscheduled,
+    fail_unscheduled_run,
     request_cancellation,
     run_idempotency_key,
 )
@@ -80,13 +81,19 @@ from simulate.services.hosted_harness_gateway import (
     source_link_member,
     validate_source_links,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
+from simulate.utils.verdicts import eval_config_revision
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
     schedule_epoch_update,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -198,8 +205,7 @@ def store_outside_trees(
     organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: ArchiveTree
 ) -> None:
     """Keep an outside attempt's base and submitted tree before its fix exists, so its
-    engine reads the base the submission was checked on. An object no fix points at is
-    harmless."""
+    engine reads the base the submission was checked on."""
     _put(
         fix_object_key(organization_id, fix_run_id, BASE_SOURCE),
         base,
@@ -210,6 +216,12 @@ def store_outside_trees(
         pack_tree(submitted.files, submitted.links),
         "application/gzip",
     )
+
+
+def delete_outside_trees(organization_id: Any, fix_run_id: Any) -> None:
+    """Best-effort cleanup of staged outside-attempt trees after a refused submission."""
+    for name in (BASE_SOURCE, SUBMITTED_SOURCE):
+        _remove(fix_object_key(organization_id, fix_run_id, name))
 
 
 def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
@@ -226,11 +238,20 @@ def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> b
 
 
 def candidate_patch(
-    base: dict[str, bytes], files: dict[str, bytes], locked_paths: list[str]
+    base: dict[str, bytes],
+    files: dict[str, bytes],
+    locked_paths: list[str],
+    *,
+    subfolder: str | None = None,
 ) -> bytes:
     """The files' change on the base as a git patch, refusing a change git cannot write,
-    a change to a locked path and a patch over the size limit."""
+    a change to CI/automation configuration or paths outside a declared agent subfolder,
+    a change to a locked path, and a patch over the size limit."""
     refuse_unwritable(base, files)
+    changed = [
+        path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
+    ]
+    refuse_disallowed_paths(changed, subfolder=subfolder)
     _refuse_locked_changes(locked_paths, base, files)
     patch = _patch(base, files)
     if len(patch) > MAX_PATCH_BYTES:
@@ -377,7 +398,10 @@ def add_candidate(
     base = archive_tree(source_archive(fix_run))
     proposed = upload.with_pinned_links(base.links)
     patch = candidate_patch(
-        base.files, proposed.files, fix_run.request.get("locked_paths") or []
+        base.files,
+        proposed.files,
+        fix_run.request.get("locked_paths") or [],
+        subfolder=_declared_agent_subfolder(fix_run),
     )
     patch_key = _patch_key(fix_run, attempt, patch)
     created = False
@@ -458,6 +482,110 @@ def _is_utf8(path: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+DISALLOWED_AUTOMATION_DIRS = frozenset({".github", ".circleci", ".buildkite"})
+DISALLOWED_AUTOMATION_FILES = frozenset(
+    {
+        ".gitlab-ci.yml",
+        "jenkinsfile",
+        ".azure-pipelines.yml",
+        "azure-pipelines.yml",
+        ".travis.yml",
+    }
+)
+
+
+def _normalize_tree_path(path: str) -> str | None:
+    """Normalize a repository-relative path, returning None for non-UTF-8,
+    absolute, empty, or parent-traversing paths."""
+    if not _is_utf8(path):
+        return None
+    normalized = path.replace("\\", "/")
+    if normalized.startswith("/"):
+        return None
+    parts: list[str] = []
+    for part in normalized.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def _normalize_subfolder(subfolder: str | None) -> str | None:
+    if not isinstance(subfolder, str):
+        return None
+    cleaned = subfolder.strip()
+    if not cleaned or cleaned in (".", "/"):
+        return None
+    return _normalize_tree_path(cleaned)
+
+
+def _is_disallowed_automation_path(path: str) -> bool:
+    normalized = _normalize_tree_path(path)
+    if normalized is None:
+        return True
+    parts = [part.lower() for part in normalized.split("/")]
+    if any(part in DISALLOWED_AUTOMATION_DIRS for part in parts):
+        return True
+    return parts[-1] in DISALLOWED_AUTOMATION_FILES
+
+
+def _declared_agent_subfolder(fix_run: Any) -> str | None:
+    """Return the normalized agent source subfolder if declared on the fix run
+    or its base agent runtime source metadata, else None."""
+    if fix_run is None:
+        return None
+    request = getattr(fix_run, "request", None)
+    if isinstance(request, dict):
+        for key in ("source_subfolder", "subfolder", "subdir"):
+            sub = _normalize_subfolder(request.get(key))
+            if sub is not None:
+                return sub
+    base_version = getattr(fix_run, "base_agent_version", None)
+    runtime = getattr(base_version, "harness_runtime", None) if base_version else None
+    source = getattr(runtime, "source", None) if runtime else None
+    if isinstance(source, dict):
+        for key in ("subfolder", "subdir", "source_subfolder", "directory"):
+            sub = _normalize_subfolder(source.get(key))
+            if sub is not None:
+                return sub
+    return None
+
+
+def refuse_disallowed_paths(paths: Any, *, subfolder: str | None = None) -> None:
+    """Refuse changed paths targeting CI/automation configuration files,
+    parent-traversing paths, or paths outside a declared agent subfolder."""
+    path_list = list(paths)
+    disallowed = sorted(
+        path.encode("utf-8", "backslashreplace").decode()
+        for path in path_list
+        if _is_disallowed_automation_path(path)
+    )
+    if disallowed:
+        raise HostedHarnessError(
+            "fix_automation_path_changed",
+            f"the candidate changes disallowed configuration paths: {', '.join(disallowed[:10])}",
+            status_code=422,
+        )
+    norm_sub = _normalize_subfolder(subfolder)
+    if norm_sub is not None:
+        outside = sorted(
+            path
+            for path in path_list
+            if (norm := _normalize_tree_path(path)) is None
+            or (norm != norm_sub and not norm.startswith(f"{norm_sub}/"))
+        )
+        if outside:
+            raise HostedHarnessError(
+                "fix_outside_agent_subfolder",
+                f"the candidate changes paths outside the agent subfolder ({norm_sub}): {', '.join(outside[:10])}",
+                status_code=422,
+            )
 
 
 def _candidate_upload(fix_run: AgentFixRun, attempt: int, tree: bytes) -> ArchiveTree:
@@ -637,6 +765,92 @@ def archive_tree(body: bytes) -> ArchiveTree:
 
 
 _PACKED_LABEL_TRIALS = re.compile(r"-r\d+x(\d+)(?:-again)?$")
+_VERIFY_CHECK_LABEL = re.compile(
+    r"^(?:c\d+-(?:held-back|finalist|confirm|verify)|verify)(?:-r\d+(?:x\d+)?)?(?:-again)?$",
+    re.IGNORECASE,
+)
+
+
+def _held_back_label_allowed(label: str) -> bool:
+    """Whether ``label`` is allowed to run held-back scenarios on a candidate."""
+    return is_graded_label(label) or bool(_VERIFY_CHECK_LABEL.match(label.strip()))
+
+
+def _enforce_held_back_check_run_gate(
+    fix_run: AgentFixRun, request: CheckRunRequest
+) -> None:
+    """Restrict held-back scenario keys on candidate runs to held-back screen, finalist, or verify labels."""
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_back = set(fix_req.held_back_scenario_keys)
+    if not held_back:
+        return
+    if str(request.agent_version_id) == str(fix_run.base_agent_version_id):
+        return
+    requested_held = held_back.intersection(request.scenario_keys)
+    if not requested_held:
+        return
+    if not _held_back_label_allowed(request.label):
+        raise HostedHarnessError(
+            "fix_held_back_search_refused",
+            "held-back scenarios may only run under a held-back screen, finalist, or verify check label",
+            status_code=422,
+        )
+
+
+def _judged_held_back_keys(
+    runs: list[HostedHarnessJob],
+    fix_run: AgentFixRun,
+    scenario_keys: list[str],
+) -> set[str]:
+    """Return the subset of ``scenario_keys`` with at least one ok trial in completed runs."""
+    wanted = set(scenario_keys)
+    judged: set[str] = set()
+    for run in runs:
+        if run.state != HostedHarnessJob.State.COMPLETED:
+            continue
+        status = check_run_status(run, reader=fix_run)
+        for rec in status.records:
+            if rec.scenario_key in wanted and rec.status == "ok":
+                judged.add(rec.scenario_key)
+    return judged
+
+
+def _confirm_winner_verdict(
+    fix_run: AgentFixRun,
+    winner_id: UUID,
+    report: EngineReport,
+) -> None:
+    """Confirm a ready winner has completed finalist check-run coverage on held-back cases."""
+    if report.ending != Ending.READY:
+        return
+    fix_req = FixRequest.model_validate(fix_run.request)
+    held_keys = list(fix_req.held_back_scenario_keys)
+    if not held_keys:
+        return
+    winner = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run=fix_run, id=winner_id
+    ).first()
+    if winner is None:
+        return
+    _, final_runs = graded_check_runs(fix_run, winner)
+    completed_final = [
+        run for run in final_runs if run.state == HostedHarnessJob.State.COMPLETED
+    ]
+    if not completed_final:
+        raise HostedHarnessError(
+            "fix_winner_unconfirmed",
+            "a winner requires a completed finalist check run for held-back cases",
+            status_code=422,
+        )
+    from simulate.services.agent_fix_verify import _below_valid_floor
+
+    judged = _judged_held_back_keys(completed_final, fix_run, held_keys)
+    if _below_valid_floor(len(judged), len(set(held_keys))):
+        raise HostedHarnessError(
+            "fix_winner_unconfirmed",
+            "the winner's finalist check runs did not judge enough held-back cases",
+            status_code=422,
+        )
 
 
 def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHarnessJob:
@@ -654,6 +868,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             "check runs may use the base version or this fix's candidates",
             status_code=422,
         )
+    _enforce_held_back_check_run_gate(fix_run, request)
     packed_match = _PACKED_LABEL_TRIALS.search(request.label)
     if packed_match is not None:
         label_trials = int(packed_match.group(1))
@@ -904,7 +1119,6 @@ def _finished_earlier(
 def dispatch_run(run: HostedHarnessJob) -> None:
     """Start the check run's workflow; if it cannot start, the run fails at once instead of
     waiting queued for a workflow that will never come."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -915,21 +1129,11 @@ def dispatch_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_check_run_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the check run could not be scheduled"
-    with transaction.atomic():
-        now = fail_unscheduled(run, message)
-        if now is not None:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the check run could not be scheduled")
 
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
@@ -948,11 +1152,11 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
     """Queue the platform's evals of the baseline and the winner's final check, the runs its
     warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
     for none. Called inside the report's transaction: the jobs start once it commits."""
-    configs = list(
-        runnable_eval_configs(fix_run.environment.run_test_id).order_by(
-            "created_at", "id"
-        )
-    )
+    configs_qs = runnable_eval_configs(fix_run.environment.run_test_id)
+    if hasattr(configs_qs, "select_related"):
+        configs_qs = configs_qs.select_related("eval_template")
+    configs = list(configs_qs.order_by("created_at", "id"))
+    revisions = {str(one.id): eval_config_revision(one) for one in configs}
     if configs:
         winner = AgentFixCandidate.no_workspace_objects.get(
             fix_run=fix_run, id=winner_id
@@ -960,13 +1164,16 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         base, final = graded_check_runs(fix_run, winner)
         # A baseline an earlier winner claimed stays that winner's, in its read and in the
         # bill of its own grading. It is queued and priced again only where a finished call
-        # lacks a verdict of a current eval: a grading that failed or never reached it, or
-        # an eval added since. The queue skips every sealed verdict, so that top-up grades
-        # only what is missing, and this fix pays for it (AgentFixEvalTopUp).
+        # lacks a verdict of a current eval: a grading that failed or never reached it,
+        # an eval added since, or an evaluator edited to a new revision. The queue skips
+        # every current verdict, so that top-up grades only what is missing or stale, and
+        # this fix pays for it (AgentFixEvalTopUp).
         claimed = [
             run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
         ]
-        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        lacking = runs_lacking_verdicts(
+            claimed, [str(one.id) for one in configs], revisions=revisions
+        )
         runs = [
             run
             for run in (*base, *final)
@@ -999,6 +1206,7 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
                 configs,
                 keep_replaced=False,
                 bill_to=fix_run.id if run.id in lacking else None,
+                expected_revisions=revisions,
             )
         except ValueError:
             # A cancelled run is never graded; its evals read as not finished.
@@ -1095,6 +1303,8 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        if report.ending == Ending.READY and report.winner_candidate_id:
+            _confirm_winner_verdict(locked, report.winner_candidate_id, report)
         prev_stage = locked.stage
         prev_step = locked.step
         prev_plan = locked.plan
@@ -1264,7 +1474,7 @@ def load_object(key: str) -> bytes | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     finally:
         if response is not None:
@@ -1291,11 +1501,32 @@ def fix_object_key(organization_id: Any, fix_run_id: Any, name: str) -> str:
 
 def _put(key: str, body: bytes, content_type: str) -> None:
     client: Any = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type=content_type,
+        client=client,
     )
+
+
+def _remove(key: str) -> None:
+    try:
+        client: Any = get_storage_client()
+        if getattr(client, "remove_object", None) is None:
+            return
+        remove_private_object(key, client=client)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask refusal
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )

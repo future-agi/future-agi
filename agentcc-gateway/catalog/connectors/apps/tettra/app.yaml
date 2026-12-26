@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tettra"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tettra"
 description: "Internal knowledge management wiki with Slack Q&A, categories, and page experts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://help.tettra.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.tettra.com"

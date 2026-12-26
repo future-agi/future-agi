@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "flipt"
-version: "1.0.0"
+version: "1.0.1"
 name: "Flipt"
 description: "Control Flipt Git-native open-source feature flags, namespaces, segments, and rollout rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.flipt.io/reference/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.flipt.io/reference/overview"

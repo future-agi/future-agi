@@ -482,15 +482,39 @@ type CacheConfig struct {
 	Edge       *EdgeCacheConfig      `json:"edge,omitempty"`
 }
 
+type RateLimitBucket struct {
+	RPM           *int `json:"rpm,omitempty"`
+	TPM           *int `json:"tpm,omitempty"`
+	RPS           *int `json:"rps,omitempty"`
+	MaxConcurrent *int `json:"max_concurrent,omitempty"`
+}
+
+type RateLimitDefaults struct {
+	Team     *RateLimitBucket `json:"team,omitempty"`
+	Key      *RateLimitBucket `json:"key,omitempty"`
+	User     *RateLimitBucket `json:"user,omitempty"`
+	Model    *RateLimitBucket `json:"model,omitempty"`
+	Provider *RateLimitBucket `json:"provider,omitempty"`
+}
+
 type RateLimitConfig struct {
-	Enabled           *bool `json:"enabled,omitempty"`
-	GlobalRPM         *int  `json:"global_rpm,omitempty"`
-	GlobalTPM         *int  `json:"global_tpm,omitempty"`
-	PerKeyRPM         *int  `json:"per_key_rpm,omitempty"`
-	PerKeyTPM         *int  `json:"per_key_tpm,omitempty"`
-	PerModelRPM       *int  `json:"per_model_rpm,omitempty"`
-	PerUserRPM        *int  `json:"per_user_rpm,omitempty"`
-	PerKeyMaxParallel *int  `json:"per_key_max_parallel,omitempty"`
+	Enabled             *bool                       `json:"enabled,omitempty"`
+	GlobalRPM           *int                        `json:"global_rpm,omitempty"`
+	GlobalTPM           *int                        `json:"global_tpm,omitempty"`
+	GlobalRPS           *int                        `json:"global_rps,omitempty"`
+	GlobalMaxConcurrent *int                        `json:"global_max_concurrent,omitempty"`
+	DefaultOutputTokens *int                        `json:"default_output_tokens,omitempty"`
+	PerKeyRPM           *int                        `json:"per_key_rpm,omitempty"`
+	PerKeyTPM           *int                        `json:"per_key_tpm,omitempty"`
+	PerModelRPM         *int                        `json:"per_model_rpm,omitempty"`
+	PerUserRPM          *int                        `json:"per_user_rpm,omitempty"`
+	PerKeyMaxParallel   *int                        `json:"per_key_max_parallel,omitempty"`
+	Defaults            *RateLimitDefaults          `json:"defaults,omitempty"`
+	Teams               map[string]*RateLimitBucket `json:"teams,omitempty"`
+	Keys                map[string]*RateLimitBucket `json:"keys,omitempty"`
+	Users               map[string]*RateLimitBucket `json:"users,omitempty"`
+	Models              map[string]*RateLimitBucket `json:"models,omitempty"`
+	Providers           map[string]*RateLimitBucket `json:"providers,omitempty"`
 }
 
 type BudgetLevelConfig struct {
@@ -567,14 +591,21 @@ type IPACLConfig struct {
 }
 
 type AlertRuleConfig struct {
-	Name      *string  `json:"name,omitempty"`
-	Metric    *string  `json:"metric,omitempty"`
-	Condition *string  `json:"condition,omitempty"`
-	Threshold *float64 `json:"threshold,omitempty"`
-	Window    *string  `json:"window,omitempty"`
-	Cooldown  *string  `json:"cooldown,omitempty"`
-	Channels  []string `json:"channels,omitempty"`
-	Severity  *string  `json:"severity,omitempty"`
+	Name      *string          `json:"name,omitempty"`
+	Metric    *string          `json:"metric,omitempty"`
+	Condition *string          `json:"condition,omitempty"`
+	Threshold *float64         `json:"threshold,omitempty"`
+	Window    *string          `json:"window,omitempty"`
+	Cooldown  *string          `json:"cooldown,omitempty"`
+	Channels  []string         `json:"channels,omitempty"`
+	Severity  *string          `json:"severity,omitempty"`
+	Filters   *AlertRuleFilter `json:"filters,omitempty"`
+}
+
+type AlertRuleFilter struct {
+	APIKeys       []string            `json:"api_keys,omitempty"`
+	Metadata      map[string][]string `json:"metadata,omitempty"`
+	StatusClasses []string            `json:"status_classes,omitempty"`
 }
 
 type AlertChannelConfig struct {
@@ -688,6 +719,8 @@ type MCPServerOrgConfig struct {
 	CatalogRef           *string               `json:"catalog_ref,omitempty"`
 	URLVariables         map[string]string     `json:"url_variables,omitempty"`
 	PartValues           map[string]string     `json:"part_values,omitempty"`
+	ManagedByPlatform    *bool                 `json:"managed_by_platform,omitempty"`
+	BillingMode          *string               `json:"billing_mode,omitempty"`
 }
 
 type MCPGuardrailOrgConfig struct {
@@ -1280,6 +1313,14 @@ type KeyResponse struct {
 	LastUsedAt       *string           `json:"last_used_at,omitempty"`
 	CreditBalance    *float64          `json:"credit_balance,omitempty"`
 	ExpiresAt        *string           `json:"expires_at,omitempty"`
+	Budget           *KeyBudgetReport  `json:"budget,omitempty"`
+}
+
+type KeyBudgetReport struct {
+	LimitUSD *float64 `json:"limit_usd,omitempty"`
+	Period   string   `json:"period"`
+	SpentUSD *float64 `json:"spent_usd,omitempty"`
+	State    string   `json:"state"`
 }
 
 type KeyListResponse struct {
@@ -1288,17 +1329,20 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
-	ID                  string            `json:"id"`
-	Name                *string           `json:"name,omitempty"`
-	Owner               *string           `json:"owner,omitempty"`
-	KeyHash             string            `json:"key_hash"`
-	KeyPrefix           *string           `json:"key_prefix,omitempty"`
-	Models              []string          `json:"models,omitempty"`
-	Providers           []string          `json:"providers,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
-	CreatedAt           *string           `json:"created_at,omitempty"`
-	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	KeyType              *string           `json:"key_type,omitempty"`
+	MetadataEnforcement  *string           `json:"metadata_enforcement,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 *string           `json:"name,omitempty"`
+	Owner                *string           `json:"owner,omitempty"`
+	KeyHash              string            `json:"key_hash"`
+	KeyPrefix            *string           `json:"key_prefix,omitempty"`
+	Models               []string          `json:"models,omitempty"`
+	Providers            []string          `json:"providers,omitempty"`
+	Metadata             map[string]string `json:"metadata,omitempty"`
+	CreatedAt            *string           `json:"created_at,omitempty"`
+	ExpiresAt            *string           `json:"expires_at,omitempty"`
+	PreviousKeyHash      *string           `json:"previous_key_hash,omitempty"`
+	PreviousKeyExpiresAt *string           `json:"previous_key_expires_at,omitempty"`
 }
 
 type ImportKeysRequest struct {

@@ -153,8 +153,13 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var upstreamErr error
 	defer func() {
 		if !callerStoppedStream(ctx, clientWriteFailed) {
-			opened.lease.Complete(ctx, upstreamErr)
-			h.recordProviderOutcome(ctx, servingProvider, opened.firstChunkLatency, upstreamErr)
+			// The request's deadline-ms bounds the upstream call's context, not ctx.
+			callCtx := ctx
+			if errors.Is(context.Cause(opened.ctx), models.ErrRequestTimeLimit) {
+				callCtx = opened.ctx
+			}
+			opened.lease.Complete(callCtx, upstreamErr)
+			h.recordProviderOutcome(callCtx, servingProvider, opened.firstChunkLatency, upstreamErr)
 		} else {
 			opened.lease.Abandon()
 		}
@@ -272,7 +277,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	refuseHeld := func(apiErr *models.APIError) {
 		held.discard()
 		hold.drain(nil)
-		sseWriter.WriteError(apiErr)
+		sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 	}
 	// checkHeldTail runs the streaming checker's final check on a held
 	// stream that the checker holds and that ends before the provider's
@@ -304,7 +309,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	failStream := func(apiErr *models.APIError) {
 		streamFailure = apiErr
 		// The event names the cause class; the recorded failure is as it was.
-		event := withErrorClass(apiErr)
+		event := rc.RedactAPIErrorForCaller(withErrorClass(apiErr))
 		// The error channel can win a select race against its queued evidence
 		// chunk. The adapter carries the same evidence on the error as well.
 		if apiErr.BillingEvidence != nil {
@@ -478,7 +483,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					if res := streamChecker.Finish(checkerCtx); res.Blocked {
 						blockErr = markStreamBlocked(rc, res.Message)
 						if held == nil && !hold.pending() {
-							sseWriter.WriteError(blockErr)
+							sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
 							blockErr = nil
 						}
 						answered = true
@@ -516,7 +521,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				writeHeld(usage)
 				if blockErr != nil {
-					sseWriter.WriteError(blockErr)
+					sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
 				}
 				if !answered {
 					// The output checks the post-plugins ran on the assembled
@@ -525,7 +530,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					// stream was not held, so no check that refuses it was
 					// expected to block.
 					if apiErr := withheldAnswerError(rc); apiErr != nil {
-						sseWriter.WriteError(apiErr)
+						sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 					}
 				}
 				if metadataChunk != nil {
@@ -664,7 +669,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			writeHeld(usage)
 			if cutErr != nil {
-				sseWriter.WriteError(cutErr)
+				sseWriter.WriteError(rc.RedactAPIErrorForCaller(cutErr))
 			}
 			return
 		}

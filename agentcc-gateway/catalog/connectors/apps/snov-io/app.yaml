@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snov-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Snov.io"
 description: "Sales outreach suite for B2B email discovery, deliverability verification, and drip campaigns."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://snov.io/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://snov.io/api"

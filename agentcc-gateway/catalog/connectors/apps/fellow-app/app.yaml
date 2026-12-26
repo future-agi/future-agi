@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fellow-app"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fellow"
 description: "Collaborative meeting agendas, action items, streams, and AI meeting recaps."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.fellow.app"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.fellow.app"

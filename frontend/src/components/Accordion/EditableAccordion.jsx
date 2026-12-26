@@ -43,7 +43,7 @@ export default function EditableAccordion({
         >
           <Typography
             sx={{ color: theme.palette.text.disabled }}
-            fontSize={12}
+            fontSize={11}
             fontWeight={600}
           >
             {labelText}
@@ -108,7 +108,7 @@ export default function EditableAccordion({
               overflow: "hidden",
               textOverflow: "ellipsis",
             }}
-            fontSize={12}
+            fontSize={11}
             fontWeight={400}
           >
             {/* {!isExpanded ? detailsText : labelText} */}
@@ -138,7 +138,7 @@ export default function EditableAccordion({
             color="primary"
             size="small"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: theme.typography.fontWeightRegular,
               lineHeight: 1.6,
               height: "100%",

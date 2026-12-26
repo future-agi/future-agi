@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dealroom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dealroom"
 description: "Global startup, venture funding, and innovation ecosystem intelligence API with growth signals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dealroom.co/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dealroom.co/"

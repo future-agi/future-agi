@@ -10,6 +10,7 @@ import ObserveCommentsButton from "src/components/observeComments/ObserveComment
 
 export default function Header({
   rowData,
+  sessionName,
   onClose,
   hasNextTrace,
   hasPrevTrace,
@@ -45,6 +46,16 @@ export default function Header({
             <Skeleton variant="text" width={200} height={24} />
           ) : (
             <>
+              {sessionName && sessionName !== rowData?.session_id && (
+                <Typography
+                  typography={"s2_1"}
+                  fontWeight={"fontWeightMedium"}
+                  color={"text.primary"}
+                  sx={{ overflowWrap: "anywhere" }}
+                >
+                  {sessionName}
+                </Typography>
+              )}
               <Typography
                 typography={"s2_1"}
                 fontWeight={"fontWeightRegular"}
@@ -64,8 +75,8 @@ export default function Header({
                     src={"/assets/icons/ic_copy.svg"}
                     sx={{
                       bgcolor: "text.primary",
-                      height: "16px",
-                      width: "16px",
+                      height: "14px",
+                      width: "14px",
                     }}
                   />
                 </IconButton>
@@ -109,7 +120,7 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
-              width="20px"
+              width="18px"
               sx={{
                 bgcolor:
                   !hasPrevTrace || isNextLoading || isPrevLoading
@@ -131,7 +142,7 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
-              width="20px"
+              width="18px"
               sx={{
                 bgcolor:
                   !hasNextTrace || isPrevLoading || isNextLoading
@@ -148,8 +159,8 @@ export default function Header({
           <SvgColor
             src={"/assets/icons/ic_close.svg"}
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               bgcolor: "text.primary",
             }}
           />
@@ -161,6 +172,7 @@ export default function Header({
 
 Header.propTypes = {
   rowData: PropTypes.object,
+  sessionName: PropTypes.string,
   onClose: PropTypes.func,
   hasNextTrace: PropTypes.bool,
   hasPrevTrace: PropTypes.bool,

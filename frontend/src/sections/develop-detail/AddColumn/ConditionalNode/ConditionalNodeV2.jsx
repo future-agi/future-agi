@@ -1,11 +1,5 @@
-import {
-  Box,
-  Button,
-  Collapse,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Collapse, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState } from "react";
 import { useConditionalNodeStore } from "../../states";
 import PropTypes from "prop-types";
@@ -22,6 +16,7 @@ import {
   _transformDynamicColumnConfig,
   getConditionalNodeDefaultValues,
   getConditionalNodeValidation,
+  resolveRunPromptBranchConfig,
 } from "./common";
 import { RunPromptForm } from "../../RunPrompt/RunPrompt";
 import { RetrievalChild } from "../Retrieval/Retrieval";
@@ -37,8 +32,6 @@ import { AddColumnApiCallChild } from "../AddColumnApiCall/AddColumnApiCall";
 import { zodResolver } from "@hookform/resolvers/zod";
 import _ from "lodash";
 import { transformParameterType } from "../../RunPrompt/common";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const FORM_COMPONENTS = {
   run_prompt: RunPromptForm,
   retrieval: RetrievalChild,
@@ -65,9 +58,10 @@ const FormRenderer = ({
     ? _transformDynamicColumnConfig(openForm.formType, config, allColumns)
     : config;
 
+  const runPromptConfig = resolveRunPromptBranchConfig(transformedInitialData);
   const model = transformedInitialData?.model;
-  const provider = transformedInitialData?.runPromptConfig?.providers;
-  const modelType = transformedInitialData?.runPromptConfig?.modelType;
+  const provider = runPromptConfig?.providers;
+  const modelType = runPromptConfig?.model_type || runPromptConfig?.modelType;
 
   const { data: modelParams, isLoading: isLoadingModelParams } = useQuery({
     queryKey: ["model-params", model, provider, modelType],
@@ -93,15 +87,17 @@ const FormRenderer = ({
   if (!FormComponent) return null;
 
   const transformedModelParamsSliders = modelParams?.sliders?.map((item) => {
-    if (
-      transformedInitialData?.runPromptConfig[_.camelCase(item?.label)] !==
-      undefined
-    ) {
+    const camelKey = _.camelCase(item?.label);
+    const snakeKey = _.snakeCase(item?.label);
+    const savedValue =
+      runPromptConfig?.[camelKey] !== undefined
+        ? runPromptConfig[camelKey]
+        : runPromptConfig?.[snakeKey];
+    if (savedValue !== undefined) {
       return {
         ...item,
-        id: _.camelCase(item?.label),
-        value:
-          transformedInitialData?.runPromptConfig[_.camelCase(item?.label)],
+        id: camelKey,
+        value: savedValue,
       };
     }
     return item;
@@ -112,14 +108,14 @@ const FormRenderer = ({
     ...(modelParams?.booleans && {
       booleans: transformParameterType(
         modelParams?.booleans,
-        transformedInitialData?.runPromptConfig,
+        runPromptConfig,
         "booleans",
       ),
     }),
     ...(modelParams?.dropdowns && {
       dropdowns: transformParameterType(
         modelParams?.dropdowns,
-        transformedInitialData?.runPromptConfig,
+        runPromptConfig,
         "dropdowns",
       ),
     }),
@@ -293,23 +289,20 @@ const ConditionalNodeV2 = () => {
     staleTime: 0, // Consider data stale immediately
   });
 
-  const covered = useDrawerCovered(openConditionalNode);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openConditionalNode}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
         "aria-label": "Conditional node",
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -330,7 +323,7 @@ const ConditionalNodeV2 = () => {
           <ConditionalNodeV2Child editId={editId} initialData={columnConfig} />
         )}
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

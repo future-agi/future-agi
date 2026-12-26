@@ -934,6 +934,8 @@ def test_pin_composite_version_snapshot_matches_create_view_key_for_key(
     )
 
     expected_snapshot = {
+        # An ordinary composite's version records that it has no jury.
+        "jury": None,
         "aggregation_enabled": True,
         "aggregation_function": "min",
         "composite_child_axis": "pass_fail",

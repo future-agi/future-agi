@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dash0-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dash0 OpenTelemetry MCP"
 description: "Remote MCP server for querying Dash0 OpenTelemetry logs, traces, metrics, and check rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.dash0.com/documentation/dash0/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.dash0.com/documentation/dash0/api"

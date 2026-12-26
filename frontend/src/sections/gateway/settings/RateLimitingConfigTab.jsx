@@ -49,7 +49,8 @@ const EnforcementState = () => {
 // The routes whose handler applies the org's rate_limiting section; the
 // gateway's r7_limits_routes_test.go proves each, and every route the scope
 // note names as not counted (r7_limits_speech_test.go the speech relays).
-const COUNTED = "chat, completions, Responses, Messages and Gemini requests";
+const COUNTED =
+  "chat, completions, embeddings, Responses, Messages and Gemini requests";
 
 const LimitField = ({ label, field, config, update, help }) => (
   <TextField
@@ -76,7 +77,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:speedometer-middle-linear" width={24} />
+        <Icon icon="solar:speedometer-middle-linear" width={22} />
         <Typography variant="h6">Rate limiting</Typography>
       </Stack>
 
@@ -96,14 +97,14 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
       {config.enabled && (
         <Stack spacing={2}>
           <Typography variant="body2" color="text.secondary">
-            These limits count chat completions, completions, Responses,
-            Anthropic Messages and Gemini (/v1beta) requests. Each relayed
-            Deepgram or Cartesia speech session counts as one request and adds
-            no tokens. A session counts per model only when its URL names the
-            model, and a new session is refused while a token limit that holds
-            it is spent for the minute. Embeddings (/v1/embeddings), images,
-            audio (/v1/audio), rerank, search, OCR, Assistants, video, realtime
-            and scheduled requests are not counted or limited by this section.
+            These limits count chat completions, completions, embeddings
+            (/v1/embeddings), Responses, Anthropic Messages and Gemini (/v1beta)
+            requests. Each relayed Deepgram or Cartesia speech session counts as
+            one request and adds no tokens. A session counts per model only when
+            its URL names the model, and a new session is refused while a token
+            limit that holds it is spent for the minute. Images, audio
+            (/v1/audio), rerank, search, OCR, Assistants, video, realtime and
+            scheduled requests are not counted or limited by this section.
           </Typography>
 
           <Paper variant="outlined" sx={{ p: 2 }}>
@@ -161,22 +162,51 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
                 {...field}
                 label="RPM per User"
                 field="per_user_rpm"
-                help="Each end user's requests from every key of the organization, counted separately. On chat completions the user is x-agentcc-user-id (or metadata.agent.user_id), else the body's user field; on completions and Responses it is the body's user field. Anthropic Messages and Gemini requests, and a request that names no user, are not limited by this field."
+                help="Each end user's requests from every key of the organization, counted separately. On every counted route the user is the x-agentcc-user-id or x-agentcc-user header (or metadata.agent.user_id); without one, chat completions, completions, embeddings and Responses use the body's user field. A request that names no user is not limited by this field."
               />
             </Stack>
           </Paper>
 
+          <Paper variant="outlined" sx={{ p: 2 }}>
+            <Typography variant="subtitle1" fontWeight="600" gutterBottom>
+              Token estimate
+            </Typography>
+            <TextField
+              label="Output tokens assumed per request"
+              type="number"
+              size="small"
+              fullWidth
+              value={config.default_output_tokens || ""}
+              onChange={(e) =>
+                update("default_output_tokens", Number(e.target.value) || 0)
+              }
+              inputProps={{ min: 0 }}
+              helperText="A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. Empty or 0 = none: such a request is estimated at its prompt alone."
+            />
+          </Paper>
+
           <Typography variant="body2" color="text.secondary">
             Limits count per minute; gateway replicas share the counts when the
-            gateway runs with Redis. A request is let through while this
-            minute&apos;s tokens are under the limit, and its tokens count when
-            it finishes, so one request can take the minute over the limit. A
-            refused request gets 429: on chat completions, completions and
-            Responses it is rate_limit_exceeded naming the field that refused
-            it, with Retry-After; on Anthropic Messages and Gemini it is that
-            API&apos;s own error, whose message names the field and the seconds
-            to wait. An answer served from the response cache is not counted
-            against, or refused by, any rate limit.
+            gateway runs with Redis. Before a request runs, its tokens are
+            estimated: the prompt plus its max_completion_tokens or max_tokens,
+            or, when it sets neither and output tokens assumed per request is
+            set, plus the model&apos;s maximum output capped at that number (and
+            at most 1024 for a model the gateway does not know); with it unset,
+            the prompt alone, with no output tokens. Embeddings and token-count
+            requests are estimated from their input alone. A request is let
+            through only when that estimate fits in what is left of this
+            minute&apos;s token limit. When it finishes, the estimate is
+            replaced by the tokens it used, so a request that uses more than its
+            estimate can still take the minute over the limit. A refused request
+            gets 429: on chat completions, completions, embeddings and Responses
+            it is rate_limit_exceeded naming the field that refused it, with
+            Retry-After; on Anthropic Messages and Gemini it is that API&apos;s
+            own error, whose message names the field and the seconds to wait. A
+            request whose estimate alone is larger than a token limit can never
+            fit: it is refused at once, with no Retry-After, and retrying it
+            does not help. Set max_tokens on such requests, or lower the output
+            tokens assumed per request. An answer served from the response cache
+            is not counted against, or refused by, any rate limit.
           </Typography>
         </Stack>
       )}

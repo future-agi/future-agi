@@ -24,7 +24,11 @@ from simulate.services.agent_version_steps import (
     document_reading_applies,
     workflow_applies,
 )
-from simulate.services.agent_versions import credentials_version, set_production
+from simulate.services.agent_versions import (
+    change_version,
+    credentials_version,
+    set_production,
+)
 from simulate.services.harness_agent_versions import (
     _schedule_preflight,
     create_agent_version,
@@ -425,3 +429,106 @@ def test_environment_owned_key_change_without_prior_reading_skips_document_readi
         activate=False,
     )
     assert document_reading_applies(_runtime(code_child)) is True
+
+
+def test_credentials_change_serializer_allows_source_version_id_only_for_credentials():
+    from simulate.serializers.requests.agent_version import (
+        AgentVersionChangeRequestSerializer,
+    )
+
+    version_id = str(uuid.uuid4())
+    ok = AgentVersionChangeRequestSerializer(
+        data={
+            "kind": "credentials",
+            "source_version_id": version_id,
+            "secret_values": {"AGENTCC_MODEL": "gemini-3.8-flash"},
+        }
+    )
+    assert ok.is_valid(), ok.errors
+    assert str(ok.validated_data["source_version_id"]) == version_id
+
+    bad = AgentVersionChangeRequestSerializer(
+        data={
+            "kind": "upload",
+            "source_version_id": version_id,
+            "archive_artifact_id": str(uuid.uuid4()),
+        }
+    )
+    assert not bad.is_valid()
+    assert "source_version_id" in bad.errors
+
+
+def test_credentials_version_with_source_version_id_forks_from_non_production_draft(
+    agent,
+):
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    first = _connect(agent)
+    assert _pass(first).status == Status.PASSED
+
+    failed_code = create_agent_version(
+        agent,
+        parent=first,
+        env=None,
+        source=_source("new-code"),
+        trigger=Trigger.UPLOAD,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=failed_code
+    ).update(preflight_status=Status.FAILED)
+
+    fixed = credentials_version(
+        agent,
+        secret_values={"AGENTCC_MODEL": "gemini-3.8-flash"},
+        source_version_id=failed_code.id,
+    )
+    fixed_rt = _runtime(fixed)
+    failed_rt = _runtime(failed_code)
+    assert fixed_rt.parent_id == failed_rt.id
+    assert fixed_rt.source == failed_rt.source
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        credentials_version(
+            agent,
+            secret_values={"AGENTCC_MODEL": "gemini-3.8-flash"},
+            source_version_id=uuid.uuid4(),
+        )
+    assert exc_info.value.code == "version_not_found"
+    assert exc_info.value.status_code == 404
+
+
+def test_the_same_change_from_a_non_production_version_twice_returns_one_version(
+    agent,
+):
+    first = _connect(agent)
+    assert _pass(first).status == Status.PASSED
+    failed_code = create_agent_version(
+        agent,
+        parent=first,
+        env=None,
+        source=_source("new-code"),
+        trigger=Trigger.UPLOAD,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=failed_code
+    ).update(preflight_status=Status.FAILED)
+    values = {"AGENTCC_MODEL": "gemini-3.8-flash"}
+
+    one = change_version(
+        agent,
+        kind="credentials",
+        secret_values=values,
+        source_version_id=failed_code.id,
+    )
+    two = change_version(
+        agent,
+        kind="credentials",
+        secret_values=values,
+        source_version_id=failed_code.id,
+    )
+
+    assert one.created is True
+    assert two.created is False
+    assert two.version.id == one.version.id

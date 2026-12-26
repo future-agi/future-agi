@@ -336,9 +336,15 @@ class RunTestExecutionResponseSerializer(serializers.Serializer):
     status = serializers.CharField(read_only=True)
     total_scenarios = serializers.IntegerField(read_only=True)
     total_calls = serializers.IntegerField(read_only=True)
+    skipped_dataset_row_count = serializers.IntegerField(read_only=True, required=False)
     scenario_ids = serializers.ListField(child=serializers.UUIDField(), read_only=True)
-    max_credits = serializers.IntegerField(
-        read_only=True, allow_null=True, required=False
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        read_only=True,
+        allow_null=True,
+        required=False,
     )
 
 

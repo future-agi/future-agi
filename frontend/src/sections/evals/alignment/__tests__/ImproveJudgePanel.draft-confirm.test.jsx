@@ -15,7 +15,9 @@ vi.mock("../alignmentApi", () => ({
   useRefreshAgreement: () => vi.fn(),
 }));
 vi.mock("src/sections/evals/hooks/useEvalVersions", () => ({
-  useEvalVersions: () => ({ data: { versions: [] } }),
+  useEvalVersions: (id) => ({
+    data: { template_id: id, versions: [], total: 0 },
+  }),
 }));
 vi.mock("notistack", () => ({ useSnackbar: () => ({ enqueueSnackbar: vi.fn() }) }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -28,7 +30,23 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 const JUDGE = "turing_large";
-const report = { n: 6, judge_model: JUDGE, source_key: "binding:label", labelled_rows: [] };
+// EvalImproveRequest takes a source key of the form `<uuid>:<uuid>`.
+const SOURCE_KEY =
+  "20000000-0000-4000-8000-000000000001:30000000-0000-4000-8000-000000000001";
+const report = { n: 6, judge_model: JUDGE, source_key: SOURCE_KEY, labelled_rows: [] };
+// EvalImproveResult (model_hub/serializers/eval_improve.py), no edit suggested.
+const plan = {
+  current: { from_saved: false, version: null, judge_model: JUDGE },
+  split: {
+    draft_rows: ["40000000-0000-4000-8000-000000000001"],
+    check_rows: ["40000000-0000-4000-8000-000000000002"],
+    seed: "seed-1",
+    draft_share: 50,
+  },
+  draft_notes: 0,
+  before: { draft: 0, check: 1, all: 0.5, stored: 0.5 },
+  candidates: [],
+};
 
 const renderPanel = () =>
   render(
@@ -48,7 +66,7 @@ const fillSplit = () => {
 describe("ImproveJudgePanel Draft candidates confirm", () => {
   beforeEach(() => {
     mocks.improve.mockReset();
-    mocks.improve.mockResolvedValue({ candidates: [], split: { draft_rows: [], check_rows: [] } });
+    mocks.improve.mockResolvedValue(plan);
   });
   afterEach(() => vi.clearAllMocks());
 
@@ -79,7 +97,7 @@ describe("ImproveJudgePanel Draft candidates confirm", () => {
     });
     expect(mocks.improve).toHaveBeenCalledTimes(1);
     expect(mocks.improve).toHaveBeenCalledWith({
-      source_key: "binding:label",
+      source_key: SOURCE_KEY,
       source_template_id: "10000000-0000-4000-8000-000000000001",
       draft_share: 50,
       seed: "seed-1",

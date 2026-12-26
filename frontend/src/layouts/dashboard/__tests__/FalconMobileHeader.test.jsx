@@ -1,0 +1,157 @@
+/* eslint-disable react/prop-types */
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { HelmetProvider } from "react-helmet-async";
+import DashboardLayout from "../index";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+const h = vi.hoisted(() => ({
+  falconAllowed: true,
+  isSidebarOpen: false,
+  toggleSidebar: vi.fn(),
+}));
+
+vi.mock("src/hooks/use-responsive", () => ({
+  useResponsive: () => false,
+}));
+vi.mock("src/hooks/useCapabilities", () => ({
+  useFeatureAllowed: () => ({
+    allowed: h.falconAllowed,
+    isKnown: true,
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    reason: null,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock("src/components/settings", () => ({
+  useSettingsContext: () => ({ themeLayout: "vertical", themeMode: "light" }),
+}));
+vi.mock("src/routes/hooks", () => ({
+  usePathname: () => useLocation().pathname,
+  useRouter: () => ({ push: useNavigate() }),
+}));
+vi.mock("src/sections/omega/shell/useOmegaConsole", () => ({
+  useOmegaConsole: () => ({ enabled: false }),
+}));
+vi.mock("src/sections/omega/shell/ProductSwitcher", () => ({
+  default: () => <div data-testid="product-switcher" />,
+}));
+vi.mock("src/sections/falcon-ai/FalconAISidebar", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/falcon-ai/components/FalconAIFab", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/falcon-ai/store/useFalconStore", () => ({
+  default: (select) =>
+    select({
+      isSidebarOpen: h.isSidebarOpen,
+      closeSidebar: vi.fn(),
+      toggleSidebar: h.toggleSidebar,
+      pendingNavigation: null,
+      clearPendingNavigation: vi.fn(),
+    }),
+}));
+vi.mock("src/components/falcon-icon", () => ({
+  default: () => <span data-testid="falcon-icon" />,
+}));
+vi.mock("../WorkspaceSwitcher/CreateWorkspaceModal", () => ({
+  default: () => null,
+}));
+vi.mock("../nav-vertical", () => ({ default: () => null }));
+vi.mock("../nav-mini", () => ({ default: () => null }));
+vi.mock("../nav-horizontal", () => ({ default: () => null }));
+vi.mock("src/components/two-factor-enforcement/TwoFactorBanner", () => ({
+  default: () => null,
+}));
+vi.mock("src/components/no-workspace-access/NoWorkspaceAccessBanner", () => ({
+  default: () => null,
+}));
+vi.mock("src/components/host-update-status/HostUpdateNotice", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/ux/oneview/LegacyParamScrub", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/ux/oneview/OneViewStyles", () => ({
+  default: () => null,
+}));
+vi.mock("src/sections/common/RunSources/RerunWithChangesHost", () => ({
+  default: () => null,
+  routeIdsOf: () => ({}),
+}));
+vi.mock("src/sections/common/CommandPalette/PaletteBoundary", () => ({
+  default: () => null,
+}));
+
+function mountAt(path = "/dashboard/evaluations") {
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ThemeProvider
+        theme={createTheme({ palette: palette("light"), typography })}
+      >
+        <MemoryRouter initialEntries={[path]}>
+          <HelmetProvider>
+            <DashboardLayout>
+              <div>Page content</div>
+            </DashboardLayout>
+          </HelmetProvider>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Phone-width Chat launcher in mobile header", () => {
+  beforeEach(() => {
+    h.falconAllowed = true;
+    h.isSidebarOpen = false;
+    h.toggleSidebar = vi.fn();
+  });
+
+  afterEach(cleanup);
+
+  it("places the Chat launcher in the mobile header end slot and opens chat on click", async () => {
+    const user = userEvent.setup();
+    mountAt("/dashboard/evaluations");
+
+    const endSlot = screen.getByTestId("omega-mobile-bar-end");
+    const button = within(endSlot).getByTestId("falcon-mobile-header-btn");
+    expect(button).toHaveAccessibleName("Chat");
+
+    await user.click(button);
+    expect(h.toggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the mobile header Chat launcher when Falcon AI is unlicensed", () => {
+    h.falconAllowed = false;
+    mountAt("/dashboard/evaluations");
+    expect(screen.queryByTestId("falcon-mobile-header-btn")).toBeNull();
+  });
+
+  it.each([
+    "/dashboard/hub",
+    "/dashboard/skills",
+    "/dashboard/skills/library",
+    "/dashboard/falcon-ai",
+  ])("hides the mobile header Chat launcher on %s", (path) => {
+    mountAt(path);
+    expect(screen.queryByTestId("falcon-mobile-header-btn")).toBeNull();
+  });
+
+  it("hides the mobile header Chat launcher while the chat sidebar is open", () => {
+    h.isSidebarOpen = true;
+    mountAt("/dashboard/evaluations");
+    expect(screen.queryByTestId("falcon-mobile-header-btn")).toBeNull();
+  });
+});

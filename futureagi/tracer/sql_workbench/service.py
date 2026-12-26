@@ -298,7 +298,13 @@ def submit_receipt(
                 cursor.execute("SET LOCAL statement_timeout = '5s'")
         # Shared across all API/worker processes. A process-local semaphore would
         # admit too many concurrent scans on a horizontally scaled deployment.
-        Organization.objects.select_for_update().get(id=actor.organization_id)
+        # FOR NO KEY UPDATE still serializes admissions (it conflicts with
+        # itself) but not the FOR KEY SHARE that other transactions' foreign
+        # key checks take on this org at COMMIT. A plain FOR UPDATE here
+        # deadlocked with workspace-row lockers that insert org-owned rows.
+        Organization.objects.select_for_update(no_key=True).get(
+            id=actor.organization_id
+        )
         recent = Q(created_at__gte=now - timedelta(hours=24))
         active = active_filter(now)
         actor_filter = Q(created_by_id=actor.user_id)

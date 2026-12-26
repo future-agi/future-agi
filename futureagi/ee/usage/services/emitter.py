@@ -12,6 +12,8 @@ Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT rais
 
 from __future__ import annotations
 
+import json
+import sys
 from typing import Optional
 
 import redis
@@ -35,6 +37,18 @@ def get_redis() -> redis.Redis:
         redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
         _redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
     return _redis_client
+
+
+def _stream_fields(event: UsageEvent) -> dict[str, str]:
+    """The event as the flat text fields of a stream entry. The consumer reads
+    the details, such as the workspace, from ``properties`` only."""
+    fields = {}
+    for key, value in event.model_dump(mode="json").items():
+        if isinstance(value, dict):
+            fields[key] = json.dumps(value)
+        elif value is not None:
+            fields[key] = str(value)
+    return fields
 
 
 def emit(event: UsageEvent) -> None:
@@ -78,18 +92,9 @@ def emit(event: UsageEvent) -> None:
             logger.debug("usage_consumer_start_deferred")
 
     try:
-        # Serialize to flat string dict for Redis Stream
-        data = {}
-        dumped = event.model_dump(mode="json")
-        for key, value in dumped.items():
-            if isinstance(value, dict):
-                import json
-
-                data[key] = json.dumps(value)
-            elif value is not None:
-                data[key] = str(value)
-
-        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        get_redis().xadd(
+            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
+        )
     except Exception:
         # Fire-and-forget billing: a failure here is permanently lost usage,
         # otherwise invisible. The structured log already reaches Sentry via the
@@ -109,3 +114,37 @@ def emit(event: UsageEvent) -> None:
             tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
             context={"billing": {"org_id": event.org_id, "amount": event.amount}},
         )
+
+
+_DEFAULT_EMIT = emit
+
+
+def emit_with_ack(event: UsageEvent) -> bool:
+    """Emit a usage event and return True iff it was written to the Redis Stream."""
+    current_emit = sys.modules[__name__].__dict__.get("emit")
+    if callable(current_emit) and current_emit is not _DEFAULT_EMIT:
+        res: object = current_emit(event)
+        return res is not False
+    if not settings.USAGE_EVENTS_ENABLED:
+        return False
+
+    try:
+        get_redis().xadd(
+            STREAM_KEY, _stream_fields(event), maxlen=settings.USAGE_EVENTS_MAX_LEN
+        )
+        return True
+    except (redis.RedisError, OSError, RuntimeError, ValueError, TypeError):
+        logger.error(
+            "usage_emit_failed",
+            org_id=event.org_id,
+            event_type=event.event_type,
+            amount=event.amount,
+            exc_info=True,
+        )
+        capture_message(
+            "usage_emit_failed: billing event dropped",
+            level="error",
+            tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
+            context={"billing": {"org_id": event.org_id, "amount": event.amount}},
+        )
+        return False

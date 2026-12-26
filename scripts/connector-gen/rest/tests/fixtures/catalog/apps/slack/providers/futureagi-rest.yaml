@@ -4,6 +4,7 @@ app: slack
 id: futureagi-rest
 version: 1.0.0
 kind: rest
+hostKind: vendor_saas
 publisher: futureagi
 vendorStatus:
   label: ga

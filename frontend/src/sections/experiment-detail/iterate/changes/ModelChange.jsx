@@ -12,6 +12,7 @@ import {
   noModelUsable,
   useFutureAgiCreditsRoute,
 } from "src/components/custom-model-dropdown/noUsableModel";
+import { maxTokensOf } from "../iterateModel";
 import { NumberInput, ParamRow, SmallSelect } from "./changeParts";
 
 const modelName = (m) => m?.model_name ?? m?.name ?? m?.id ?? null;
@@ -35,8 +36,14 @@ const ModelChange = ({ dock }) => {
   const params = pm.params ?? {};
   const cur = draft.model ?? {};
   const id = cur.id ?? pm.id ?? "";
-  const temperature = cur.temperature ?? params.temperature ?? null;
-  const maxTokens = cur.maxTokens ?? params.max_tokens ?? null;
+  // An emptied field stays empty while a new value is typed; left empty, the
+  // run keeps the parent's value (collectChanges), shown on the right.
+  const parentTemperature = params.temperature ?? null;
+  const parentMaxTokens = maxTokensOf(parent.config);
+  const temperature =
+    cur.temperature === undefined ? parentTemperature : cur.temperature;
+  const maxTokens =
+    cur.maxTokens === undefined ? parentMaxTokens : cur.maxTokens;
   const mediaType = media?.type ?? null;
   // The catalogue is models_list, so each row carries the server's access
   // verdict. Every option stays selectable; the menu only marks it.
@@ -83,8 +90,8 @@ const ModelChange = ({ dock }) => {
         <>
           <ParamRow
             label="Temperature"
-            parent={params.temperature ?? "not set"}
-            changed={temperature !== (params.temperature ?? null)}
+            parent={parentTemperature ?? "not set"}
+            changed={temperature !== null && temperature !== parentTemperature}
           >
             <NumberInput
               label="Temperature"
@@ -97,8 +104,8 @@ const ModelChange = ({ dock }) => {
           </ParamRow>
           <ParamRow
             label="Max tokens"
-            parent={params.max_tokens ?? "not set"}
-            changed={maxTokens !== (params.max_tokens ?? null)}
+            parent={parentMaxTokens ?? "not set"}
+            changed={maxTokens !== null && maxTokens !== parentMaxTokens}
           >
             <NumberInput
               label="Max tokens"

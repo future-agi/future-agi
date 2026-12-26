@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aptible"
-version: "1.0.0"
+version: "1.0.1"
 name: "Aptible"
 description: "Operate Aptible HIPAA-compliant container apps, managed databases, endpoints, and log drains."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.aptible.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.aptible.com/docs/api"

@@ -160,3 +160,11 @@ def test_j12_no_refund_control_and_nonmonetary_quantity_are_unchanged(
     spend.dimension = "tokens"
     spend.unit = "tokens"
     assert entry_json(spend)["quantity"] is None
+
+
+@pytest.fixture(autouse=True)
+def _mount_ledger_catalog():
+    from ee.usage.tests.ledger_support import with_catalog
+
+    with with_catalog():
+        yield

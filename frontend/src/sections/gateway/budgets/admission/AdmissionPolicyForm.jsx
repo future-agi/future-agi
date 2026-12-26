@@ -168,7 +168,7 @@ export default function AdmissionPolicyForm({
                         })
                       }
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={14} />
                     </IconButton>
                   </Box>
                   <AmountCaption
@@ -246,7 +246,11 @@ export default function AdmissionPolicyForm({
         >
           Activate draft
         </Button>
-        <Button onClick={onCancel} disabled={discardDisabled}>
+        <Button
+          variant="outlined"
+          onClick={onCancel}
+          disabled={discardDisabled}
+        >
           Discard admission draft
         </Button>
       </Stack>

@@ -180,9 +180,9 @@ export const MADE_REAL = Object.freeze({
     // Row comments and assignments.
     "dataset.collab.comments", // DSX-WALK-COLLAB-02
     "dataset.collab.assignments", // DSX-WALK-COLLAB-02
-    // Corrections, outside reviews, Send to QA and dataset sharing stay
-    // unclaimed: their walk specs are drafts with no recorded passing
-    // two-tenant run, so their paths stay refused too.
+    // Outside reviews and Send to QA stay unclaimed: their walk specs are
+    // drafts with no recorded passing two-tenant run, so their paths stay
+    // refused too. Dataset sharing and corrections ship shown without a claim.
   ]),
   // END COLLAB claims
 
@@ -321,8 +321,9 @@ export const MADE_REAL_PATHS = Object.freeze({
     // Row assignments.
     "/model-hub/datasets/{dataset_id}/assignments/", // DSX-WALK-COLLAB-02
     "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/", // DSX-WALK-COLLAB-02
-    // Corrections, result reviews, public review links, QA queue invites,
-    // dataset access and the sharing policy stay refused (see the claims).
+    // Result reviews, public review links, QA queue invites, dataset access,
+    // the sharing policy and corrections have no accepted walk (see the
+    // claims).
   ]),
   // END COLLAB paths
 

@@ -31,7 +31,9 @@ describe("Simulate runner preflight, chat endpoint, and ALK attribution", () => 
   });
 
   it("maps others chat endpoint provider to the http preflight connector", () => {
-    expect(PROVIDER_TO_CONNECTOR.others).toBe(PREFLIGHT_CONNECTOR.CHAT_ENDPOINT);
+    expect(PROVIDER_TO_CONNECTOR.others).toBe(
+      PREFLIGHT_CONNECTOR.CHAT_ENDPOINT,
+    );
     expect(PREFLIGHT_CONNECTOR.CHAT_ENDPOINT).toBe("http");
   });
 
@@ -59,5 +61,19 @@ describe("Simulate runner preflight, chat endpoint, and ALK attribution", () => 
       />,
     );
     expect(screen.getByText(/Unknown persona/)).toBeInTheDocument();
+
+    rerender(
+      <CallHeadline
+        task={{
+          status: "passed",
+          sourceScenario: "Banking",
+          persona: "Marie Dubois",
+          personaAttribution: "scenario_row",
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(/Marie Dubois \(From the scenario row\)/),
+    ).toBeInTheDocument();
   });
 });

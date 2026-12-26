@@ -13,7 +13,9 @@ Usage:
         ...
 """
 
+import asyncio
 import functools
+import smtplib
 from collections.abc import Callable
 from typing import Any
 
@@ -260,6 +262,7 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
 
     from tfc.telemetry import otel_sync_to_async
     from tfc.temporal.common.heartbeat import Heartbeater
+    from tfc.utils.email import sanitize_smtp_exception
 
     @activity.defn(name=activity_name)
     async def activity_wrapper(input_data: dict) -> Any:
@@ -289,6 +292,29 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
             activity.logger.info(f"Activity '{activity_name}' completed successfully")
             return {"result": result, "status": "completed"}
 
+        except asyncio.CancelledError:
+            # Timeout, worker shutdown or a cancel request lands here. It is not
+            # an Exception, so without this branch the pass ends with no event
+            # of ours. Nothing is awaited and no payload or message is logged.
+            _log_activity_event(activity, activity_name, "temporal_activity_cancelled")
+            raise
+        except smtplib.SMTPException as e:
+            sanitized_smtp_error = sanitize_smtp_exception(e)
+            activity.logger.error(
+                "Activity '%s' FAILED: %s",
+                activity_name,
+                sanitized_smtp_error,
+                extra={
+                    "tfc_failed_activity": activity_name,
+                    "tfc_error_type": sanitized_smtp_error.smtp_error_type,
+                },
+            )
+            _log_activity_event(
+                activity,
+                activity_name,
+                "temporal_activity_failed",
+                error_type=sanitized_smtp_error.smtp_error_type,
+            )
         except Exception as e:
             # Preserve the local error reason. The Sentry projection reads only
             # the code-owned fields, not the message or adapter-supplied context.
@@ -299,9 +325,76 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
                     "tfc_error_type": type(e).__name__,
                 },
             )
+            _log_activity_event(
+                activity,
+                activity_name,
+                "temporal_activity_failed",
+                error_type=type(e).__name__,
+            )
             raise
 
+        raise sanitized_smtp_error
+
     return activity_wrapper
+
+
+def _max_attempts(activity_name: str) -> int:
+    """Attempts Temporal allows, mirroring the workflow's retry policy."""
+    from tfc.temporal.drop_in.workflow import DEFAULT_RETRY_POLICY
+
+    max_retries = _ACTIVITY_REGISTRY.get(activity_name, {}).get("max_retries")
+    if max_retries is None:
+        return int(DEFAULT_RETRY_POLICY.maximum_attempts)
+    return max(1, int(max_retries) + 1)
+
+
+def _cancel_reason(activity_module) -> str:
+    """Names of the cancellation flags the SDK reports; never raises."""
+    try:
+        details = activity_module.cancellation_details()
+    except Exception:  # noqa: BLE001 - best-effort cancel reason lookup
+        return "unknown"
+    if details is None:
+        return "unknown"
+    names = (
+        "timed_out",
+        "worker_shutdown",
+        "cancel_requested",
+        "not_found",
+        "paused",
+        "reset",
+    )
+    return ",".join(n for n in names if getattr(details, n, False)) or "unknown"
+
+
+def _log_activity_event(
+    activity_module, activity_name: str, event: str, **fields: Any
+) -> None:
+    """One stable event per cancelled or failed pass.
+
+    Carries the activity name, attempt, whether Temporal will retry it and, for
+    a cancel, the reported reason. Never the arguments, result or message.
+    """
+    from tfc.logging.temporal import get_logger
+
+    try:
+        info = activity_module.info()
+        attempt = info.attempt
+        timeout = info.start_to_close_timeout
+        extra = {
+            "attempt": attempt,
+            "final": attempt >= _max_attempts(activity_name),
+            "start_to_close_seconds": (
+                timeout.total_seconds() if timeout is not None else None
+            ),
+        }
+        if event == "temporal_activity_cancelled":
+            extra["reason"] = _cancel_reason(activity_module)
+        get_logger(__name__).warning(
+            event, activity_name=activity_name, **extra, **fields
+        )
+    except Exception:  # noqa: BLE001 - best-effort activity event logging
+        return
 
 
 def _make_db_safe_wrapper(func: Callable) -> Callable:

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "onsolve-mir3"
-version: "1.0.0"
+version: "1.0.1"
 name: "OnSolve"
 description: "Automate enterprise critical event alerts, on-call escalations, and risk feeds via OnSolve."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.onsolve.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.onsolve.com/"

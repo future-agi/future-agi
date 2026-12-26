@@ -75,6 +75,12 @@ const MCP = {
       title: "Team",
       members: ["wiki", "acme-docs", "acme-docs@work"],
     },
+    default: {
+      id: "vs_01JBCDEFGHJKMNPQRSTVWXYZ03",
+      title: "All MCP servers",
+      members: ["acme-docs", "wiki"],
+      access: { default_for_org: true },
+    },
   },
 };
 
@@ -168,6 +174,34 @@ describe("a connector's server in the virtual server member picker", () => {
     expect(member(drawer, "camel-notes")).toHaveAccessibleDescription(
       ONLY_ITS_OWN("camel-notes"),
     );
+  });
+
+  it("belongs in the organization default, while that is served at /mcp", async () => {
+    const drawer = await openRow("All MCP servers");
+
+    expect(member(drawer, "acme-docs")).toBeChecked();
+    expect(member(drawer, "acme-docs")).not.toHaveAccessibleDescription();
+    fireEvent.click(member(drawer, "acme-docs"));
+    expect(member(drawer, "acme-docs")).toBeEnabled();
+    fireEvent.click(member(drawer, "acme-docs"));
+    expect(member(drawer, "camel-notes")).toBeEnabled();
+
+    // Any other virtual server would run it without its approvals.
+    fireEvent.click(
+      within(drawer).getByRole("checkbox", { name: /Organization default/ }),
+    );
+    expect(member(drawer, "acme-docs")).toHaveAccessibleDescription(
+      UNCHECK_IT("acme-docs"),
+    );
+  });
+
+  it("says its tools leave /mcp when its own virtual server is deleted", async () => {
+    const drawer = await openRow("Acme Docs");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Delete" }));
+
+    expect(
+      await screen.findByText(/acme-docs's tools leave \/mcp too/),
+    ).toBeInTheDocument();
   });
 
   it("is kept where it was saved before, can only be unchecked, and is then out", async () => {

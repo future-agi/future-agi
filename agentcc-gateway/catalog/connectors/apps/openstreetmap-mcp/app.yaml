@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "openstreetmap-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "OpenStreetMap MCP"
 description: "Query OpenStreetMap POIs, road networks, building footprints, and geocoding via OSM MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://wiki.openstreetmap.org/wiki/API_v0.6"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://wiki.openstreetmap.org/wiki/API_v0.6"

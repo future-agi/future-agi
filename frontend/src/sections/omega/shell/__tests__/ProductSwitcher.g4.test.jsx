@@ -61,12 +61,12 @@ describe("one product list in every product", () => {
 });
 
 describe("product switcher sizes (contract section 3)", () => {
-  it("is a 32px row with the name at 16/600 in the text color", () => {
+  it("is a 32px row with the name at 14/600 in the text color", () => {
     renderAt(<ProductSwitcher />, "/dashboard/gateway");
     const trigger = screen.getByTestId("omega-product-switcher");
     expect(trigger).toHaveStyle({ height: "32px" });
     const name = within(trigger).getByText("AI Gateway");
-    expect(name).toHaveStyle({ fontSize: "16px", fontWeight: "600" });
+    expect(name).toHaveStyle({ fontSize: "14px", fontWeight: "600" });
   });
 
   it("opens a 264px menu with rows about 48px high and a 28px tile", async () => {

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kiwi-tequila"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kiwi.com Tequila"
 description: "Search virtual-interlining flights, Nomad multi-city routes, and book tickets via Kiwi Tequila."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://tequila.kiwi.com/portal/docs/tequila_api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://tequila.kiwi.com/portal/docs/tequila_api"

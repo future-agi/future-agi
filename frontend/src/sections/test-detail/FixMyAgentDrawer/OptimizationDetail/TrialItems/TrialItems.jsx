@@ -1,6 +1,6 @@
 import { Box, Typography } from "@mui/material";
 import { useMemo } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import SvgColor from "../../../../../components/svg-color";
@@ -112,7 +112,7 @@ const TrialItems = ({ optimizationId, trialId }) => {
       >
         <SvgColor
           src="/assets/icons/ic_info.svg"
-          sx={{ width: 16, height: 16, color: "status.info.fg" }}
+          sx={{ width: 14, height: 14, color: "status.info.fg" }}
         />
         <Typography typography="s2">
           Iterations ran to optimize the prompt

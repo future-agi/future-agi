@@ -19,7 +19,7 @@ import {
 } from "src/sections/common/EvalTypes/compositeModel";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 
-const selectSx = { fontSize: "12px", minWidth: 120, height: 30 };
+const selectSx = { fontSize: "11px", minWidth: 120, height: 30 };
 
 export default function CompositeChildControls({
   child,
@@ -129,7 +129,7 @@ export default function CompositeChildControls({
         size="small"
         variant="text"
         startIcon={
-          <Iconify icon="mdi:account-multiple-plus-outline" width={14} />
+          <Iconify icon="solar:user-plus-linear" width={13} />
         }
         onClick={() => onChildrenChange(addSeat(rows, child))}
         disabled={disabled}

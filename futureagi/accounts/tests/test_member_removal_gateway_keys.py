@@ -1,9 +1,11 @@
-"""Tests that member removal reports org-shared gateway keys created by the member."""
+"""Tests that member removal revokes gateway API keys and grants while reporting
+non-secret metadata and leaving other members' and other organizations' keys untouched."""
 
 from __future__ import annotations
 
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -87,7 +89,12 @@ def _create_gateway_key(
 @pytest.mark.api
 class TestMemberRemovalGatewayKeys:
     def test_member_remove_returns_active_created_gateway_keys_without_secrets(
-        self, auth_client, member_user, organization, user
+        self,
+        auth_client,
+        member_user,
+        organization,
+        user,
+        django_capture_on_commit_callbacks,
     ):
         future_expiry = timezone.now() + timedelta(days=7)
         past_expiry = timezone.now() - timedelta(minutes=5)
@@ -109,54 +116,65 @@ class TestMemberRemovalGatewayKeys:
             key_prefix="gw_alpha_pref",
             key_hash="2222222222222222222222222222222222222222222222222222222222222222",
         )
-        # Keys that must NOT appear in the response:
-        _create_gateway_key(
+        # Keys that must NOT appear in created_gateway_keys response:
+        already_revoked = _create_gateway_key(
             organization=organization,
             creator=member_user,
             name="Revoked Key",
             gateway_key_id="gw-revoked",
             status_value=AgentccAPIKey.REVOKED,
         )
-        _create_gateway_key(
+        expired_status = _create_gateway_key(
             organization=organization,
             creator=member_user,
             name="Expired Status Key",
             gateway_key_id="gw-expired-status",
             status_value=AgentccAPIKey.EXPIRED,
         )
-        _create_gateway_key(
+        past_expiry_key = _create_gateway_key(
             organization=organization,
             creator=member_user,
             name="Past Expiry Key",
             gateway_key_id="gw-past-expiry",
             expires_at=past_expiry,
         )
-        _create_gateway_key(
+        deleted_key = _create_gateway_key(
             organization=organization,
             creator=member_user,
             name="Deleted Key",
             gateway_key_id="gw-deleted",
             deleted=True,
         )
-        _create_gateway_key(
+        owner_key = _create_gateway_key(
             organization=organization,
             creator=user,
             name="Owner Created Key",
             gateway_key_id="gw-owner-key",
         )
         other_org = Organization.objects.create(name="Other Gateway Org")
-        _create_gateway_key(
+        other_org_key = _create_gateway_key(
             organization=other_org,
             creator=member_user,
             name="Other Org Key",
             gateway_key_id="gw-other-org",
         )
 
-        resp = auth_client.delete(
-            "/accounts/organization/members/remove/",
-            {"user_id": str(member_user.id)},
-            format="json",
-        )
+        with (
+            patch(
+                "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+                return_value=True,
+            ) as mock_gw_revoke,
+            patch(
+                "mcp_server.oauth_revocation.revoke_mcp_oauth_grants"
+            ) as mock_grant_revoke,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            resp = auth_client.delete(
+                "/accounts/organization/members/remove/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
+
         assert resp.status_code == status.HTTP_200_OK, resp.json()
 
         result = resp.json()["result"]
@@ -179,25 +197,132 @@ class TestMemberRemovalGatewayKeys:
         ):
             assert secret_material not in raw_body
 
-        # Org-shared gateway keys remain active so org traffic is not interrupted.
-        active_key_a.refresh_from_db()
-        active_key_b.refresh_from_db()
-        assert active_key_a.status == AgentccAPIKey.ACTIVE
-        assert active_key_b.status == AgentccAPIKey.ACTIVE
+        # Removed member's active keys in this org are revoked in DB and on gateway.
+        for key in (active_key_a, active_key_b, past_expiry_key, deleted_key):
+            key.refresh_from_db()
+            assert key.status == AgentccAPIKey.REVOKED
+
+        # Already-revoked / expired keys remain unchanged; not re-sent to gateway.
+        already_revoked.refresh_from_db()
+        expired_status.refresh_from_db()
+        assert already_revoked.status == AgentccAPIKey.REVOKED
+        assert expired_status.status == AgentccAPIKey.EXPIRED
+
+        # Other member's key in this org and removed member's key in another org stay ACTIVE.
+        owner_key.refresh_from_db()
+        other_org_key.refresh_from_db()
+        assert owner_key.status == AgentccAPIKey.ACTIVE
+        assert other_org_key.status == AgentccAPIKey.ACTIVE
+
+        revoked_gw_ids = {call.args[0] for call in mock_gw_revoke.call_args_list}
+        assert revoked_gw_ids == {
+            "gw-active-alpha",
+            "gw-active-zeta",
+            "gw-past-expiry",
+            "gw-deleted",
+        }
+        assert "gw-owner-key" not in revoked_gw_ids
+        assert "gw-other-org" not in revoked_gw_ids
+        assert "gw-revoked" not in revoked_gw_ids
+
+        # MCP OAuth grants for this member in this organization were revoked.
+        assert any(
+            call.kwargs.get("user_id") == member_user.id
+            and call.kwargs.get("organization_id") == organization.id
+            for call in mock_grant_revoke.call_args_list
+        )
 
     def test_member_remove_without_gateway_keys_returns_empty_list(
-        self, auth_client, member_user
+        self, auth_client, member_user, django_capture_on_commit_callbacks
     ):
-        resp = auth_client.delete(
-            "/accounts/organization/members/remove/",
-            {"user_id": str(member_user.id)},
-            format="json",
-        )
+        with (
+            patch(
+                "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+                return_value=True,
+            ) as mock_gw_revoke,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            resp = auth_client.delete(
+                "/accounts/organization/members/remove/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         assert resp.json()["result"]["created_gateway_keys"] == []
+        mock_gw_revoke.assert_not_called()
+
+    def test_member_remove_gateway_key_revocation_is_idempotent(
+        self, auth_client, member_user, organization, django_capture_on_commit_callbacks
+    ):
+        active_key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Idempotent Key",
+            gateway_key_id="gw-idempotent-1",
+        )
+
+        with patch(
+            "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+            return_value=True,
+        ) as mock_gw_revoke:
+            with django_capture_on_commit_callbacks(execute=True):
+                first = auth_client.delete(
+                    "/accounts/organization/members/remove/",
+                    {"user_id": str(member_user.id)},
+                    format="json",
+                )
+            assert first.status_code == status.HTTP_200_OK, first.json()
+            assert mock_gw_revoke.call_count == 1
+
+            mock_gw_revoke.reset_mock()
+            with django_capture_on_commit_callbacks(execute=True):
+                second = auth_client.delete(
+                    "/accounts/organization/members/remove/",
+                    {"user_id": str(member_user.id)},
+                    format="json",
+                )
+            assert second.status_code == status.HTTP_200_OK, second.json()
+            assert second.json()["result"]["created_gateway_keys"] == []
+            mock_gw_revoke.assert_not_called()
+
+        active_key.refresh_from_db()
+        assert active_key.status == AgentccAPIKey.REVOKED
+
+    def test_member_remove_marks_keys_revoked_even_when_gateway_unreachable(
+        self, auth_client, member_user, organization, django_capture_on_commit_callbacks
+    ):
+        active_key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Offline Gateway Key",
+            gateway_key_id="gw-offline-1",
+        )
+
+        with (
+            patch(
+                "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+                return_value=False,
+            ) as mock_gw_revoke,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            resp = auth_client.delete(
+                "/accounts/organization/members/remove/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        mock_gw_revoke.assert_called_once_with("gw-offline-1")
+        active_key.refresh_from_db()
+        assert active_key.status == AgentccAPIKey.REVOKED
 
     def test_delete_users_reports_created_gateway_keys_before_user_deletion(
-        self, auth_client, member_user, organization
+        self,
+        auth_client,
+        member_user,
+        organization,
+        user,
+        django_capture_on_commit_callbacks,
     ):
         active_key = _create_gateway_key(
             organization=organization,
@@ -207,12 +332,26 @@ class TestMemberRemovalGatewayKeys:
             key_prefix="gw_prod_pref",
             key_hash="3333333333333333333333333333333333333333333333333333333333333333",
         )
-
-        resp = auth_client.delete(
-            "/accounts/delete-users/",
-            {"user_ids": [str(member_user.id)]},
-            format="json",
+        owner_key = _create_gateway_key(
+            organization=organization,
+            creator=user,
+            name="Owner Key Untouched",
+            gateway_key_id="gw-owner-untouched",
         )
+
+        with (
+            patch(
+                "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+                return_value=True,
+            ) as mock_gw_revoke,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            resp = auth_client.delete(
+                "/accounts/delete-users/",
+                {"user_ids": [str(member_user.id)]},
+                format="json",
+            )
+
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         body = resp.json()
         assert body == [
@@ -234,5 +373,200 @@ class TestMemberRemovalGatewayKeys:
         )
 
         active_key.refresh_from_db()
-        assert active_key.status == AgentccAPIKey.ACTIVE
+        owner_key.refresh_from_db()
+        assert active_key.status == AgentccAPIKey.REVOKED
         assert active_key.user_id is None
+        assert owner_key.status == AgentccAPIKey.ACTIVE
+        mock_gw_revoke.assert_called_once_with("gw-shared-prod")
+
+    def test_deactivate_user_revokes_gateway_keys_and_leaves_others_active(
+        self,
+        auth_client,
+        member_user,
+        organization,
+        user,
+        django_capture_on_commit_callbacks,
+    ):
+        member_key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Deactivated Member Key",
+            gateway_key_id="gw-deact-member",
+        )
+        owner_key = _create_gateway_key(
+            organization=organization,
+            creator=user,
+            name="Owner Stays Active",
+            gateway_key_id="gw-deact-owner",
+        )
+
+        with (
+            patch(
+                "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+                return_value=True,
+            ) as mock_gw_revoke,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            resp = auth_client.post(
+                "/accounts/user/deactivate/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        member_key.refresh_from_db()
+        owner_key.refresh_from_db()
+        assert member_key.status == AgentccAPIKey.REVOKED
+        assert owner_key.status == AgentccAPIKey.ACTIVE
+        mock_gw_revoke.assert_called_once_with("gw-deact-member")
+
+
+def _revocation_entries(organization):
+    from accounts.models.audit_log import AuditAction, AuditLog
+
+    return list(
+        AuditLog.no_workspace_objects.filter(
+            organization=organization, action=AuditAction.GATEWAY_KEY_REVOKED
+        ).order_by("created_at")
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestMemberRemovalAuditsEachGatewayKey:
+    @pytest.fixture(autouse=True)
+    def _no_gateway(self):
+        with patch(
+            "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
+            return_value=True,
+        ):
+            yield
+
+    def test_removal_writes_one_entry_per_revoked_key(
+        self, auth_client, member_user, organization, user
+    ):
+        keys = [
+            _create_gateway_key(
+                organization=organization,
+                creator=member_user,
+                name=f"Member Key {index}",
+                gateway_key_id=f"gw-audit-{index}",
+                key_prefix=f"gw_audit_{index}",
+            )
+            for index in range(3)
+        ]
+        _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Already Revoked",
+            gateway_key_id="gw-audit-revoked",
+            status_value=AgentccAPIKey.REVOKED,
+        )
+        _create_gateway_key(
+            organization=organization,
+            creator=user,
+            name="Owner Key",
+            gateway_key_id="gw-audit-owner",
+        )
+
+        for _ in range(2):  # A repeated removal revokes nothing, so adds nothing.
+            resp = auth_client.delete(
+                "/accounts/organization/members/remove/",
+                {"user_id": str(member_user.id)},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        entries = _revocation_entries(organization)
+        assert {entry.target_id for entry in entries} == {key.id for key in keys}
+        assert len(entries) == len(keys)
+        assert {entry.changes["name"] for entry in entries} == {
+            "Member Key 0",
+            "Member Key 1",
+            "Member Key 2",
+        }
+        for entry in entries:
+            assert entry.actor_id == user.id
+            assert entry.changes["status"] == AgentccAPIKey.REVOKED
+            stored = json.dumps([entry.changes, entry.metadata])
+            for key_material in ("deadbeefcafebabe", "gw_audit_", "gw-audit-"):
+                assert key_material not in stored
+
+    def test_the_audit_log_page_lists_the_revoked_key(
+        self, auth_client, member_user, organization, user
+    ):
+        key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Listed Key",
+            gateway_key_id="gw-audit-listed",
+        )
+        resp = auth_client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        with patch("accounts.views.audit_log_views.check_ee_feature"):
+            page = auth_client.get(
+                "/accounts/organization/audit-logs/",
+                {"action": "gateway_api_key.revoked"},
+            )
+
+        assert page.status_code == status.HTTP_200_OK, page.json()
+        [row] = page.json()["result"]["results"]
+        assert row["target_id"] == str(key.id)
+        assert row["actor_email"] == user.email
+        assert row["changes"]["name"] == "Listed Key"
+
+    def test_a_key_of_another_organization_is_audited_there_without_the_actor(
+        self, auth_client, member_user, organization, user
+    ):
+        here = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Here",
+            gateway_key_id="gw-audit-here",
+        )
+        other_org = Organization.objects.create(name="Audited Elsewhere")
+        elsewhere = _create_gateway_key(
+            organization=other_org,
+            creator=member_user,
+            name="Elsewhere",
+            gateway_key_id="gw-audit-elsewhere",
+        )
+
+        # The member belongs to no other organization, so the account goes off
+        # and every key it created goes with it.
+        resp = auth_client.post(
+            "/accounts/user/deactivate/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+
+        [entry_here] = _revocation_entries(organization)
+        [entry_elsewhere] = _revocation_entries(other_org)
+        assert (entry_here.target_id, entry_here.actor_id) == (here.id, user.id)
+        assert (entry_elsewhere.target_id, entry_elsewhere.actor_id) == (
+            elsewhere.id,
+            None,
+        )
+
+    def test_offboarding_by_organization_id_names_the_given_actor(
+        self, member_user, organization, user
+    ):
+        from accounts.services.offboarding import offboard_organization_member
+
+        key = _create_gateway_key(
+            organization=organization,
+            creator=member_user,
+            name="Offboarded Key",
+            gateway_key_id="gw-audit-offboard",
+        )
+
+        offboard_organization_member(member_user, organization, actor=user)
+
+        [entry] = _revocation_entries(organization)
+        assert (entry.target_id, entry.actor_id) == (key.id, user.id)

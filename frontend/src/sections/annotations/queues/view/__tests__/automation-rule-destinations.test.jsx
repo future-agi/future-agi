@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
-import RuleDestinationFields from "../rule-destination-fields";
+import RuleDestinationFields, {
+  defaultDestinationFor,
+} from "../rule-destination-fields";
 
 vi.mock("src/api/develop/develop-detail", () => ({
   useDevelopDatasetList: () => ({
@@ -46,6 +48,32 @@ describe("rule sampling and destination fields", () => {
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ destination: "dataset" }),
     );
+  });
+
+  it("offers a pairwise queue every destination but its own items", () => {
+    const pairwise = { mode: "pairwise" };
+    expect(defaultDestinationFor(pairwise).destination).toBe("dataset");
+    expect(defaultDestinationFor({ mode: "standard" }).destination).toBe(
+      "queue",
+    );
+    render(
+      <RuleDestinationFields
+        value={defaultDestinationFor(pairwise)}
+        onChange={vi.fn()}
+        sourceType="trace"
+        queueTakesItems={false}
+      />,
+    );
+    expect(
+      screen.getByText(/a rule cannot add its matches to it/),
+    ).toBeVisible();
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Destination" }));
+    const usable = screen
+      .getAllByRole("option")
+      .filter((option) => option.getAttribute("aria-disabled") !== "true")
+      .map((option) => option.textContent);
+    expect(usable).toEqual(["Dataset", "Webhook", "Add tags to traces"]);
   });
 
   it("maps dataset columns to span input and output", () => {

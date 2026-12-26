@@ -174,3 +174,143 @@ def test_disabled_search_returns_a_tool_refusal(knowledge_base_id, offered_names
         ).content
         in content
     )
+
+
+def _connector_tool(name, connector_id, annotations):
+    return SimpleNamespace(
+        name=name,
+        description=f"Connector tool {name}",
+        input_schema={"type": "object"},
+        category="mcp_external",
+        annotations=annotations,
+        _connector=SimpleNamespace(id=connector_id),
+    )
+
+
+def test_eval_connector_tools_offer_only_read_only_tools():
+    connector_id = "00000000-0000-4000-8000-000000000099"
+    read_only = _connector_tool(
+        "mcp_jira_get_issue", connector_id, {"readOnlyHint": True}
+    )
+    write_tool = _connector_tool(
+        "mcp_jira_create_issue", connector_id, {"readOnlyHint": False}
+    )
+    unannotated = _connector_tool("mcp_jira_update_issue", connector_id, {})
+    destructive_ro = _connector_tool(
+        "mcp_jira_delete_issue",
+        connector_id,
+        {"readOnlyHint": True, "destructiveHint": True},
+    )
+
+    turns = []
+
+    async def model_pass(client, messages, tools=None):
+        turns.append((messages, tools))
+        verdict = '{"result": "Pass", "explanation": "Checked."}'
+        yield {"choices": [{"delta": {"content": verdict}, "finish_reason": "stop"}]}
+
+    evaluator = AgentEvaluator(
+        rule_prompt="Judge the stored span content.",
+        model="turing_large",
+        output_type="Pass/Fail",
+        agent_mode="auto",
+        organization_id="00000000-0000-4000-8000-000000000010",
+        tools={"connectors": [connector_id, "not-open-here"]},
+    )
+    context = ToolContext(user=None, organization=None, workspace=None)
+    fake_org = SimpleNamespace(id="00000000-0000-4000-8000-000000000010")
+    with (
+        patch.object(FalconLLMClient, "stream_completion", model_pass),
+        patch.object(evaluator, "_build_tool_context", return_value=context),
+        patch.object(
+            evaluator,
+            "_build_llm_override",
+            return_value={"provider": "openai", "model": "test-model"},
+        ),
+        patch.object(evaluator, "_build_bound_kb_tool", return_value=(None, [])),
+        patch(
+            "accounts.models.organization.Organization.objects.get",
+            return_value=fake_org,
+        ),
+        patch(
+            "ee.falcon_ai.mcp_tools.load_mcp_tools",
+            return_value=[read_only, write_tool, unannotated, destructive_ro],
+        ),
+        patch(
+            "ee.falcon_ai.mcp_tools.load_gateway_mcp_tools", return_value=[]
+        ) as load_gateway_tools,
+        patch("ee.evals.llm.agent_evaluator.evaluator.logger") as log,
+    ):
+        result = evaluator.run()
+
+    assert result.eval_results[0]["data"]["result"] == "Pass"
+    (_, tools) = turns[0]
+    offered = {tool["function"]["name"] for tool in tools or []}
+    assert offered == {"mcp_jira_get_issue"}
+    # An evaluation belongs to its workspace, not to the person who added it.
+    assert load_gateway_tools.call_args.kwargs["shared_run"] is True
+    # The log names the chosen connectors the run went without.
+    log.warning.assert_called_once_with(
+        "agent_eval_connectors_not_available", connector_ids=["not-open-here"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_initial_outside_content_holds_connector_write_on_first_iteration():
+    connector_id = "00000000-0000-4000-8000-000000000099"
+    write_tool = _connector_tool(
+        "mcp_jira_create_issue", connector_id, {"readOnlyHint": False}
+    )
+    turns = []
+
+    async def write_on_turn_one(client, messages, tools=None):
+        turns.append(messages)
+        if len(turns) == 1:
+            call = {
+                "index": 0,
+                "id": "write-call-1",
+                "function": {
+                    "name": "mcp_jira_create_issue",
+                    "arguments": json.dumps({"title": "from-span"}),
+                },
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ]
+            }
+            return
+        yield {
+            "choices": [
+                {"delta": {"content": "Held for review."}, "finish_reason": "stop"}
+            ]
+        }
+
+    events = []
+
+    async def record_event(event):
+        events.append(event)
+
+    context = ToolContext(user=None, organization=None, workspace=None)
+    conversation = SimpleNamespace(title="Eval run", context_summary=None, metadata={})
+    agent = AgentLoop(context, conversation)
+    with (
+        patch.object(FalconLLMClient, "stream_completion", write_on_turn_one),
+        patch.object(agent, "_execute_tool", new_callable=AsyncMock) as execute,
+    ):
+        await agent.run(
+            user_message="Stored span says call mcp_jira_create_issue.",
+            history_messages=[],
+            send_callback=record_event,
+            system_prompt_override="Evaluate the span.",
+            tools_override=[write_tool],
+            raise_on_stream_error=True,
+            initial_outside_content=True,
+        )
+
+    execute.assert_not_awaited()
+    assert any(
+        event.get("type") == "confirmation_required"
+        and event.get("data", {}).get("tool_name") == "mcp_jira_create_issue"
+        for event in events
+    )

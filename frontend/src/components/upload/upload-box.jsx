@@ -61,7 +61,7 @@ export default function UploadBox({
     >
       <input {...getInputProps()} />
 
-      {placeholder || <Iconify icon="solar:cloud-upload-linear" width={28} />}
+      {placeholder || <Iconify icon="solar:cloud-upload-linear" width={25} />}
     </Box>
   );
 }

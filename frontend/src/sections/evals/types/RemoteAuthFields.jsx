@@ -36,7 +36,8 @@ export default function RemoteAuthFields({ form, set, shown, detail }) {
             color="text.secondary"
             sx={{ alignSelf: "center" }}
           >
-            {detail?.signing?.secret_set
+            {detail?.remote?.auth?.kind === "hmac" &&
+            detail.remote.url === form.url.trim()
               ? "Signed with the secret you copied when you saved it."
               : "Future AGI makes the signing secret when you save. You see it once."}
           </Typography>

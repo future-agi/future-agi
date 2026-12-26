@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sysdig-secure"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sysdig Secure"
 description: "Cloud and Kubernetes runtime security powered by Falco eBPF detection and vulnerability scanning."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.sysdig.com/en/docs/developer-tools/sysdig-rest-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.sysdig.com/en/docs/developer-tools/sysdig-rest-api/"

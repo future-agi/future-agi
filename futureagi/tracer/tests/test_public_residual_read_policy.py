@@ -25,6 +25,8 @@ from tracer.views import dashboard, eval_task, span_attributes, trace_session
 pytestmark = pytest.mark.unit
 ID = "00000000-0000-4000-8000-000000000001"
 PG_FAMILIES = ("tasks", "sessions", "session_picker", "dashboard_picker", "span_picker")
+# Families whose scope commits each statement on its own (release_after_statement).
+RELEASE_AFTER_STATEMENT = ("sessions", "session_picker")
 
 
 class StatementPostgres(FakePostgres):
@@ -93,6 +95,19 @@ def test_public_pg_read_uses_uncapped_scope(monkeypatch, family, outer):
 @pytest.mark.parametrize("failure", ["install", "statement", "restore"])
 def test_public_pg_failure_restores_and_propagates(monkeypatch, family, outer, failure):
     pg = StatementPostgres(outer=outer, failure=failure)
+    if failure == "restore" and not outer and family in RELEASE_AFTER_STATEMENT:
+        # Outside an outer transaction these scopes commit right after each
+        # statement. The timeout is transaction-local, so the commit restores
+        # it and no restore statement runs (one would replace the read's rows
+        # before the caller fetches them). A restore failure cannot happen.
+        assert run_pg_family(monkeypatch, family, pg) == "SELECT owned_metadata"
+        settings = [p for sql, p in pg.events if sql.startswith("SELECT set_config")]
+        assert settings == [("0",)]
+        assert pg.events.index(("SELECT owned_metadata", ())) + 1 == pg.events.index(
+            ("commit", None)
+        )
+        assert pg.timeout == "750ms" and not pg.in_atomic_block and not pg.wrappers
+        return
     with pytest.raises(DatabaseError):
         run_pg_family(monkeypatch, family, pg)
     assert pg.timeout == "750ms" and pg.in_atomic_block is outer and not pg.wrappers

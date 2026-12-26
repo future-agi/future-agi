@@ -69,8 +69,16 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if not $g.rateLimitRedis.existingSecret -}}
 {{- $errors = append $errors "omega.gateway.rateLimitRedis.existingSecret is required with omega.enabled: the Secret with the rate-limit Redis URL, so limits hold across replicas" -}}
 {{- end -}}
+{{- $revRedis := $g.authRevocationRedis | default dict -}}
+{{- if and ($revRedis.existingSecret | default "" | toString | trim) (not ($revRedis.key | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.gateway.authRevocationRedis.key is required when omega.gateway.authRevocationRedis.existingSecret is set" -}}
+{{- end -}}
 {{- if and $g.upstreamCa.existingSecret $g.upstreamCa.existingConfigMap -}}
 {{- $errors = append $errors "omega.gateway.upstreamCa: set existingSecret or existingConfigMap, not both" -}}
+{{- end -}}
+{{- $internalToken := $o.internalToken | default dict -}}
+{{- if and ($internalToken.existingSecret | default "" | toString | trim) (not ($internalToken.secretKey | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.internalToken.secretKey is required when omega.internalToken.existingSecret is set" -}}
 {{- end -}}
 {{- $exchange := include "futureagi.omega.exchangeUrl" . -}}
 {{- if not $exchange -}}
@@ -108,6 +116,19 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- end -}}
 {{- if not (include "futureagi.omega.allowedOrigins" .) -}}
 {{- $errors = append $errors "omega.gateway.console.enabled needs the UI origin (urls.app, ingress.app.host, gatewayApi.app.host or omega.gateway.allowedOrigins): the Console may be framed only by it" -}}
+{{- end -}}
+{{- if and $g.console.staticDir (not (hasPrefix "/" ($g.console.staticDir | toString))) -}}
+{{- $errors = append $errors "omega.gateway.console.staticDir must be an absolute path" -}}
+{{- end -}}
+{{- $cb := $g.console.bundleImage | default dict -}}
+{{- if $cb.repository -}}
+{{- if and (not $cb.tag) (not $cb.digest) -}}
+{{- $errors = append $errors "omega.gateway.console.bundleImage needs tag or digest when repository is set" -}}
+{{- end -}}
+{{- $src := $cb.sourceDir | default "/srv/omega-console" | toString -}}
+{{- if not (hasPrefix "/" $src) -}}
+{{- $errors = append $errors "omega.gateway.console.bundleImage.sourceDir must be an absolute path" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

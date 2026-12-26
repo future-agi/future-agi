@@ -50,8 +50,8 @@ export const SEGMENTED_SX = {
     gap: 0.5,
   },
   "& .Mui-selected": {
-    color: "primary.main !important",
-    bgcolor: (t) => `${t.palette.primary.main}14 !important`,
+    color: "text.primary",
+    bgcolor: "action.selected",
   },
 };
 
@@ -84,11 +84,11 @@ export function SummaryViewToggle() {
       sx={SEGMENTED_SX}
     >
       <ToggleButton value="overview">
-        <Iconify icon="mdi:view-dashboard-outline" width={16} />
+        <Iconify icon="solar:widget-linear" width={14} />
         Overview
       </ToggleButton>
       <ToggleButton value="workbench">
-        <Iconify icon="mdi:table-pivot" width={16} />
+        <Iconify icon="solar:table-linear" width={14} />
         Workbench
       </ToggleButton>
     </ToggleButtonGroup>
@@ -117,8 +117,8 @@ function AskFalconButton({ questions, context }) {
     <>
       <Button
         variant="outlined"
-        startIcon={<Iconify icon="mdi:creation-outline" />}
-        endIcon={<Iconify icon="mdi:chevron-down" width={18} />}
+        startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         onClick={(e) => setAnchor(e.currentTarget)}
       >
         Ask Falcon
@@ -141,7 +141,7 @@ function AskFalconButton({ questions, context }) {
         {questions.map((q) => (
           <MenuItem key={q} onClick={() => ask(q)}>
             <ListItemIcon>
-              <Iconify icon="mdi:message-question-outline" width={18} />
+              <Iconify icon="solar:question-circle-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               {q}
@@ -151,7 +151,7 @@ function AskFalconButton({ questions, context }) {
         <Divider />
         <MenuItem onClick={() => ask("")}>
           <ListItemIcon>
-            <Iconify icon="mdi:pencil-outline" width={18} />
+            <Iconify icon="solar:pen-2-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Ask your own question
@@ -338,7 +338,7 @@ const ExperimentBarSummaryRightSection = ({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="mdi:pin-outline" width={16} />}
+                icon={<Iconify icon="solar:flag-linear" width={14} />}
                 label={`Compare with dataset baseline ${datasetBaseline.label}`}
                 clickable
                 onClick={() =>

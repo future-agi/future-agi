@@ -49,6 +49,7 @@ class HarnessRunReportUseCaseSerializer(serializers.Serializer):
     trials = serializers.IntegerField()
     pass_1 = serializers.FloatField(allow_null=True)
     pass_k = serializers.FloatField(allow_null=True)
+    pass_k_excluded = serializers.IntegerField()
 
 
 class HarnessRunReportScenarioSerializer(serializers.Serializer):

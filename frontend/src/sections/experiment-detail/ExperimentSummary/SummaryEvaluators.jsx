@@ -24,6 +24,12 @@ import axios, { endpoints } from "src/utils/axios";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useEvalsList } from "src/sections/evals/hooks/useEvalsList";
 import { useEvalVersions } from "src/sections/evals/hooks/useEvalVersions";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+
+const VIEWER_REASON =
+  "Viewers can't add or run summary evaluators. Ask a workspace admin for Member access.";
 
 const api = () => endpoints.develop.experiment;
 const readResult = async (url, signal) =>
@@ -33,6 +39,10 @@ const message = (error) =>
 
 function SummaryEvaluatorPanel({ experimentId, runIds }) {
   const client = useQueryClient();
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role])
+    : true;
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
   const [name, setName] = useState("");
@@ -140,9 +150,11 @@ function SummaryEvaluatorPanel({ experimentId, runIds }) {
       {evaluate.isError && (
         <Alert severity="error">{message(evaluate.error)}</Alert>
       )}
-      <Button onClick={() => setAdding(!adding)}>
-        {adding ? "Cancel addition" : "Add summary evaluator"}
-      </Button>
+      <ViewerLock locked={!canWrite} title={VIEWER_REASON}>
+        <Button disabled={!canWrite} onClick={() => setAdding(!adding)}>
+          {adding ? "Cancel addition" : "Add summary evaluator"}
+        </Button>
+      </ViewerLock>
       {adding && (
         <Stack component="form" spacing={2} onSubmit={submit}>
           <Typography variant="body2">
@@ -309,22 +321,27 @@ function SummaryEvaluatorPanel({ experimentId, runIds }) {
                               score.status === "failed" ||
                               score.publication_pending ||
                               score.error_code === "dispatch_failed") && (
-                              <Button
-                                disabled={evaluate.isPending}
-                                onClick={() =>
-                                  evaluate.mutate({
-                                    runId,
-                                    bindingId: binding.id,
-                                    retryFailed: score?.status === "failed",
-                                  })
-                                }
+                              <ViewerLock
+                                locked={!canWrite}
+                                title={VIEWER_REASON}
                               >
-                                {score?.status === "failed"
-                                  ? "Retry failed"
-                                  : score
-                                    ? "Retry scheduling"
-                                    : "Evaluate"}
-                              </Button>
+                                <Button
+                                  disabled={evaluate.isPending || !canWrite}
+                                  onClick={() =>
+                                    evaluate.mutate({
+                                      runId,
+                                      bindingId: binding.id,
+                                      retryFailed: score?.status === "failed",
+                                    })
+                                  }
+                                >
+                                  {score?.status === "failed"
+                                    ? "Retry failed"
+                                    : score
+                                      ? "Retry scheduling"
+                                      : "Evaluate"}
+                                </Button>
+                              </ViewerLock>
                             )}
                           </Stack>
                         )}

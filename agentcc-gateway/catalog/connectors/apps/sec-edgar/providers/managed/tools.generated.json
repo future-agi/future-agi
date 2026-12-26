@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_edgar_submissions",
-      "title": "List SEC EDGAR edgar submissions",
+      "title": "List SEC EDGAR submissions",
       "description": "Retrieve a paginated list of edgar submissions from SEC EDGAR.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_edgar_submission",
-      "title": "Get SEC EDGAR edgar submission",
-      "description": "Fetch full details for one SEC EDGAR edgar submission by cik.",
+      "title": "Get SEC EDGAR submission",
+      "description": "Fetch full details for one SEC EDGAR submission by cik.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,8 +72,8 @@
     },
     {
       "name": "search_edgar_submissions",
-      "title": "Search SEC EDGAR edgar submissions",
-      "description": "Search and filter SEC EDGAR edgar submissions by query criteria.",
+      "title": "Search SEC EDGAR submissions",
+      "description": "Search and filter SEC EDGAR submissions by query criteria.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,

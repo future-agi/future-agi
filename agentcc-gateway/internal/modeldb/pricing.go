@@ -21,6 +21,9 @@ type PricingInfo struct {
 	writeRate                                       *float64
 	hourWriteRate                                   *float64
 	tiers                                           []promptTier
+	// reasoningRate is the reasoning-token price a dated row sets; 0 when
+	// no row is in force.
+	reasoningRate float64
 
 	// Prices in the units the non-token endpoints are billed in.
 	InputPerQuery       float64 `json:"input_per_query,omitempty"`   // rerank: per search unit

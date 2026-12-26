@@ -2,8 +2,10 @@ import pytest
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
+from model_hub.services.row_activity_writes import RowActivityQuerySet
 
 
 class _SuccessfulResourceCallLog:
@@ -201,6 +203,92 @@ def test_add_rows_from_existing_rejects_other_workspace_source(
             "column_mapping": {
                 str(source_input.id): str(target_input.id),
             },
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert Row.objects.filter(dataset=target_dataset, deleted=False).count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("num_rows", "expected_values"),
+    [
+        (2, ["row 0", "row 1"]),
+        (10, ["row 0", "row 1", "row 2"]),
+        (None, ["row 0", "row 1", "row 2"]),
+    ],
+)
+def test_add_rows_from_existing_imports_first_num_rows_by_order(
+    auth_client, dataset_factory, monkeypatch, num_rows, expected_values
+):
+    source_dataset, source_input, _source_output = dataset_factory(
+        "Existing rows limit source"
+    )
+    target_dataset, target_input, _target_output = dataset_factory(
+        "Existing rows limit target"
+    )
+    # Created out of order so the import has to follow ``order``.
+    add_row(source_dataset, {source_input: "row 2"}, order=2)
+    add_row(source_dataset, {source_input: "row 0"}, order=0)
+    add_row(source_dataset, {source_input: "row 1"}, order=1)
+    add_row(target_dataset, {target_input: "already here"}, order=0)
+    usage_calls = []
+
+    def record_usage(*args, **kwargs):
+        usage_calls.append((args, kwargs))
+        return _SuccessfulResourceCallLog()
+
+    monkeypatch.setattr(
+        "model_hub.views.datasets.add_rows.existing_dataset."
+        "log_and_deduct_cost_for_resource_request",
+        record_usage,
+    )
+    payload = {
+        "source_dataset_id": str(source_dataset.id),
+        "column_mapping": {str(source_input.id): str(target_input.id)},
+    }
+    if num_rows is not None:
+        payload["num_rows"] = num_rows
+
+    response = auth_client.post(
+        f"/model-hub/develops/{target_dataset.id}/add_rows_from_existing_dataset/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["result"]["rows_added"] == len(expected_values)
+    assert [kwargs["config"] for _args, kwargs in usage_calls] == [
+        {"total_rows": len(expected_values) + 1}
+    ]
+    imported_rows = Row.objects.filter(
+        dataset=target_dataset, deleted=False, order__gt=0
+    ).order_by("order")
+    assert [
+        Cell.objects.get(row=row, column=target_input).value for row in imported_rows
+    ] == expected_values
+
+
+@pytest.mark.django_db
+def test_add_rows_from_existing_rejects_num_rows_below_one(
+    auth_client, dataset_factory
+):
+    source_dataset, source_input, _source_output = dataset_factory(
+        "Existing rows zero source"
+    )
+    target_dataset, target_input, _target_output = dataset_factory(
+        "Existing rows zero target"
+    )
+    add_row(source_dataset, {source_input: "source"}, order=0)
+
+    response = auth_client.post(
+        f"/model-hub/develops/{target_dataset.id}/add_rows_from_existing_dataset/",
+        {
+            "source_dataset_id": str(source_dataset.id),
+            "column_mapping": {str(source_input.id): str(target_input.id)},
+            "num_rows": 0,
         },
         format="json",
     )
@@ -437,3 +525,130 @@ def test_add_as_new_rejects_columns_outside_source_before_usage_or_creation(
         organization=organization,
         deleted=False,
     ).exists()
+
+
+@pytest.fixture
+def recommended(monkeypatch):
+    """The datasets a model was asked about; no model answers in this test."""
+    names = []
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.get_recommendations",
+        lambda dataset: names.append(dataset.name),
+    )
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
+        lambda *args, **kwargs: _SuccessfulResourceCallLog(),
+    )
+    return names
+
+
+def _left_behind(name):
+    return Dataset.all_objects.filter(name=name).exists()
+
+
+def _experiment_run(dataset, answer_column, base_column):
+    experiment = ExperimentsTable.no_workspace_objects.create(
+        name=f"{dataset.name} experiment",
+        dataset=dataset,
+        column=base_column,
+        status=StatusType.COMPLETED.value,
+        prompt_config=[],
+    )
+    run = ExperimentDatasetTable.no_workspace_objects.create(
+        name="Plain bot", experiment=experiment, status=StatusType.COMPLETED.value
+    )
+    run.columns.add(answer_column)
+    experiment.experiments_datasets.add(run)
+    return run
+
+
+def _copy_run(auth_client, run, column, name):
+    return auth_client.post(
+        "/model-hub/develops/add-as-new/",
+        {
+            "dataset_id": str(run.id),
+            "name": name,
+            "columns": {str(column.id): "answer"},
+        },
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+def test_a_run_that_cannot_be_copied_leaves_no_dataset_behind(
+    auth_client, dataset_factory, recommended
+):
+    """Experiments made today have no base column, and the copy needs one."""
+    dataset, _input_column, answer = dataset_factory("Endpoint comparison")
+    add_row(dataset, {answer: "Hello"})
+    run = _experiment_run(dataset, answer, base_column=None)
+
+    response = _copy_run(auth_client, run, answer, "Copy of a run")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert not _left_behind("Copy of a run")
+    assert recommended == []
+
+
+@pytest.mark.django_db
+def test_a_run_of_an_older_experiment_still_copies(
+    auth_client, dataset_factory, recommended
+):
+    dataset, input_column, answer = dataset_factory("Prompt comparison")
+    add_row(dataset, {answer: "Hello"})
+    run = _experiment_run(dataset, answer, base_column=input_column)
+
+    response = _copy_run(auth_client, run, answer, "Copy of an older run")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    copied = Cell.objects.get(dataset_id=response.json()["result"]["dataset_id"])
+    assert (copied.column.name, copied.value) == ("answer", "Hello")
+    assert recommended == ["Copy of an older run"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["add-as-new", "clone-dataset"])
+def test_a_copy_that_fails_on_a_later_row_leaves_nothing_behind(
+    auth_client, dataset_factory, recommended, monkeypatch, route
+):
+    dataset, input_column, _output_column = dataset_factory("Copied source")
+    add_row(dataset, {input_column: "first"}, order=0)
+    add_row(dataset, {input_column: "second"}, order=1)
+
+    def copy(name):
+        path, body = {
+            "add-as-new": (
+                "add-as-new/",
+                {
+                    "dataset_id": str(dataset.id),
+                    "name": name,
+                    "columns": {str(input_column.id): "question"},
+                },
+            ),
+            "clone-dataset": (
+                f"clone-dataset/{dataset.id}/",
+                {"new_dataset_name": name},
+            ),
+        }[route]
+        return auth_client.post(f"/model-hub/develops/{path}", body, format="json")
+
+    whole = copy("Whole copy")
+    assert whole.status_code == status.HTTP_200_OK, whole.content
+    values = Cell.objects.filter(dataset_id=whole.json()["result"]["dataset_id"])
+    assert set(values.values_list("value", flat=True)) == {"first", "second"}
+
+    write_cells = RowActivityQuerySet.bulk_create
+    written = []
+
+    def fail_on_the_second_row(self, *args, **kwargs):
+        written.append(True)
+        if len(written) == 2:
+            raise RuntimeError("The database is gone")
+        return write_cells(self, *args, **kwargs)
+
+    monkeypatch.setattr(RowActivityQuerySet, "bulk_create", fail_on_the_second_row)
+    failed = copy("Half a copy")
+
+    assert failed.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert len(written) == 2
+    assert not _left_behind("Half a copy")

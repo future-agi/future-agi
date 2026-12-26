@@ -18,6 +18,7 @@ func TestTenantSpecificRESTAppsRequireAndValidateHostSelector(t *testing.T) {
 		appID      string
 		hostHeader string
 		validHost  string
+		alsoValid  []string
 		badHosts   []string
 		headers    map[string]string
 	}{
@@ -52,29 +53,33 @@ func TestTenantSpecificRESTAppsRequireAndValidateHostSelector(t *testing.T) {
 		{
 			appID:      "elasticsearch",
 			hostHeader: "X-Elasticsearch-URL",
-			validHost:  "https://cluster1.es.io",
-			badHosts:   []string{"http://cluster1.es.io", "https://127.0.0.1", "https://evil.test"},
+			validHost:  "https://es.acme-corp.com",
+			alsoValid:  []string{"https://cluster1.es.io"},
+			badHosts:   []string{"http://es.acme-corp.com", "https://127.0.0.1", "https://169.254.169.254", "https://es.acme-corp.com/path", "https://your-cluster.es.io", "https://es"},
 			headers:    map[string]string{"Authorization": "ApiKey es-key-12345"},
 		},
 		{
 			appID:      "ghost-cms",
 			hostHeader: "X-Ghost-Site-URL",
-			validHost:  "https://blog.ghost.io",
-			badHosts:   []string{"http://blog.ghost.io", "https://127.0.0.1", "https://evil.test"},
+			validHost:  "https://blog.acme-corp.com",
+			alsoValid:  []string{"https://blog.ghost.io"},
+			badHosts:   []string{"http://blog.acme-corp.com", "https://127.0.0.1", "https://169.254.169.254", "https://blog.acme-corp.com/path", "https://your-publication.ghost.io"},
 			headers:    map[string]string{"Authorization": "Ghost ghost-jwt-12345"},
 		},
 		{
 			appID:      "metabase",
 			hostHeader: "X-Metabase-URL",
-			validHost:  "https://acme.metabaseapp.com",
-			badHosts:   []string{"http://acme.metabaseapp.com", "https://169.254.169.254", "https://evil.test"},
+			validHost:  "https://bi.acme-corp.com",
+			alsoValid:  []string{"https://acme.metabaseapp.com"},
+			badHosts:   []string{"http://bi.acme-corp.com", "https://169.254.169.254", "https://10.0.0.1", "https://bi.acme-corp.com/path", "https://your-workspace.metabaseapp.com"},
 			headers:    map[string]string{"x-api-key": "mb-key-12345"},
 		},
 		{
 			appID:      "woocommerce",
 			hostHeader: "X-WooCommerce-Store-URL",
-			validHost:  "https://shop.woocommerce.com",
-			badHosts:   []string{"http://shop.woocommerce.com", "https://127.0.0.1", "https://evil.test"},
+			validHost:  "https://shop.acme-goods.com",
+			alsoValid:  []string{"https://store.acme-goods.co.uk"},
+			badHosts:   []string{"http://shop.acme-goods.com", "https://127.0.0.1", "https://169.254.169.254", "https://shop.acme-goods.com/path", "https://your-store.woocommerce.com", "https://shop"},
 			headers:    map[string]string{"Authorization": "Bearer wc-tok-12345"},
 		},
 	}
@@ -109,6 +114,16 @@ func TestTenantSpecificRESTAppsRequireAndValidateHostSelector(t *testing.T) {
 			}
 			if cred.host.origin != tc.validHost {
 				t.Fatalf("%s host origin = %q, want %q", tc.appID, cred.host.origin, tc.validHost)
+			}
+			for _, good := range tc.alsoValid {
+				reqGood := httptest.NewRequest(http.MethodPost, "https://connectors.test/"+tc.appID+"/mcp", nil)
+				reqGood.Header.Set(tc.hostHeader, good)
+				for k, v := range tc.headers {
+					reqGood.Header.Set(k, v)
+				}
+				if cred, ch := spec.extract(reqGood); ch != nil || cred == nil || cred.host == nil || cred.host.origin != good {
+					t.Fatalf("%s host %q should be accepted: cred=%v ch=%+v", tc.appID, good, cred, ch)
+				}
 			}
 
 			// Missing host header is refused.

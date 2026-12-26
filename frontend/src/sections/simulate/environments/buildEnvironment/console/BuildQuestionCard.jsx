@@ -12,6 +12,7 @@ import {
 import StatusBadge from "src/components/status-badge";
 import SecretField from "../../buildDrawer/forms/shared/SecretField";
 import { SECRET_VAR_NAME_RE } from "src/api/simulate-environments/conversationProjection";
+import { replayBlockProps } from "src/utils/replay-block";
 import { BUILD_QUESTION_COPY as C } from "../../workspace/workspace.constants";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -420,6 +421,7 @@ export default function BuildQuestionCard({
               {question.subject}
             </Typography>
             <TextField
+              {...replayBlockProps()}
               fullWidth
               size="small"
               value={envValue}

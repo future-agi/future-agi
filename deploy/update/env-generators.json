@@ -2,7 +2,12 @@
   "schema_version": 1,
   "generators": [
     {
-      "variables": ["SECRET_KEY", "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "CH_PASSWORD"],
+      "variables": [
+        "SECRET_KEY",
+        "PG_PASSWORD",
+        "MINIO_ROOT_PASSWORD",
+        "CH_PASSWORD"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
@@ -11,22 +16,63 @@
       "reason": "The installer generates these only for a fresh installation; retained credentials must not be rotated on update."
     },
     {
-      "variables": ["INTEGRATION_ENCRYPTION_KEY"],
+      "variables": [
+        "INTEGRATION_ENCRYPTION_KEY"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_fernet_key",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills an absent Fernet key without replacing an existing key."
+      "reason": "The installer fills an absent Fernet key on fresh installs and on Distributed without replacing an existing key; an existing Standalone install without one in .env keeps the key deploy/standalone/bin/start stores on its data volume."
     },
     {
-      "variables": ["AGENTCC_WEBHOOK_SECRET", "REDIS_PASSWORD", "CODE_EXECUTOR_API_TOKEN"],
+      "variables": [
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "replace_published_gateway_tokens",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer generates both on fresh installs; on any install the installer and bin/update apply (deploy/update/gateway_tokens.py) replace a value the LLM gateway refuses (a CHANGEME- placeholder, one containing a default published in this repository, or empty on Distributed, where Compose falls back to the published default) with 64 hex characters. Nothing but .env keeps either value, so the app and the gateway take the new one at their next start; operator values are preserved."
+    },
+    {
+      "variables": [
+        "AGENTCC_WEBHOOK_SECRET",
+        "REDIS_PASSWORD",
+        "CODE_EXECUTOR_API_TOKEN",
+        "FI_COLLECTOR_ADMIN_TOKEN"
+      ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_secret",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills absent webhook, code-executor and Standalone Redis credentials; existing values are retained."
+      "reason": "The installer fills absent webhook, code-executor, collector-admin and Standalone Redis credentials; existing values are retained."
+    },
+    {
+      "variables": [
+        "FI_API_SECRET_PEPPER"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "rotate_published_api_secret_pepper",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer generates FI_API_SECRET_PEPPER on fresh installs, and on upgrades (together with bin/update apply via deploy/update/pepper.py) replaces an unset, empty, published-default, or CHANGEME- pepper while moving the previous value into FI_API_SECRET_PEPPERS_RETIRED; custom operator peppers are preserved."
+    },
+    {
+      "variables": [
+        "AGENTCC_MCP_STATE_KEYS"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "prepare_mcp_state_keys",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer and bin/update apply (deploy/update/mcp_state_keys.py) fill an absent or empty state key list with 64 hex characters without rotating configured keys."
     }
   ]
 }

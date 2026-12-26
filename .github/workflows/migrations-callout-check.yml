@@ -28,6 +28,7 @@ jobs:
   self-test:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +38,7 @@ jobs:
 
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       (github.event_name == 'pull_request' &&
        github.base_ref == 'main' && startsWith(github.head_ref, 'release-please--')) ||

@@ -49,7 +49,7 @@ def archive_bytes(contents=None):
 class Daemon(ProcessSupervisor):
     """Daemon model, not an accept-all proof/backup stub. Archives use real children."""
 
-    def __init__(self, root, profiles=()):
+    def __init__(self, root, profiles=(), *, include_code_executor=False):
         super().__init__(AutomationPolicy(probe_timeout_seconds=90), docker_context='test-backup',
                          environment={'PATH': os.defpath}, grace_seconds=0.05)
         self.root, self.project = root, 'test-backup'
@@ -61,7 +61,7 @@ class Daemon(ProcessSupervisor):
                        'clickhouse': 'sha256:' + 'c' * 64}
         if 'ml' in profiles:
             self.images['serving'] = 'sha256:' + 'd' * 64
-        if 'sandbox' in profiles:
+        if include_code_executor or 'sandbox' in profiles:
             self.images['code-executor'] = 'sha256:' + 'e' * 64
         for key in backup.VOLUMES:
             name = self.project + '_' + key
@@ -73,7 +73,14 @@ class Daemon(ProcessSupervisor):
             env = dict(backup.LOCAL_ENV) if service == 'app' else {}
             if service == 'postgres':
                 env['PGDATA'] = '/var/lib/postgresql/data'
-            self.model['services'][service] = {'image': image, 'environment': env}
+            svc_model = {'image': image, 'environment': env}
+            host_cfg = {'RestartPolicy': {'Name': 'unless-stopped'}}
+            if service == 'code-executor' and include_code_executor and not profiles:
+                svc_model['tmpfs'] = ['/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700',
+                                      '/tmp:rw,nosuid,nodev,mode=1777']
+                host_cfg['Tmpfs'] = {'/sandbox/scripts': 'rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700',
+                                     '/tmp': 'rw,nosuid,nodev,mode=1777'}
+            self.model['services'][service] = svc_model
             cid = str(index) * 64
             mounts = [dict(Type='volume', Name=self.project + '_' + key,
                            Source=self.volumes[self.project + '_' + key]['Mountpoint'], Destination=target, RW=True)
@@ -84,7 +91,7 @@ class Daemon(ProcessSupervisor):
                 dict(type=m['Type'], source=m['Name'][len(self.project) + 1:] if m['Type'] == 'volume' else m['Source'],
                      target=m['Destination'], read_only=not m['RW']) for m in mounts]
             self.containers[cid] = dict(Id=cid, Image=image, Name='/' + service, Created='2026-10-27T00:00:00Z',
-                RestartCount=0, Mounts=mounts, HostConfig={'RestartPolicy': {'Name': 'unless-stopped'}},
+                RestartCount=0, Mounts=mounts, HostConfig=host_cfg,
                 Config={'Env': [k + '=' + v for k, v in env.items()], 'Labels': {
                     'com.docker.compose.project': self.project, 'com.docker.compose.service': service,
                     'com.docker.compose.oneoff': 'False', 'com.docker.compose.project.working_dir': str(root),
@@ -376,6 +383,45 @@ class BackupTests(unittest.TestCase):
         self.daemon.containers['4' * 64]['Mounts'].append({'Type': 'volume', 'Name': 'custom'})
         with self.assertRaises(backup.BackupError):
             self.capture(profiles=('ml', 'sandbox'))
+
+    def test_default_code_executor_tmpfs_is_quiesced_restarted_and_verified(self):
+        self.daemon = Daemon(self.root, include_code_executor=True)
+        self.install.runner = self.daemon
+        self.binding = self.capture()
+        self.adapter = self.make_adapter()
+        result = self.adapter.run_quiesced(self.expected, self.proof_dir) if False else self.run_backup()
+        self.assertTrue(result)
+        stops = [c[-1] for c in self.mutation_calls() if c[0] == 'stop']
+        starts = [c[-1] for c in self.mutation_calls() if c[0] == 'start']
+        ce_cid = self.daemon.find('code-executor')['Id']
+        self.assertIn(ce_cid, stops)
+        self.assertIn(ce_cid, starts)
+
+        # Verify abort_quiescence restarts code-executor when archiving fails mid-quiescence.
+        self.daemon = Daemon(self.root, include_code_executor=True)
+        self.install.runner = self.daemon
+        self.binding = self.capture()
+        self.adapter = self.make_adapter()
+        for existing in list(self.proof_dir.iterdir()):
+            existing.unlink()
+        self.expected = replace(self.expected, attempt_id='a' * 32)
+        with mock.patch.object(self.adapter, '_archive', side_effect=SystemExit),                 mock.patch.object(self.adapter, '_restart', side_effect=SystemExit):
+            with self.assertRaises(backup.BackupError):
+                self.run_backup()
+        self.daemon.calls.clear()
+        recovery = self.make_adapter().recover_availability(self.expected)
+        self.assertEqual(recovery.state, 'failed_available')
+        self.assertTrue(self.daemon.find('code-executor')['State']['Running'])
+
+        # Missing/altered tmpfs or unexpected mount on code-executor must refuse.
+        saved_tmpfs = copy.deepcopy(self.daemon.containers[ce_cid]['HostConfig']['Tmpfs'])
+        del self.daemon.containers[ce_cid]['HostConfig']['Tmpfs']['/tmp']
+        with self.assertRaises(backup.BackupError):
+            self.capture()
+        self.daemon.containers[ce_cid]['HostConfig']['Tmpfs'] = saved_tmpfs
+        self.daemon.containers[ce_cid]['Mounts'].append({'Type': 'volume', 'Name': 'custom'})
+        with self.assertRaises(backup.BackupError):
+            self.capture()
 
     def test_file_symlink_hardlink_and_mutated_config_are_not_copied(self):
         env = self.root / '.env'

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pigment"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pigment"
 description: "Enterprise planning platform unifying FP&A models, workforce plans, and revenue forecasts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://community.pigment.com/api-documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://community.pigment.com/api-documentation"

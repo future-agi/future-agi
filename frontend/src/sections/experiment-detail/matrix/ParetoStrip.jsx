@@ -195,7 +195,7 @@ function PointLabels({
             x={bv.x}
             y={bv.y + 21}
             textAnchor="middle"
-            fontSize={11}
+            fontSize={10}
             fontWeight={600}
             fill={theme.palette.status?.success?.onSolid ?? theme.palette.common.white}
           >
@@ -223,7 +223,7 @@ function PointLabels({
               x={l.x}
               y={l.y}
               textAnchor={l.anchor}
-              fontSize={11}
+              fontSize={10}
               fontWeight={highlighted === p.id ? 700 : 600}
               fill="currentColor"
             >
@@ -274,8 +274,8 @@ function CompactStrip({ model, summary, extraSentence, x, onToggle }) {
       }}
     >
       <Iconify
-        icon="mdi:chart-scatter-plot"
-        width={20}
+        icon="solar:graph-up-linear"
+        width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -301,7 +301,7 @@ function CompactStrip({ model, summary, extraSentence, x, onToggle }) {
         size="small"
         variant="outlined"
         color="inherit"
-        startIcon={<Iconify icon="mdi:chart-scatter-plot" width={16} />}
+        startIcon={<Iconify icon="solar:graph-up-linear" width={14} />}
         onClick={onToggle}
         sx={{ typography: "s2", whiteSpace: "nowrap", flexShrink: 0 }}
       >
@@ -511,7 +511,7 @@ const ParetoStrip = ({
                 ticks={xTicks}
                 interval={0}
                 tickFormatter={xTick(x)}
-                tick={{ fontSize: 11, fill: tickColor }}
+                tick={{ fontSize: 10, fill: tickColor }}
                 axisLine={{ stroke: theme.palette.divider }}
                 tickLine={false}
                 allowDataOverflow
@@ -523,7 +523,7 @@ const ParetoStrip = ({
                 domain={[yMin, yMax]}
                 ticks={yTicks}
                 tickFormatter={(v) => `${v}%`}
-                tick={{ fontSize: 11, fill: tickColor }}
+                tick={{ fontSize: 10, fill: tickColor }}
                 axisLine={false}
                 tickLine={false}
                 width={44}
@@ -592,7 +592,7 @@ const ParetoStrip = ({
               onClick={(e) => setMenu(e.currentTarget)}
               sx={{ p: 0.5 }}
             >
-              <Iconify icon="mdi:dots-horizontal" width={18} />
+              <Iconify icon="solar:menu-dots-bold" width={16} />
             </IconButton>
           </CustomTooltip>
           <Button
@@ -707,7 +707,7 @@ const ParetoStrip = ({
             <span>
               <MenuItem disabled sx={{ typography: "s2", pl: 3 }}>
                 <ListItemIcon>
-                  <Iconify icon="mdi:lock-outline" width={14} />
+                  <Iconify icon="solar:lock-linear" width={13} />
                 </ListItemIcon>
                 Any eval
               </MenuItem>

@@ -1,5 +1,7 @@
 import math
 from collections import defaultdict
+from collections.abc import Callable
+from functools import partial
 from typing import cast
 
 import structlog
@@ -16,9 +18,10 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import QueryDict
+from django.http import Http404, QueryDict
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
@@ -29,17 +32,32 @@ from accounts.stream_access import (
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
+from agentcc.request_log_scope import OrganizationRequestLogScopeMixin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.serializers.request_log import (
     AgentccRequestLogDetailSerializer,
     AgentccRequestLogMetadataValuesResponseSerializer,
     AgentccRequestLogMetadataValuesSerializer,
     AgentccRequestLogSerializer,
+    AgentccRequestVolumeQuerySerializer,
+    AgentccRequestVolumeResponseSerializer,
+    AgentccRequestVolumeSerializer,
+    AgentccRunListResponseSerializer,
+    AgentccRunSerializer,
     AgentccSessionSerializer,
 )
 from agentcc.serializers.request_queries import (
     GatewayRequestLogQuerySerializer,
     GatewayRequestLogStatusQuerySerializer,
+    GatewayRunQuerySerializer,
+)
+from agentcc.services.analytics import (
+    ChartWindowTooLarge,
+    InvalidGranularity,
+    check_volume_window,
+    get_request_volume,
+    parse_time_zone,
+    parse_volume_time_range,
 )
 from agentcc.services.cost_pricing import (
     COST_SOURCE_UNPRICED,
@@ -48,10 +66,24 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.provider_label import MANAGED, is_managed_label
+from agentcc.services.request_log_facts import (
+    DENIED,
+    agent_q,
+    error_category_q,
+    error_class_q,
+    policy_variant_q,
+    within_own_period,
+)
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
+from agentcc.services.request_log_runs import (
+    count_unrecorded,
+    describe_runs,
+    group_runs,
+)
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import ExtendedPageNumberPagination
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +130,16 @@ def _metadata_matches_any(key, values):
     return match
 
 
+# Filters on the gateway's own facts about a request, by query parameter.
+_FACT_FILTERS: dict[str, Callable[..., Q]] = {
+    "agent_id": partial(agent_q, "agent_id"),
+    "step": partial(agent_q, "step"),
+    "error_class": error_class_q,
+    "error_category": error_category_q,
+    "policy_variant": policy_variant_q,
+}
+
+
 def _apply_search(queryset, raw_query):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
@@ -114,7 +156,12 @@ def _apply_search(queryset, raw_query):
     )
 
 
-class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelViewSet):
+class _RunPagination(ExtendedPageNumberPagination):
+    page_size = 50
+    max_page_size = 100
+
+
+class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccRequestLogSerializer
     queryset = AgentccRequestLog.no_workspace_objects.all()
@@ -138,6 +185,43 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
     def get_queryset(self):
         queryset = super().get_queryset()
         return self._apply_filters(queryset)
+
+    def _apply_fact_filters(self, queryset, params):
+        """Filters on what the gateway recorded about a request (request_log_facts).
+
+        A run names few of an organization's requests, which the metadata index
+        finds, and so do the tool calls the gateway refused. Any other value can
+        name a large part of them, so it needs a start time or a run: counting it
+        over the whole history would read most of the table.
+        """
+        # The volume strip reads its own window, a session its own requests.
+        bounded = getattr(self, "action", None) in (
+            "volume",
+            "session_detail",
+        ) or bool(parse_datetime(params.get("started_after") or ""))
+        few = False
+        raw_run_ids = params.get("run_id")
+        if raw_run_ids:
+            few = True
+            run_ids = _parse_csv(raw_run_ids)
+            # Only separators name no run, which is not the same as no filter.
+            queryset = (
+                queryset.filter(agent_q("run_id", run_ids))
+                if run_ids
+                else queryset.none()
+            )
+        for name, matching in _FACT_FILTERS.items():
+            values = _parse_csv(params.get(name))
+            if not values:
+                continue
+            if name == "error_category" and set(values) == {DENIED}:
+                few = True
+            elif not bounded and not raw_run_ids:
+                raise ValueError(
+                    f"Choose a start time (started_after) to filter by {name}."
+                )
+            queryset = queryset.filter(matching(values))
+        return within_own_period(queryset) if few and not bounded else queryset
 
     def _apply_filters(self, queryset):
         """Apply all supported query param filters."""
@@ -167,7 +251,14 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
 
         providers = _parse_csv(params.get("provider"))
         if providers:
-            queryset = queryset.filter(provider__in=providers)
+            provider_match = Q(provider__in=providers)
+            # The console names a managed call's provider by this label; the
+            # row itself stores the upstream's id.
+            if any(is_managed_label(provider) for provider in providers):
+                provider_match |= _metadata_matches_any("billing_mode", [MANAGED])
+            queryset = queryset.filter(provider_match)
+
+        queryset = self._apply_fact_filters(queryset, params)
 
         for tag in RequestLogTag:
             values = _parse_csv(params.get(tag.value))
@@ -185,6 +276,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         if account_pool_ids:
             queryset = queryset.filter(
                 _metadata_matches_any("account_pool_id", account_pool_ids)
+            )
+
+        billing_modes = _parse_csv(params.get("billing_mode"))
+        if billing_modes:
+            queryset = queryset.filter(
+                _metadata_matches_any("billing_mode", billing_modes)
             )
 
         if self._status_codes is not None:
@@ -364,6 +461,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_list_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -375,6 +474,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             return self._gm.success_response(
                 AgentccRequestLogDetailSerializer(instance).data
             )
+        except (Http404, NotFound):
+            return self._gm.not_found("Request log not found")
         except Exception as e:
             logger.exception("request_log_retrieve_error", error=str(e))
             return self._gm.not_found("Request log not found")
@@ -398,6 +499,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_search_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -432,6 +535,75 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         except Exception as e:
             logger.exception("request_log_metadata_values_error", error=str(e))
             return self._gm.bad_request("Could not load filter options")
+
+    @validated_request(
+        auto_schema=ExplicitQueryAutoSchema,
+        query_serializer=AgentccRequestVolumeQuerySerializer,
+        responses={
+            200: AgentccRequestVolumeResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
+    def volume(self, request):
+        """Requests, errors and refusals per time bucket, under the list's own filters."""
+        self._status_codes = self._validated_status_codes(request.query_params)
+        try:
+            period_start, period_end, granularity = parse_volume_time_range(
+                request.query_params
+            )
+            check_volume_window(
+                get_request_organization(request), period_start, period_end
+            )
+            result = get_request_volume(
+                self.get_queryset(),
+                period_start,
+                period_end,
+                granularity,
+                zone=parse_time_zone(request.query_params),
+            )
+            return self._gm.success_response(
+                AgentccRequestVolumeSerializer(result).data
+            )
+        except (ChartWindowTooLarge, InvalidGranularity) as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("request_log_volume_error", error=str(e))
+            return self._gm.bad_request("Could not count requests over time")
+
+    @validated_request(
+        auto_schema=ExplicitQueryAutoSchema,
+        query_serializer=GatewayRunQuerySerializer,
+        responses={
+            200: AgentccRunListResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=_RunPagination)
+    def runs(self, request):
+        """Agent runs with a request in a time window, last active first."""
+        query = request.validated_query_data
+        start, end = query["start"], query["end"]
+        # The caller's log scope, without the list's own filters: q is a run's.
+        logs = super().get_queryset()
+        try:
+            page = self.paginate_queryset(
+                group_runs(logs, start, end, search=query.get("q", ""))
+            )
+            response = self.get_paginated_response(
+                AgentccRunSerializer(describe_runs(logs, page), many=True).data
+            )
+            response.data["start"] = start
+            response.data["end"] = end
+            response.data["unrecorded_request_count"] = count_unrecorded(
+                logs, start, end
+            )
+            return response
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
+        except Exception as e:
+            logger.exception("request_log_runs_error", error=str(e))
+            return self._gm.bad_request("Could not group requests by run")
 
     @action(detail=False, methods=["get"])
     def sessions(self, request):
@@ -488,6 +660,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             result = list(sessions)
             serializer = AgentccSessionSerializer(result, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_sessions_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -511,6 +685,8 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 return self.get_paginated_response(serializer.data)
             serializer = AgentccRequestLogSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
         except Exception as e:
             logger.exception("request_log_session_detail_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -526,7 +702,11 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
             if count == 0:
                 return self._gm.bad_request("No data to export")
 
-            if count > MAX_EXPORT_ROWS:
+            # With max_rows the caller takes the first rows of a larger result.
+            max_rows = _parse_int(request.query_params.get("max_rows"), 0)
+            if max_rows > 0:
+                queryset = queryset[: min(max_rows, MAX_EXPORT_ROWS)]
+            elif count > MAX_EXPORT_ROWS:
                 return self._gm.bad_request(
                     f"Export limited to {MAX_EXPORT_ROWS:,} rows. "
                     f"Current filter returns {count:,} rows. Please narrow your filters."

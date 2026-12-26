@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "matomo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Matomo"
 description: "Privacy-first web analytics platform for sites, goals, segments, and heatmaps."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.matomo.org"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.matomo.org"

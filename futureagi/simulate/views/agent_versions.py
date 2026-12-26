@@ -222,9 +222,10 @@ class AgentVersionRetryView(_AgentVersionView):
     )
     def post(self, request, agent_id, version_id, *args, **kwargs):
         agent = self._agent(request, agent_id)
-        agent_versions.retry_version(self._version(agent, version_id))
+        settled = agent_versions.retry_version(self._version(agent, version_id))
+        message = "Connector settled" if settled else "Check queued"
         return Response(
-            AgentVersionActionResponseSerializer({"message": "Check queued"}).data,
+            AgentVersionActionResponseSerializer({"message": message}).data,
             status=status.HTTP_202_ACCEPTED,
         )
 

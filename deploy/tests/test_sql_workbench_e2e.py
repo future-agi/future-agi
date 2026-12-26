@@ -15,6 +15,11 @@ bootstrap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bootstrap)
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class OverlayLoader(yaml.SafeLoader):
     pass
 
@@ -185,6 +190,7 @@ def test_helm_sql_worker_is_independent_of_exact_refresh(exact):
             str(chart),
             "-f",
             str(chart / "examples/bundled.yaml"),
+            *RENDER_ONLY_PEPPER,
             "--set",
             f"worker.exactAggregation.enabled={exact}",
         ],

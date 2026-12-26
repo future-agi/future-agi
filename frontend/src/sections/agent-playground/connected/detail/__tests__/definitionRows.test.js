@@ -674,3 +674,198 @@ describe("storedAgentRows", () => {
     expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
   });
 });
+
+describe("storedAgentRows env model setting and Observe tracing hint", () => {
+  it("notes when the recorded model_source setting is configured in env", () => {
+    const withDefault = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+            extension: {
+              model_source: {
+                setting: "MODEL",
+                path: "src/react_agent/configuration.py",
+                line: 21,
+              },
+            },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["MODEL"] },
+      ),
+    );
+    expect(withDefault.Model.value).toBe(
+      "Set by MODEL in src/react_agent/configuration.py:21 (configured in env · default anthropic/claude-sonnet-4-5-20250929)",
+    );
+
+    const withoutDefault = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: null,
+            extension: {
+              model_source: {
+                setting: "MODEL",
+                path: "src/react_agent/configuration.py",
+                line: 21,
+              },
+            },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["MODEL"] },
+      ),
+    );
+    expect(withoutDefault.Model.value).toBe(
+      "Set by MODEL in src/react_agent/configuration.py:21 (configured in env)",
+    );
+
+    const otherEnvOnly = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+            extension: {
+              model_source: {
+                setting: "MODEL",
+                path: "src/react_agent/configuration.py",
+                line: 21,
+              },
+            },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["OPENAI_MODEL"] },
+      ),
+    );
+    expect(otherEnvOnly.Model.value).toBe(
+      "Set by MODEL in src/react_agent/configuration.py:21 (default anthropic/claude-sonnet-4-5-20250929)",
+    );
+  });
+
+  it("keeps the plain model when no model_source setting was recorded, even if model-named env vars exist", () => {
+    const rows = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: { name: "gpt-4o" },
+            instrumentation: "none",
+          },
+        },
+        {
+          configuredEnvNames: [
+            "MODEL_NAME",
+            "MODEL",
+            "GEMINI_MODEL",
+            "GOOGLE_GENAI_MODEL",
+          ],
+        },
+      ),
+    );
+    expect(rows.Model.value).toBe("gpt-4o");
+  });
+
+  it("keeps Tracing library as the code-reading fact and appends an Observe hint only when hasTraces is true", () => {
+    const receivingTraces = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "none",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+            hasTraces: true,
+          },
+        },
+      ),
+    );
+    expect(receivingTraces["Tracing library"].value).toBe(
+      "None · traces received in oss-e2e-react-agent-traceai",
+    );
+
+    const linkedNoTraces = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "none",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+            hasTraces: false,
+          },
+        },
+      ),
+    );
+    expect(linkedNoTraces["Tracing library"].value).toBe("None");
+
+    const linkedUnknownTraces = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "none",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+            hasTraces: null,
+          },
+        },
+      ),
+    );
+    expect(linkedUnknownTraces["Tracing library"].value).toBe("None");
+
+    const detected = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "traceai",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+            hasTraces: true,
+          },
+        },
+      ),
+    );
+    expect(detected["Tracing library"].value).toBe("traceAI");
+
+    const unlinked = byLabel(
+      storedAgentRows({
+        agent: {
+          kind: "source",
+          type: "chat",
+          instrumentation: "none",
+        },
+      }),
+    );
+    expect(unlinked["Tracing library"].value).toBe("None");
+  });
+});

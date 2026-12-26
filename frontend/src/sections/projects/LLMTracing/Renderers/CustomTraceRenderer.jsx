@@ -141,9 +141,21 @@ const CustomTraceRenderer = (params) => {
         entityType={params.context?.entityType}
         canEditTags={params.context?.canEditTags}
         // This grid is AG-Grid server-side, not React Query, so the popover's
-        // cache invalidation can't refresh it — pull the saved tags via the
-        // grid api instead.
-        onTagsUpdated={() => params.api?.refreshServerSide()}
+        // cache invalidation can't refresh it. The trace and span grids (the
+        // ones that name their entityType) keep the pages they have read, and
+        // reading them again would put the reader back on page 1. Change the
+        // row itself instead, not a copy: the kept page holds the same object,
+        // so the saved tags are still there when the reader comes back to it.
+        onTagsUpdated={(savedTags) => {
+          if (!params.context?.entityType) {
+            params.api?.refreshServerSide?.();
+            return;
+          }
+          const row = params.node?.data;
+          if (!row) return;
+          row.tags = savedTags;
+          params.node.setData(row);
+        }}
       />
     );
   }

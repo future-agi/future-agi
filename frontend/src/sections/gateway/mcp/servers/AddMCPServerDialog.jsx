@@ -306,7 +306,7 @@ const AddMCPServerDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
         {isEditing
           ? `Edit ${form.server_id || "MCP server"}`
           : "Add MCP server"}

@@ -73,6 +73,14 @@ def test_monitor_preserves_encryption_and_exposes_parity_choices():
     webhook_field = UserAlertMonitor._meta.get_field("webhook_url")
     assert slack_field.__class__.__name__ == "EncryptedDeliveryField"
     assert webhook_field.__class__.__name__ == "EncryptedDeliveryField"
+    assert (
+        UserAlertMonitor._meta.get_field("pagerduty_routing_key").__class__.__name__
+        == "EncryptedDeliverySecretField"
+    )
+    assert (
+        UserAlertMonitor._meta.get_field("dynatrace_api_token").__class__.__name__
+        == "EncryptedDeliverySecretField"
+    )
     assert ENCRYPTED_DELIVERY_PREFIX == "enc:v1:"
     assert MonitorMetricTypeChoices.DAILY_COST == "daily_cost"
     assert MonitorMetricTypeChoices.ANNOTATION_SCORE == "annotation_score"

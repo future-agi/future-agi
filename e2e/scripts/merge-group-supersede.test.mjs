@@ -34,8 +34,14 @@ const PER_COMMIT_OR_RUN = {
   "merge-group-reaper.yml": "cancel-superseded-merge-group",
   "frontend-develop.yml":
     "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}",
+  "agentcc-gateway-ci.yml":
+    "agentcc-gateway-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
   "omega-gateway-ci.yml":
     "omega-gateway-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+  "review-patch-id-guard.yml":
+    "review-patch-id-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
+  "docs-declaration.yml":
+    "docs-declaration-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
 };
 // No concurrency of their own: backend-queue-ci.yml calls backend-ci.yml, whose
 // group applies; skills-e2e-journeys.yml is called by e2e-ci.yml, inside its group.

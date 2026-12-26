@@ -285,7 +285,7 @@ export default function OrgConfigSection() {
         <Alert
           severity="warning"
           action={
-            <Button size="small" onClick={() => refetch()}>
+            <Button variant="outlined" size="small" onClick={() => refetch()}>
               Try again
             </Button>
           }

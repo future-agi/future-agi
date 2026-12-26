@@ -90,6 +90,14 @@ function _walk(node, declared, used) {
       // {{ expr | filtername }} — walk the expression, skip the filter name
       _walk(node.args, declared, used);
       return;
+    case "Is":
+      // {{ expr is testname }} or {{ expr is testname(arg) }} — walk the
+      // tested expression and any test arguments, skip the test name itself.
+      _walk(node.left, declared, used);
+      if (node.right?.typename === "FunCall") {
+        _walk(node.right.args, declared, used);
+      }
+      return;
     case "FunCall":
       _walk(node.name, declared, used);
       _walk(node.args, declared, used);

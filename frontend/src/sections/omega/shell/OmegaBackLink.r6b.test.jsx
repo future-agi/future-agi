@@ -1,5 +1,5 @@
 // DECISIONS-1122 D3: every Omega page frame shows its back path as a single
-// grey 13px "← <Parent>" link above the title, with no icon.
+// grey 12px "← <Parent>" link above the title, with no icon.
 import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { render, screen } from "@testing-library/react";
@@ -22,7 +22,7 @@ const FRAMES = [
 ];
 
 describe.each(FRAMES)("%s back link", (_name, Frame) => {
-  it("is a grey 13px arrow link above the title, with no icon", () => {
+  it("is a grey 12px arrow link above the title, with no icon", () => {
     ensureWebStorage();
     render(
       <ShellTestProviders>
@@ -36,7 +36,7 @@ describe.each(FRAMES)("%s back link", (_name, Frame) => {
     const back = screen.getByRole("link", { name: /Parent/ });
     expect(back).toHaveAttribute("href", "/parent");
     expect(back).toHaveTextContent(/^←\s*Parent$/);
-    expect(back).toHaveStyle({ fontSize: "13px", fontWeight: "400" });
+    expect(back).toHaveStyle({ fontSize: "12px", fontWeight: "400" });
     expect(back.querySelector("svg")).toBeNull();
     const title = screen.getByRole("heading", { level: 1, name: "Detail" });
     expect(

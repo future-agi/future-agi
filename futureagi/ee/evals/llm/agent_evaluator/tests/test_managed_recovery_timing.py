@@ -28,6 +28,7 @@ from ee.falcon_ai import llm_client
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
+    ManagedServiceError,
     ServiceToken,
 )
 
@@ -199,7 +200,10 @@ def test_pre_response_failure_uses_one_recovery(managed, failure, persistent):
     if persistent:
         with pytest.raises(GradingError) as exc:
             managed.evaluator.run()
-        assert isinstance(exc.value.__cause__, failure)
+        assert exc.value.code == "upstream_unavailable"
+        assert isinstance(exc.value.__cause__, ManagedServiceError)
+        assert exc.value.__cause__.code == "INCOMPLETE_STREAM"
+        assert isinstance(exc.value.__cause__.__cause__, failure)
         assert managed.evaluator.token_usage["total_tokens"] == 0
     else:
         result = managed.evaluator.run()
@@ -222,7 +226,10 @@ def test_partial_stream_is_never_replayed_or_graded(managed, failure):
     managed.upstream(upstream)
     with pytest.raises(GradingError) as exc:
         managed.evaluator.run()
-    assert isinstance(exc.value.__cause__, failure)
+    assert exc.value.code == "upstream_unavailable"
+    assert isinstance(exc.value.__cause__, ManagedServiceError)
+    assert exc.value.__cause__.code == "INCOMPLETE_STREAM"
+    assert isinstance(exc.value.__cause__.__cause__, failure)
     assert len(managed.calls) == 1
     assert managed.sleeps == []
     assert managed.evaluator.token_usage["total_tokens"] == 8
@@ -242,6 +249,7 @@ def test_connection_recovery_does_not_reset_invalid_output_budget(managed, failu
         managed.evaluator.run()
     assert exc.value.code == "invalid_output"
     assert len(managed.calls) == 2
+    assert managed.calls[1] == managed.calls[0]
     assert len(managed.sleeps) == 1
     assert managed.evaluator.token_usage["total_tokens"] == 8
 
@@ -257,10 +265,27 @@ def test_connection_failures_keep_chat_error_propagation(managed, failure):
     async def consume():
         return [chunk async for chunk in client.stream_with_retry([])]
 
-    with pytest.raises(failure):
+    with pytest.raises(ManagedServiceError) as exc:
         asyncio.run(consume())
+    assert exc.value.code == "INCOMPLETE_STREAM"
+    assert isinstance(exc.value.__cause__, failure)
     assert len(managed.calls) == 1
     assert managed.sleeps == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [b"data: [DONE]\n\n", b""], ids=["done-only", "empty"])
+async def test_empty_managed_chat_stream_is_retried(managed, body):
+    async def upstream(request):
+        return httpx.Response(200, content=body)
+
+    managed.upstream(upstream)
+    client = llm_client.FalconLLMClient()
+    with pytest.raises(llm_client.EmptyStreamError):
+        async for _ in client.stream_with_retry([]):
+            pytest.fail("An empty stream must not yield a chunk")
+    assert len(managed.calls) == 3
+    assert len(managed.sleeps) == 2
 
 
 @pytest.fixture
@@ -418,8 +443,6 @@ def exhaustion_deadlines(monkeypatch):
 def test_elapsed_http_timeout_exhaustion_is_ungraded(
     managed, exhaustion_deadlines, monkeypatch, send_overhead
 ):
-    from ee.licensing.activation_client import ManagedServiceError
-
     default_transport_attempts = 0
 
     async def refuse_default_transport(self, request):

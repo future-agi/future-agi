@@ -214,14 +214,16 @@ test('SKILLS-E2E-040: an assigned reviewer releases an exact packet and reopens 
     expect(durable.post_move_state.release_revision).toBe(restored.release_revision + 1);
     expect(durable).toEqual(receipt);
     await page.reload();
-    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible();
+    // The first assertion after a reload waits for the first paint. setDefaultTimeout covers actions only,
+    // so it carries the page's 60 s budget itself instead of the config's 10 s expect default.
+    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('Before the move', { exact: true })).toBeVisible();
     await expect(page.getByText('After the move', { exact: true })).toBeVisible();
     await expect(page.getByText('Approval no longer applies. See what changed and renew the request.', { exact: false })).not.toBeVisible();
     await page.screenshot({ path: `${output}/shots/03-durable-receipt-light.png` });
     await page.evaluate(() => { const value = JSON.parse(localStorage.getItem('settings') || '{}'); localStorage.setItem('settings', JSON.stringify({ ...value, themeMode: 'dark' })); });
     await page.reload();
-    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible();
+    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible({ timeout: 60_000 });
     await page.screenshot({ path: `${output}/shots/04-durable-receipt-dark.png` });
   } finally {
     if (testInfo.status !== testInfo.expectedStatus) await page.screenshot({ path: `${output}/shots/failure.png` }).catch(() => {});

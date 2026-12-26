@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html",
+    "url": "https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json",
     "sha256": "dfe095b813d9c16da9c56f27808cdd9c01993f4b335f29b6b411e68d05ab3d31"
   },
   "tools": [

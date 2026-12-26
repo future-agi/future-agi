@@ -14,7 +14,8 @@ import { isMandatoryReplayBlockedPath } from "./sessionReplayPolicy";
 // does not rewrite other strings or DOM content; normal diagnostics and the
 // Replay text/media masking are unchanged. The same fields, and URLs in
 // error text, also leave out each page's own one-time names, one-time path
-// codes, a user name and password, and search text (scrubProtocolUrl below).
+// codes, a user name and password, and search text (scrubProtocolUrl below),
+// and drop the Skills library's file-text search (FILE_SEARCH_KEY).
 const FILTERED = "[Filtered protocol URL]";
 const REDACTED_SEGMENT = "[redacted]";
 const TOKEN_PATH_TWO_SEG =
@@ -23,6 +24,7 @@ const TOKEN_PATH_SHARED = /^(\/shared)\/([^/]+)(?=\/|$)/i;
 const CAPABILITY_KEYS = new Set([
   "saml_code",
   "oauth_code",
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -35,6 +37,12 @@ const CAPABILITY_KEYS = new Set([
   "onboarding_token",
   "onboarding_gcp_token",
 ]);
+// The library's file-text search (useSkillsList contentSearch). The user types
+// it and it can quote private file content, so like a capability parameter it
+// is dropped on every path.
+const FILE_SEARCH_KEY = "content_search";
+const isFileSearchKey = (name) =>
+  typeof name === "string" && name.toLowerCase() === FILE_SEARCH_KEY;
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 // Query names that sign a storage link: every X-Amz-* and X-Goog-* name (S3
 // and GCS signed URLs), and the names below (the older S3 and GCS form,
@@ -89,7 +97,7 @@ const URL_FIELDS = [
   "lcp.url",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
 const escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (names) => names.map(escapeText).join("|");
 const ONE_TIME_NAMES = alternatives([
@@ -114,9 +122,18 @@ const decodeOnce = (value) =>
   value.replace(/%[0-9a-f]{2}/gi, (escape) =>
     String.fromCharCode(parseInt(escape.slice(1), 16)),
   );
-const hasMarker = (text) => MARKER.test(text) || ONE_TIME_MARKER.test(text);
+const FILE_SEARCH_MARKER = /[?#&]content_search=/i;
+const hasMarker = (text) =>
+  MARKER.test(text) ||
+  ONE_TIME_MARKER.test(text) ||
+  FILE_SEARCH_MARKER.test(text);
 const hasCapabilityMarker = (value) =>
   hasMarker(value) || (value.includes("%") && hasMarker(decodeOnce(value)));
+// A file-text search, as written or one decoding level deep.
+const hasFileSearchMarker = (value) =>
+  typeof value === "string" &&
+  (FILE_SEARCH_MARKER.test(value) ||
+    (value.includes("%") && FILE_SEARCH_MARKER.test(decodeOnce(value))));
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
@@ -297,6 +314,7 @@ function scrubSignInUrl(value) {
   const callback = isCallbackPath(pathname);
   const secretKey = (key) =>
     CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    isFileSearchKey(key) ||
     isOneTimeKey(key) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
@@ -353,7 +371,7 @@ function scrubSignInUrl(value) {
 
 // Names that hold a one-time value only on the page that receives them
 // (PAGE_PARAMS in analytics-url.js), such as request_id, code and state on
-// the MCP authorization routes, access and refresh on /sos, and code and
+// the MCP authorization routes, access, refresh and code on /sos, and code and
 // state on connector callbacks and the GitHub install return. The same
 // names on other pages are kept. Sign-in callbacks keep their own path rule
 // (isCallbackPath and CALLBACK_KEYS above); `callback` adds the other names
@@ -504,6 +522,7 @@ const API_TOKEN_PATTERNS = [
   "/accounts/password-reset-confirm/:uid/:token",
   "/accounts/activate/:uid/:token",
   "/tracer/shared/:token",
+  "/model-hub/review-links/:token",
 ];
 
 // A route pattern (its words, then one or two parameters) as an expression
@@ -641,9 +660,10 @@ export function scrubProtocolUrl(value) {
 }
 
 // Invitation and reset URLs can include a deployment prefix. The public
-// shared-resource viewer also uses a path segment as a bearer credential.
+// shared-resource viewer and the outside review page also use a path segment as
+// a bearer credential.
 const TOKEN_PATH =
-  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/shared\/[^/]+)(?:\/|$)/i;
+  /(?:\/(?:auth\/jwt\/(?:invitation\/(?:accept|set-password)|verify)|accounts\/(?:accept-invitation|password-reset-confirm))\/[^/]+\/[^/]+|^\/(?:shared|review)\/[^/]+)(?:\/|$)/i;
 
 function isTokenReplayPath(pathname) {
   if (typeof pathname !== "string") return false;
@@ -699,6 +719,29 @@ const QUERY_FIELDS = [
   "url.fragment",
   "query_string",
 ];
+// Sentry can record a request's query apart from its URL: as text in
+// url.query, http.query or query_string, or as [key, value] pairs or a
+// dictionary in query_string or http.query_params. A query with the file-text
+// search is dropped whole rather than cleaned.
+const FILE_SEARCH_QUERY_FIELDS = [
+  "url.query",
+  "http.query",
+  "query_string",
+  "http.query_params",
+];
+
+// Text is read the way error text is, one decoding level deep, so the search
+// counts even inside another parameter's value.
+function queryHasFileSearch(query) {
+  if (typeof query === "string") return hasFileSearchMarker(`?${query}`);
+  let names = [];
+  if (Array.isArray(query)) {
+    names = query.map((entry) => entry?.[0]);
+  } else if (query && typeof query === "object") {
+    names = Object.keys(query);
+  }
+  return names.some(isFileSearchKey);
+}
 
 // The request URL fields a query field belongs with.
 const REQUEST_URLS = ["url", "http.url", "url.full"];
@@ -795,8 +838,21 @@ function scrubHeaders(headers) {
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
+  // A query recorded beside a URL with the file-text search holds the same
+  // search, so it is dropped with it.
+  const fileSearchUrl = URL_FIELDS.some((key) =>
+    hasFileSearchMarker(result[key]),
+  );
   for (const key of URL_FIELDS) {
     if (key in result) result[key] = scrubProtocolUrl(result[key]);
+  }
+  for (const key of FILE_SEARCH_QUERY_FIELDS) {
+    if (key in result && (fileSearchUrl || queryHasFileSearch(result[key]))) {
+      delete result[key];
+    }
+  }
+  for (const key of Object.keys(result)) {
+    if (isFileSearchKey(key)) delete result[key];
   }
   if (QUERY_FIELDS.some((key) => key in result)) {
     const path = requestPath(data);
@@ -822,7 +878,12 @@ function requestUrls(request) {
 
 export function scrubSamlBreadcrumb(breadcrumb) {
   if (!breadcrumb || typeof breadcrumb !== "object") return breadcrumb;
-  return { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  const safe = { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  // Console and network breadcrumbs can name a request URL in their message.
+  if (typeof safe.message === "string") {
+    safe.message = scrubProtocolUrl(safe.message);
+  }
+  return safe;
 }
 
 // A span's data or attributes: its URL fields, and `transaction`, where web

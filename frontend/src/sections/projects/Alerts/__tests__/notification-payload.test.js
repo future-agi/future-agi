@@ -61,4 +61,48 @@ describe("notificationPayload", () => {
     expect(payload.webhook_url).toBe("https://hooks.example/alerts");
     expect(payload.slack_webhook_url).toBe("");
   });
+
+  // An alert made through the API can send to several places; the form opens
+  // one of them.
+  const slack = { webhookUrl: "https://hooks.example/****abcd", notes: "" };
+  const several = {
+    emails: ["oncall@example.com"],
+    slack,
+    webhook: { url: "https://hooks.example/alerts" },
+    pagerduty: { routingKey: "", configured: true },
+    dynatrace: {
+      environmentUrl: "https://abc12345.live.dynatrace.com",
+      apiToken: "",
+      configured: true,
+    },
+  };
+  it.each([
+    [
+      "slack",
+      { slack_webhook_url: "https://hooks.example/****abcd", slack_notes: "" },
+    ],
+    ["webhook", { webhook_url: "https://hooks.example/alerts" }],
+    ["pagerduty", {}],
+    [
+      "dynatrace",
+      { dynatrace_environment_url: "https://abc12345.live.dynatrace.com" },
+    ],
+  ])(
+    "leaves the other destinations alone on an edit that keeps %s",
+    (method, sent) => {
+      const loaded = { ...several, method };
+      expect(notificationPayload({ ...loaded }, loaded, true)).toEqual(sent);
+    },
+  );
+
+  it("sends a new key of the kept channel and nothing about the others", () => {
+    const loaded = { ...several, method: "pagerduty" };
+    expect(
+      notificationPayload(
+        { ...loaded, pagerduty: { routingKey: "new-key", configured: true } },
+        loaded,
+        true,
+      ),
+    ).toEqual({ pagerduty_routing_key: "new-key" });
+  });
 });

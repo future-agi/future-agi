@@ -149,6 +149,7 @@ export default function ToolLimitsFields({
             inputProps={{ inputMode: "numeric" }}
           />
           <Button
+            variant="outlined"
             disabled={disabled}
             onClick={() =>
               change(

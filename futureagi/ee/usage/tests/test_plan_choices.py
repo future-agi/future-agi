@@ -126,6 +126,15 @@ class TestBillingIntervalChoices:
     def test_has_five_values(self):
         assert len(BillingIntervalChoices) == 5
 
+    def test_has_contract_intervals(self):
+        assert {c.value for c in BillingIntervalChoices} == {
+            "monthly",
+            "quarterly",
+            "semi_annual",
+            "annual",
+            "custom",
+        }
+
     def test_monthly_value(self):
         assert BillingIntervalChoices.MONTHLY.value == "monthly"
 

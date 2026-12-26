@@ -26,6 +26,20 @@ ENTRY = next(row for row in p.load_high_volume_registry()
 ARGS = dict(namespace='task-reference-source', email='task-reference@example.test', rows=100000,
     organization_id=str(uuid.UUID(int=1)), workspace_id=str(uuid.UUID(int=2)))
 CONTEXT = dict(user_id=str(uuid.UUID(int=3)), historical_at='2025-01-01T00:00:00+00:00')
+INVENTORY = t.EVAL_TASK_REFERENCE_INVENTORY
+# Source declarations with a model default the seed relies on (mirrors the models).
+DEFAULTED = {'webhook_url', 'analysis_source_generation', 'sampling_contact_attribute'}
+
+
+def shape(name, index=-1):
+    """Specs of one reviewed shape; an index past a model's last shape means its last."""
+    shapes = list(INVENTORY[name].values())
+    return shapes[index] if index < 0 else shapes[min(index, len(shapes) - 1)]
+
+
+def written_keys(name):
+    specs = shape(name)
+    return {key + ('_id' if specs[key][3] else '') for key in t.EVAL_TASK_REFERENCE_WRITTEN[name]}
 
 
 class FakeApp:
@@ -116,7 +130,7 @@ def orm_env():
         def init(self, **kwargs): self.__dict__.update(copy.deepcopy(kwargs))
         model=type(name,(),{'records':{},'fail_insert':False,'__init__':init,'pk':property(lambda obj:obj.id)})
         fields={key:SimpleNamespace(attname=key+('_id' if spec[3] else ''))
-                for key,spec in t.SOURCE_FIELDS.get(name,{}).items()}
+                for key,spec in (shape(name) if name in INVENTORY else {}).items()}
         model._meta=SimpleNamespace(object_name=name,get_field=fields.__getitem__)
         model.all_objects=model.objects=Query(model)
         env[alias]=model
@@ -143,14 +157,26 @@ def execute(env, source):
     return json.loads(output.getvalue()) if output.getvalue() else None
 
 
-def schema_env():
-    """Contract double, not an observation of PostgreSQL or installed source."""
+NOT_PROVIDED = object()
+
+
+def run_schema(env):
+    # inventory_shape imports Django's NOT_PROVIDED marker; the host has no Django.
+    with mock.patch.dict('sys.modules', {'django.db.models.fields': SimpleNamespace(NOT_PROVIDED=NOT_PROVIDED)}):
+        exec(t.SCHEMA_CHECK, env)
+
+
+def schema_env(index=-1):
+    """Contract double built from reviewed shape `index` of every model.
+
+    Not an observation of PostgreSQL or installed source.
+    """
     class Unique:
         def __init__(self, **kwargs): self.__dict__.update(kwargs)
         def __eq__(self, other): return type(other) is Unique and vars(self)==vars(other)
-    cascade=object()
-    env={'SOURCE_FIELDS':copy.deepcopy(t.SOURCE_FIELDS),
-        'models':SimpleNamespace(UniqueConstraint=Unique,CASCADE=cascade),'Q':lambda **kw:kw}
+    cascade,set_null=object(),object()
+    env={'INVENTORY':copy.deepcopy(INVENTORY),'WRITTEN':copy.deepcopy(t.EVAL_TASK_REFERENCE_WRITTEN),
+        'models':SimpleNamespace(UniqueConstraint=Unique,CASCADE=cascade,SET_NULL=set_null),'Q':lambda **kw:kw}
     labels={'Project':('tracer.Project','tracer_project'),
         'Template':('model_hub.EvalTemplate','model_hub_evaltemplate'),
         'Config':('tracer.CustomEvalConfig','tracer_custom_eval_config'),
@@ -166,12 +192,15 @@ def schema_env():
     for alias,(label,table) in labels.items():
         model=env[alias]
         fields={}
-        for name,(kind,nullable,length,remote) in t.SOURCE_FIELDS[model.__name__].items():
+        for name,(kind,nullable,length,remote) in shape(model.__name__,index).items():
             field=SimpleNamespace(name=name,column=name+('_id' if remote else ''),null=nullable,
                 max_length=length,get_internal_type=lambda kind=kind:kind,
                 unique=name in ('id','simulation_agent'),primary_key=name=='id',
+                has_default=lambda name=name:name in DEFAULTED,
+                db_check=lambda connection,kind=kind:'"%(column)s" >= 0' if kind.startswith('Positive') else None,
                 many_to_one=kind=='ForeignKey',one_to_one=kind=='OneToOneField',db_constraint=True,flatchoices=[])
-            if remote: field.remote_field=SimpleNamespace(model=target(remote),on_delete=cascade)
+            if remote: field.remote_field=SimpleNamespace(model=target(remote),
+                on_delete=set_null if (model.__name__,name) in t.SET_NULL_RELATIONS else cascade)
             fields[name]=field
         unique=[]
         if alias=='Project': unique=[Unique(fields=['name','trace_type','organization','workspace'],
@@ -190,6 +219,7 @@ def schema_env():
                 actual['fk_'+field.column]=dict(columns=[field.column],foreign_key=(
                     field.remote_field.model._meta.db_table,field.target_field.column))
             if field.unique and not field.primary_key: actual['unique_'+field.column]=dict(unique=True,columns=[field.column])
+            if field.db_check(None): actual['check_'+field.column]={'check':True,'columns':[field.column]}
         for constraint in model._meta.constraints:
             actual[constraint.name]=dict(unique=True,columns=[model._meta.get_field(f).column for f in constraint.fields])
         if alias=='Membership': actual['pair_unique']=dict(unique=True,columns=['evaltask_id','customevalconfig_id'])
@@ -255,7 +285,7 @@ class EvalTaskReferenceTests(unittest.TestCase):
                 self.assertLess(row['start_time'],row['created_at'])
                 self.assertLessEqual(row['created_at'],row['updated_at'])
                 self.assertTrue(0<row['sampling_rate']<=100)
-                self.assertEqual(set(row),{key+('_id' if spec[3] else '') for key,spec in t.SOURCE_FIELDS['EvalTask'].items()})
+                self.assertEqual(set(row),written_keys('EvalTask'))
             for pair in members:
                 self.assertEqual(task_by_id[pair['evaltask_id']]['project_id'],
                     config_by_id[pair['customevalconfig_id']]['project_id'])
@@ -268,45 +298,19 @@ class EvalTaskReferenceTests(unittest.TestCase):
         other=payload_env(); other['a']['namespace']='other'; exec(t.ROWS,other)
         self.assertNotEqual(env['identity']('task',0),other['identity']('task',0))
         for model,rows in zip(('Project','EvalTemplate','CustomEvalConfig'),(projects,templates,configs)):
-            self.assertTrue(all(set(row)=={key+('_id' if spec[3] else '')
-                for key,spec in t.SOURCE_FIELDS[model].items()} for row in rows))
-        self.assertNotIn('analysis_source_generation',t.SOURCE_FIELDS['Project'])
+            self.assertTrue(all(set(row)==written_keys(model) for row in rows))
+        # Present on every seedable source, but left to its model default.
+        self.assertNotIn('analysis_source_generation',t.EVAL_TASK_REFERENCE_WRITTEN['Project'])
 
-    def test_both_pinned_source_objects_match_inventory_and_nonrunnable_contract(self):
+    def test_both_pinned_source_objects_keep_the_nonrunnable_contract(self):
         # Unit CI fetches full tag history. Read source as AST only; never import
-        # historical application code or infer its inventory from the target.
+        # historical application code. Field shapes: EvalTaskInventoryTests.
         root=Path(__file__).resolve().parents[2]
         def tree(ref,path):
             return ast.parse(subprocess.check_output(['git','-C',str(root),'show',ref+':futureagi/'+path],text=True))
-        def cls(tree,name):
-            return next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name==name)
-        labels={'Project':'tracer.Project','CustomEvalConfig':'tracer.CustomEvalConfig',
-            'EvalTemplate':'model_hub.EvalTemplate','Organization':'accounts.Organization',
-            'Workspace':'accounts.Workspace','User':'accounts.User',
-            'KnowledgeBaseFile':'model_hub.KnowledgeBaseFile','EvalGroup':'model_hub.EvalGroup'}
         revisions=('6840e44914cf7c85cd0ae65d98761f7728b8afcc','28e729aab169d75a2ca856fb4ed67fd1dda5901a')
-        paths={'EvalTask':'tracer/models/eval_task.py','Project':'tracer/models/project.py',
-            'CustomEvalConfig':'tracer/models/custom_eval_config.py','EvalTemplate':'model_hub/models/evals_metric.py'}
         selection=[]
         for revision in revisions:
-            base=cls(tree(revision,'tfc/utils/base_model.py'),'BaseModel')
-            for name,path in paths.items():
-                declarations=base.body+cls(tree(revision,path),name).body
-                actual={}
-                for node in declarations:
-                    if not isinstance(node,ast.Assign) or not isinstance(node.value,ast.Call): continue
-                    call=node.value
-                    if isinstance(call.func,ast.Attribute) and isinstance(call.func.value,ast.Name) and call.func.value.id=='models': kind=call.func.attr
-                    elif isinstance(call.func,ast.Name) and call.func.id=='ArrayField': kind='ArrayField'
-                    else: continue
-                    if kind in ('ManyToManyField','Manager'): continue
-                    options={kw.arg:ast.literal_eval(kw.value) for kw in call.keywords if isinstance(kw.value,ast.Constant)}
-                    remote=None
-                    if kind in ('ForeignKey','OneToOneField'):
-                        remote=labels[call.args[0].id] if isinstance(call.args[0],ast.Name) else ast.literal_eval(call.args[0])
-                    actual[node.targets[0].id]=(kind,options.get('null',False),
-                        32 if kind=='UUIDField' else options.get('max_length'),remote)
-                self.assertEqual(actual,t.SOURCE_FIELDS[name],(revision,name))
             stranded=tree(revision,'tracer/selectors/eval_tasks/stranded.py')
             sweepable=next(n.value for n in stranded.body if isinstance(n,ast.Assign)
                 and any(isinstance(v,ast.Name) and v.id=='_SWEEPABLE' for v in n.targets))
@@ -323,8 +327,14 @@ class EvalTaskReferenceTests(unittest.TestCase):
         self.assertEqual(selection[0],selection[1])
 
     def test_schema_fail_closed_before_prepare(self):
-        env,columns,constraints=schema_env()
-        exec(t.SCHEMA_CHECK,env)
+        for index in range(max(len(shapes) for shapes in INVENTORY.values())):
+            with self.subTest(shape=index):
+                env,columns,constraints=schema_env(index)
+                run_schema(env)
+                self.assertEqual(env['specs'],shape('EvalTask_evals',index))  # the last model checked
+        def add_field(e):
+            fields=e['Task']._meta.concrete_fields
+            fields.append(SimpleNamespace(**{**vars(fields[-1]),'name':'unreviewed'}))
         cases=[('engine',lambda e,c,k:setattr(e['connection'],'vendor','sqlite')),
             ('column',lambda e,c,k:c[TABLE].pop()),
             ('nullability',lambda e,c,k:setattr(c[TABLE][0],'null_ok',True)),
@@ -335,37 +345,44 @@ class EvalTaskReferenceTests(unittest.TestCase):
             ('wrong relation',lambda e,c,k:setattr(e['Task']._meta.get_field('project'),'db_constraint',False)),
             ('wrong type',lambda e,c,k:setattr(e['Task']._meta.get_field('sampling_rate'),'get_internal_type',lambda:'IntegerField')),
             ('wrong choices',lambda e,c,k:setattr(e['Task']._meta.get_field('status'),'flatchoices',[('pending','Pending')])),
-            ('custom through',lambda e,c,k:setattr(e['Membership']._meta,'auto_created',False))]
+            ('custom through',lambda e,c,k:setattr(e['Membership']._meta,'auto_created',False)),
+            ('unreviewed field',lambda e,c,k:add_field(e)),
+            ('unwritten common field without default',lambda e,c,k:setattr(
+                e['Project']._meta.get_field('analysis_source_generation'),'has_default',lambda:False)),
+            ('newer field without default',lambda e,c,k:setattr(
+                e['Task']._meta.get_field('webhook_url'),'has_default',lambda:False)),
+            ('derived check missing',lambda e,c,k:k['tracer_project'].pop('check_analysis_source_generation')),
+            ('pin cascades',lambda e,c,k:setattr(e['Config']._meta.get_field('pinned_version').remote_field,
+                'on_delete',e['models'].CASCADE)),
+            ('pin type',lambda e,c,k:setattr(e['Config']._meta.get_field('pinned_version'),'null',False))]
         for name,change in cases:
             env,columns,constraints=schema_env(); change(env,columns,constraints)
-            with self.subTest(name=name),self.assertRaises(AssertionError): exec(t.SCHEMA_CHECK,env)
+            with self.subTest(name=name),self.assertRaises(AssertionError): run_schema(env)
         self.assertLess(t.PREPARE.index('PostgreSQL required'),t.PREPARE.index('with transaction.atomic():'))
+        self.assertLess(t.PREPARE.index("inventory_shape(model,"),t.PREPARE.index('with transaction.atomic():'))
+        for program in (t.CHUNK,t.VERIFY):
+            self.assertNotIn('inventory_shape(model,',program)
 
     def test_schema_accepts_v1_67_0_optional_fields_and_positive_int_check(self):
-        env,columns,constraints=schema_env()
-        def add_field(alias,table,name,kind,nullable,length):
-            field=SimpleNamespace(name=name,column=name,null=nullable,max_length=length,
-                get_internal_type=lambda kind=kind:kind,unique=False,primary_key=False,
-                many_to_one=False,one_to_one=False,db_constraint=True,flatchoices=[])
-            meta=env[alias]._meta
-            meta.concrete_fields.append(field)
-            prev=meta.get_field
-            meta.get_field=lambda k,f=field,n=name,p=prev:f if k==n else p(k)
-            columns[table].append(SimpleNamespace(name=name,null_ok=nullable))
-        add_field('Task',TABLE,'sampling_policy','JSONField',True,None)
-        add_field('Project','tracer_project','analysis_source_generation','PositiveBigIntegerField',False,None)
-        add_field('Project','tracer_project','sampling_contact_attribute','CharField',False,200)
-        constraints['tracer_project']['project_gen_check']={
-            'check':True,'columns':['analysis_source_generation']}
-        exec(t.SCHEMA_CHECK,env)
+        # The oldest reviewed shape already carries sampling_policy,
+        # analysis_source_generation (with its derived >= 0 check) and
+        # sampling_contact_attribute; it passes, while an unexpected check or an
+        # unreviewed column still stops the seed.
+        env,columns,constraints=schema_env(0)
+        self.assertIn('sampling_policy',shape('EvalTask',0))
+        self.assertIn('analysis_source_generation',shape('Project',0))
+        self.assertIn('check_analysis_source_generation',constraints['tracer_project'])
+        run_schema(env)
+        env,columns,constraints=schema_env(0)
         constraints['tracer_project']['unexpected_check']={
             'check':True,'columns':['sampling_contact_attribute']}
         with self.assertRaisesRegex(AssertionError,'unexpected physical check'):
-            exec(t.SCHEMA_CHECK,env)
-        del constraints['tracer_project']['unexpected_check']
-        add_field('Task',TABLE,'unreviewed_column','CharField',True,32)
+            run_schema(env)
+        env,columns,constraints=schema_env(0)
+        fields=env['Task']._meta.concrete_fields
+        fields.append(SimpleNamespace(**{**vars(fields[-1]),'name':'unreviewed_column'}))
         with self.assertRaisesRegex(AssertionError,'field inventory drift'):
-            exec(t.SCHEMA_CHECK,env)
+            run_schema(env)
 
     def test_actual_chunks_replay_and_refuse_partial_payload_membership_or_work_conflicts(self):
         for start in (0,50000,70000,90000):
@@ -535,12 +552,76 @@ class EvalTaskReferenceTests(unittest.TestCase):
             self.assertFalse(any(isinstance(n,ast.keyword) and n.arg=='ignore_conflicts' for n in ast.walk(tree)))
             self.assertFalse(any(isinstance(n,ast.Attribute) and n.attr in
                 ('delete','schema_editor','migrate','delay','apply_async') for n in ast.walk(tree)))
-            for forbidden in ('ANALYZE','pg_stat','start_eval_task_workflow','InstantEval'):
-                self.assertNotIn(forbidden,program)
-        for program in (t.ROWS,t.CHUNK,t.VERIFY):
-            self.assertNotIn('analysis_source_generation',program)
+            # The reviewed inventory names every source field; the rest of the program may not.
+            self.assertEqual(program.count(repr(INVENTORY)),1)
+            for forbidden in ('ANALYZE','pg_stat','start_eval_task_workflow','InstantEval','analysis_source_generation'):
+                self.assertNotIn(forbidden,program.replace(repr(INVENTORY),''))
         tree=ast.parse(t.VERIFY)
         self.assertFalse(any(isinstance(n,ast.Attribute) and n.attr in ('bulk_create','bulk_update','update','save') for n in ast.walk(tree)))
+
+
+def source_specs(revision, name):
+    """Reviewed spec form of one model's declared fields at `revision` (None: this checkout)."""
+    from deploy.tests.reference_inventory_sources import read_source
+    labels={'Project':'tracer.Project','CustomEvalConfig':'tracer.CustomEvalConfig',
+        'EvalTemplate':'model_hub.EvalTemplate','Organization':'accounts.Organization',
+        'Workspace':'accounts.Workspace','User':'accounts.User',
+        'KnowledgeBaseFile':'model_hub.KnowledgeBaseFile','EvalGroup':'model_hub.EvalGroup',
+        'EvalTemplateVersion':'model_hub.EvalTemplateVersion'}
+    paths={'EvalTask':'futureagi/tracer/models/eval_task.py','Project':'futureagi/tracer/models/project.py',
+        'CustomEvalConfig':'futureagi/tracer/models/custom_eval_config.py',
+        'EvalTemplate':'futureagi/model_hub/models/evals_metric.py'}
+    # The program compares get_internal_type(); these declared classes report their base's.
+    internal={'URLField':'CharField'}
+    def cls(source,name):
+        return next(n for n in ast.parse(source).body if isinstance(n,ast.ClassDef) and n.name==name)
+    base=cls(read_source(revision,'futureagi/tfc/utils/base_model.py'),'BaseModel')
+    declarations=base.body+cls(read_source(revision,paths[name]),name).body
+    actual={}
+    for node in declarations:
+        if not isinstance(node,ast.Assign) or not isinstance(node.value,ast.Call): continue
+        call=node.value
+        if isinstance(call.func,ast.Attribute) and isinstance(call.func.value,ast.Name) and call.func.value.id=='models': kind=call.func.attr
+        elif isinstance(call.func,ast.Name) and call.func.id=='ArrayField': kind='ArrayField'
+        else: continue
+        if kind in ('ManyToManyField','Manager'): continue
+        options={kw.arg:ast.literal_eval(kw.value) for kw in call.keywords if isinstance(kw.value,ast.Constant)}
+        remote=None
+        if kind in ('ForeignKey','OneToOneField'):
+            remote=labels[call.args[0].id] if isinstance(call.args[0],ast.Name) else ast.literal_eval(call.args[0])
+        actual[node.targets[0].id]=(internal.get(kind,kind),options.get('null',False),
+            32 if kind=='UUIDField' else options.get('max_length'),remote)
+    return actual
+
+
+# Source AST cannot read the auto-created through table; it keeps one fixed shape.
+SOURCE_MODELS={'EvalTask':('tracer','EvalTask'),'Project':('tracer','Project'),
+    'CustomEvalConfig':('tracer','CustomEvalConfig'),'EvalTemplate':('model_hub','EvalTemplate')}
+
+
+class EvalTaskInventoryTests(unittest.TestCase):
+
+    def test_every_source_revision_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        self.assertEqual(set(INVENTORY),set(SOURCE_MODELS)|{'EvalTask_evals'})
+        self.assertEqual(len(INVENTORY['EvalTask_evals']),1)
+        names={model:{label:tuple(specs) for label,specs in shapes.items()}
+            for model,shapes in INVENTORY.items() if model in SOURCE_MODELS}
+        problems=inventory_mismatches(names,SOURCE_MODELS)
+        self.assertFalse(problems,'\n'.join(problems))
+
+    def test_every_source_revision_and_dev_has_a_reviewed_shape_s_specs(self):
+        from deploy.tests.reference_inventory_sources import source_revisions
+        problems=[]
+        for revision in [*source_revisions(),None]:
+            for name in SOURCE_MODELS:
+                actual=source_specs(revision,name)
+                shapes=list(INVENTORY[name].values())
+                if actual not in shapes:  # a main or hotfix checkout can have a release's shape
+                    nearest=min(shapes,key=lambda specs:len(set(specs.items())^set(actual.items())))
+                    problems.append(f'{revision or "dev"} {name}: '
+                        f'{sorted(set(actual.items())^set(nearest.items()))}')
+        self.assertFalse(problems,'\n'.join(problems))
 
 
 if __name__=='__main__': unittest.main()

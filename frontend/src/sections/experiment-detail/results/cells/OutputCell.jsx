@@ -65,7 +65,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       onClick={() => onChange(trial - 1)}
       sx={{ p: 0 }}
     >
-      <Iconify icon="mdi:chevron-left" width={16} />
+      <Iconify icon="solar:alt-arrow-left-linear" width={14} />
     </IconButton>
     <Typography
       typography="s3"
@@ -81,7 +81,7 @@ export const TrialStepper = ({ trial, trials, onChange, size = "small" }) => (
       onClick={() => onChange(trial + 1)}
       sx={{ p: 0 }}
     >
-      <Iconify icon="mdi:chevron-right" width={16} />
+      <Iconify icon="solar:alt-arrow-right-linear" width={14} />
     </IconButton>
   </Stack>
 );
@@ -160,31 +160,31 @@ export const CellTraceChip = ({ row, runId, result, trial, ctx }) => {
       ? [
           {
             label: "Open side by side",
-            icon: "mdi:compare-horizontal",
+            icon: "solar:transfer-horizontal-linear",
             onClick: () => ctx.onSideBySide(row, runId, trial),
           },
         ]
       : []),
     {
       label: "Open trajectory",
-      icon: "mdi:transit-connection-variant",
+      icon: "solar:route-linear",
       onClick: () => open(),
     },
     {
       label: "Open full trace ↗",
-      icon: "mdi:open-in-new",
+      icon: "solar:square-top-down-linear",
       disabled: !traceId,
       onClick: () => setFullTrace(true),
     },
     {
       label: "Compare with… ▸",
-      icon: "mdi:compare-horizontal",
+      icon: "solar:transfer-horizontal-linear",
       disabled: !others.length,
       onClick: () => setCompareAnchor(anchorRef.current),
     },
     {
       label: "Copy trace id",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       disabled: !traceId,
       onClick: () => {
         copyToClipboard(traceId);
@@ -347,7 +347,7 @@ const OutputCell = ({ data, context, runId }) => {
   if (!result || result.status === "missing")
     return (
       <Box sx={cellBoxSx}>
-        <MutedText icon="mdi:minus-circle-outline">
+        <MutedText icon="solar:minus-circle-linear">
           {notInRunLabel(run)}
         </MutedText>
       </Box>
@@ -355,7 +355,7 @@ const OutputCell = ({ data, context, runId }) => {
   if (result.status === "queued")
     return (
       <Box sx={cellBoxSx}>
-        <MutedText icon="mdi:clock-outline">{queuedLabel(run)}</MutedText>
+        <MutedText icon="solar:clock-circle-linear">{queuedLabel(run)}</MutedText>
       </Box>
     );
   if (result.status === "error")
@@ -394,7 +394,7 @@ const OutputCell = ({ data, context, runId }) => {
               size="small"
               variant="outlined"
               color="inherit"
-              startIcon={<Iconify icon="mdi:refresh" width={14} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
               onClick={(e) => {
                 e.stopPropagation();
                 ctx.onRerunCell(data, runId);
