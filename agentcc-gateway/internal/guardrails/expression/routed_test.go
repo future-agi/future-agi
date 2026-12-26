@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,8 @@ func TestARuleThatNamesTheRoutedModelIsToldFromAListOfAllowedOnes(t *testing.T) 
 		{`request.model matches "[0-9]"`, unlisted},
 		{`request.model contains "/"`, passes}, // without the provider in front it is not of this form
 		{`request.model > "g"`, unlisted},
+		{`len(request.model) > 6 && len(request.model) < 15`, unlisted},
+		{`len(request.model) == 8`, passes},
 	} {
 		check := New("models", map[string]interface{}{"expression": tc.rule, "message": "not this one"})
 		if check.parsed == nil {
@@ -108,21 +111,23 @@ func casesOf(n node, not bool) [][]condition {
 	switch v := n.(type) {
 	case *unaryNode:
 		return casesOf(v.operand, !not)
-	case *binaryNode:
-		if v.op != "&&" && v.op != "||" {
-			break
-		}
-		left, right := casesOf(v.left, not), casesOf(v.right, not)
-		if (v.op == "||") != not {
-			return append(left, right...)
-		}
-		var both [][]condition
-		for _, l := range left {
-			for _, r := range right {
-				both = append(both, slices.Concat(l, r))
+	case *chainNode:
+		all := casesOf(v.parts[0], not)
+		for _, item := range v.parts[1:] {
+			next := casesOf(item, not)
+			if (v.op == "||") != not {
+				all = append(all, next...)
+				continue
 			}
+			var both [][]condition
+			for _, l := range all {
+				for _, r := range next {
+					both = append(both, slices.Concat(l, r))
+				}
+			}
+			all = both
 		}
-		return both
+		return all
 	}
 	return [][]condition{{{part: n, not: not}}}
 }
@@ -133,7 +138,8 @@ func casesOf(n node, not bool) [][]condition {
 func TestTheWalkOverARuleSaysWhatItsCasesSay(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
 	conditions := []string{`request.model == "a"`, `request.model != "b"`, `request.model in ["a", "c"]`, `request.stream`, `request.user == "u"`, `len(request.model) > 1`,
-		`request.model matches "^[a-z]"`, `request.model contains "z"`, `request.model == request.user`, `request.model contains "/"`, `!(request.model < "c")`}
+		`request.model matches "^[a-z]"`, `request.model contains "z"`, `request.model == request.user`, `request.model contains "/"`, `!(request.model < "c")`, `!!(request.model == "c")`,
+		`(request.model matches "^[a-c]$") == request.stream`, `request.user in [request.model, "a"]`, `"a-c" matches request.model`}
 	var rule func(depth int) string
 	rule = func(depth int) string {
 		if depth == 0 || random.IntN(6) == 0 {
@@ -149,12 +155,12 @@ func TestTheWalkOverARuleSaysWhatItsCasesSay(t *testing.T) {
 	}
 	found := map[string]int{}
 	for range 20000 {
-		text := rule(1 + random.IntN(4))
+		text := rule(1 + random.IntN(3))
 		check := New("models", map[string]interface{}{"expression": text})
 		if check.parsed == nil {
 			t.Fatalf("cannot be read: %s", text)
 		}
-		if !check.rule.readsModel {
+		if !check.split().readsModel {
 			continue // it says the same for every name
 		}
 		cases := casesOf(check.parsed, false)
@@ -176,8 +182,12 @@ func TestTheWalkOverARuleSaysWhatItsCasesSay(t *testing.T) {
 				want = "names it"
 			}
 		}
-		request["model"] = "asked"
-		got := check.checkRoute(context.Background(), env{"request": request}, guardrails.Route{Names: []string{routed}, Another: true})
+		asked := []string{"asked", "b", "zz/9"}[random.IntN(3)]
+		if slices.ContainsFunc(cases, func(c []condition) bool { return holds(c, asked) }) {
+			want = "names it" // refused by the asked name
+		}
+		request["model"] = asked
+		got := check.checkRoute(context.Background(), env{"request": request}, request, guardrails.Route{Names: []string{routed}, Another: true})
 		said := map[bool]string{true: "passes", false: "names it"}[got.Pass]
 		if got.Unlisted {
 			said = "not listed"
@@ -239,9 +249,10 @@ func TestALongRuleIsReadAndAskedQuickly(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 		all = time.Since(start)
+		check = New("models", map[string]interface{}{"expression": rule})
+		request := map[string]interface{}{"model": "fast"}
 		start = time.Now()
-		check.rule = partOf(check.parsed)
-		if got := check.checkRoute(context.Background(), env{"request": map[string]interface{}{"model": "fast"}}, route); !got.Pass || !got.Unlisted {
+		if got := check.checkRoute(context.Background(), env{"request": request}, request, route); !got.Pass || !got.Unlisted {
 			t.Fatalf("%+v", got)
 		}
 		if took = time.Since(start); took <= limit && all <= limitOfAll {
@@ -273,26 +284,66 @@ func TestNobodyIsAskedForAfterTheCallerHasLeft(t *testing.T) {
 	}
 }
 
-// A pattern is compiled once, and what is kept of all rules has a limit.
-func TestPatternsAreCompiledOnce(t *testing.T) {
-	if compilePattern("^once-") != compilePattern("^once-") {
-		t.Error("compiled twice")
-	}
-	if compilePattern("^(once") != nil || compilePattern("^(once") != nil {
-		t.Error("a pattern that cannot be compiled")
-	}
-	dear := "^a{1000}" + strings.Repeat("b", 200) + "$"
-	if compilePattern(dear) == compilePattern(dear) {
-		t.Error("a dear pattern is kept")
-	}
-	for i := range 3 * maxPatterns / 100 {
-		compilePattern(fmt.Sprintf("^%0100d$", i))
-		if cost := patterns.cost.Load(); cost > maxPatterns {
-			t.Fatalf("%d is kept", cost)
+// Rules about the length or the form of a name, for a name that they hold for. None of them
+// names it.
+func TestARuleAboutTheFormOfANameNamesNoModel(t *testing.T) {
+	for _, rule := range []string{
+		`len(request.model) > 3 && len(request.model) < 9`,
+		`len(request.model) == 5`,
+		`request.model matches "^[a-z]{3,10}$"`,
+		`request.model matches "^[a-z]+$" && len(request.model) > 2`,
+		`!(request.model matches "[0-9]") && len(request.model) > 2 && !(request.model contains "/")`,
+	} {
+		got := New("models", map[string]interface{}{"expression": rule}).Check(context.Background(), &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Model: "one/first"}, Route: guardrails.Route{Names: []string{"first"}}})
+		if !got.Pass {
+			t.Errorf("%s refuses", rule)
 		}
 	}
-	if re := compilePattern("^once-"); re == nil || !re.MatchString("once-more") {
-		t.Error("a pattern that was dropped is not compiled again")
+}
+
+// A condition asked about several names at once says what it says of each of them.
+func TestAConditionIsAskedAboutAllNamesAtOnce(t *testing.T) {
+	random := rand.New(rand.NewPCG(3, 4))
+	leaves := []string{`request.model`, `request.user`, `request.stream`, `request`, `request.none`, `request.model.none`, `"a"`, `"^[a-c]"`, `5`, `true`, `metadata.key`, `["a", "zx"]`}
+	var value func(depth int) string
+	value = func(depth int) string {
+		if depth == 0 || random.IntN(4) == 0 {
+			return leaves[random.IntN(len(leaves))]
+		}
+		switch random.IntN(5) {
+		case 0:
+			return []string{"len", "lower", "upper", "has", "unknown"}[random.IntN(5)] + "(" + value(depth-1) + ")"
+		case 1:
+			return "[" + value(depth-1) + ", " + value(depth-1) + "]"
+		case 2:
+			return "!(" + value(depth-1) + ")"
+		}
+		return "(" + value(depth-1) + " " + []string{"==", "!=", "<", ">=", "contains", "startsWith", "endsWith", "matches", "in", "&&", "||"}[random.IntN(11)] + " " + value(depth-1) + ")"
+	}
+	names := []interface{}{"a", "zx", "one/first", "", nil}
+	differ := 0
+	for range 20000 {
+		text := value(4)
+		parsed, err := parse(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := map[string]interface{}{"model": "asked", "user": "a", "stream": true}
+		q := question{env: env{"request": request, "metadata": map[string]interface{}{"key": "zx"}}, request: request}
+		at := q.evalEach(parsed, names)
+		if at.each != nil {
+			differ++
+		}
+		for i, name := range names {
+			alone := map[string]interface{}{"model": name, "user": "a", "stream": true}
+			want := eval(parsed, env{"request": alone, "metadata": q.env["metadata"]})
+			if got := at.of(i); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s for %v is %#v, alone %#v", text, name, got, want)
+			}
+		}
+	}
+	if differ < 5000 {
+		t.Errorf("only %d conditions were about the model", differ)
 	}
 }
 

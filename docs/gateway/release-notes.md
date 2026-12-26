@@ -52,7 +52,7 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
   asked for with its provider in front (`provider/model`), and for an alias of another model.
   A second provider of that model is not checked again.
 - What a rule refuses by the asked name stays refused. A rule that allows the asked name
-  alone still answers the call, and so does one about the length or the form of a name.
+  alone still answers the call, and so do most rules about the length or the form of a name.
 - An alias is a setting of the gateway itself (`routing.targets`, or a conditional route), for
   keys that may use its own providers (key type `internal`). When a rule allows the alias
   and not the model behind it, the timeline of the request in the log says so. That is no
@@ -85,7 +85,8 @@ Proof: `TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites`,
 `TestKeyPolicy_ResponsesReadsTheRoutedModelToo`,
 `TestKeyPolicy_ResponsesReadsTheRoutedModelWithoutItsProvider`,
 `TestARuleThatNamesTheRoutedModelIsToldFromAListOfAllowedOnes`,
-`TestTheWalkOverARuleSaysWhatItsCasesSay`, `TestALongRuleIsReadAndAskedQuickly`,
+`TestTheWalkOverARuleSaysWhatItsCasesSay`, `TestARuleAboutTheFormOfANameNamesNoModel`,
+`TestALongRuleIsReadAndAskedQuickly`, `TestTheMemoryOfThePatternsHasALimit`,
 `test_a_note_beside_a_match_is_no_trigger`.
 
 **Who notices:** organizations with an enforced policy that blocks on a key, whose

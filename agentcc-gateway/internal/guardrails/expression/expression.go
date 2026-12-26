@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -21,7 +22,9 @@ type ExpressionGuardrail struct {
 	expr    string
 	message string
 	parsed  node
-	rule    *part // parsed, for checkRoute
+
+	once sync.Once // for rule
+	rule part      // parsed, for checkRoute
 }
 
 // New creates an ExpressionGuardrail from config.
@@ -39,7 +42,6 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
-			g.rule = partOf(parsed)
 		} else {
 			// Not the rule itself: it can name customers' models and teams.
 			slog.Warn("guardrail expression cannot be read, the check passes everything", "guardrail", name)
@@ -70,10 +72,13 @@ func (g *ExpressionGuardrail) Check(ctx context.Context, input *guardrails.Check
 	}
 
 	env := buildEnv(input) // its own copy of the request
+	if request, ok := env["request"].(map[string]interface{}); ok && len(input.Route.Names) > 0 && g.split().readsModel {
+		return g.checkRoute(ctx, env, request, input.Route)
+	}
 	if triggers(g.parsed, env) {
 		return g.refusal()
 	}
-	return g.checkRoute(ctx, env, input.Route)
+	return &guardrails.CheckResult{Pass: true, Score: 0.0}
 }
 
 func triggers(n node, e env) bool {
@@ -199,6 +204,14 @@ type literalNode struct {
 
 func (n *literalNode) nodeType() string { return "literal" }
 
+// textNode is not put into parsePrimary, as chained.
+//
+//go:noinline
+func textNode(text string) node {
+	_, isNumber := toFloat(text)
+	return &literalNode{value: text, isText: !isNumber}
+}
+
 type fieldNode struct {
 	path  string
 	parts []string // of path
@@ -213,6 +226,28 @@ type binaryNode struct {
 }
 
 func (n *binaryNode) nodeType() string { return "binary" }
+
+// chainNode is two or more parts that are joined by && or by ||. It is one node, so that a
+// long chain takes no more of the stack than a short one.
+type chainNode struct {
+	op    string
+	parts []node
+}
+
+func (n *chainNode) nodeType() string { return "chain" }
+
+// chained is left op right, and left with one part more when it is a chain with op itself.
+// It is not put into parseOr and parseAnd, which are called again for brackets in brackets:
+// they stay small on the stack.
+//
+//go:noinline
+func chained(left node, op string, right node) node {
+	if chain, ok := left.(*chainNode); ok && chain.op == op {
+		chain.parts = append(chain.parts, right)
+		return chain
+	}
+	return &chainNode{op: op, parts: []node{left, right}}
+}
 
 type unaryNode struct {
 	op      string
@@ -458,8 +493,7 @@ func (p *parser) parseOr() node {
 	left := p.parseAnd()
 	for p.current().kind == tokOp && p.current().val == "||" {
 		p.advance()
-		right := p.parseAnd()
-		left = &binaryNode{op: "||", left: left, right: right}
+		left = chained(left, "||", p.parseAnd())
 	}
 	return left
 }
@@ -468,8 +502,7 @@ func (p *parser) parseAnd() node {
 	left := p.parseComparison()
 	for p.current().kind == tokOp && p.current().val == "&&" {
 		p.advance()
-		right := p.parseComparison()
-		left = &binaryNode{op: "&&", left: left, right: right}
+		left = chained(left, "&&", p.parseComparison())
 	}
 	return left
 }
@@ -536,8 +569,7 @@ func (p *parser) parsePrimary() node {
 	// String literal.
 	if cur.kind == tokString {
 		p.advance()
-		_, isNumber := toFloat(cur.val)
-		return &literalNode{value: cur.val, isText: !isNumber}
+		return textNode(cur.val)
 	}
 
 	// Number literal.
@@ -692,6 +724,12 @@ func validateRealtimeNode(n node) error {
 			return fmt.Errorf("unsupported expression function")
 		}
 		return validateRealtimeNode(v.arg)
+	case *chainNode:
+		for _, item := range v.parts {
+			if err := validateRealtimeNode(item); err != nil {
+				return err
+			}
+		}
 	case *binaryNode:
 		if err := validateRealtimeNode(v.left); err != nil {
 			return err
@@ -736,18 +774,28 @@ func eval(n node, e env) interface{} {
 		}
 		return items
 	case *callNode:
-		return evalCall(v, e)
+		return call(v.fn, eval(v.arg, e))
 	case *unaryNode:
-		return evalUnary(v, e)
+		return not(eval(v.operand, e))
+	case *chainNode:
+		for _, item := range v.parts {
+			if holds := triggers(item, e); holds != (v.op == "&&") {
+				return holds
+			}
+		}
+		return v.op == "&&"
 	case *binaryNode:
-		return evalBinary(v, e)
+		left := eval(v.left, e)
+		if text, ok := v.right.(*literalNode); ok && text.isText && (v.op == "==" || v.op == "!=") {
+			return (toString(left) == text.value) == (v.op == "==")
+		}
+		return compute(v.op, left, eval(v.right, e))
 	}
 	return nil
 }
 
-func evalCall(n *callNode, e env) interface{} {
-	arg := eval(n.arg, e)
-	switch n.fn {
+func call(fn string, arg interface{}) interface{} {
+	switch fn {
 	case "len":
 		switch v := arg.(type) {
 		case string:
@@ -768,29 +816,14 @@ func evalCall(n *callNode, e env) interface{} {
 	return nil
 }
 
-func evalUnary(n *unaryNode, e env) interface{} {
-	val := eval(n.operand, e)
-	if n.op == "!" {
-		b, _ := toBool(val)
-		return !b
-	}
-	return nil
+func not(value interface{}) bool {
+	holds, _ := toBool(value)
+	return !holds
 }
 
-func evalBinary(n *binaryNode, e env) interface{} {
-	switch n.op {
-	case "&&":
-		return triggers(n.left, e) && triggers(n.right, e)
-	case "||":
-		return triggers(n.left, e) || triggers(n.right, e)
-	}
-	left := eval(n.left, e)
-	if text, ok := n.right.(*literalNode); ok && text.isText && (n.op == "==" || n.op == "!=") {
-		return (toString(left) == text.value) == (n.op == "==")
-	}
-	right := eval(n.right, e)
-
-	switch n.op {
+// compute is the value of left op right.
+func compute(op string, left, right interface{}) interface{} {
+	switch op {
 	case "==":
 		return compare(left, right) == 0
 	case "!=":
