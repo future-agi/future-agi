@@ -182,6 +182,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		if unanswered {
 			markDispatchedWithoutUsage(rc, attemptID)
 		}
+		rc.UpdateAttempt(attemptID, func(a *models.Attempt) { a.StreamCostLookup = accepted.CostLookup() })
+		if unanswered || (err != nil && sent.sent() && callerStoppedStream(ctx, false)) {
+			markUnfinishedStream(ctx, rc, attemptID, false, false)
+		}
 		if err != nil {
 			if known == nil {
 				h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), answered)

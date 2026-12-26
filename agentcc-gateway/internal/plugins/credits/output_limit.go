@@ -140,6 +140,7 @@ func (p *Plugin) holdBound(rc *models.RequestContext, model string, est admissio
 		return p.hold(rc, model, est, est.Micros, mode)
 	}
 	bound := raised(est, output)
+	rc.Billing.FeeMicros = bound.FeeMicros
 	if bound.Micros <= est.Micros {
 		return p.hold(rc, model, est, est.Micros, mode)
 	}
