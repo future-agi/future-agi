@@ -37,6 +37,7 @@ type AutoCandidate struct {
 	ProviderID          string             // the provider that would serve it
 	Info                *modeldb.ModelInfo // nil when nothing is known about the model
 	Health              *ProviderHealth    // nil when the provider has no history
+	Ended               bool               // past a day of its vendor: may be gone, so the plan gets one more try for it
 	ComputerUseBindings []models.NativeRouteBinding
 }
 
@@ -112,6 +113,9 @@ type AutoDecision struct {
 	Ranked     []AutoRanked    `json:"ranked"`
 	Rejected   []AutoRejection `json:"rejected,omitempty"`
 	Fallbacks  []string        `json:"fallbacks,omitempty"`
+	// More is tried after Fallbacks: a model without a day for each one of the plan that
+	// is past its day.
+	More []string `json:"more,omitempty"`
 }
 
 // Reason is a one-line account of the decision for headers and logs.
@@ -192,6 +196,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	type eligible struct {
 		AutoRanked
 		blendedPerMTok float64
+		ended          bool
 	}
 	var pool []eligible
 	seen := make(map[string]bool, len(candidates))
@@ -213,6 +218,7 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 				EstCostUSD: float64(inTokens)*p.InputPerToken + float64(outTokens)*p.OutputPerToken,
 			},
 			blendedPerMTok: (3*p.InputPerToken + p.OutputPerToken) / 4 * 1_000_000,
+			ended:          c.Ended,
 		}
 		if c.Health != nil {
 			e.LatencyMs = c.Health.LatencyEWMAMs
@@ -271,11 +277,21 @@ func ChooseAuto(req *models.ChatCompletionRequest, candidates []AutoCandidate, p
 	}
 	d.Model = pool[0].Model
 	d.ProviderID = pool[0].ProviderID
-	for _, e := range pool[1:] {
-		if len(d.Fallbacks) == maxAutoFallbacks {
-			break
+	// A day changes nothing in the plan: the vendor can still serve the model, and only
+	// it knows. It adds a try for each model that may be gone.
+	mayBeGone := 0
+	for i, e := range pool {
+		switch inPlan := i <= maxAutoFallbacks; {
+		case inPlan && e.ended:
+			mayBeGone++
+			fallthrough
+		case inPlan:
+			if i > 0 {
+				d.Fallbacks = append(d.Fallbacks, e.Model)
+			}
+		case !e.ended && len(d.More) < mayBeGone:
+			d.More = append(d.More, e.Model)
 		}
-		d.Fallbacks = append(d.Fallbacks, e.Model)
 	}
 	return d, nil
 }

@@ -190,7 +190,7 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
 
-	for i, msg := range req.Messages {
+	for i, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		if role != "user" && role != "" && contentHasAudioPart(msg.Content) {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_content_part", fmt.Sprintf("messages[%d].content", i), "audio input (input_audio)")
@@ -550,8 +550,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolOrder    []string
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
-		finishReason = "stop"
+		finishReason string
 		incomplete   string
+		ended        bool
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -626,6 +627,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 				}
 			}
 		case "response.completed", "response.incomplete":
+			ended = true
 			if ev.Type == "response.incomplete" {
 				incomplete = codexIncompleteFinishReason(ev.Response)
 			}
@@ -654,11 +656,15 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 			toolCalls = append(toolCalls, *tc)
 		}
 	}
-	if len(toolCalls) > 0 {
-		finishReason = "tool_calls"
-	}
-	if incomplete != "" {
+	switch {
+	case incomplete != "":
 		finishReason = incomplete
+	case !ended:
+		finishReason = ""
+	case len(toolCalls) > 0:
+		finishReason = "tool_calls"
+	default:
+		finishReason = "stop"
 	}
 
 	var contentRaw json.RawMessage
@@ -704,9 +710,11 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 		}
 		defer resp.Body.Close()
 
+		answered := false // a part of the answer went out
 		sendChunk := func(chunk models.StreamChunk) bool {
 			select {
 			case chunks <- chunk:
+				answered = answered || chunk.CarriesAnswer()
 				return true
 			case <-ctx.Done():
 				return false
@@ -949,7 +957,12 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 					return
 				}
 			case "response.failed", "error":
-				sendErr(sanitizeCodexStreamError(ev.Error))
+				failure := sanitizeCodexStreamError(ev.Error)
+				if answered && ev.Response != nil {
+					// The call costs the account what it used until then.
+					failure = failure.WithUsage(ev.Response.ID, codexUsageToModelUsage(ev.Response.Usage))
+				}
+				sendErr(failure)
 				return
 			}
 		}

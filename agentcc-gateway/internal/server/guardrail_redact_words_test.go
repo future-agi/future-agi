@@ -25,7 +25,7 @@ func keyCheckGateway(t *testing.T, name, action string, cfg map[string]any, g gu
 // refuses it.
 func TestKeyPolicyRedact_AWordThatIsAlsoElsewhereInTheBody(t *testing.T) {
 	const messages = `{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":"TEXT"}]}`
-	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"TEXT"},{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"TEXT"}]}`
+	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"TEXT"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"TEXT"}]}`
 	for _, tc := range []struct{ name, path, body, word, text, sent string }{
 		{"a field's name", "/v1/messages", messages, "token", "my token please", "my *** please"},
 		{"the model", "/v1/messages", messages, "claude", "ask claude now", "ask *** now"},
@@ -72,7 +72,7 @@ func TestKeyPolicyRedact_AWordThatIsAlsoElsewhereInTheBody(t *testing.T) {
 // of them did.
 func TestKeyPolicyRedact_SeveralChecks(t *testing.T) {
 	const messages = `{"model":"` + postBlockClaude + `","max_tokens":9,"messages":[{"role":"user","content":"TEXT"}]}`
-	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"mail john@example.com"},{"type":"mcp_approval_response","approval_request_id":"a","approve":false,"reason":"TEXT"}]}`
+	const reason = `{"model":"gpt-4o","input":[{"role":"user","content":"mail john@example.com"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"TEXT"}]}`
 	key := "AKIA" + "QZ7RT2MWX5VB3KNP" // synthetic
 	const personal, words, secret = "pii-detection", "keyword-blocklist", "secret-detection"
 	for _, tc := range []struct {

@@ -148,6 +148,7 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	if req == nil || omitted == nil {
 		return nil
 	}
+	req = asRead(route, req)
 	var params []string
 	for _, param := range chatParams {
 		if sent := someSent[route][param.name]; sent != nil && sent(req) {
@@ -221,7 +222,7 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		if err != nil {
 			return nil, nil
 		}
-	} else if named, ok := namedToolChoice(req.ToolChoice); ok {
+	} else if named, ok := NamedToolChoice(req.ToolChoice); ok {
 		filtered := make([]Tool, 0, 1)
 		for _, tool := range tools {
 			if tool.IsFunction() && tool.Function.Name == named {
@@ -273,10 +274,10 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 	return params, names
 }
 
-// namedToolChoice returns the function name selected by an explicit single-tool
+// NamedToolChoice returns the function name selected by an explicit single-tool
 // choice (OpenAI {"type":"function","function":{"name":"X"}} or
 // {"type":"function","name":"X"}, or Anthropic {"type":"tool","name":"X"}).
-func namedToolChoice(raw json.RawMessage) (string, bool) {
+func NamedToolChoice(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
 	}

@@ -11,6 +11,9 @@ import pytest
 from agentcc.services import retention as gw_retention
 from tfc.temporal.schedules import agentcc_retention
 
+# Any entered days were saved since records are deleted by them.
+SAVED = SimpleNamespace(request_log_days=1, attempt_days=1)
+
 
 def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
     assert gw_retention.extract_privacy_request_log_days(None) is None
@@ -55,9 +58,12 @@ def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
 def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
     policy_days, privacy, expected
 ):
-    with patch(
-        "ee.usage.services.retention_policy.get_effective_retention_days",
-        return_value=policy_days,
+    with (
+        patch(
+            "ee.usage.services.retention_policy.get_effective_retention_days",
+            return_value=policy_days,
+        ),
+        patch.object(gw_retention, "_saved_log_retention", return_value=SAVED),
     ):
         assert (
             gw_retention.resolve_org_gateway_log_retention_days(
@@ -67,12 +73,15 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
         )
 
 
-def test_a_failed_policy_lookup_deletes_nothing_by_the_stored_days():
-    with patch(
-        "ee.usage.services.retention_policy.get_effective_retention_days",
-        side_effect=RuntimeError("no database"),
+def test_a_failed_policy_lookup_is_an_error_and_never_the_stored_days():
+    with (
+        patch(
+            "ee.usage.services.retention_policy.get_effective_retention_days",
+            side_effect=RuntimeError("no database"),
+        ),
+        pytest.raises(RuntimeError, match="no database"),
     ):
-        assert gw_retention.resolve_org_gateway_log_policy_days("org-1") is None
+        gw_retention.resolve_org_gateway_log_policy_days("org-1")
 
 
 def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config():
@@ -104,12 +113,15 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         ),
         patch(
             "ee.usage.services.retention_policy.get_effective_retention_days",
-            side_effect=lambda org_id, _data_type: {"org-a": 30, "org-b": 14}[org_id],
+            side_effect=lambda org_id, _data_type, **_: {"org-a": 30, "org-b": 14}[
+                org_id
+            ],
         ),
         patch(
             "ee.usage.services.data_retention_enforcement.plan_entitlement_retention_days_by_org",
             return_value={},
         ),
+        patch.object(gw_retention, "_saved_log_retention", return_value=SAVED),
         patch.object(
             gw_retention,
             "_delete_expired_request_logs_for_org",
@@ -142,7 +154,11 @@ def test_agentcc_retention_activity_calls_purge_and_returns_counts():
 @pytest.mark.django_db
 def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive_shorter_v1():
     from accounts.models import Organization
-    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+    from agentcc.models import (
+        AgentccOrgConfig,
+        AgentccRequestLog,
+        AgentccSavedLogRetention,
+    )
 
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
     org = Organization.objects.create(name="Retention Active Longer Org")
@@ -158,6 +174,7 @@ def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive
         is_active=True,
         privacy={"retention": {"request_log_days": 365}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=365)
     log = AgentccRequestLog.no_workspace_objects.create(
         organization=org,
         request_id="req-30d-keep",
@@ -173,7 +190,11 @@ def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive
 @pytest.mark.django_db
 def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inactive_unlimited_v1():
     from accounts.models import Organization
-    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+    from agentcc.models import (
+        AgentccOrgConfig,
+        AgentccRequestLog,
+        AgentccSavedLogRetention,
+    )
 
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
     org = Organization.objects.create(name="Retention Active Shorter Org")
@@ -189,6 +210,7 @@ def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inact
         is_active=True,
         privacy={"retention": {"request_log_days": 7}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=7)
     expired_log = AgentccRequestLog.no_workspace_objects.create(
         organization=org,
         request_id="req-30d-delete",

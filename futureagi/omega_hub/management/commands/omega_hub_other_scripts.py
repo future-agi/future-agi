@@ -1,6 +1,7 @@
 """List the versions on the Hub with a script that is not on the short list of today
-(`starting.SCRIPTS`), or with a settings file of a package manager (`starting.SETTINGS`). It only
-reads: whether such a version stays is for a maintainer to decide.
+(`starting.SCRIPTS`), with a settings file of a package manager (`starting.SETTINGS`), or with an
+Omega package that is not asked for by its published name. It only reads: whether such a version stays
+is for a maintainer to decide.
 
     python manage.py omega_hub_other_scripts
 """
@@ -13,8 +14,9 @@ from omega_hub.services import bundles, starting, storage
 
 class Command(BaseCommand):
     help = (
-        "List the versions with a script that is not on the short list, or with a settings "
-        "file of a package manager. Changes nothing."
+        "List the versions with a script that is not on the short list, with a settings file "
+        "of a package manager, or with an Omega package that is not asked for by its published "
+        "name. Changes nothing."
     )
 
     def handle(self, *args, **options):
@@ -31,6 +33,7 @@ class Command(BaseCommand):
                     for one in (
                         *starting.other_scripts(files[part]),
                         *starting.settings_files(files[part]),
+                        *starting.other_places(files[part]),
                     )
                 ]
             except Exception as exc:  # noqa: BLE001 - one unreadable version stops none of the others

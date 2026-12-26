@@ -27,7 +27,12 @@ from simulate.models import (
     HostedHarnessScenario,
     HostedHarnessStageOutput,
 )
-from simulate.models.harness_versioning import ArchiveLayout, HashKind, VersionStatus
+from simulate.models.harness_versioning import (
+    ArchiveLayout,
+    HashKind,
+    VersionOrigin,
+    VersionStatus,
+)
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services.harness_versioning import archives, diffs, hashing
 from simulate.services.hosted_harness import HostedHarnessError
@@ -669,13 +674,35 @@ def retired_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list
         }
     if not keys:
         return []
-    return sorted(
-        key
-        for key in HostedHarnessScenario._base_manager.filter(
-            job=job, deleted=True
-        ).values_list("scenario_key", flat=True)
-        if scenario_token(key) in keys
+    deleted_rows = list(
+        HostedHarnessScenario._base_manager.filter(job=job, deleted=True).values_list(
+            "id", "scenario_key"
+        )
     )
+    matching = [
+        (row_id, key) for row_id, key in deleted_rows if scenario_token(key) in keys
+    ]
+    if not matching:
+        return []
+    matching_ids = [row_id for row_id, _key in matching]
+    evidence_check_ids = set(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_id__in=matching_ids,
+            suite_version__origin=VersionOrigin.EVIDENCE_CHECK,
+        ).values_list("scenario_id", flat=True)
+    )
+    if evidence_check_ids:
+        published_ids = set(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                scenario_id__in=evidence_check_ids,
+            )
+            .exclude(suite_version__origin=VersionOrigin.EVIDENCE_CHECK)
+            .values_list("scenario_id", flat=True)
+        )
+        private_only_ids = evidence_check_ids - published_ids
+    else:
+        private_only_ids = set()
+    return sorted(key for row_id, key in matching if row_id not in private_only_ids)
 
 
 def archived_keys(job: HostedHarnessJob, documents: list[dict[str, Any]]) -> list[str]:

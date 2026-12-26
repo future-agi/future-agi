@@ -1541,7 +1541,8 @@ export function findTraceFilterProperty(properties, filter) {
 // The server takes at most 256 choices and 256 choice labels for a field,
 // each label at most 512 characters (AIFilterSchemaFieldSerializer), and
 // matches an answer to a choice by its string form, so choices go as plain
-// values with their labels beside them.
+// values with their labels beside them. The same 256-choice request limit
+// applies to both smart-mode and schema-grounded AI filter schemas.
 const AI_SCHEMA_CHOICE_LIMIT = 256;
 const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
 
@@ -6710,7 +6711,9 @@ const TraceFilterPanel = ({
             category: p.category,
             type,
             operators: getOperators(p.type).map((o) => o.value),
-            ...(Array.isArray(p.choices) && p.choices.length
+            ...(Array.isArray(p.choices) &&
+            p.choices.length > 0 &&
+            p.choices.length <= AI_SCHEMA_CHOICE_LIMIT
               ? { choices: p.choices }
               : {}),
           };

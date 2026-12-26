@@ -143,6 +143,7 @@ const preview = (changes = {}) => ({
 
 let previewAnswer;
 let changeAnswer;
+let client;
 
 async function renderPage(changes) {
   mockGet.mockImplementation((url) =>
@@ -152,22 +153,19 @@ async function renderPage(changes) {
         : { data: { result: null } },
     ),
   );
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <PricingPage />
     </QueryClientProvider>,
   );
   return screen.findByTestId("v2-plan-card-team");
 }
 
-const showYearlyPrices = () =>
-  fireEvent.click(
-    within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
-  );
+const yearlySwitch = () =>
+  within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox");
+const showYearlyPrices = () => fireEvent.click(yearlySwitch());
+const showMonthlyPrices = showYearlyPrices;
 
 async function openWindow() {
   const card = await renderPage();
@@ -436,6 +434,7 @@ describe("PricingPage, from monthly to yearly payment", () => {
 
   it("keeps 'Current plan' and says which payment the customer has", async () => {
     const card = await renderPage({ billing_interval: "annual" });
+    showMonthlyPrices();
 
     expect(
       within(card).getByRole("button", { name: "Current plan" }),
@@ -444,6 +443,59 @@ describe("PricingPage, from monthly to yearly payment", () => {
     expect(
       within(card).queryByRole("button", { name: "Change to yearly payment" }),
     ).toBeNull();
+  });
+
+  describe("the switch of a customer who pays by the year", () => {
+    const upgrade = async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Upgrade to Business" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await within(dialog).findByTestId("upgrade-proration-preview");
+      return dialog;
+    };
+    const confirm = (dialog) =>
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Confirm upgrade" }),
+      );
+
+    it("starts on yearly prices and changes the plan by the year", async () => {
+      await renderPage({ billing_interval: "annual" });
+      expect(yearlySwitch()).toBeChecked();
+
+      confirm(await upgrade());
+      const request = { plan: "business", billing_interval: "annual" };
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(CHANGE, request),
+      );
+      expect(mockPost).toHaveBeenCalledWith(PREVIEW, request);
+    });
+
+    it("keeps to monthly prices once the customer has chosen them", async () => {
+      await renderPage({ billing_interval: "annual" });
+      showMonthlyPrices();
+      await act(() => client.invalidateQueries());
+
+      expect(yearlySwitch()).not.toBeChecked();
+    });
+
+    it("starts on monthly prices when the plan is not paid for", async () => {
+      await renderPage({ billing_interval: "annual", plan_minimum_usd: 0 });
+      expect(yearlySwitch()).not.toBeChecked();
+    });
+
+    it("confirms the period whose amount the window shows", async () => {
+      await renderPage();
+      const dialog = await upgrade();
+
+      // Somebody else changes the plan to yearly payment meanwhile.
+      mockGet.mockResolvedValue(plansReply({ billing_interval: "annual" }));
+      await act(() => client.invalidateQueries());
+      confirm(dialog);
+
+      await waitFor(() => expect(callsTo(CHANGE)).toHaveLength(1));
+      expect(callsTo(CHANGE)[0][1].billing_interval).toBe("monthly");
+    });
   });
 
   it("does not offer the change on a plan that is set to end", async () => {

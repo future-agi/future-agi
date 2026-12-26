@@ -14,18 +14,24 @@ import {
   guardrailsWithPlaintextSecrets,
   mergePatch,
   postConfigPatch,
+  isConfigConflict,
   useConfigPatch,
 } from "./useConfigPatch";
 
-const { post, snackbar } = vi.hoisted(() => ({
+const { get, post, snackbar } = vi.hoisted(() => ({
+  get: vi.fn(),
   post: vi.fn(),
   snackbar: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { post },
+  default: { get, post },
   endpoints: {
     gateway: {
+      orgConfig: {
+        active: "/agentcc/org-configs/active/",
+        create: "/agentcc/org-configs/",
+      },
       updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
     },
   },
@@ -72,6 +78,7 @@ const wrapper = ({ children }) =>
   React.createElement(QueryClientProvider, { client }, children);
 
 beforeEach(() => {
+  get.mockReset();
   post.mockReset();
   snackbar.mockReset();
   client = new QueryClient({
@@ -1006,5 +1013,74 @@ describe("useConfigPatch", () => {
       "Unknown config fields: providers",
       expect.objectContaining({ variant: "error" }),
     );
+  });
+
+  describe("with a new credential, on a page that saves nothing but guardrails", () => {
+    const read = {
+      version: 3,
+      guardrails: { fail_open: false },
+      privacy: { retention: { request_log_days: 30 } },
+      budgets: { org_limit: 5 },
+    };
+    const guardrails = {
+      fail_open: false,
+      rules: [{ name: "lakera-guard", config: { api_key: "typed-just-now" } }],
+    };
+    const save = async () => {
+      const { result } = renderHook(() => useConfigPatch(), { wrapper });
+      let caught;
+      await act(async () => {
+        caught = await result.current
+          .mutateAsync({
+            gatewayId: "gw-1",
+            patch: { guardrails: { rules: guardrails.rules } },
+            saved: read,
+            guardrails,
+          })
+          .catch((error) => error);
+      });
+      return caught;
+    };
+
+    it("takes every other section from the version that is active now", async () => {
+      // Somebody cleared the days and raised a limit since the page was read.
+      get.mockResolvedValue({
+        data: {
+          result: {
+            ...read,
+            version: 5,
+            privacy: { retention: {} },
+            budgets: { org_limit: 9 },
+          },
+        },
+      });
+      post.mockResolvedValue({ data: { result: { version: 6 } } });
+
+      expect(await save()).toEqual({ version: 6 });
+
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0].slice(0, 2)).toEqual([
+        "/agentcc/org-configs/",
+        {
+          guardrails,
+          privacy: { retention: {} },
+          budgets: { org_limit: 9 },
+        },
+      ]);
+    });
+
+    it("saves nothing when the guardrails themselves were changed since", async () => {
+      get.mockResolvedValue({
+        data: { result: { ...read, guardrails: { fail_open: true } } },
+      });
+
+      expect(isConfigConflict(await save())).toBe(true);
+
+      expect(post).not.toHaveBeenCalled();
+      expect(snackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/^These settings changed after you opened them/),
+        expect.objectContaining({ variant: "error" }),
+      );
+    });
   });
 });

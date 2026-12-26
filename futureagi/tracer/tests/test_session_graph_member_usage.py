@@ -342,7 +342,8 @@ def test_every_caller_flag_path_carries_the_member_pass(options):
         assert "argMin(rs.input, rs.start_time) AS first_message" in sql
         assert "root_sessions.first_message AS first_message" in compact
         assert (
-            "first_message ILIKE %(session_having_1)s"
+            "positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(session_having_1)s))) > 0"
             in compact.rsplit("session_member_usage_rows_filtered WHERE", 1)[1]
         )
 

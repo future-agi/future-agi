@@ -3000,6 +3000,24 @@ class CHSpanReader:
             for tid, lat, pt, ct in rows
         }
 
+    def cost_by_trace_ids(
+        self, trace_ids: list[str], project_ids: list[str] | None = None
+    ) -> dict[str, float | None]:
+        """{trace_id: summed span cost}; None where a priced span's cost is unknown."""
+        if not trace_ids:
+            return {}
+        where = ["trace_id IN %(trace_ids)s", "is_deleted = 0"]
+        params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
+        if project_ids:
+            where.append("project_id IN %(project_ids)s")
+            params["project_ids"] = tuple(project_ids)
+        rows = self._client.query(
+            f"SELECT trace_id, {_COMPLETE_COST_SUM} AS cost FROM spans "
+            f"WHERE {' AND '.join(where)} GROUP BY trace_id",
+            parameters=params,
+        ).result_rows
+        return {str(tid): _known_cost(c) for tid, c in rows}
+
     # ─── Children of a parent span ────────────────────────────────────────────
     def list_by_parent(
         self,

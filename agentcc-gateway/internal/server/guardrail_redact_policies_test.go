@@ -144,7 +144,7 @@ func TestKeyPolicyRedact_RandomPolicies(t *testing.T) {
 				}
 				if rng.Intn(3) == 0 {
 					unread = text()
-					items = append(items, map[string]any{"type": "mcp_approval_response", "approval_request_id": "a", "approve": false, "reason": unread})
+					items = append(items, map[string]any{"type": "mcp_list_tools", "server_label": "m", "tools": []any{}, "error": unread})
 				}
 				req["input"] = items
 			}

@@ -526,12 +526,13 @@ func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("Load after chunked Save = found %v, %v", found, err)
 	}
-	if len(stored.Results) != 20 {
-		t.Fatalf("stored %d results, want 20", len(stored.Results))
+	read, next, err := stored.ResultsFrom(ctx, 0, 20)
+	if err != nil || next != 20 || len(read) != 20 {
+		t.Fatalf("read %d results up to %d, %v; want 20", len(read), next, err)
 	}
 	for i, want := range results {
-		if !bytes.Equal(stored.Results[i], want) {
-			t.Fatalf("result %d mismatch: got %q, want %q", i, stored.Results[i], want)
+		if !bytes.Equal(read[i], want) {
+			t.Fatalf("result %d mismatch: got %q, want %q", i, read[i], want)
 		}
 	}
 	if stored.LeaseHeld {

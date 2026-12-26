@@ -15,7 +15,11 @@ func translatedChatCompletion(ctx context.Context, provider providers.Provider, 
 	if rp, ok := provider.(providers.ChatViaResponsesProvider); ok && rp.ChatNeedsResponses(req) {
 		return rp.ChatCompletionViaResponses(ctx, req)
 	}
-	return provider.ChatCompletion(ctx, req)
+	resp, err := provider.ChatCompletion(ctx, req)
+	if err == nil {
+		resp.JoinAnswerParts()
+	}
+	return resp, err
 }
 
 // translatedStreamChatCompletion is translatedChatCompletion for a stream.
