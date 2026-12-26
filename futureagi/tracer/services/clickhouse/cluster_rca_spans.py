@@ -1308,11 +1308,11 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             }
         )
     _hydrate_rca_rows(project_id, dicts, read_state)
-    out: dict[str, dict[str, Any]] = {}
+    rows_out: dict[str, dict[str, Any]] = {}
     for d in dicts:
         tid = d.pop("trace_id")
-        out[tid] = d
-    return _apply_child_span_errors(project_id, out)
+        rows_out[tid] = d
+    return _apply_child_span_errors(project_id, rows_out)
 
 
 def error_messages_in_traces(
