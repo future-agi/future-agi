@@ -69,6 +69,7 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   return { useUrlState: (_key, initial) => useState(initial) };
 });
 vi.mock("src/api/project/saved-views", () => ({
+  useGetSavedViews: () => ({ data: undefined }),
   useGetWorkspaceSavedViews: () => ({ data: undefined }),
   useRefreshSavedViews: () => vi.fn(),
   classifySavedViewError: () => ({ kind: "unavailable_record" }),
