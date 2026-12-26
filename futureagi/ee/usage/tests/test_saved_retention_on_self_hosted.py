@@ -1,10 +1,9 @@
-"""A saved retention window deletes data only where saved windows are enforced.
+"""Data is deleted only by days that somebody chose, bought, agreed or entered.
 
-A self-hosted install without the deletion worker refuses every choice of a window.
-Yet it can hold rows with days: one that came with the choice of a gateway log storage
-mode, one from an older version, and the 30-day ``PlanEntitlement`` rows that
-migration 0044 wrote for every organization without a paid plan. The nightly jobs took
-those days and deleted gateway logs, eval results and recordings for good.
+An install can hold rows with days that nobody chose: one that came with the choice of
+a gateway log storage mode, and the 30-day ``PlanEntitlement`` rows that migration 0044
+wrote for every organization without a paid plan. The nightly jobs took those days and
+deleted gateway logs, eval results and recordings for good.
 """
 
 from __future__ import annotations
@@ -22,6 +21,10 @@ from agentcc.models import (
     AgentccSavedLogRetention,
 )
 from agentcc.services import retention as gw_retention
+from ee.usage.models.custom_billing import (
+    ContractStatusChoices,
+    OrganizationBillingContract,
+)
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import data_retention_enforcement as dre
@@ -53,8 +56,28 @@ def self_hosted():
 
 
 @pytest.fixture
-def with_worker():
-    with patch.object(rp, "_retention_deletion_worker_available", return_value=True):
+def cloud():
+    is_installed = rp.apps.is_installed
+    with (
+        patch.object(rp, "_retention_deletion_worker_available", return_value=True),
+        patch.object(
+            rp.apps,
+            "is_installed",
+            side_effect=lambda name: (
+                name == "ee.cloud.control_plane" or is_installed(name)
+            ),
+        ),
+    ):
+        yield
+
+
+@pytest.fixture
+def worker_without_cloud():
+    """The deletion jobs are there, Cloud's control plane is not."""
+    with (
+        patch.object(rp, "_retention_deletion_worker_available", return_value=True),
+        patch.object(rp.apps, "is_installed", return_value=False),
+    ):
         yield
 
 
@@ -105,6 +128,15 @@ def _choose(org: Organization, mode: str) -> None:
         )
         return
     rp.apply_retention_change(org, {"gateway_log_storage_mode": mode}, self_hosted=True)
+
+
+def _buy(org: Organization, days: int) -> None:
+    PlanEntitlement.objects.create(
+        organization=org,
+        plan="custom",
+        feature="retention_gateway_logs_days",
+        value_int=days,
+    )
 
 
 def _migration_0044(org: Organization) -> None:
@@ -198,10 +230,101 @@ class TestSelfHosted:
         assert _ages_left_after_the_night(org) == [2, 20, 400]
 
 
-class TestWithTheDeletionWorker:
-    """Where windows are enforced, a chosen one counts and a storage mode sets none."""
+class TestTheDeletionWorkerWithoutCloud:
+    pytestmark = pytest.mark.usefixtures("worker_without_cloud")
 
-    pytestmark = pytest.mark.usefixtures("with_worker")
+    @pytest.mark.parametrize("mode", [None, *MODES])
+    def test_the_rows_of_migration_0044_delete_nothing(self, mode):
+        org, workspace, user = _make_org_context("worker-only")
+        _migration_0044(org)
+        if mode is not None:
+            _choose(org, mode)
+
+        TestSelfHosted._nothing_is_deleted(org, workspace, user)
+
+    def test_entered_days_and_the_days_of_a_plan_entitlement_count(self, org):
+        _migration_0044(org)
+        _enter_days(org, 365)
+        assert _ages_left_after_the_night(org) == [2, 20]
+
+        _buy(org, 10)
+        assert _ages_left_after_the_night(org) == [2]
+
+    @pytest.mark.parametrize(
+        ("plan", "saved", "expected"),
+        [
+            ("team", 30, None),
+            ("team", 90, 90),
+            ("business", 30, None),
+            ("enterprise", 90, None),
+        ],
+    )
+    def test_a_row_counts_only_when_it_is_longer_than_the_plan(
+        self, org, plan, saved, expected
+    ):
+        OrganizationRetentionPolicy.objects.create(
+            organization=org, data_type="gateway_logs", retention_days=saved
+        )
+        with patch.object(
+            rp,
+            "resolve_org_plan_config",
+            return_value=rp.PLAN_RETENTION_CONFIGS[plan],
+        ):
+            assert (
+                rp.get_effective_retention_days(str(org.pk), "gateway_logs") == expected
+            )
+
+
+class TestCloud:
+    """Plan, purchase, contract and entered days count. The row of the storage mode
+    holds the days of the plan on which the mode was chosen, and shortens nothing."""
+
+    pytestmark = pytest.mark.usefixtures("cloud")
+
+    # Two plans, and the days that a contract agreed for gateway logs. The sync of a
+    # purchase or a contract writes them as a plan entitlement.
+    @pytest.mark.parametrize(
+        ("mode_chosen_with", "given", "left"),
+        [
+            pytest.param(30, 90, [2, 20], id="Team, then Business"),
+            pytest.param(30, 730, [2, 20, 400], id="Team, then a contract"),
+            pytest.param(90, 730, [2, 20, 400], id="Business, then a contract"),
+            pytest.param(30, 30, [2, 20], id="Team, and stays there"),
+            pytest.param(730, 10, [2], id="a contract, then a smaller plan"),
+        ],
+    )
+    def test_a_storage_mode_that_was_chosen_on_another_plan_changes_no_days(
+        self, org, mode_chosen_with, given, left
+    ):
+        _buy(org, given)
+        assert _ages_left_after_the_night(org) == left
+
+        OrganizationRetentionPolicy.objects.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=mode_chosen_with,
+            gateway_log_storage_mode="raw_050",
+        )
+
+        assert _ages_left_after_the_night(org) == left
+
+    @pytest.mark.parametrize("saved", [14, 30, 90, 500])
+    def test_a_row_counts_only_when_it_is_longer_than_the_contract(self, org, saved):
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=timezone.now().date() - timedelta(days=30),
+            extra_limits={"retention_days": {"gateway_logs": 180}},
+        )
+        OrganizationRetentionPolicy.objects.create(
+            organization=org, data_type="gateway_logs", retention_days=saved
+        )
+
+        days = rp.get_effective_retention_days(str(org.pk), "gateway_logs")
+        assert days == max(180, saved)
+        left = [2, 20, 400] if saved == 500 else [2, 20]
+        assert _ages_left_after_the_night(org) == left
 
     @pytest.mark.parametrize("grandfathered", [False, True])
     def test_the_choice_of_a_storage_mode_leaves_the_days_as_they_are(
@@ -226,17 +349,18 @@ class TestWithTheDeletionWorker:
         assert days() == before
 
     @pytest.mark.parametrize(
-        ("plan", "saved", "expected"),
+        ("plan", "saved"),
         [
-            ("team", 30, None),
-            ("team", 90, 90),
-            ("business", 30, None),
-            ("business", 365, 365),
-            ("enterprise", 365, None),
-            ("enterprise", 90, 90),
+            ("team", 30),
+            ("team", 90),
+            ("business", 30),
+            ("business", 365),
+            ("enterprise", 365),
+            ("enterprise", 30),
+            ("enterprise", 90),
         ],
     )
-    def test_only_a_window_that_was_chosen_counts(self, org, plan, saved, expected):
+    def test_a_row_is_no_window_on_any_plan(self, org, plan, saved):
         OrganizationRetentionPolicy.objects.create(
             organization=org, data_type="gateway_logs", retention_days=saved
         )
@@ -245,9 +369,8 @@ class TestWithTheDeletionWorker:
             "resolve_org_plan_config",
             return_value=rp.PLAN_RETENTION_CONFIGS[plan],
         ):
-            assert (
-                rp.get_effective_retention_days(str(org.pk), "gateway_logs") == expected
-            )
+            assert rp.get_effective_retention_days(str(org.pk), "gateway_logs") is None
+        assert _ages_left_after_the_night(org) == [2, 20, 400]
 
     def test_without_the_plan_the_row_deletes_nothing(self, org):
         OrganizationRetentionPolicy.objects.create(

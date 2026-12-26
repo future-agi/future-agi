@@ -554,6 +554,14 @@ class OrganizationRetentionPolicyAdminForm(forms.ModelForm):
     class Meta:
         model = OrganizationRetentionPolicy
         fields = "__all__"
+        help_texts = {
+            "retention_days": (
+                "For gateway logs these days delete nothing: the row is there for the "
+                "log storage mode. To shorten the time of gateway logs, add a plan "
+                "entitlement retention_gateway_logs_days (plan: custom) for the "
+                "organization."
+            )
+        }
 
     def clean(self):
         cleaned = super().clean() or self.cleaned_data

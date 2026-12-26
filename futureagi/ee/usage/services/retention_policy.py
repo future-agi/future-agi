@@ -582,6 +582,10 @@ def _retention_deletion_worker_available() -> bool:
     return callable(getattr(retention_tasks, "soft_delete_expired_data", None))
 
 
+def _runs_cloud() -> bool:
+    return apps.is_installed("ee.cloud.control_plane")
+
+
 def saved_retention_is_enforced() -> bool:
     """Whether this install deletes data by saved retention windows.
 
@@ -590,10 +594,7 @@ def saved_retention_is_enforced() -> bool:
     one that was saved together with a log storage mode nor a ``PlanEntitlement``
     row that a migration wrote.
     """
-    return (
-        apps.is_installed("ee.cloud.control_plane")
-        or _retention_deletion_worker_available()
-    )
+    return _runs_cloud() or _retention_deletion_worker_available()
 
 
 def _resolve_stream_included_days(
@@ -1297,7 +1298,7 @@ def apply_retention_change(
             gw_pol = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
             if gw_pol is None:
                 # The row needs a number, but nobody chose one: the included days
-                # are no window (``_is_chosen_gateway_log_window``).
+                # are no window (``get_effective_retention_days``).
                 OrganizationRetentionPolicy.objects.create(
                     organization=organization,
                     data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
@@ -1560,31 +1561,15 @@ def _resolve_active_contract_retention_days(
     return None
 
 
-def _is_chosen_gateway_log_window(
-    org_id: str, days: int, plan_cfg: PlanRetentionConfig | None, *, strict: bool
-) -> bool:
-    """Whether the days of a ``gateway_logs`` row are a window somebody chose.
-
-    Choosing a log storage mode creates the row with the included days. No plan
-    without custom days can choose fewer than those, so such a row is left from a
-    smaller plan. Without the plan nobody can tell, and nothing is deleted by it.
-    """
-    if plan_cfg is None:
-        return False
-    included = _resolve_stream_included_days(
-        org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg, strict=strict
-    )
-    return days > included or (days < included and plan_cfg.allow_custom_days)
-
-
 def get_effective_retention_days(
     org_id: str, data_type: str, *, strict: bool = False
 ) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
     clamped strictly to the organization's current plan ceiling.
 
-    A ``gateway_logs`` row can be there only for its log storage mode. Then it is
-    no window, and the days are those of an organization without a row.
+    A ``gateway_logs`` row also holds the log storage mode, and nothing in it says
+    whether somebody chose its days: they can be those of a smaller plan. So it never
+    makes logs go earlier than the plan, a purchase or a contract says.
 
     ``strict`` raises when the plan or the contract cannot be read. Whoever deletes
     by the answer needs that: without it a smaller plan stands in, and its ceiling
@@ -1618,17 +1603,21 @@ def get_effective_retention_days(
         effective = row.retention_days
 
     plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
-    if (
-        canonical == RetentionDataTypeChoices.GATEWAY_LOGS
-        and not _is_chosen_gateway_log_window(
-            str(org_id), effective, plan_cfg, strict=strict
-        )
-    ):
-        return _resolve_active_contract_retention_days(
-            str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
-        )
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))
+    if canonical == RetentionDataTypeChoices.GATEWAY_LOGS:
+        agreed = _resolve_active_contract_retention_days(
+            str(org_id), canonical, plan_cfg=plan_cfg, strict=strict
+        )
+        if agreed is not None:
+            return max(agreed, effective)
+        if plan_cfg is None or _runs_cloud():
+            return None
+        # Elsewhere the answer stands in place of the plan's days, so longer ones hold.
+        included = _resolve_stream_included_days(
+            org_id, canonical, plan_cfg, strict=strict
+        )
+        return effective if effective > included else None
     return int(effective) if effective is not None else None
 
 
@@ -1644,8 +1633,9 @@ def resolve_entitlement_retention_days(
     override (``-1`` means no cap), then the ``grandfathered`` row only when it
     is longer than the plan's included days. ``None`` means the entitlements
     impose no window, so the plan default and saved policies apply. It is always
-    ``None`` where saved windows are not enforced: migration 0044 wrote a 30-day
-    row for every organization without a paid plan on self-hosted installs too.
+    ``None`` where saved windows are not enforced. The ``grandfathered`` row counts on
+    Cloud only: migration 0044 wrote it, with 30 days, for every organization without
+    a paid plan on self-hosted installs too, and nobody chose it there.
 
     ``override_rows`` carries the org's ``(plan, value_int)`` rows for the
     stream, newest first; when omitted they are read from the database.
@@ -1685,7 +1675,9 @@ def resolve_entitlement_retention_days(
     )
     if explicit_days is not None:
         return explicit_days if explicit_days > 0 else None
-    if not any(plan == GRANDFATHERED_PLAN for plan, _ in override_rows):
+    if not _runs_cloud() or not any(
+        plan == GRANDFATHERED_PLAN for plan, _ in override_rows
+    ):
         return None
     plan_cfg = _resolve_plan_config_for_org_id(org_id, strict=True)
     if plan_cfg is None:

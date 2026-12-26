@@ -481,6 +481,18 @@ def _grandfathered_row(org: Organization, feature: str, days: int) -> None:
     )
 
 
+@pytest.fixture
+def cloud():
+    """Only Cloud counts the rows of migration 0044."""
+    is_installed = rp.apps.is_installed
+    with patch.object(
+        rp.apps,
+        "is_installed",
+        side_effect=lambda name: name == "ee.cloud.control_plane" or is_installed(name),
+    ):
+        yield
+
+
 def _business_plan():
     return patch.object(
         rp,
@@ -584,7 +596,7 @@ def test_explicit_longer_override_beats_grandfathered_row_for_both_streams():
 
 
 @pytest.mark.django_db
-def test_grandfathered_row_longer_than_included_days_is_the_window():
+def test_grandfathered_row_longer_than_included_days_is_the_window(cloud):
     """A grandfathered 365-day row on a Business org (90 included days) is the
     window: 200-day-old data is kept, 400-day-old data is purged."""
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
@@ -676,7 +688,7 @@ def test_contract_lookup_error_aborts_retention_purge_without_deleting_data():
 
 
 @pytest.mark.django_db
-def test_plan_lookup_error_aborts_retention_purge_without_deleting_data():
+def test_plan_lookup_error_aborts_retention_purge_without_deleting_data(cloud):
     """A failing subscription or Cloud V2 plan lookup must fail closed during
     retention enforcement rather than falling back to developer (14d) and turning
     a grandfathered 30-day row into a deletion window."""
