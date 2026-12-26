@@ -433,7 +433,7 @@ def test_the_threads_of_a_cancelled_activity_stop_waiting(
         ({"dispatched": "true"}, _assert_pending),
         ({"dispatched": "FALSE"}, _assert_pending),
     ],
-    ids=str,
+    ids=lambda value: getattr(value, "__name__", str(value)),
 )
 def test_any_other_refusal_is_sent_once(world, is_async, answer, outcome):
     world.answers = [_refused(**answer), _answered()]
