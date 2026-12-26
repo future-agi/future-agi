@@ -13,7 +13,7 @@ import { KeyCap } from "src/sections/common/ux/KeyCap";
 import { dsRadius } from "src/theme/ds-tokens";
 import { isSameAnswer, onePressChoices } from "./ownAnswer";
 import { FOCUS_SX } from "./scoreParts";
-import { text12 } from "./ScorePart";
+import { ShowMore, text12 } from "./ScorePart";
 import { plural, valueName } from "./scoreText";
 
 // The reader's own answer to a score, above the trace or session it is about.
@@ -57,6 +57,25 @@ function useChoiceKeys(choices, onAnswer) {
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [choices, onAnswer]);
 }
+
+/** In place of the answer where it could not be read what the reader said
+ * before: one given now would take the place of that, unseen. */
+export function UnreadAnswer({ onRetry }) {
+  useChoiceKeys(null);
+  return (
+    <Typography
+      role="alert"
+      component="div"
+      sx={{ ...text12, color: "text.secondary" }}
+    >
+      What you may have answered here before could not be read.{" "}
+      <ShowMore onClick={onRetry} isInline>
+        Try again
+      </ShowMore>
+    </Typography>
+  );
+}
+UnreadAnswer.propTypes = { onRetry: PropTypes.func.isRequired };
 
 function Choice({ name, digit, isOn, isPressed, icons, onClick }) {
   return (

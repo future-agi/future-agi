@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
-import OwnAnswer, { isTyping } from "./OwnAnswer";
+import OwnAnswer, { UnreadAnswer, isTyping } from "./OwnAnswer";
 import ReadItem from "./ReadItem";
 import { itemKey } from "./ownAnswer";
 import { ShowMore, text12 } from "./ScorePart";
@@ -160,6 +160,7 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
           ))}
         </Box>
       )}
+      {answers.readAgain && <UnreadAnswer onRetry={answers.readAgain} />}
       {answer && (
         <OwnAnswer
           label={label}

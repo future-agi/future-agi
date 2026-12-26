@@ -134,7 +134,9 @@ export default function useOwnAnswers({
     given: given[key] ?? null,
     // Until it is known what the reader wrote before, a press could lose it.
     isBusy: isSaving || isRemoving || scores.isLoading,
-    answer: canAnswer && sourceId ? answer : null,
+    answer: canAnswer && sourceId && !scores.isLoadingError ? answer : null,
+    // Set where that could not be read: until it is, there is no answering.
+    readAgain: scores.isLoadingError ? () => scores.refetch() : null,
     last: last?.scoreId || last?.stored ? last : null,
     takeBack,
     // Where an answer to this one leads.

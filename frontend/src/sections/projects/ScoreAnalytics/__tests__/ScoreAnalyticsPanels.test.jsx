@@ -22,17 +22,27 @@ import {
   thumbsReport,
 } from "./fixtures";
 
-const { trace, session, get, createScore, deleteScore, scores } = vi.hoisted(
-  () => ({
-    trace: vi.fn(),
-    session: vi.fn(),
-    get: vi.fn(),
-    createScore: vi.fn(),
-    deleteScore: vi.fn(),
-    // What the server knows of the opened thing, by its id.
-    scores: {},
-  }),
-);
+const {
+  trace,
+  session,
+  get,
+  createScore,
+  deleteScore,
+  readAgain,
+  scores,
+  UNREAD,
+} = vi.hoisted(() => ({
+  trace: vi.fn(),
+  session: vi.fn(),
+  get: vi.fn(),
+  createScore: vi.fn(),
+  deleteScore: vi.fn(),
+  readAgain: vi.fn(),
+  // What the server knows of the opened thing, by its id; UNREAD where it
+  // does not answer.
+  scores: {},
+  UNREAD: "unread",
+}));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/auth/hooks", () => ({
@@ -44,10 +54,10 @@ vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
 vi.mock("src/api/scores/scores", () => ({
   useCreateScore: () => ({ mutate: createScore, isPending: false }),
   useDeleteScore: () => ({ mutate: deleteScore, isPending: false }),
-  useScoresForSource: (type, id) => ({
-    data: scores[id] ?? [],
-    isLoading: false,
-  }),
+  useScoresForSource: (type, id) =>
+    scores[id] === UNREAD
+      ? { isLoading: false, isLoadingError: true, refetch: readAgain }
+      : { data: scores[id] ?? [], isLoading: false, isLoadingError: false },
 }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -76,7 +86,7 @@ vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
 }));
 
 beforeEach(() => {
-  [trace, session, createScore, deleteScore].forEach((mock) =>
+  [trace, session, createScore, deleteScore, readAgain].forEach((mock) =>
     mock.mockClear(),
   );
   Object.keys(scores).forEach((id) => delete scores[id]);
@@ -716,6 +726,38 @@ describe("one score", () => {
     expect(choice.values).toEqual(["down"]);
     // And what was written before goes along.
     expect(comment).toBe("Friendly.");
+  });
+
+  it("takes no answer where it could not be read what was said before", async () => {
+    const leave = vi.fn();
+    document.addEventListener("keydown", leave);
+    scores["trace-0"] = UNREAD;
+    one(
+      thumbsReport({
+        details: {
+          form: { choices: [], allow_notes: true },
+          reviewers: reviewers(),
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go through the 7" }));
+    await screen.findByTestId("score-said");
+    expect(
+      screen.queryByRole("group", { name: "Your answer to Helpful" }),
+    ).toBeNull();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(createScore).not.toHaveBeenCalled();
+    // Nor does the key lead away from here.
+    expect(leave).not.toHaveBeenCalled();
+    document.removeEventListener("keydown", leave);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("could not be read");
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(readAgain).toHaveBeenCalledTimes(1);
+    // The next one can be answered.
+    act(() => trace.mock.lastCall[0].onNext());
+    expect(myAnswer().getByRole("button", { name: "Thumbs up" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the digits from the tabs of the project while one answers", async () => {
