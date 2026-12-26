@@ -1113,11 +1113,51 @@ def test_the_quiet_failures_are_counted_beside_the_maps_other_counts(
     monkeypatch.setattr(analytics, "prefetch", at_once)
     monkeypatch.setattr(map_read, "_short_counts", short)
 
-    told = model_for(live_project, "did")["meta"]["answer"]
+    def told():
+        cache.delete_many(_built(live_project))
+        return model_for(live_project, "did")["meta"]["answer"]["text"]
 
-    assert told["text"].startswith("Failed quietly · 9 sessions")
-    # Once, as one of three reads at once.
+    # Nothing says yet that a group failed quietly: once the dots do.
+    assert told().startswith("Failed quietly · 9 sessions")
+    assert counted == [[]]
+    # From then on once, as one of three reads at once.
+    counted.clear()
+    assert told().startswith("Failed quietly · 9 sessions")
     assert counted == [[3]]
+
+
+def _built(project):
+    """Where the builds of the map of What the AI did are kept."""
+    kept = cache.get(f"{map_read.NEWEST_BUILDS}:{project.id}:did") or {}
+    return list(kept.values())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", [False, True])
+def test_a_map_without_a_quiet_failure_does_not_count_them(
+    live_project, monkeypatch, named
+):
+    """Unless a behaviour was named for it: then it is counted at once."""
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    if named:
+        pending = topic(live_project, "Said done while pending", lens="did")
+        pending.origin_ref = {"region": map_read.QUIET}
+        pending.save(update_fields=["origin_ref"])
+    layout(live_project, "did")
+    group(live_project, "did", wrote, 9, prefix="w", silent_failure=False)
+    counted = []
+    monkeypatch.setattr(
+        map_read, "_short_counts", lambda *asked: counted.append(asked) or []
+    )
+
+    result = model_for(live_project, "did")
+
+    assert {c["name"]: c["region"] for c in result["clusters"]}["Wrote code"] == (
+        "worked"
+    )
+    assert len(counted) == int(named)
 
 
 @pytest.mark.django_db

@@ -114,6 +114,10 @@ DID_CAPTION = "Showing what the AI did · Group by still applies to the other vi
 # The region of a What the AI did group whose units often fail with no error
 # logged (map_lobes.regions_for).
 QUIET = "failed_quietly"
+# Per project: whether its last map of What the AI did had such a group
+# (``_quiet_expected``).
+QUIET_SEEN = "topics-map-quiet:v1"
+QUIET_SEEN_S = 7 * 24 * 3600
 # The feelings a user's words can show (tracer.models.topics.Feeling); neutral
 # is none.
 FELT = ("satisfied", "confused", "frustrated")
@@ -777,31 +781,60 @@ def _short_counts(project, window) -> list[tuple]:
     return list(rows)
 
 
-def _quiet_failures(project, clusters, rows, resolve) -> dict | None:
+def _named_quiet(project) -> list[str]:
+    """The behaviours that were given the region ``QUIET`` when they were
+    named."""
+    from tracer.models.topics import Topic
+
+    return [
+        str(pk)
+        for pk in Topic.no_workspace_objects.filter(
+            project=project, lens="did", origin_ref__region=QUIET
+        ).values_list("pk", flat=True)
+    ]
+
+
+def _quiet_expected(project) -> bool:
+    """Whether the map being built is likely to have a group that failed
+    quietly: the last one had, or a behaviour was named so. Which groups did
+    is known only from their dots, so this only says whether their failures
+    are worth counting (``_short_counts``) beside the map's other counts."""
+    try:
+        seen = cache.get(f"{QUIET_SEEN}:{project.id}")
+    except Exception:  # noqa: BLE001 - counted after the dots then
+        logger.warning("topics_map_quiet_unreadable", exc_info=True)
+        seen = None
+    return bool(_named_quiet(project)) if seen is None else bool(seen)
+
+
+def _note_quiet(project, had: bool) -> None:
+    try:
+        cache.set(f"{QUIET_SEEN}:{project.id}", had, QUIET_SEEN_S)
+    except Exception:  # noqa: BLE001 - the next build looks at the names
+        logger.warning("topics_map_quiet_unwritable", exc_info=True)
+
+
+def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
     """``{"n", "name", "share"}``: the week's units that failed with no error
-    logged (a fact's ``silent_failure``, counted in ``rows``:
+    logged (a fact's ``silent_failure``, in the rows ``short_counts`` gives:
     ``_short_counts``) in the groups whose region says so, and the request
     most of them came with (``LINK_LENS``) with its share of them; no name
-    where most came with none of the topics. None without such a group. A
-    group gets that region from a part of its units, so its size counts the
-    ones that went well too. One given it when it was named ("Said done while
-    it said pending") is of that failure: every unit in it that fell short
-    counts."""
+    where most came with none of the topics. None without such a group, and
+    nothing is counted then. A group gets that region from a part of its
+    units, so its size counts the ones that went well too. One given it when
+    it was named ("Said done while it said pending") is of that failure: every
+    unit in it that fell short counts."""
     from tracer.models.topics import Topic
 
     groups = {
         c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
     }
+    _note_quiet(project, bool(groups))
     if not groups:
         return None
-    named_so = {
-        resolve(str(pk))
-        for pk in Topic.no_workspace_objects.filter(
-            project=project, lens="did", origin_ref__region=QUIET
-        ).values_list("pk", flat=True)
-    }
+    named_so = {resolve(pk) for pk in _named_quiet(project)}
     asked: Counter = Counter()
-    for did_topic, asked_topic, short, silent in rows:
+    for did_topic, asked_topic, short, silent in short_counts():
         group = resolve(str(did_topic))
         n = short if group in named_so else silent
         if group in groups and n:
@@ -2523,14 +2556,20 @@ def _build(
         got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
 
     def read_quiet() -> None:
-        # Beside the counts, though which groups failed quietly is known only
-        # from their dots: read after those, it was most of the time added.
         got["quiet"] = _short_counts(project, (this_start, end))
+
+    def short_counts() -> list[tuple]:
+        if "quiet" not in got:
+            read_quiet()
+        rows: list[tuple] = got["quiet"]
+        return rows
 
     reads = {"counts": read_counts, "pairs": read_pairs}
     if lens == "short":
         reads["fell_short"] = read_fell_short
-    elif lens == "did":
+    elif lens == "did" and _quiet_expected(project):
+        # Beside the counts: read after the dots, which say whether a group
+        # failed quietly at all, it was most of the time added.
         reads["quiet"] = read_quiet
     analytics.prefetch(list(reads.values()))
     for part, read_part in reads.items():
@@ -2777,7 +2816,7 @@ def _build(
         else None
     )
     quiet = (
-        _quiet_failures(project, clusters, got["quiet"], resolve)
+        _quiet_failures(project, clusters, short_counts, resolve)
         if lens == "did"
         else None
     )
