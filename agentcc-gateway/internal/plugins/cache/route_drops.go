@@ -66,7 +66,7 @@ func readCarriage(raw json.RawMessage) (mark carriage, ok bool) {
 		return carriage{}, false
 	}
 	switch mark.Route {
-	case "", models.RouteResponses, models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere, models.RouteChat:
+	case "", models.RouteResponses, models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere, models.RouteChat, models.RouteAccount:
 		return mark, true
 	}
 	return carriage{}, false

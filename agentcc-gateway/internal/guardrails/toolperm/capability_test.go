@@ -187,3 +187,23 @@ func TestGuardrail_ResponseToolCallsAreMatchedExactly(t *testing.T) {
 		})
 	}
 }
+
+// An entry with two names, or with a type and a function, says two things. Which one the
+// provider reads is not known, so no list lets it through.
+func TestGuardrail_AnEntryThatContradictsItsTypeIsRefused(t *testing.T) {
+	for _, tools := range []string{
+		`[{"type":"custom","custom":{"name":"delete_all"},"function":{"name":"get_weather"}}]`,
+		`[{"type":"custom","custom":{"name":"delete_all"},"Function":{"name":"get_weather"}}]`,
+		`[{"type":"custom","custom":{"name":"delete_all"},"name":"get_weather"}]`,
+		`[{"type":"custom","function":{"name":"get_weather"}}]`,
+		`[{"type":"code_execution","function":{"name":"get_weather"}}]`,
+	} {
+		for mode, passes := range map[string]bool{"allowlist": false, "denylist": false, "audit": true} {
+			list := map[string]string{"allowlist": "get_weather", "denylist": "send_mail", "audit": "get_weather"}[mode]
+			g := New("toolperm", map[string]interface{}{"mode": mode, "apply_to": "request", "tools": list})
+			if res := g.Check(context.Background(), &guardrails.CheckInput{Request: requestWithTools(t, tools)}); res.Pass != passes {
+				t.Errorf("%s, %s: passed %v", mode, tools, res.Pass)
+			}
+		}
+	}
+}

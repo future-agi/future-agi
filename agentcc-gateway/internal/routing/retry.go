@@ -71,6 +71,13 @@ func IsGatewayToolRefusal(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
 }
 
+// LacksTool reports a refusal that holds for the one provider that was asked
+// (models.ErrProviderLacksTool): the next model or target is tried.
+func LacksTool(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.LacksTool()
+}
+
 func (r *Retryer) ShouldRetry(err error) bool {
 	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || models.IsGatewayRateLimit(err) || IsGatewayToolRefusal(err) {
 		return false

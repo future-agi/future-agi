@@ -52,6 +52,9 @@ var chatParams = []chatParam{
 	{"service_tier", func(r *ChatCompletionRequest) bool {
 		return r.ServiceTier != "" && r.ServiceTier != "auto" && r.ServiceTier != "default"
 	}},
+	{"custom_tools", func(r *ChatCompletionRequest) bool {
+		return slices.ContainsFunc(r.Tools, func(t Tool) bool { _, ok := t.Custom(); return ok })
+	}},
 	{"parallel_tool_calls", func(r *ChatCompletionRequest) bool {
 		return r.ParallelToolCalls != nil && !*r.ParallelToolCalls && len(r.Tools) > 0 && !toolChoiceIsNone(r.ToolChoice)
 	}},
@@ -99,12 +102,14 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image",
+		"custom_tools"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image", "custom_tools"),
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image", "custom_tools"),
+	RouteAccount: names("n", "custom_tools"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -175,6 +180,8 @@ const (
 	RouteMiniMax  ChatRoute = "minimax"
 	RouteBedrock  ChatRoute = "bedrock"
 	RouteCohere   ChatRoute = "cohere"
+	// RouteAccount is a connected subscription account.
+	RouteAccount ChatRoute = "account"
 )
 
 // HasNonDirectCallerPolicy distinguishes an absent or direct-only setting

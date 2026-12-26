@@ -191,7 +191,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started), answered)
 			}
 			cancelAndDrainStream(attemptCancel, candidateChunks)
-			return wrapAttemptTimeout(hopCtx, callCtx, err)
+			return wrapAttemptTimeout(hopCtx, callCtx, afterLackedTool(prev, err))
 		}
 		latency := time.Since(started)
 

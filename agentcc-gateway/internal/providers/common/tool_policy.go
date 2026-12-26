@@ -2,6 +2,7 @@ package common
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -15,6 +16,41 @@ type ToolPolicySupport struct {
 	NamedChoice            bool
 	NoneChoice             bool
 	StructuredAllowedTools bool
+	NoCustomTools          bool // it gets the request without them
+}
+
+// RefuseCustomTools refuses a request with a custom tool (OpenAI's tools that take
+// free text) or with a call of one in its history (RefuseCustomCalls), for a provider that
+// refuses such a tool itself, in words that do not say why. Another provider without such
+// tools gets the request without them, and the answer names them (models.OmittedParams).
+func RefuseCustomTools(provider string, req *models.ChatCompletionRequest) error {
+	if slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, ok := t.Custom(); return ok }) {
+		return ErrNoCustomTools(provider)
+	}
+	return RefuseCustomCalls(provider, req)
+}
+
+// RefuseCustomCalls refuses a request with a call of a custom tool in its history, for a
+// provider that has no form for it and refuses a call without a name.
+func RefuseCustomCalls(provider string, req *models.ChatCompletionRequest) error {
+	if slices.ContainsFunc(req.Messages, func(m models.Message) bool {
+		return slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom)
+	}) {
+		return ErrNoCustomTools(provider)
+	}
+	return nil
+}
+
+// OnlyCustomTools reports whether tools, those that the model may call, are all custom.
+func OnlyCustomTools(tools []models.Tool) bool {
+	return len(tools) > 0 && !slices.ContainsFunc(tools, func(t models.Tool) bool { _, custom := t.Custom(); return !custom })
+}
+
+// ErrNoCustomTools is the refusal of a request that cannot go to provider without its
+// custom tools.
+func ErrNoCustomTools(provider string) *models.APIError {
+	return models.ErrProviderLacksTool("unsupported_tool",
+		provider+" has no custom tools (tools that take free text). Offer a function tool instead, or use an OpenAI model.")
 }
 
 // PrepareDirectToolPolicy returns an independent request for adapters whose
@@ -39,6 +75,9 @@ func PrepareDirectToolPolicy(req *models.ChatCompletionRequest, support ToolPoli
 		out.Tools, err = allowed.Filter(out.Tools)
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		}
+		if support.NoCustomTools && OnlyCustomTools(out.Tools) {
+			return nil, ErrNoCustomTools(support.Provider)
 		}
 		out.ToolChoice, _ = json.Marshal(allowed.Mode)
 	}

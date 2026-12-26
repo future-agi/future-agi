@@ -4111,8 +4111,7 @@ give the cache.
   gateway does not know yet goes there too.
 - On that way `stop`, `seed`, `logprobs`, `top_logprobs`, the penalties,
   `logit_bias`, `n` above 1, `prediction` and `web_search_options` are left out,
-  and `x-agentcc-translation-drops` names them. Custom tools beside function tools
-  are refused with a 400.
+  and `x-agentcc-translation-drops` names them.
 - The tokens that such a call writes to the prompt cache are counted and priced as
   on chat completions, also for GPT-5.6. Before, they were taken for ordinary input,
   so the cost of these calls was recorded too low. The answer names them in
@@ -4188,6 +4187,43 @@ with this version. Also streamed calls on a connected subscription account, with
 without. The cost, the credits, the budgets and the limits show what these calls use.
 Nothing is charged afterwards for calls of the past. **What to do:** look at the budgets
 and the limits of keys that make such calls; they are used up faster than before.
+
+### Custom tools on `/v1/chat/completions`
+
+- A call of a custom tool (OpenAI's tools that take free text, `"type": "custom"`)
+  came back without its name and its input. It now arrives whole, in an answer, in a
+  stream, and in the history of the next request.
+- Guardrails, tool permissions, the request log, traces, the cache and the token
+  estimate read the name and the text of such a call. A rule knows a custom tool by its
+  own name, as it knows a function and as the tool policy does. A list with the entry
+  `custom` still means all of them.
+- `tool_choice` with `allowed_tools` can name custom tools.
+- A model that takes tools on the Responses API only gets custom tools there: the tool
+  with its grammar, `tool_choice`, the calls and their results. The answer has the shape
+  of chat completions. Such a request was refused with a 400, alone and beside function
+  tools.
+- Anthropic, Bedrock, Cohere, Gemini and connected subscription accounts have no custom
+  tools of this form. Where such a tool was left out, it still is: at Bedrock, Cohere and
+  subscription accounts, and at Gemini beside other tools. The response header
+  `x-agentcc-translation-drops` and the metadata of the request in **Logs** say so now:
+  `custom_tools_unsupported`. Where the provider refused the request, for a custom tool at
+  Anthropic and for a call of one in the history, the gateway refuses it with a 400
+  `unsupported_tool` that says why. MiniMax gets such a tool as it was sent, as before.
+- In a chain of models or targets, a provider that would refuse the request for its custom
+  tools is not asked while another one is left. The caller gets that 400 only when there is
+  none, and after an outage the error of the outage.
+
+Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
+`TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
+`TestAListOfAllowedToolsAdmitsACustomTool`, `TestACustomToolGoesOverTheResponsesAPI`,
+`TestACustomCallComesBackFromTheResponsesAPI`,
+`TestCustomToolsFollowTheRouteOfTheModel`,
+`TestAProviderWithoutCustomToolsEndsNoChain`.
+
+**Who notices:** callers with custom tools; and owners of a tool permission: a list that
+forbids a custom tool by its name now holds, and a list that allows only some tools can
+name one. Before, such a list let custom tools through only with the entry `custom`, which
+still means all of them. **What to do:** nothing.
 
 ### A limit refusal says which limit it is, also with a guardrail
 

@@ -544,6 +544,9 @@ type ToolCallDelta struct {
 	ID       string             `json:"id,omitempty"`
 	Type     string             `json:"type,omitempty"`
 	Function *FunctionCallDelta `json:"function,omitempty"`
+	// Custom says that Function is a part of a custom tool's call: of its name and
+	// its input (ToolTypeCustom). Only the first part of a call names its type.
+	Custom bool `json:"-"`
 	// A signature-only delta need not repeat the tool ID or function.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }

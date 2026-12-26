@@ -55,6 +55,7 @@ type capturedTool struct {
 	index     int
 	id        string
 	kind      string
+	custom    bool // its parts are those of a custom tool's call
 	name      strings.Builder
 	arguments strings.Builder
 	// firstPart is the length of the name's first part. split says that a
@@ -73,6 +74,16 @@ func (t *capturedTool) callName() string {
 		return name[:t.firstPart]
 	}
 	return name
+}
+
+// hasKnownType says whether the call is of the type that its parts have the form
+// of: a function's, or a custom tool's. A call without a type is of that one.
+func (t *capturedTool) hasKnownType() bool {
+	form := "function"
+	if t.custom {
+		form = models.ToolTypeCustom
+	}
+	return t.kind == "" || t.kind == form
 }
 
 // nameIsLate says whether a further part of the name came after the arguments
@@ -218,6 +229,11 @@ func (c *streamCapture) observeTool(cc *capturedChoice, d models.ToolCallDelta) 
 	c.identity(&tool.id, d.ID)
 	c.identity(&tool.kind, d.Type)
 	if d.Function != nil {
+		if tool.name.Len()+tool.arguments.Len() > 0 && tool.custom != d.Custom {
+			c.truncated = true // parts of two forms are not one call
+			return
+		}
+		tool.custom = d.Custom
 		c.appendName(tool, d.Function.Name, sameID || d.Function.Arguments != "")
 		c.append(&tool.arguments, d.Function.Arguments)
 	}
@@ -295,7 +311,7 @@ func (cc *capturedChoice) toolsComplete() bool {
 		return false
 	}
 	for _, tool := range cc.tools {
-		if (tool.kind != "" && tool.kind != "function") || tool.name.Len() == 0 {
+		if !tool.hasKnownType() || tool.name.Len() == 0 {
 			return false
 		}
 		if (tool.id == "" && tool.split) || tool.nameIsLate() {
@@ -306,7 +322,8 @@ func (cc *capturedChoice) toolsComplete() bool {
 }
 
 // callsAreWhole says whether the token limit, which cut the answer, cut no call:
-// the arguments of each are a whole JSON object. Gemini sends a call only whole.
+// the arguments of each are a whole JSON object. Gemini sends a call only whole. The
+// free text of a custom tool does not say whether it is whole.
 func (cc *capturedChoice) callsAreWhole() bool {
 	calls := cc.tools
 	if cc.function != nil {
@@ -314,7 +331,7 @@ func (cc *capturedChoice) callsAreWhole() bool {
 	}
 	return !slices.ContainsFunc(calls, func(call *capturedTool) bool {
 		arguments := strings.TrimSpace(call.arguments.String())
-		return !strings.HasPrefix(arguments, "{") || !json.Valid([]byte(arguments))
+		return call.custom || !strings.HasPrefix(arguments, "{") || !json.Valid([]byte(arguments))
 	})
 }
 
@@ -371,11 +388,13 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		tools := slices.Clone(cc.tools)
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
-			arguments := tool.arguments.String()
-			if c.closesCalls {
+			kind, arguments := tool.kind, tool.arguments.String()
+			if tool.custom {
+				kind = models.ToolTypeCustom
+			} else if c.closesCalls {
 				arguments = closedJSON(arguments)
 			}
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: arguments}})
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: arguments}})
 		}
 		if f := cc.function; f != nil {
 			msg.FunctionCall = &models.FunctionCall{Name: f.callName(), Arguments: f.arguments.String()}

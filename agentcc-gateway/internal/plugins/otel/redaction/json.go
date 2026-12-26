@@ -40,6 +40,15 @@ func RedactJSON(content string, r *privacy.Redactor, mode string) string {
 	return string(encoded)
 }
 
+// RedactFreeText masks the input of a custom tool's call: text, as a message's
+// content is, or a JSON document, as a function's arguments are.
+func RedactFreeText(input string, r *privacy.Redactor, mode string) string {
+	if r == nil || json.Valid([]byte(input)) {
+		return RedactJSON(input, r, mode)
+	}
+	return r.RedactForMode(input, mode)
+}
+
 func redactArgumentValue(value any, r *privacy.Redactor, mode string) any {
 	switch v := value.(type) {
 	case string:

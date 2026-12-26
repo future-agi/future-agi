@@ -203,6 +203,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		// for two things at once. Enforcing either one would leave the other
 		// unchecked, so it is refused rather than resolved.
 		if tool.ContradictsItsType() {
+			if tool.Function.Name == "" {
+				return pipeline.ResultError(models.ErrBadRequest(
+					"contradictory_tool", "a custom tool has one name in \"custom\" and another one beside it; it may have only one"))
+			}
 			return pipeline.ResultError(models.ErrBadRequest(
 				"contradictory_tool",
 				fmt.Sprintf("tool declares type %q and function %q; a tools entry may name only one capability",

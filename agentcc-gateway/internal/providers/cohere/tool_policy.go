@@ -33,6 +33,7 @@ var toolPolicySupport = common.ToolPolicySupport{
 	RequiredChoice: true,
 	NamedChoice:    true,
 	NoneChoice:     true,
+	NoCustomTools:  true,
 }
 
 // prepareToolPolicy validates the request's tool_choice and returns an

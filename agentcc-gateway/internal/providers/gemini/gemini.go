@@ -324,6 +324,9 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 // prepareToolRequest selects the callable declarations before checking their
 // schemas. Translation receives that same set; retries keep the caller's tools.
 func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := common.RefuseCustomCalls("gemini", req); err != nil {
+		return nil, err
+	}
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
 			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
@@ -349,6 +352,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		prepared.Tools, err = allowed.Filter(req.Tools)
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
+		}
+		if common.OnlyCustomTools(prepared.Tools) {
+			return nil, common.ErrNoCustomTools("gemini")
 		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)

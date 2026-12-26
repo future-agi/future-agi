@@ -106,13 +106,16 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := common.RefuseCustomCalls("bedrock", req); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeToolChoice(req)
 	if err != nil {
 		return nil, err
 	}
 	converse := usesConverse(askedModelID(req.Model))
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoCustomTools: true,
 	})
 	if err != nil || !converse {
 		return prepared, err

@@ -13,7 +13,8 @@ import (
 // in the legacy function_call, one per message and without an id. A request
 // offers functions the same two ways: in tools, and in the legacy functions.
 // Whatever reads calls or offers reads them here, so a check, a log or a bill
-// cannot see one form and miss the other.
+// cannot see one form and miss the other. The calls of custom tools are here too:
+// their Arguments are free text (ToolTypeCustom).
 
 // FunctionCalls is every function call m makes, in either form. The entries
 // point into m, so writing one changes the message (CloneCalls first when m

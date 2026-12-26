@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -242,6 +243,12 @@ func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.
 			wantParam: "temperature",
 		},
 		{
+			name:      "a call of a custom tool",
+			req:       `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"print(1)"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`,
+			wantCode:  "unsupported_tool",
+			wantParam: "messages[1].tool_calls",
+		},
+		{
 			name:     "json_schema without a schema",
 			req:      `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":{"name":"answer"}},"messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "invalid_response_format",
@@ -361,5 +368,34 @@ func TestCodexUpstream_EarlyStreamEOFDoesNotReturnStop(t *testing.T) {
 	}
 	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason == "stop" || resp.Choices[0].FinishReason != "" {
 		t.Fatalf("choices = %+v, want empty finish_reason (not stop) on early EOF", resp.Choices)
+	}
+}
+
+// A custom tool is left out, as before, and the answer names it.
+func TestACustomToolOfAnAccountIsLeftOutAndNamed(t *testing.T) {
+	req := &models.ChatCompletionRequest{}
+	if err := json.Unmarshal([]byte(`{"model":"gpt-5.3-codex","tools":[{"type":"function","function":{"name":"lookup"}},{"type":"custom","custom":{"name":"run_code"}}],"messages":[{"role":"user","content":"hi"}]}`), req); err != nil {
+		t.Fatal(err)
+	}
+	out, err := TranslateChatToCodexResponses(req)
+	if sent, _ := json.Marshal(out); err != nil || strings.Contains(string(sent), "run_code") || !strings.Contains(string(sent), "lookup") {
+		t.Errorf("%v, sent %s", err, sent)
+	}
+	if route, drops := (&CodexUpstreamProvider{}).ChatRouteDrops(req); route != models.RouteAccount || !slices.Equal(drops, []string{"custom_tools"}) {
+		t.Errorf("%s leaves out %q", route, drops)
+	}
+}
+
+// A call of one in the history has no form there. Another model or account can have one, so
+// this refusal ends no chain.
+func TestACustomCallAtAnAccountIsARefusalOfThatAccount(t *testing.T) {
+	req := &models.ChatCompletionRequest{}
+	if err := json.Unmarshal([]byte(`{"model":"gpt-5.3-codex","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"1"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`), req); err != nil {
+		t.Fatal(err)
+	}
+	_, err := TranslateChatToCodexResponses(req)
+	var refusal *models.APIError
+	if !errors.As(err, &refusal) || !refusal.LacksTool() || refusal.Param == nil || *refusal.Param != "messages[0].tool_calls" {
+		t.Errorf("%v; want the refusal of a provider without custom tools", err)
 	}
 }

@@ -13,8 +13,8 @@ import (
 // marked as the gateway's own, so failover, retry and model fallback skip it. A
 // refusal about anything else the route cannot carry stays an ordinary 400.
 func TestResponsesToolRefusalsAreMarkedAtOrigin(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
+	hosted := models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -22,17 +22,17 @@ func TestResponsesToolRefusalsAreMarkedAtOrigin(t *testing.T) {
 		edit       func(*models.ChatCompletionRequest)
 		wantMarked bool
 	}{
-		{"custom tool beside a function tool", func(r *models.ChatCompletionRequest) { r.Tools = append(r.Tools, custom) }, true},
-		{"custom tool call in history", func(r *models.ChatCompletionRequest) { r.Messages[2].ToolCalls[0].Type = "custom" }, true},
+		{"another tool beside a function tool", func(r *models.ChatCompletionRequest) { r.Tools = append(r.Tools, hosted) }, true},
+		{"another tool call in history", func(r *models.ChatCompletionRequest) { r.Messages[2].ToolCalls[0].Type = "web_search" }, true},
 		{"unknown tool_choice mode", func(r *models.ChatCompletionRequest) { r.ToolChoice = json.RawMessage(`"sometimes"`) }, true},
-		{"custom tool_choice", func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"custom","custom":{"name":"run_sql"}}`)
+		{"tool_choice of another kind", func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"web_search"}`)
 		}, true},
 		{"allowed_tools with a bad mode", func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"sometimes","tools":[]}}`)
 		}, true},
-		{"allowed_tools with a custom tool", func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"custom","custom":{"name":"run_sql"}}]}}`)
+		{"allowed_tools with another tool", func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"web_search"}]}}`)
 		}, true},
 		// Not about tools: an ordinary 400, still eligible for failover.
 		{"audio input part", func(r *models.ChatCompletionRequest) {

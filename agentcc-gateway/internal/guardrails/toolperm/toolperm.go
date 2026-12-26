@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -19,6 +20,7 @@ import (
 type toolRef struct {
 	name    string
 	builtin bool
+	custom  bool // a custom tool: a pattern can also name them all, by their type
 }
 
 // matches reports whether a configured pattern covers this tool.
@@ -31,7 +33,7 @@ type toolRef struct {
 // code_execution, and the reverse.
 func (g *ToolPermGuardrail) matches(tool toolRef) bool {
 	if !tool.builtin {
-		return g.matchesAny(tool.name)
+		return g.matchesAny(tool.name) || tool.custom && g.matchesAny(models.ToolTypeCustom)
 	}
 	for _, spelling := range models.CapabilitySpellings(tool.name) {
 		if g.matchesAny(spelling) {
@@ -127,6 +129,13 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 				Message: "tool permission cannot read the functions this request offers: each needs a name",
 			}
 		}
+		if g.mode != "audit" && slices.ContainsFunc(offered, models.Tool.ContradictsItsType) {
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: "tool permission cannot tell which tool an entry in tools means: it has two types or two names",
+			}
+		}
 		for _, tool := range offered {
 			// The capability the provider will forward, not the function name
 			// beside it. An entry naming one capability in its type and another
@@ -135,6 +144,7 @@ func (g *ToolPermGuardrail) Check(ctx context.Context, input *guardrails.CheckIn
 			tools = append(tools, toolRef{
 				name:    tool.Capability(),
 				builtin: tool.NamesBuiltinCapability(),
+				custom:  tool.Type == models.ToolTypeCustom,
 			})
 		}
 	}
