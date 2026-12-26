@@ -67,16 +67,16 @@ var toolCallReaders = map[string]string{
 	"internal/providers/openai/responses_chat.go":   "carries them over the Responses API, both ways",
 	"internal/providers/openai/responses_answer.go": "reads the calls of the Responses API, custom ones too",
 
-	// Providers without custom tools: a request with one is refused before
-	// (common.RefuseCustomTools), so there are none to read.
+	// Providers without custom tools: a request with a call of one is refused before
+	// (common.RefuseCustomCalls), so there are none to read.
 	"internal/accountpool/codex_upstream.go":    "refused before",
 	"internal/providers/anthropic/stream.go":    "refused before",
 	"internal/providers/anthropic/translate.go": "refused before",
 	"internal/providers/bedrock/converse.go":    "refused before",
 	"internal/providers/bedrock/stream.go":      "refused before",
 	"internal/providers/bedrock/translate.go":   "refused before",
-	"internal/providers/cohere/stream.go":       "refused before",
-	"internal/providers/cohere/translate.go":    "refused before",
+	"internal/providers/cohere/stream.go":       "none to read",
+	"internal/providers/cohere/translate.go":    "sent as the call of a function, with the text as its arguments",
 	"internal/providers/gemini/stream.go":       "refused before",
 	"internal/providers/gemini/translate.go":    "refused before",
 

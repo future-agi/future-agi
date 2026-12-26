@@ -3874,13 +3874,16 @@ and the limits of keys that make such calls; they are used up faster than before
   with its grammar, `tool_choice`, the calls and their results. The answer has the shape
   of chat completions. Such a request was refused with a 400, alone and beside function
   tools.
-- Anthropic, Bedrock, Cohere and Gemini have no custom tools of this form. A request
-  with one, or with a call of one in its history, is refused with a 400
-  `unsupported_tool`. Bedrock and Cohere, and Gemini beside other tools, left the tool
-  out and answered without it.
+- Anthropic, Bedrock, Cohere, Gemini and connected subscription accounts have no custom
+  tools of this form. Where such a tool was left out, it still is: at Bedrock, Cohere and
+  subscription accounts, and at Gemini beside other tools. The response header
+  `x-agentcc-translation-drops` and the metadata of the request in **Logs** say so now:
+  `custom_tools_unsupported`. Where the provider refused the request, for a custom tool at
+  Anthropic and for a call of one in the history, the gateway refuses it with a 400
+  `unsupported_tool` that says why.
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
-`TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentOrRefused`,
+`TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
 `TestACustomToolGoesOverTheResponsesAPI`, `TestACustomCallComesBackFromTheResponsesAPI`,
 `TestCustomToolsFollowTheRouteOfTheModel`.
 

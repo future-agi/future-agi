@@ -19,16 +19,28 @@ type ToolPolicySupport struct {
 }
 
 // RefuseCustomTools refuses a request with a custom tool (OpenAI's tools that take
-// free text) or with a call of one in its history, for a provider that has no such
-// thing. Without the tool the model would answer as if it had not been offered.
+// free text) or with a call of one in its history (RefuseCustomCalls), for a provider that
+// refuses such a tool itself, in words that do not say why. Another provider without such
+// tools gets the request without them, and the answer names them (models.OmittedParams).
 func RefuseCustomTools(provider string, req *models.ChatCompletionRequest) error {
-	custom := slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, ok := t.Custom(); return ok }) ||
-		slices.ContainsFunc(req.Messages, func(m models.Message) bool {
-			return slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom)
-		})
-	if !custom {
-		return nil
+	if slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, ok := t.Custom(); return ok }) {
+		return errNoCustomTools(provider)
 	}
+	return RefuseCustomCalls(provider, req)
+}
+
+// RefuseCustomCalls refuses a request with a call of a custom tool in its history, for a
+// provider that has no form for it and refuses a call without a name.
+func RefuseCustomCalls(provider string, req *models.ChatCompletionRequest) error {
+	if slices.ContainsFunc(req.Messages, func(m models.Message) bool {
+		return slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom)
+	}) {
+		return errNoCustomTools(provider)
+	}
+	return nil
+}
+
+func errNoCustomTools(provider string) error {
 	return models.ErrToolRefusal("unsupported_tool",
 		provider+" has no custom tools (tools that take free text). Offer a function tool instead, or use an OpenAI model.")
 }

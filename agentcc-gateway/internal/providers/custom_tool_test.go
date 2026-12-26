@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +24,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/testutil/policystream"
 )
 
-// OpenAI and Azure get a custom tool, and a call of one in the history, as the
-// caller wrote them. The providers that have no such thing refuse the request before
-// it is sent, and say so. Before, the tool or the call was left out.
-func TestCustomToolsAreSentOrRefused(t *testing.T) {
+// OpenAI and Azure get a custom tool, and a call of one in the history, as the caller
+// wrote them. Bedrock, Cohere and Gemini have no such thing: the tool is left out, as
+// before, and the answer names it, so an update refuses no request that was answered.
+// What they or Anthropic refuse themselves is refused here in plain words: a custom tool
+// at Anthropic, one without any other at Gemini, and a call of one.
+func TestCustomToolsAreSentLeftOutOrRefused(t *testing.T) {
 	const (
 		tool     = `{"type":"custom","custom":{"name":"run_code","description":"Runs code.","format":{"type":"text"}}}`
 		function = `{"type":"function","function":{"name":"lookup","parameters":{"type":"object","properties":{}}}}`
@@ -35,16 +38,16 @@ func TestCustomToolsAreSentOrRefused(t *testing.T) {
 	)
 	for name, p := range map[string]struct {
 		model  string
-		sends  bool
+		way    string // what happens to a custom tool: sent, left out or refused
 		create func(string, config.ProviderConfig) (providers.Provider, error)
 	}{
-		"openai":            {"gpt-5.2", true, func(id string, c config.ProviderConfig) (providers.Provider, error) { return openai.New(id, c) }},
-		"azure":             {"gpt-5.2", true, func(id string, c config.ProviderConfig) (providers.Provider, error) { return azure.New(id, c) }},
-		"anthropic":         {"claude-sonnet-5", false, func(id string, c config.ProviderConfig) (providers.Provider, error) { return anthropic.New(id, c) }},
-		"gemini":            {"gemini-3-flash", false, func(id string, c config.ProviderConfig) (providers.Provider, error) { return gemini.New(id, c) }},
-		"cohere":            {"command-a-03-2025", false, func(id string, c config.ProviderConfig) (providers.Provider, error) { return cohere.New(id, c) }},
-		"bedrock":           {"anthropic.claude-sonnet-5-v1:0", false, func(id string, c config.ProviderConfig) (providers.Provider, error) { return bedrock.New(id, c) }},
-		"bedrock, Converse": {"us.amazon.nova-pro-v1:0", false, func(id string, c config.ProviderConfig) (providers.Provider, error) { return bedrock.New(id, c) }},
+		"openai":            {"gpt-5.2", "sent", func(id string, c config.ProviderConfig) (providers.Provider, error) { return openai.New(id, c) }},
+		"azure":             {"gpt-5.2", "sent", func(id string, c config.ProviderConfig) (providers.Provider, error) { return azure.New(id, c) }},
+		"anthropic":         {"claude-sonnet-5", "refused", func(id string, c config.ProviderConfig) (providers.Provider, error) { return anthropic.New(id, c) }},
+		"gemini":            {"gemini-3-flash", "left out", func(id string, c config.ProviderConfig) (providers.Provider, error) { return gemini.New(id, c) }},
+		"cohere":            {"command-a-03-2025", "left out", func(id string, c config.ProviderConfig) (providers.Provider, error) { return cohere.New(id, c) }},
+		"bedrock":           {"anthropic.claude-sonnet-5-v1:0", "left out", func(id string, c config.ProviderConfig) (providers.Provider, error) { return bedrock.New(id, c) }},
+		"bedrock, Converse": {"us.amazon.nova-pro-v1:0", "left out", func(id string, c config.ProviderConfig) (providers.Provider, error) { return bedrock.New(id, c) }},
 	} {
 		for what, request := range map[string]struct{ messages, tools string }{
 			"the tool":                    {"", tool},
@@ -80,7 +83,27 @@ func TestCustomToolsAreSentOrRefused(t *testing.T) {
 					} else {
 						_, err = provider.ChatCompletion(context.Background(), req)
 					}
-					if p.sends {
+					way := p.way
+					switch {
+					case way == "left out" && request.messages != "" && name != "cohere", name == "gemini" && !strings.Contains(request.tools, "lookup"):
+						way = "refused"
+					}
+					if way == "left out" {
+						body := strings.Join(sent, "")
+						// Bedrock streams in a form of its own, which the stand-in does not have.
+						if err != nil && !(stream && strings.HasPrefix(name, "bedrock")) || len(sent) != 1 || strings.Contains(body, "Runs code.") || strings.Contains(body, "lookup") != strings.Contains(request.tools, "lookup") ||
+							request.messages != "" && !strings.Contains(body, `"function":{"name":"run_code","arguments":"print(1)\n"}`) {
+							t.Errorf("%v, sent %q; want the request without the tool", err, sent)
+						}
+						_, drops := provider.(interface {
+							ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+						}).ChatRouteDrops(req)
+						if named := slices.Contains(drops, "custom_tools"); named != strings.Contains(request.tools, "run_code") {
+							t.Errorf("the answer names %q", drops)
+						}
+						return
+					}
+					if way == "sent" {
 						if err != nil || len(sent) != 1 || !strings.Contains(sent[0], `"tools":[`+request.tools+`]`) || request.messages != "" && !strings.Contains(sent[0], call) {
 							t.Errorf("%v, sent %q; want the request as it was written", err, sent)
 						}

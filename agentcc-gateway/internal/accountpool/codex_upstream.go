@@ -183,11 +183,6 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
 		}
 	}
-	for i, tool := range req.Tools {
-		if _, custom := tool.Custom(); custom {
-			return CodexResponsesRequest{}, codexUnsupported("unsupported_tool", fmt.Sprintf("tools[%d]", i), "a custom tool")
-		}
-	}
 	for i, m := range req.Messages {
 		if slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom) {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_tool", fmt.Sprintf("messages[%d].tool_calls", i), "a call of a custom tool")
@@ -489,6 +484,12 @@ func extractReasoningEffort(extra map[string]json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// ChatRouteDrops names what the translation leaves out, for the answer's
+// x-agentcc-translation-drops header and the log.
+func (p *CodexUpstreamProvider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	return models.RouteAccount, models.OmittedParams(models.RouteAccount, req)
 }
 
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {
