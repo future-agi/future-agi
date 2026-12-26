@@ -394,8 +394,9 @@ export default function OneScore({
   const measure = measureName(distribution, details.headline.category);
   const isText = distribution.kind === "text";
   const others = comparable(details, labels, compareId);
-  // One person, end users or the API alone cannot differ among themselves:
-  // where nobody else is picked, or nobody else gave this score.
+  // The part is left out where it cannot be asked: with one person, end users
+  // or the API picked, and for a score no person gave. Where one person gave it
+  // all it stays, and says how a second answer is had.
   const canDiffer =
     !person &&
     (!source || source === "human") &&
