@@ -49,6 +49,7 @@ import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
+import InvoiceDetailsHint from "./InvoiceDetailsHint";
 
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
@@ -2987,6 +2988,7 @@ export default function PricingPage() {
               {previewState.error || CHARGED_ON_CONFIRM_IF_SAVED}
             </Alert>
           )}
+          {!upgradeDialog.isLower && <InvoiceDetailsHint />}
         </DialogContent>
       </CustomDialog>
 

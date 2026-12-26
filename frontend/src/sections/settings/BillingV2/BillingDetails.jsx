@@ -30,6 +30,7 @@ import { useGatewayAdmin } from "src/sections/gateway/hooks/useGatewayAdmin";
 import { endpoints } from "src/utils/axios";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { replayBlockProps } from "src/utils/replay-block";
+import { DETAILS_ANCHOR } from "./billingDetailsLink";
 import { getHttpStatus } from "./retentionConstants";
 import { useRawBillingSettings } from "./useRawBillingSettings";
 
@@ -89,18 +90,26 @@ function addressLine(details) {
 }
 
 function BillingDetailsForm({ details, onClose, onBusy }) {
-  const [before] = useState(() =>
+  const [before, setBefore] = useState(() =>
     Object.fromEntries(FIELD_NAMES.map((name) => [name, details[name] || ""])),
   );
   const [form, setForm] = useState(before);
   const [fieldErrors, setFieldErrors] = useState({});
   const [refusal, setRefusal] = useState("");
+  // Saved, but the server asks to look at the tax ID again.
+  const [note, setNote] = useState("");
 
   const save = useUpdateBillingSettings({
     meta: { errorHandled: true },
-    onSuccess: () => {
+    onSuccess: (reply) => {
       enqueueSnackbar("Billing details saved", { variant: "success" });
-      onClose();
+      const asked = reply?.data?.result?.tax_id_note;
+      if (!asked) {
+        onClose();
+        return;
+      }
+      setBefore(form);
+      setNote(asked);
     },
     onError: (error) => {
       const named = Object.fromEntries(
@@ -128,6 +137,7 @@ function BillingDetailsForm({ details, onClose, onBusy }) {
     setForm((prev) => ({ ...prev, [field]: value }));
     setFieldErrors({});
     setRefusal("");
+    setNote("");
   };
 
   const handleSubmit = (event) => {
@@ -225,7 +235,9 @@ function BillingDetailsForm({ details, onClose, onBusy }) {
             />
           </Box>
           {field("tax_id", "Tax ID", {
-            helperText: "The VAT, GST or EIN number, such as DE123456789.",
+            helperText: form.country
+              ? `The tax number of your company in ${countryOption(form.country).label}.`
+              : "The VAT, GST or EIN number, such as DE123456789.",
           })}
         </Stack>
       </DialogContent>
@@ -235,9 +247,14 @@ function BillingDetailsForm({ details, onClose, onBusy }) {
           {refusal}
         </Alert>
       )}
+      {note && (
+        <Alert severity="warning" sx={{ mx: 2.5, mt: 1, flexShrink: 0 }}>
+          {note}
+        </Alert>
+      )}
       <DialogActions>
         <Button onClick={onClose} disabled={save.isPending}>
-          Cancel
+          {note ? "Done" : "Cancel"}
         </Button>
         <LoadingButton
           type="submit"
@@ -263,7 +280,9 @@ export default function BillingDetails() {
   const { canEdit } = useGatewayAdmin();
   const headingId = useId();
   const reasonId = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(
+    () => window.location.hash === `#${DETAILS_ANCHOR}`,
+  );
   const [busy, setBusy] = useState(false);
   const {
     data: details,
@@ -356,8 +375,8 @@ export default function BillingDetails() {
             Billing details
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            They stand on your next invoices. Invoices you already have do not
-            change.
+            They stand on your next invoices. Invoices you already have keep
+            their company name and tax ID.
           </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">
@@ -378,7 +397,7 @@ export default function BillingDetails() {
       </Stack>
       {body}
       <ClosableDialog
-        open={canEdit && open}
+        open={canEdit && open && Boolean(details)}
         onClose={close}
         maxWidth="sm"
         fullWidth
