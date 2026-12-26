@@ -49,8 +49,8 @@ func TestAWebSearchOfAnthropicsOnAnotherAPI(t *testing.T) {
 			}
 			srv, _ := newCachedResponsesBridgeServer(t)
 			srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
-			ask := func(tools string) *httptest.ResponseRecorder {
-				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+tc.model+`","max_tokens":20,"tools":[`+tools+`],"messages":[{"role":"user","content":"weather?"}]}`))
+			ask := func(tools, before string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+tc.model+`","max_tokens":20,"tools":[`+tools+`],"messages":[`+before+`{"role":"user","content":"weather?"}]}`))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("anthropic-version", "2023-06-01")
 				req.Header.Set("Authorization", "Bearer "+cachedBridgeKey)
@@ -59,7 +59,7 @@ func TestAWebSearchOfAnthropicsOnAnotherAPI(t *testing.T) {
 				return w
 			}
 
-			w := ask(search + "," + look)
+			w := ask(search+","+look, "")
 			if w.Code != http.StatusOK || len(sent) != 1 || !strings.Contains(sent[0], `"look"`) || strings.Contains(sent[0], "web_search") != tc.native {
 				t.Fatalf("beside a function: status %d, sent %s: %s", w.Code, sent, w.Body)
 			}
@@ -67,7 +67,17 @@ func TestAWebSearchOfAnthropicsOnAnotherAPI(t *testing.T) {
 				t.Errorf("named %q", drops)
 			}
 
-			w = ask(search)
+			// A conversation that Claude has searched for goes on with another model.
+			w = ask(search, `{"role":"user","content":"Paris?"},{"role":"assistant","content":[{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"Paris"}},{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},{"type":"text","text":"It is sunny."}]},`)
+			if w.Code != http.StatusOK || len(sent) != 2 || !strings.Contains(sent[1], "It is sunny.") || strings.Contains(sent[1], "web_search") != tc.native || strings.Contains(sent[1], `"tools"`) != tc.native {
+				t.Fatalf("with results before: status %d, sent %s: %s", w.Code, sent, w.Body)
+			}
+			if drops := w.Header().Get("x-agentcc-translation-drops"); (drops == "web_search_unsupported") == tc.native {
+				t.Errorf("with results before: named %q", drops)
+			}
+			sent = sent[:1]
+
+			w = ask(search, "")
 			if tc.native {
 				if w.Code != http.StatusOK || len(sent) != 2 || !strings.Contains(sent[1], search) {
 					t.Errorf("alone, to Claude: status %d, sent %s: %s", w.Code, sent, w.Body)

@@ -1116,6 +1116,8 @@ To send a chat request without a fallback, add the header
   it offers nothing else, or `tool_choice` asks for it by name. It got a call that nobody
   can run, and without the tool a model would answer from memory in a text that looks
   like search results. Chat completions answers the same.
+- A conversation that already holds results of the tool goes on without it, and the
+  answer names it, unless `tool_choice` asks for a tool.
 - Nothing changes when an earlier turn has called the tool and the client has answered
   it: then the client runs it.
 
