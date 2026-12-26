@@ -78,6 +78,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -147,6 +150,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	br, _ := translateRequest(req)
+	models.LeaveOut(ctx, req, br.leftOut...)
 
 	body, err := json.Marshal(br)
 	if err != nil {
@@ -254,6 +258,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 
 		br, _ := translateRequest(req)
+		models.LeaveOut(ctx, req, br.leftOut...)
 
 		body, err := json.Marshal(br)
 		if err != nil {

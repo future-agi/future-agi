@@ -33,8 +33,8 @@ func messagesRoutingTranslationUnsupported() *models.APIError {
 		"This Messages request contains native-only fields that cannot be sent to the provider of this model. Use a canonical-compatible Messages request, or a model of a provider that speaks the Messages API.")
 }
 
-// messagesToolResultTranslationError applies the translator's text-only nested
-// tool-result boundary to ALL canonical routes, not only native providers with
+// messagesToolResultTranslationError applies the translator's nested tool-result
+// boundary (text and pictures) to ALL canonical routes, not only native providers with
 // routing enabled. Keep this separate from the native-field allowlist below:
 // canonical routes also support gateway metadata such as session_id.
 // It also refuses what the translator would otherwise lose without a word: an
@@ -60,10 +60,10 @@ func messagesToolResultTranslationError(body []byte) *models.APIError {
 			return models.ErrBadRequest("invalid_request", "Invalid Messages content")
 		}
 		for _, block := range blocks {
-			if block.Type == "tool_result" && block.Content != nil && !messagesRoutableContent(block.Content, true) {
+			if block.Type == "tool_result" && block.Content != nil && !messagesResultTranslates(block.Content) {
 				if messagesToolResultHasMedia(block.Content) {
 					return models.ErrBadRequest(anthropicfmt.CodeToolResultMediaUnsupported,
-						"Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the image in a user content block outside tool_result.")
+						"Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the document in a user content block outside tool_result.")
 				}
 				return messagesRoutingTranslationUnsupported()
 			}
@@ -121,7 +121,7 @@ func messagesToolResultHasMedia(raw json.RawMessage) bool {
 			continue
 		}
 		switch kind {
-		case "image", "document", "audio", "video":
+		case "document", "audio", "video":
 			return true
 		}
 	}
@@ -197,8 +197,9 @@ func messagesString(raw json.RawMessage) bool {
 	return len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &text) == nil
 }
 
-// toolResult restricts nested blocks to the text that toolResultContent in
-// the canonical translator preserves. Top-level images remain routable.
+// toolResult restricts nested blocks to text: a provider that speaks the Messages API
+// is sent anything else in them as the caller wrote it. Top-level images remain
+// routable.
 func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 	if messagesString(raw) {
 		return true
@@ -237,6 +238,23 @@ func messagesRoutableContent(raw json.RawMessage, toolResult bool) bool {
 		}
 	}
 	return true
+}
+
+// messagesResultTranslates reports whether the canonical translator preserves the
+// content of a tool result (toolResultBlocks): text and pictures.
+func messagesResultTranslates(raw json.RawMessage) bool {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if !messagesString(raw) && json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, block := range blocks {
+		if block.Type != "text" && block.Type != "image" {
+			return false
+		}
+	}
+	return messagesRoutableContent(raw, false)
 }
 
 // messagesNativeHeaders reports whether a Messages request has version or beta

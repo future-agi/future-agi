@@ -799,7 +799,7 @@ func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifm
 	metered := usage.UsageEvidence()
 	if metered == nil && outputChars > 0 {
 		if rc.Request != nil {
-			metered = billing.EstimateUsage(rc.Request, outputChars)
+			metered = billing.EstimateUsage(rc.SentRequest(), outputChars)
 		} else {
 			completion := (outputChars + 3) / 4
 			metered = models.NewUsage(nil, &completion)
@@ -833,6 +833,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 			"request was answered internally but the response could not be formatted")
 		return
 	}
+	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
@@ -947,7 +948,9 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	var canonicalResp *models.ChatCompletionResponse
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
-		canonicalResp, callErr = translatedChatCompletion(ctx, provider, canonicalReq)
+		canonicalResp, callErr = h.sendChat(ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+			return translatedChatCompletion(ctx, provider, req)
+		})
 		if callErr != nil {
 			return callErr
 		}
@@ -998,6 +1001,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
+		canonicalResp.JoinAnswerParts() // a cached one can be a chat client's
 	}
 	if canonicalResp == nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
@@ -1072,22 +1076,30 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		ttft.begin()
-		rawChunkCh, errCh = translatedStreamChatCompletion(ctx, provider, canonicalReq)
-		if rawChunkCh == nil {
-			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
-		}
-		recordServedBy(rc, provider)
 		// Keep admission inside Process, before SSE headers and its single
 		// post-plugin pass. GenAI also waits past metadata-only prefixes so a
 		// credential refusal before model output retains the JSON contract.
-		var startErr error
-		var admitted *models.StreamChunk
-		admitted, errCh, startErr = awaitCanonicalStreamStart(ctx, rawChunkCh, errCh)
-		if startErr == nil {
-			first, prefixes, startErr = waitForManagedStreamStart(ctx, rawChunkCh, errCh, false, *admitted)
+		startErr := h.startStream(ctx, ctx, rc, provider, canonicalReq, func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}, func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) error {
+			rawChunkCh, errCh = chunks, errs
+			if chunks == nil {
+				return nil
+			}
+			recordServedBy(rc, provider)
+			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
+			errCh = rest
+			if err == nil {
+				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+			}
+			return err
+		})
+		if rawChunkCh == nil {
+			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 		}
 		if startErr == nil {
 			ttft.record(rc)
+			noteRouteDrops(nil, rc, provider, canonicalReq) // the start says in which form it was sent
 		}
 		if startErr != nil {
 			if isServerShutdown(ctx) {

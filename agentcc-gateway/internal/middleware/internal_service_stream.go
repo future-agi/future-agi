@@ -79,8 +79,12 @@ func (w *internalServiceWriter) sanitizeSSE(frame []byte) []byte {
 		return frame
 	}
 	var detail struct {
-		Code string `json:"code"`
-		Type string `json:"type"`
+		Code     string `json:"code"`
+		Type     string `json:"type"`
+		Metadata struct {
+			Charged json.RawMessage `json:"charged"`
+			OwnKey  bool            `json:"own_key"`
+		} `json:"metadata"`
 	}
 	_ = json.Unmarshal(envelope.Error, &detail)
 	outcome := "refused"
@@ -92,9 +96,17 @@ func (w *internalServiceWriter) sanitizeSSE(frame []byte) []byte {
 	if !validServiceID(code) || (w.redact != nil && w.redact(code) != code) {
 		code = "internal_service_refused"
 	}
-	body := map[string]any{"error": map[string]string{
-		"code": code, "type": models.ErrTypePermission, "message": "Internal service request refused",
-	}}
+	refusal := map[string]any{"code": code, "type": models.ErrTypePermission, "message": "Internal service request refused"}
+	// Whether the call was charged is no detail of it: a service that asks again without
+	// knowing pays twice.
+	if charged := string(detail.Metadata.Charged); charged == "true" || charged == "false" || charged == "null" {
+		charge := map[string]any{"charged": detail.Metadata.Charged}
+		if detail.Metadata.OwnKey {
+			charge["own_key"] = true
+		}
+		refusal["metadata"] = charge
+	}
+	body := map[string]any{"error": refusal}
 	prefix := "data: "
 	if errorEvent || envelope.Type == "error" {
 		body["type"] = "error"

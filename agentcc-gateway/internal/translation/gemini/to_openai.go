@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -283,19 +284,24 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 		}
 		// responseMimeType="application/json" → ResponseFormat
 		if cfg.ResponseMimeType == "application/json" {
-			if len(cfg.ResponseSchema) > 0 {
+			if schema := cfg.answerSchema(); len(schema) > 0 {
 				// json_schema variant: wrap schema into OpenAI's json_schema format
 				// OpenAI requires a json_schema name; Gemini has none to give.
+				// Neither API has a mark for OpenAI's strict rules, which refuse a
+				// schema whose objects are open.
 				schemaWrapper, _ := json.Marshal(map[string]json.RawMessage{
 					"name":   json.RawMessage(`"response"`),
-					"schema": cfg.ResponseSchema,
+					"schema": schema,
+					"strict": json.RawMessage("false"),
 				})
 				out.ResponseFormat = &models.ResponseFormat{
 					Type:       "json_schema",
 					JSONSchema: json.RawMessage(schemaWrapper),
 				}
+				out.FormatBefore = cfg.formatBefore()
 			} else {
 				out.ResponseFormat = &models.ResponseFormat{Type: "json_object"}
+				out.FormatBefore = out.ResponseFormat
 			}
 		}
 	}
@@ -368,10 +374,17 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 		return err
 	}
 	if cfg != nil {
-		if len(cfg.ResponseSchema) > 0 && (view.ResponseFormat == nil || len(view.ResponseFormat.JSONSchema) == 0) {
+		// The response format holds one of the two, and responseSchema rewritten.
+		// Google gets both as they were sent, so what is not carried word for word
+		// is looked at as it was sent.
+		var carried json.RawMessage
+		if view.ResponseFormat != nil && len(view.ResponseFormat.JSONSchema) > 0 {
+			carried = cfg.answerSchema()
+		}
+		if len(cfg.ResponseSchema) > 0 && !bytes.Equal(carried, cfg.ResponseSchema) {
 			setExtra("gemini_response_schema", cfg.ResponseSchema)
 		}
-		if len(cfg.ResponseJSONSchema) > 0 {
+		if len(cfg.ResponseJSONSchema) > 0 && !bytes.Equal(carried, cfg.ResponseJSONSchema) {
 			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
 		}
 	}
@@ -831,12 +844,19 @@ func translateContent(
 			id := ids.answered(part.FunctionResponse)
 			respStr := responseToString(part.FunctionResponse.Response)
 			contentBytes, _ := json.Marshal(respStr)
-			toolMsgs = append(toolMsgs, models.Message{
+			result := models.Message{
 				Role:       "tool",
 				ToolCallID: id,
 				Name:       part.FunctionResponse.Name,
 				Content:    json.RawMessage(contentBytes),
-			})
+				IsError:    responseIsError(part.FunctionResponse.Response),
+			}
+			if !nativeInspect && len(part.FunctionResponse.Parts) > 0 {
+				var mediaDrops []string
+				result.Content, mediaDrops = resultWithMedia(respStr, part.FunctionResponse.Parts)
+				drops = append(drops, mediaDrops...)
+			}
+			toolMsgs = append(toolMsgs, result)
 			if nativeInspect && len(part.FunctionResponse.Parts) > 0 {
 				nested, _ := translateContent(geminiContent{Parts: part.FunctionResponse.Parts}, "tool", true, ids)
 				toolMsgs = append(toolMsgs, nested...)
@@ -1155,6 +1175,74 @@ func flattenPartsText(parts []geminiPart) string {
 		sb.WriteString(p.Text)
 	}
 	return sb.String()
+}
+
+// responseIsError reports whether a functionResponse.response tells of a failed
+// call: with an "error" that says something, and nothing else that does. Any other key
+// can hold the output, and a tool that worked often has an empty "error" beside it.
+// https://ai.google.dev/api/caching#FunctionResponse
+func responseIsError(raw json.RawMessage) bool {
+	var response map[string]any
+	if json.Unmarshal(raw, &response) != nil || !says(response["error"]) {
+		return false
+	}
+	delete(response, "error")
+	return !says(response)
+}
+
+// says is false for a value that is null, false, 0 or empty, or holds only such ones.
+func says(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v) != ""
+	case float64:
+		return v != 0
+	case bool:
+		return v
+	case []any:
+		return slices.ContainsFunc(v, says)
+	case map[string]any:
+		for _, field := range v {
+			if says(field) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resultWithMedia is the content of a tool message with the pictures that the
+// functionResponse carries beside its text, and a drop for each other file.
+func resultWithMedia(text string, files []geminiPart) (json.RawMessage, []string) {
+	var parts []map[string]any
+	if text != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": text})
+	}
+	pictures := false
+	var drops []string
+	for _, file := range files {
+		var mimeType, url string
+		switch {
+		case file.InlineData != nil:
+			mimeType = file.InlineData.MimeType
+			url = fmt.Sprintf("data:%s;base64,%s", mimeType, file.InlineData.Data)
+		case file.FileData != nil:
+			mimeType, url = file.FileData.MimeType, file.FileData.FileURI
+		default:
+			continue
+		}
+		if !isImageMimeType(mimeType) {
+			drops = append(drops, "function_response_file_unsupported")
+			continue
+		}
+		parts, pictures = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}}), true
+	}
+	if !pictures {
+		content, _ := json.Marshal(text)
+		return content, drops
+	}
+	content, _ := json.Marshal(parts)
+	return content, drops
 }
 
 // responseToString converts a Gemini functionResponse.response to a string.
