@@ -675,9 +675,7 @@ def update_key(api_key, **kwargs):
         try:
             client.update_key(api_key.gateway_key_id, **expiry)
         except GatewayClientError:
-            logger.warning(
-                "gateway_key_expiry_not_sent", key_id=api_key.gateway_key_id
-            )
+            logger.warning("gateway_key_expiry_not_sent", key_id=api_key.gateway_key_id)
 
     # Update local DB fields
     update_fields = ["updated_at"]
