@@ -311,10 +311,12 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             else:
                 # Workspace-scoped saved views are personal-only (no project to share against)
                 data["visibility"] = "personal"
-                if (data.get("config") or {}).get("display_template") is not None:
-                    return self._gm.bad_request(
-                        "Custom display templates are only supported on project-scoped saved trace views."
-                    )
+            if (data.get("config") or {}).get("display_template") is not None and (
+                project is None or data.get("tab_type") != "traces"
+            ):
+                return self._gm.bad_request(
+                    "Custom display templates are only supported on project-scoped saved trace views."
+                )
 
             scope_qs = SavedView.scoped(
                 request.user,
@@ -405,9 +407,8 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 data.pop("expected_revision", None)
                 if instance.project_id is None and data.get("visibility") == "project":
                     data["visibility"] = "personal"
-                if (
-                    instance.project_id is None
-                    and (data.get("config") or {}).get("display_template") is not None
+                if (data.get("config") or {}).get("display_template") is not None and (
+                    instance.project_id is None or instance.tab_type != "traces"
                 ):
                     return self._gm.bad_request(
                         "Custom display templates are only supported on project-scoped saved trace views."
