@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -32,11 +33,14 @@ func (h *Handlers) capAttempt(rc *models.RequestContext, kind models.AttemptKind
 // noteTarget records whose own API the next attempt goes to, and what is sent there.
 func (h *Handlers) noteTarget(rc *models.RequestContext, selected ...providers.Provider) {
 	b := &rc.Billing
-	b.OutputLimitVendor, b.SendsTool, b.ToOpenRouter = "", nil, false
+	b.OutputLimitVendor, b.SendsTool, b.ToOpenRouter, b.ToPerplexity = "", nil, false, false
 	if len(selected) == 0 {
 		return
 	}
 	b.OutputLimitVendor, b.ToOpenRouter = providers.OutputLimitVendor(selected[0]), h.openRouterTarget(rc, selected[0])
+	if p, ok := selected[0].(interface{ BaseURLHost() string }); ok {
+		b.ToPerplexity = p.BaseURLHost() == "api.perplexity.ai"
+	}
 	switch selected[0].(type) {
 	case *anthropic.Provider:
 		b.SendsTool = func(string) bool { return true }
@@ -53,6 +57,7 @@ func (h *Handlers) ModelFacts(rc *models.RequestContext, providerID, model strin
 	if credentialType(rc) == models.CredentialManaged {
 		b := &rc.Billing
 		facts := agentbudget.ModelFacts{ID: model, RefusesLongPrompts: true,
+			NoFiles: h.ManagedNoFiles(providerID, model), Search: mediabound.SearchOf(model),
 			Context: b.EndpointContext, MaxOutput: b.EndpointMaxOutput, KeepsLimit: h.limitIsSure(providerID, model)}
 		if m, ok := h.catalog.Load().Get(providerID, model); ok {
 			facts.Context, facts.MaxOutput = max(facts.Context, m.ContextLength), max(facts.MaxOutput, m.MaxOutputTokens)
@@ -63,7 +68,11 @@ func (h *Handlers) ModelFacts(rc *models.RequestContext, providerID, model strin
 		return facts
 	}
 	vendor := rc.Billing.OutputLimitVendor
-	facts := agentbudget.ModelFacts{ID: cmp.Or(vendor, "other") + "/" + model, KeepsLimit: vendor != "", RefusesLongPrompts: vendor != ""}
+	facts := agentbudget.ModelFacts{ID: cmp.Or(vendor, "other") + "/" + model, KeepsLimit: vendor != "", RefusesLongPrompts: vendor != "",
+		NoFiles: rc.Billing.ToOpenRouter && h.openRouterNoFiles(model), Search: mediabound.SearchOf(model)}
+	if rc.Billing.ToPerplexity && facts.Search.Requests == 0 {
+		facts.Search = mediabound.SearchOf("perplexity/" + model)
+	}
 	if db := h.ModelDB(); db != nil {
 		in, out, ok := db.GetLimits(providerID + "/" + model)
 		if !ok {
@@ -72,6 +81,17 @@ func (h *Handlers) ModelFacts(rc *models.RequestContext, providerID, model strin
 		facts.Context, facts.MaxOutput = in, out
 	}
 	return facts
+}
+
+// openRouterNoFiles is ManagedNoFiles for an own key at OpenRouter. It is false when
+// this gateway does not have OpenRouter's catalog.
+func (h *Handlers) openRouterNoFiles(model string) bool {
+	for _, mp := range h.registry.ManagedProviders() {
+		if mp.Type == openRouterType && h.ManagedNoFiles(mp.ID, model) {
+			return true
+		}
+	}
+	return false
 }
 
 // limitIsSure reports whether an answer of a credits model ends at the output

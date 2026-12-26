@@ -11,8 +11,12 @@ import { rolloutQueryClient } from "src/sections/omega/shell/__tests__/rollout-f
 import {
   ShellTestProviders,
   ensureWebStorage,
+  installViewport,
 } from "src/sections/omega/shell/__tests__/test-providers";
-import { OMEGA_PRODUCTS, REQUEST_ACCESS_HREF } from "src/sections/omega/shell/rollout";
+import {
+  OMEGA_PRODUCTS,
+  REQUEST_ACCESS_HREF,
+} from "src/sections/omega/shell/rollout";
 
 import { omegaDashboardRoutes, omegaStandaloneRoutes } from "../omega";
 
@@ -24,6 +28,9 @@ import { omegaDashboardRoutes, omegaStandaloneRoutes } from "../omega";
 // or when it cannot be read.
 
 vi.mock("src/auth/guard", () => ({ AuthGuard: ({ children }) => children }));
+vi.mock("src/layouts/dashboard", () => ({
+  default: ({ children }) => <div data-testid="app-layout">{children}</div>,
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "u1" }, logout: () => {} }),
 }));
@@ -155,6 +162,41 @@ describe("Omega product routes behind the rollout gate", () => {
       expect(screen.queryByTestId("fa-404")).not.toBeInTheDocument();
     },
   );
+
+  // The Console's address is outside the dashboard routes: its refusals bring
+  // the app's layout (menu, product switch, Log out) with them.
+  it.each([
+    ["not enabled", { admitted: [], displayMode: "cloud" }, /enabled for this/],
+    [
+      "not admitted",
+      { admitted: [], displayMode: "oss" },
+      /turned on for this/,
+    ],
+    ["paused", { paused: ["console"] }, /is paused$/],
+  ])(
+    "the Console %s says so inside the app with its menu",
+    async (_case, options, title) => {
+      renderAt("/dashboard/console/agents/a1", rolloutQueryClient(options));
+      const layout = await screen.findByTestId("app-layout");
+      expect(layout).toContainElement(
+        await screen.findByRole("heading", { name: title }),
+      );
+      expect(screen.queryByTestId("omega-console-layout")).toBeNull();
+    },
+  );
+
+  it("the Console itself stays outside the app's layout", async () => {
+    installViewport(1280);
+    renderAt("/dashboard/console", rolloutQueryClient());
+    expect(
+      await screen.findByTestId(
+        "omega-console-layout",
+        {},
+        { timeout: 10_000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("app-layout")).toBeNull();
+  });
 
   // A paused Hub still serves reads and take-downs, so its pages stay, under a
   // notice that says what waits (hub/components/HubPausedNotice.jsx).
