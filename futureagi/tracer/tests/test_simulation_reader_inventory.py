@@ -5219,6 +5219,9 @@ ROW_TYPES = {
     # Topics rows for its own demo projects, which are not hidden.
     "tracer.TopicConfig.project": USER_MADE,
     "tracer.TopicEdit.project": USER_MADE,
+    # What a person says of a reading, by the verdict view only, from that same
+    # queryset too.
+    "tracer.TopicReadingVerdict.project": USER_MADE,
     # Written by the Topics workflows, whose activities resolve the project
     # through Project.no_workspace_objects and write nothing for one it does not
     # return; the views that also make topics and taxonomy versions take the

@@ -33,6 +33,7 @@ from tracer.models.topics import (
     Topic,
     TopicAssignment,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
 )
@@ -122,6 +123,9 @@ def _read(project, session_id, words="Where is my money?") -> SimpleNamespace:
     TopicMapPoint.objects.create(
         project=project, lens="want", fact=fact, unit_id=session_id
     )
+    TopicReadingVerdict.objects.create(
+        project=project, lens="want", fact=fact, verdict="right", read_at=fact.read_at
+    )
     item = TopicReviewItem.objects.create(
         project=project,
         lens="want",
@@ -151,6 +155,7 @@ def _assert_gone(read) -> None:
     for model in (TopicAssignment, TopicMapPoint):
         rows = model._base_manager.filter(fact_id=read.fact.pk)
         assert set(rows.values_list("deleted", flat=True)) == {True}
+    assert not TopicReadingVerdict.objects.filter(fact_id=read.fact.pk).exists()
     read.item.refresh_from_db()
     read.cause.refresh_from_db()
     assert read.item.quotes == []
@@ -163,6 +168,7 @@ def _assert_kept(read) -> None:
     assert not TopicSessionFact._base_manager.get(pk=read.fact.pk).deleted
     for model in (TopicAssignment, TopicMapPoint):
         assert not model._base_manager.get(fact_id=read.fact.pk).deleted
+    assert TopicReadingVerdict.objects.filter(fact_id=read.fact.pk).exists()
     read.item.refresh_from_db()
     assert len(read.item.quotes) == 1
     for task in read.asked:

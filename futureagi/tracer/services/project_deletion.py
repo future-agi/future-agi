@@ -298,6 +298,7 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         TopicHourMark,
         TopicMapLayout,
         TopicMapPoint,
+        TopicReadingVerdict,
         TopicReviewItem,
         TopicSessionFact,
     )
@@ -322,6 +323,7 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         TopicMapLayout,
         TopicAssignment,
         TopicCentroid,
+        TopicReadingVerdict,
         TopicSessionFact,
         TopicHourCount,
         TopicHourMark,
