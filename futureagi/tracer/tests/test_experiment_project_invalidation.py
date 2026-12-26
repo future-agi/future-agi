@@ -80,6 +80,48 @@ def test_update_project_name_invalidation_on_rename(
         publish.assert_not_called()
 
 
+def test_update_project_name_unicode_rename_tolerates_invalidation_errors():
+    """Renaming succeeds even when collector invalidation cannot be scheduled."""
+    project_id = uuid.uuid4()
+    minimal_project = SimpleNamespace(name="old", trace_type="observe", save=Mock())
+    view = ProjectView()
+    view.action_map = {"post": "update_project_name"}
+    request = view.initialize_request(
+        APIRequestFactory().post(
+            "/projects/update_project_name/",
+            {"project_id": str(project_id), "name": "プロジェクト-α"},
+            format="json",
+        )
+    )
+    view.request = request
+    view.format_kwarg = None
+
+    with patch.object(view, "_get_project_in_scope", return_value=minimal_project):
+        response = view.update_project_name(request)
+    assert response.status_code == 200
+    assert minimal_project.name == "プロジェクト-α"
+
+    full_project = SimpleNamespace(
+        id=project_id,
+        name="old",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        save=Mock(),
+    )
+    with (
+        patch.object(view, "_get_project_in_scope", return_value=full_project),
+        patch.object(view, "_invalidate_pii_cache"),
+        patch(
+            "tracer.views.project.transaction.on_commit",
+            side_effect=RuntimeError("broker unavailable"),
+        ),
+    ):
+        response = view.update_project_name(request)
+    assert response.status_code == 200
+    assert full_project.name == "プロジェクト-α"
+
+
 @pytest.mark.parametrize(
     ("project_type", "should_publish"),
     [

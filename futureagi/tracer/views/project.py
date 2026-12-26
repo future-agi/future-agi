@@ -531,16 +531,25 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def _publish_collector_invalidation(self, project) -> None:
-        project_ids = [str(project.id)]
-        org_id = str(project.organization_id) if project.organization_id else None
-        ws_id = str(project.workspace_id) if project.workspace_id else None
-        transaction.on_commit(
-            lambda: project_deletion.publish_project_invalidation(
-                project_ids,
-                organization_id=org_id,
-                workspace_id=ws_id,
+        """Schedule collector cache invalidation for *project* on commit."""
+        project_id = getattr(project, "id", None)
+        if not project_id:
+            return
+        project_ids = [str(project_id)]
+        org_raw = getattr(project, "organization_id", None)
+        ws_raw = getattr(project, "workspace_id", None)
+        org_id = str(org_raw) if org_raw else None
+        ws_id = str(ws_raw) if ws_raw else None
+        try:
+            transaction.on_commit(
+                lambda: project_deletion.publish_project_invalidation(
+                    project_ids,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
             )
-        )
+        except Exception:  # noqa: BLE001 - the saved project stands either way
+            logger.warning("collector_cache_invalidation_failed", exc_info=True)
 
     def perform_update(self, serializer):
         """Refuse a reserved name; invalidate the PII cache on a metadata change
