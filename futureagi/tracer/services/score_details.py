@@ -330,7 +330,7 @@ def givers(
     for answer in answers:
         grouped[_person_of(answer)].append(answer)
     kind = base.kind_of(label.type)
-    entries = []
+    entries: list[dict[str, Any]] = []
     for (source, annotator_id), given in grouped.items():
         value = None
         if kind == "numeric":
@@ -376,11 +376,13 @@ def reviewers(
     for answer in answers:
         if answer.score_source != ScoreSource.HUMAN.value or not answer.annotator_id:
             continue
-        given = by_item[answer.item]
-        known = given.get(answer.annotator_id)
+        by_person = by_item[answer.item]
+        known = by_person.get(answer.annotator_id)
         if known is None or answer.at > known.at:
-            given[answer.annotator_id] = answer
-    shared = [list(given.values()) for given in by_item.values() if len(given) > 1]
+            by_person[answer.annotator_id] = answer
+    shared = [
+        list(by_person.values()) for by_person in by_item.values() if len(by_person) > 1
+    ]
 
     def comparable(answer: Answer) -> Any:
         return answer.value if numeric else tuple(sorted(answer.value))
@@ -533,7 +535,8 @@ def add_titles(project: Any, refs: Sequence[dict[str, Any]]) -> None:
     for span in roots:
         titles.setdefault(str(span.trace_id), _title(span))
     for ref in refs:
-        ref["title"] = titles.get(ref["trace_id"] or first.get(ref["session_id"]))
+        trace_id = ref["trace_id"] or first.get(ref["session_id"])
+        ref["title"] = titles.get(trace_id) if trace_id else None
 
 
 # ── the last score, when the range holds none ───────────────────────────────
@@ -544,13 +547,16 @@ def last_scored_at(queryset: Any, label: Any = None) -> datetime | None:
     project (created_at, live rows); for one score one per kind of source, on
     (source_type, label, created_at)."""
     ordered = queryset.order_by("-created_at").values_list("created_at", flat=True)
+    last: datetime | None
     if label is None:
-        return ordered.first()
+        last = ordered.first()
+        return last
     probes = [
         ordered.filter(label=label, source_type=source_type)[:1]
         for source_type in base.OBSERVE_SOURCE_TYPES
     ]
-    return max(probes[0].union(*probes[1:], all=True), default=None)
+    last = max(probes[0].union(*probes[1:], all=True), default=None)
+    return last
 
 
 # ── one score ───────────────────────────────────────────────────────────────
@@ -571,7 +577,7 @@ def score_report(
     """``score_analytics`` with the details above for the score in ``label``."""
     filters = filters or {}
     rows: list[Any] = []
-    report = base.score_analytics(
+    report: dict[str, Any] = base.score_analytics(
         project,
         organization,
         start=start,

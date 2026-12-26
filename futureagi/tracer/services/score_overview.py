@@ -112,7 +112,8 @@ def _read(queryset: Any, text_label_ids: list[str], start: datetime) -> list[tup
                 text_label_ids,
             ],
         )
-        return cursor.fetchall()
+        rows: list[tuple] = cursor.fetchall()
+    return rows
 
 
 def _spread(label: Any, now: Counter[Any]) -> list[dict[str, Any]]:
