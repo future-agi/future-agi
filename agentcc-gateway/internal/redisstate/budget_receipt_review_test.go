@@ -141,9 +141,10 @@ func TestReviewVideoReceiptsStayOutOfCounterHash(t *testing.T) {
 	}
 
 	// Receipts live in their own keys and expire no earlier than job retention.
+	// The markers of the chat costs are not receipts.
 	receipts := 0
 	for _, key := range receiptReviewKeys(t, c, p) {
-		if counters[key] {
+		if counters[key] || strings.HasPrefix(key, p+"sent:") {
 			continue
 		}
 		receipts++

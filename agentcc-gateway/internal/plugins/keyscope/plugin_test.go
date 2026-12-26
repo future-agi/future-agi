@@ -196,7 +196,7 @@ func TestUnreadableBudgetRefusesEveryCall(t *testing.T) {
 // fakeShared is the shared counter store every replica reads.
 type fakeShared struct{ usd map[string]float64 }
 
-func (f *fakeShared) RecordSpend(org, level, key, period, _ string, cost float64) (float64, bool) {
+func (f *fakeShared) RecordSpendOnce(_, org, level, key, period, _ string, cost float64) (float64, bool) {
 	f.usd[org+"|"+level+"|"+key+"|"+period] += cost
 	return f.usd[org+"|"+level+"|"+key+"|"+period], true
 }

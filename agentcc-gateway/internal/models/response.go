@@ -27,6 +27,10 @@ type ChatCompletionResponse struct {
 	// provider's own additions reach the caller: Perplexity's citations and
 	// search_results, and whatever the next provider adds. See passthrough.go.
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// SchemaMissed says that the answer never matched the schema it was asked for,
+	// and that the same request can succeed: it is not cached.
+	SchemaMissed bool `json:"-"`
 }
 
 func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {

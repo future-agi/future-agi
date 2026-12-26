@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -581,6 +582,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		if data == "" || data == "[DONE]" {
 			continue
 		}
+		if err := answer.Check(data); err != nil {
+			return nil, common.ReadError(err, 0, "codex upstream")
+		}
 		var ev codexSSEEvent
 		if json.Unmarshal([]byte(data), &ev) != nil {
 			continue
@@ -764,6 +768,10 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if data == "" || data == "[DONE]" {
 				continue
+			}
+			if err := answer.Check(data); err != nil {
+				sendErr(common.ReadError(err, 0, "codex upstream"))
+				return
 			}
 			var ev codexSSEEvent
 			if json.Unmarshal([]byte(data), &ev) != nil {
