@@ -34,6 +34,7 @@ queue behavior.
 import json
 import uuid
 from contextlib import ExitStack
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1161,6 +1162,98 @@ class TestSkipTargetedRework:
         assert resp.status_code == status.HTTP_403_FORBIDDEN
         assert "different annotator" in str(resp.data).lower()
         client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestSkipAssignmentAndReservationGuards:
+    def test_skip_rejects_item_assigned_to_another_annotator(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Assigned Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        assignee = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, assignee)
+        _add_annotator(queue_id, other, role=AnnotatorRole.REVIEWER.value)
+        QueueItemAssignment.objects.create(queue_item=item, user=assignee)
+        expires = timezone.now() + timedelta(minutes=30)
+        QueueItem.objects.filter(id=item.id).update(
+            assigned_to=assignee,
+            reserved_by=assignee,
+            reserved_at=timezone.now(),
+            reservation_expires_at=expires,
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+        assert item.reserved_by_id == assignee.id
+
+    def test_skip_rejects_actively_reserved_item_and_keeps_lock(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Reserved Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        holder = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, holder)
+        _add_annotator(queue_id, other)
+        expires = timezone.now() + timedelta(minutes=30)
+        QueueItem.objects.filter(id=item.id).update(
+            reserved_by=holder,
+            reserved_at=timezone.now(),
+            reservation_expires_at=expires,
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_409_CONFLICT
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+        assert item.reserved_by_id == holder.id
+        assert item.reservation_expires_at is not None
+
+    def test_skip_allows_expired_reservation_and_clears_lock(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Expired Lock Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        holder = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, holder)
+        _add_annotator(queue_id, other)
+        QueueItem.objects.filter(id=item.id).update(
+            reserved_by=holder,
+            reserved_at=timezone.now() - timedelta(hours=2),
+            reservation_expires_at=timezone.now() - timedelta(minutes=5),
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+        assert item.reserved_by_id is None
 
 
 @pytest.mark.django_db

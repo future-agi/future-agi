@@ -143,6 +143,10 @@ type APIError struct {
 	// account for the model that only rests answers in its place.
 	NotServed bool `json:"-"`
 
+	// NotSent marks an error from before anything was sent to the provider, so it
+	// says nothing about the provider's health. Set only by an adapter.
+	NotSent bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.
@@ -348,6 +352,13 @@ func IsProviderBusy(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Code == CodeProviderBusy &&
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
+}
+
+// NotSent reports whether err is an adapter's error from before it sent anything
+// (APIError.NotSent).
+func NotSent(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.NotSent
 }
 
 // IsGatewayRateLimit reports whether err is a local rate-limit refusal raised

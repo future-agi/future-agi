@@ -15,7 +15,8 @@ import (
 // so their failures (a revoked org key, say) never reach shared health or weights.
 // Cache hits, policy refusals and calls their caller ended, by leaving or by its
 // own time limit (models.CallEndedByCaller), are not upstream outcomes;
-// nor is a gateway tool refusal, which the adapter raised before any upstream call.
+// nor is a gateway tool refusal, or any other error that the adapter raised before
+// it sent anything (models.NotSent).
 // A failed call's duration feeds only the least-latency tracker, as a penalty
 // that never lowers its average, so least-latency moves off a provider that
 // starts failing. Adaptive scoring uses successful calls' latency only: a
@@ -25,7 +26,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	if h.healthMonitor == nil || h.registry == nil || models.CallEndedByCaller(ctx, err) || errors.Is(err, context.Canceled) {
 		return
 	}
-	if routing.IsGatewayToolRefusal(err) || routing.IsModelOrPolicyRefusal(err) {
+	if routing.IsGatewayToolRefusal(err) || models.NotSent(err) || routing.IsModelOrPolicyRefusal(err) {
 		return
 	}
 	base, ok := h.registry.GetProvider(provider.ID())

@@ -1,0 +1,236 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// wait is s.Wait in the background. The result says whether it has got its bytes.
+func wait(t *testing.T, s *Share, n int64) (done func() bool) {
+	t.Helper()
+	got := make(chan error, 1)
+	go func() { got <- s.Wait(t.Context(), n) }()
+	synctest.Wait()
+	return func() bool {
+		synctest.Wait()
+		select {
+		case err := <-got:
+			if err != nil {
+				t.Errorf("Wait(%d) = %v", n, err)
+			}
+			got <- err
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func empty(t *testing.T, r *Room) {
+	t.Helper()
+	if r.used != 0 || len(r.held) != 0 || len(r.line) != 0 {
+		t.Errorf("after all calls: used %d, held %v, %d wait", r.used, r.held, len(r.line))
+	}
+}
+
+func TestEveryCallGetsItsTurn(t *testing.T) {
+	const limit, most = 250, 100
+	r := New(limit, most)
+	var wg sync.WaitGroup
+	for i := range 60 {
+		wg.Go(func() {
+			s := r.Share([]string{"a", "b", "c"}[i%3])
+			defer s.Close()
+			for n := int64(1); n <= most; n++ {
+				if !s.Grow(n) {
+					if err := s.Wait(t.Context(), most); err != nil {
+						t.Error(err)
+					}
+				}
+				r.mu.Lock()
+				if r.used > limit {
+					t.Errorf("the calls hold %d of %d", r.used, limit)
+				}
+				r.mu.Unlock()
+			}
+			s.Keep(most / 5)
+		})
+	}
+	wg.Wait()
+	empty(t, r)
+}
+
+func TestACallThatWaitsHoldsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first, second := r.Share("a"), r.Share("b")
+		if !first.Grow(60) || !second.Grow(40) || second.Grow(41) {
+			t.Fatal("the shares are not as the test needs them")
+		}
+		done := wait(t, second, 50)
+		if !first.Grow(100) {
+			t.Error("a call that waits holds room")
+		}
+		if done() {
+			t.Error("the second call has bytes that are not there")
+		}
+		if first.Keep(50); !done() {
+			t.Error("the second call still waits")
+		}
+		first.Close()
+		second.Close()
+		empty(t, r)
+	})
+}
+
+func TestTheCallerThatHoldsTheLeastIsNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first, second := r.Share("a"), r.Share("a")
+		if !first.Grow(40) || !second.Grow(60) {
+			t.Fatal("the first calls do not fit")
+		}
+		same := wait(t, r.Share("a"), 30)
+		other := wait(t, r.Share("b"), 30)
+		if second.Keep(30); !other() || same() {
+			t.Errorf("b has its bytes: %v, and a third call of a: %v; want b first", other(), same())
+		}
+		if second.Close(); !same() {
+			t.Error("the third call of a still waits")
+		}
+	})
+}
+
+// When one call fills the room, nobody holds anything at its end, so all callers are
+// equal. One with many calls in line must not go before the others with all of them.
+func TestCallersThatHoldTheSameTakeTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first := r.Share("x")
+		first.Grow(100)
+		var order []string
+		for _, call := range []string{"a1", "a2", "a3", "b1", "b2", "b3", "c1"} {
+			go func() {
+				s := r.Share(call[:1])
+				defer s.Close()
+				if err := s.Wait(t.Context(), 100); err != nil {
+					t.Error(err)
+				}
+				order = append(order, call) // only one call at a time has the room
+			}()
+			synctest.Wait()
+		}
+		first.Close()
+		synctest.Wait()
+		if want := []string{"a1", "b1", "c1", "a2", "b2", "a3", "b3"}; !slices.Equal(order, want) {
+			t.Errorf("the calls went in the order %v, want %v", order, want)
+		}
+		empty(t, r)
+	})
+}
+
+func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		a, b, a2, b2 := r.Share("a"), r.Share("b"), r.Share("a"), r.Share("b")
+		a.Grow(10)
+		b.Grow(20)
+		second := wait(t, a2, 80)
+		third := wait(t, b2, 30)
+		if second() || third() {
+			t.Fatal("a call did not wait")
+		}
+		if !a.Grow(25) || !third() || second() {
+			t.Error("the call that fits still waits")
+		}
+		a.Close()
+		b.Close()
+		b2.Close()
+		if !second() {
+			t.Error("the last call still waits")
+		}
+		a2.Close()
+		empty(t, r)
+	})
+}
+
+func TestANewCallDoesNotGoBeforeTheLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first := r.Share("a")
+		if !first.Grow(50) {
+			t.Fatal("the first call does not fit")
+		}
+		large := wait(t, r.Share("b"), 80)
+		if r.Share("c").Grow(10) {
+			t.Error("a new call goes before the one that waits")
+		}
+		if !first.Grow(60) {
+			t.Error("a call that holds something cannot go on")
+		}
+		if first.Close(); !large() {
+			t.Error("the large call still waits")
+		}
+	})
+}
+
+func TestACallerLeavesRoomForTheOthers(t *testing.T) {
+	r := New(100, 20)
+	first := r.Share("a")
+	if !first.Grow(80) || first.Grow(81) {
+		t.Error("alone, a caller gets all but what it leaves for the others")
+	}
+	if other := r.Share("b"); !other.Grow(20) || other.Grow(21) {
+		t.Error("the other caller does not get what was left for it")
+	}
+}
+
+func TestACallThatEndsLeavesTheLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		first := r.Share("a")
+		if !first.Grow(60) {
+			t.Fatal("the first call does not fit")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		go func() {
+			time.Sleep(time.Millisecond)
+			if !waitFor(r, t, 40) {
+				t.Error("the call behind the one that ended still waits")
+			}
+		}()
+		if err := r.Share("b").Wait(ctx, 50); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Wait = %v, want the end of the call", err)
+		}
+		synctest.Wait()
+		first.Close()
+		empty(t, r)
+	})
+}
+
+func waitFor(r *Room, t *testing.T, n int64) bool {
+	s := r.Share("c")
+	defer s.Close()
+	return s.Wait(t.Context(), n) == nil
+}
+
+// A call can be served in the moment in which it ends.
+func TestACallThatEndsWhenItIsServedHoldsNothing(t *testing.T) {
+	r := New(100, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 100 {
+		s := r.Share("a")
+		if err := s.Wait(ctx, 100); err != nil && s.Held() != 0 {
+			t.Fatal("a call that ended holds room")
+		}
+		s.Close()
+	}
+	empty(t, r)
+}

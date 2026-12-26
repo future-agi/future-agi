@@ -5283,6 +5283,8 @@ export interface GatewayConfigProviderApi {
   default_timeout: number;
   max_concurrent: number;
   conn_pool_size: number;
+  /** Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off. */
+  pass_unknown_options?: boolean;
   has_api_key?: boolean;
   key_hint?: GatewayConfigProviderKeyHintApi;
 }

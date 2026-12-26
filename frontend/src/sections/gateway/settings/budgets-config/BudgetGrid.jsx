@@ -12,6 +12,7 @@ import {
 import { Icon } from "@iconify/react";
 import { GATEWAY_MONO } from "../../utils/fonts";
 
+import { belowZero, priceHint } from "../valueProblems";
 import { gridSx } from "./constants";
 
 // The theme puts a field's label above its box (16px label + 6px gap); an Add
@@ -87,6 +88,8 @@ export const LimitField = ({
     size="small"
     type="number"
     value={value}
+    error={belowZero(value)}
+    helperText={priceHint(value)}
     placeholder={placeholder}
     onChange={onChange}
     fullWidth

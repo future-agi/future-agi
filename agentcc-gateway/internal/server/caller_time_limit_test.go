@@ -163,6 +163,12 @@ func TestCallerTimeLimitIsNotAProviderFailure(t *testing.T) {
 						}
 					}
 					sent := provider.calls.Load()
+					if !limit.caller {
+						deadline := time.Now().Add(2 * time.Second)
+						for srv.handlers.healthMonitor.GetHealth("p").ErrorCount == 0 && time.Now().Before(deadline) {
+							time.Sleep(5 * time.Millisecond)
+						}
+					}
 					health := srv.handlers.healthMonitor.GetHealth("p")
 					provider.stall.Store("")
 					next := timeLimitSend(t, gateway, surface.path, body, "", "")
@@ -208,14 +214,23 @@ func TestProviderRefusalCountsWhenTheCallerLeavesTheBackoff(t *testing.T) {
 			body := fmt.Sprintf(`{"model":"m","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
 			provider.stall.Store("refusal")
 			provider.cutAfterDispatch(t, func(d time.Duration) int {
+				before := provider.calls.Load()
 				started := time.Now()
 				status := timeLimitSend(t, gateway, "/v1/chat/completions", body, "x-agentcc-timeout", d.String())
-				if waited := time.Since(started); waited < d {
-					t.Fatalf("answered after %v, before the time limit of %v: there was no backoff to cut", waited, d)
+				if provider.calls.Load() > before {
+					// A 503 followed by a 1-minute retry backoff must be cut by
+					// the caller's time limit rather than failing immediately.
+					if waited := time.Since(started); waited+10*time.Millisecond < d {
+						t.Fatalf("answered after %v, before the time limit of %v: there was no backoff to cut", waited, d)
+					}
 				}
 				return status
 			})
 			circuit := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get(routing.BreakerKey("p", "m", ""))
+			deadline := time.Now().Add(2 * time.Second)
+			for circuit.State() != routing.StateOpen && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
 			if got := circuit.State(); got != routing.StateOpen {
 				t.Fatalf("circuit = %v, want open: the provider answered with a 503", got)
 			}

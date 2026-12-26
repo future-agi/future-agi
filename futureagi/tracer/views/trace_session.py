@@ -67,6 +67,7 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
+    EvalEntryStatus,
     EvalLogger,
     ObservationSpan,
 )
@@ -4866,6 +4867,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             # Query the authoritative eval table through the CH25 connection.
             from tracer.services.clickhouse.eval_logger_table import (
+                eval_logger_lifecycle_projection,
                 eval_logger_live_state_columns,
                 eval_logger_source,
                 eval_logger_version_column,
@@ -4878,6 +4880,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 "latest_eval", include_cdc_tombstone_guard=True
             )
             el_version = eval_logger_version_column(el_table)
+            lifecycle_projection = eval_logger_lifecycle_projection(el_table)
             live_projection = ", ".join(
                 f"eval_scan.{column}"
                 for column in eval_logger_live_state_columns(el_table)
@@ -4924,6 +4927,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         error_message,
                         eval_explanation,
                         results_explanation,
+                        status,
+                        skipped_reason,
                         target_type,
                         created_at
                     FROM (
@@ -4937,6 +4942,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
                             eval_scan.results_explanation,
+                            {lifecycle_projection},
                             eval_scan.target_type,
                             eval_scan.created_at,
                             {live_projection}
@@ -4977,13 +4983,23 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                 for log in logs_r.data:
                     error = bool(log.get("error"))
+                    lifecycle = (log.get("status") or "").lower()
+                    skipped_reason = log.get("skipped_reason") or None
                     output_bool = log.get("output_bool")
                     output_float = log.get("output_float")
                     output_str = log.get("output_str")
-                    if error:
+                    if error or lifecycle == EvalEntryStatus.ERRORED:
                         result_label = "Error"
                         score_val = None
                         status = "error"
+                    elif lifecycle in (
+                        EvalEntryStatus.PENDING,
+                        EvalEntryStatus.RUNNING,
+                        EvalEntryStatus.SKIPPED,
+                    ):
+                        result_label = ""
+                        score_val = None
+                        status = lifecycle
                     elif output_bool == 1:
                         result_label = "Passed"
                         score_val = 1.0
@@ -5007,7 +5023,21 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
                     config = config_map.get(log.get("custom_eval_config_id"))
                     reason = (
-                        log.get("eval_explanation") or log.get("error_message") or ""
+                        log.get("eval_explanation")
+                        or log.get("error_message")
+                        or skipped_reason
+                        or ""
+                    )
+                    eval_status = (
+                        lifecycle
+                        if lifecycle
+                        in (
+                            EvalEntryStatus.PENDING,
+                            EvalEntryStatus.RUNNING,
+                            EvalEntryStatus.SKIPPED,
+                            EvalEntryStatus.ERRORED,
+                        )
+                        else None
                     )
                     created = log.get("created_at")
 
@@ -5019,7 +5049,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "score": score_val,
                             "reason": reason,
                             "status": status,
-                            "eval_status": None,
+                            "eval_status": eval_status,
+                            "skipped_reason": skipped_reason,
                             "source": "eval_task",
                             "created_at": (
                                 created.isoformat()

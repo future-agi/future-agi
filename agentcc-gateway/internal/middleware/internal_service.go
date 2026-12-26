@@ -460,10 +460,14 @@ func (w *internalServiceWriter) Write(data []byte) (int, error) {
 }
 
 func (w *internalServiceWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *internalServiceWriter) FlushError() error {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *internalServiceWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

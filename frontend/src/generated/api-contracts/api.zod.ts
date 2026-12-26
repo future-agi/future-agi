@@ -9299,6 +9299,12 @@ export const AgentccGatewaysConfigResponse = zod.object({
         default_timeout: zod.number(),
         max_concurrent: zod.number(),
         conn_pool_size: zod.number(),
+        pass_unknown_options: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+          ),
         has_api_key: zod.boolean().optional(),
         key_hint: zod
           .object({
