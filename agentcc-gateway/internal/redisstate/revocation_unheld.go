@@ -3,6 +3,7 @@ package redisstate
 import (
 	"context"
 	"regexp"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -31,6 +32,7 @@ func (b *KeyRevocationBroadcaster) TombstoneUnheldKeyID(ctx context.Context, key
 		return rdb.SAdd(ctx, legacyKeyRevocationTombstones, keyID).Err()
 	})
 	if err != nil || ctx.Err() != nil {
+		b.owe(time.Time{}, owedChange{legacyKeyRevocationTombstones, keyID, keyID})
 		return credentialPublishFailure(keyID)
 	}
 	// Delivery is best effort; the tombstone above is what every replica reads.

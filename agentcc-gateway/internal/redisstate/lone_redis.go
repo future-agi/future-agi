@@ -18,9 +18,12 @@ import (
 // every other Redis the breaker's own cooldown decides alone.
 const (
 	loneAskEvery = time.Second
-	// loneAskWait is how long an answer may take. A server that needs longer is not yet
-	// one to send calls to.
-	loneAskWait = 250 * time.Millisecond
+	// loneAskWait is how long a question may take, with its connection. A server that
+	// needs longer is not yet one to send calls to.
+	loneAskWait = 500 * time.Millisecond
+	// loneSettle is the time between the answer and the first call. What another gateway
+	// owed is written by then (owe).
+	loneSettle = 250 * time.Millisecond
 	// loneLearnEvery is how often a server that answers calls is asked, and loneKnownFor
 	// how old the last answer may be when the breaker opens.
 	loneLearnEvery = 10 * time.Second
@@ -42,9 +45,9 @@ type loneRedis struct {
 	mu      sync.Mutex
 	closed  bool
 	asking  sync.WaitGroup
-	runID   string    // of the lone server that answered last; "" when it was no such server
-	at      time.Time // of that answer
-	company bool      // a server at this address was once not alone
+	runID   string      // of the lone server that answered last; "" when it was no such server
+	at      time.Time   // of that answer
+	company atomic.Bool // a server at this address was once not alone, or does not say
 }
 
 func newLoneRedis(cfg Config) *loneRedis {
@@ -54,12 +57,13 @@ func newLoneRedis(cfg Config) *loneRedis {
 }
 
 // run starts f beside the calls, unless the client is closing.
-func (l *loneRedis) run(f func()) {
+func (l *loneRedis) run(f func()) (started bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.closed {
 		l.asking.Go(f)
 	}
+	return !l.closed
 }
 
 func (l *loneRedis) close() {
@@ -73,15 +77,13 @@ func (l *loneRedis) close() {
 	l.asking.Wait()
 }
 
-// ask returns the run id of the server when it is a lone one, and "" for any other that
-// answers. The error is that of one which did not answer in time. Each question has a new
-// connection, which leads to where the address leads now.
-func (l *loneRedis) ask() (runID string, err error) {
-	ctx, cancel := context.WithTimeout(l.ctx, loneAskWait)
+// on runs f with a new connection, which leads to where the address leads now.
+func (l *loneRedis) on(ctx context.Context, f func(context.Context, *redis.Client) error) error {
+	ctx, cancel := context.WithTimeout(ctx, loneAskWait)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", l.cfg.Address)
 	if err != nil {
-		return "", err
+		return err
 	}
 	client := redis.NewClient(&redis.Options{
 		Addr: l.cfg.Address, Password: l.cfg.Password, DB: l.cfg.DB, PoolSize: 1, MaxRetries: -1, DialerRetries: 1,
@@ -90,12 +92,26 @@ func (l *loneRedis) ask() (runID string, err error) {
 	})
 	defer client.Close()
 	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })() // also while it waits for an answer
+	return f(ctx, client)
+}
+
+// ask returns the run id of the server when it is a lone one, and "" for any other that
+// answers, also when it does not let this user ask. The error is that of one which does
+// not say in time, or not now, as while it loads its data or runs a long script.
+func (l *loneRedis) ask() (runID string, err error) {
 	var server, replication *redis.StringCmd
-	_, err = client.Pipelined(ctx, func(p redis.Pipeliner) error {
-		server, replication = p.Info(ctx, "server"), p.Info(ctx, "replication")
-		return nil
+	err = l.on(l.ctx, func(ctx context.Context, rdb *redis.Client) error {
+		_, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+			server, replication = p.Info(ctx, "server"), p.Info(ctx, "replication")
+			return nil
+		})
+		return err
 	})
-	if err != nil && !isRedisReply(err) {
+	if redis.IsPermissionError(err) {
+		return "", nil
+	}
+	if err != nil {
 		return "", err
 	}
 	return loneRunID(server.Val() + "\r\n" + replication.Val()), nil
@@ -122,7 +138,7 @@ func loneRunID(info string) string {
 
 // learn asks a server that has answered a call, now and then.
 func (l *loneRedis) learn() {
-	if l == nil {
+	if l == nil || l.company.Load() { // no answer would be used any more
 		return
 	}
 	now, before := time.Now().UnixNano(), l.learned.Load()
@@ -140,7 +156,9 @@ func (l *loneRedis) note(runID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.runID, l.at = runID, time.Now()
-	l.company = l.company || runID == ""
+	if runID == "" {
+		l.company.Store(true)
+	}
 }
 
 // known returns the run id of the lone server that answered until now, or "".
@@ -150,7 +168,7 @@ func (l *loneRedis) known() string {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.company || time.Since(l.at) > loneKnownFor {
+	if l.company.Load() || time.Since(l.at) > loneKnownFor {
 		return ""
 	}
 	return l.runID
@@ -181,8 +199,15 @@ func (c *Client) askWhileOpen() {
 			if err != nil {
 				continue
 			}
-			lone.note(found)
-			if found == runID {
+			if lone.note(found); found != runID {
+				return
+			}
+			select {
+			case <-lone.ctx.Done():
+				return
+			case <-time.After(loneSettle):
+			}
+			if c.breaker.openings.Load() == opening && c.breaker.tripped() && !c.breaker.refused.Load() {
 				c.order.dropIdle() // an outage without a word leaves dead ones
 				c.breaker.closeAnswered()
 			}

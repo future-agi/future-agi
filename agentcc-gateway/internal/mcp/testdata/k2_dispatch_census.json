@@ -983,9 +983,9 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
-  "internal/redisstate/lone_redis.go|*loneRedis.ask|NewClient": {
+  "internal/redisstate/lone_redis.go|*loneRedis.on|NewClient": {
     "count": 1,
-    "reason": "Redis client constructor, not an HTTP or MCP sender: loneRedis.ask opens one short connection to the gateway's own Redis, with the address and the password of its settings, and asks INFO server and INFO replication; it carries no caller, provider or platform credential. Exact function/count only."
+    "reason": "Redis client constructor, not an HTTP or MCP sender: loneRedis.on opens one short connection to the gateway's own Redis, with the address and the password of its settings, to ask INFO server and INFO replication and to write the key changes that Redis had not taken (hashes and ids of keys); it carries no caller, provider or platform credential. Exact function/count only."
   },
   "internal/redisstate/managedcredits.go|*ManagedCreditStore.run|Do": {
     "count": 1,
@@ -1059,7 +1059,7 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (a credential hash is not a credential): CheckKeyRevocation runs SISMEMBER of a key credential hash on the gateway's own Redis; the gateway authenticates only by hashing a presented raw key, so the hash cannot be presented in its place. Exact function/count only."
   },
-  "internal/redisstate/revocation_credential.go|*KeyRevocationBroadcaster.PublishCredentialWithError|Do": {
+  "internal/redisstate/revocation_credential.go|*KeyRevocationBroadcaster.PublishCredentialUntil|Do": {
     "count": 1,
     "reason": "Redis wrapper Do, no credential (a credential hash is not a credential): PublishCredentialWithError SADDs a revoked credential hash and PUBLISHes \"sha256:\"+hash on the gateway's own Redis. Exact function/count only."
   },

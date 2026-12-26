@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -264,4 +266,65 @@ func TestSecretRotation_ConfigKeyIsNeverRotatedByAPush(t *testing.T) {
 	}
 	mustReject(t, ks, "sk-agentcc-hijack", "a pushed secret for a config.yaml key")
 	mustAuth(t, ks, raw, "the config.yaml key after a refused push")
+}
+
+// A push names the secrets that stop with it, so that other replicas can hear of them.
+func TestSecretRotation_APushNamesWhatItEnds(t *testing.T) {
+	ks, clock := secretRotationStore()
+	key := secretRotationKey("sk-1")
+	later, now := clock.Now().Add(time.Hour), clock.Now()
+	for i, step := range []struct {
+		push  SyncedKey
+		ended []string
+	}{
+		{key, nil},
+		{rotated(key, "sk-2", "sk-1", later), nil},                // both work
+		{rotated(key, "sk-2", "sk-1", later), nil},                // the same again
+		{rotated(key, "sk-3", "sk-2", later), []string{"sk-1"}},   // only two at a time
+		{rotated(key, "sk-3", "", now), []string{"sk-2"}},         // the grace period ends
+		{rotated(key, "sk-3", "", now), nil},                      // the same again
+		{rotated(key, "sk-4", "", now), []string{"sk-3"}},         // no grace
+		{rotated(key, "sk-1", "", now), nil},                      // an older push
+		{rotated(key, "sk-5", "sk-4", later), nil},                // both work
+		{rotated(key, "sk-6", "", now), []string{"sk-5", "sk-4"}}, // both end
+	} {
+		_, ended := ks.LoadFromHashesEnding([]SyncedKey{step.push})
+		var want []string
+		for _, raw := range step.ended {
+			want = append(want, HashKey(raw))
+		}
+		if !slices.Equal(ended, want) {
+			t.Errorf("step %d ended %d secrets, want %q", i, len(ended), step.ended)
+		}
+	}
+}
+
+// A replica that still holds the secret before a rotation refuses it once another replica
+// has told that it ended, and the key goes on with the next key list.
+func TestSecretRotation_ASecretThatEndedElsewhereIsRefused(t *testing.T) {
+	ended := map[string]bool{}
+	check := func(_ context.Context, _, hash string) (bool, error) { return ended[hash], nil }
+	ks, clock := secretRotationStore()
+	key := secretRotationKey("sk-1")
+	ks.LoadFromHashes([]SyncedKey{key})
+	ks.SetRevocationIdentityCheck(check)
+	mustAuth(t, ks, "sk-1", "before the rotation")
+	ended[HashKey("sk-1")] = true
+	mustReject(t, ks, "sk-1", "after it, without the new key list")
+	ks.LoadFromHashes([]SyncedKey{rotated(key, "sk-2", "", clock.Now())})
+	mustAuth(t, ks, "sk-2", "with the new key list")
+
+	later := clock.Now().Add(time.Hour)
+	ks.LoadFromHashes([]SyncedKey{rotated(key, "sk-3", "sk-2", later)})
+	ctx := WithRequestRevocation(context.Background())
+	if key, _, err := ks.activeWithRevocationCtx(ctx, HashKey("sk-3"), false); key == nil || err != nil {
+		t.Fatal(err)
+	}
+	mustAuth(t, ks, "sk-2", "in its grace period")
+	ended[HashKey("sk-2")] = true
+	mustReject(t, ks, "sk-2", "when its grace period was ended elsewhere")
+	if key, _, _ := ks.activeWithRevocationCtx(ctx, HashKey("sk-2"), false); key != nil {
+		t.Error("the answer for the new secret served for the old one")
+	}
+	mustAuth(t, ks, "sk-3", "the new secret goes on")
 }

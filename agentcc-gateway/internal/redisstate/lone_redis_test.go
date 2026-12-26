@@ -25,10 +25,21 @@ type toldRedis struct {
 	asked atomic.Int64           // how often INFO replication came
 	lost  atomic.Int64           // commands on a connection that is dead
 
+	refusal  atomic.Pointer[string] // the answer to every write, nil when it takes them
+	refusals atomic.Int64
+
 	mu     sync.Mutex
 	conns  map[net.Conn]*atomic.Bool // whether it is dead
 	refuse bool
 	silent bool
+	sets   map[string]bool // "set member"
+	sent   []string        // messages
+}
+
+func (s *toldRedis) sentMessages() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.sent...)
 }
 
 const zeros = "0000000000000000000000000000000000000000"
@@ -39,7 +50,7 @@ func newToldRedis(t *testing.T) *toldRedis {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &toldRedis{ln: ln, conns: map[net.Conn]*atomic.Bool{}}
+	s := &toldRedis{ln: ln, conns: map[net.Conn]*atomic.Bool{}, sets: map[string]bool{}}
 	s.say("one", "")
 	t.Cleanup(func() { ln.Close(); s.away(true, false) })
 	go func() {
@@ -121,6 +132,27 @@ func (s *toldRedis) answer(words []string) string {
 		return "$-1\r\n"
 	case "set":
 		return "+OK\r\n"
+	case "sadd":
+		if refusal := s.refusal.Load(); refusal != nil {
+			s.refusals.Add(1)
+			return *refusal
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.sets[words[1]+" "+words[2]] = true
+		return ":1\r\n"
+	case "sismember":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.sets[words[1]+" "+words[2]] {
+			return ":1\r\n"
+		}
+		return ":0\r\n"
+	case "publish":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.sent = append(s.sent, words[2])
+		return ":1\r\n"
 	case "info":
 		if words[1] == "replication" {
 			s.asked.Add(1)
@@ -228,7 +260,7 @@ func TestALoneRedisIsBackWithinASecond(t *testing.T) {
 					}
 					time.Sleep(5 * time.Millisecond)
 				}
-				if took := time.Since(back); took > loneAskEvery+2*loneAskWait {
+				if took := time.Since(back); took > loneAskEvery+loneSettle+300*time.Millisecond {
 					t.Errorf("the first call was served after %v", took)
 				}
 				for range 6 {
@@ -270,9 +302,9 @@ func TestOnlyALoneRedisIsAsked(t *testing.T) {
 		"it had a replica once": {before: "connected_slaves:1", prepare: func(s *toldRedis, c *Client) {
 			s.say("one", "")
 			c.lone.learned.Store(0)
-			_ = readNothing(c)
-			for c.lone.runIDNow() != "one" {
-				time.Sleep(time.Millisecond)
+			_ = readNothing(c) // it is alone now, but it was not, and is not asked again
+			if c.lone.asking.Wait(); s.asked.Load() != 1 {
+				t.Error("the server was asked again")
 			}
 		}},
 	} {
@@ -300,12 +332,6 @@ func TestOnlyALoneRedisIsAsked(t *testing.T) {
 			}
 		})
 	}
-}
-
-func (l *loneRedis) runIDNow() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.runID
 }
 
 // A replica's refusal among the failures, or while the server is asked, leaves the breaker
@@ -423,13 +449,116 @@ func TestHowOftenTheServerIsAsked(t *testing.T) {
 	}
 	start := time.Now()
 	c.Close()
-	if took := time.Since(start); took > loneAskWait+100*time.Millisecond {
+	if took := time.Since(start); took > 200*time.Millisecond { // it waits for no answer
 		t.Errorf("Close took %v", took)
 	}
 	lost = s.lost.Load()
 	time.Sleep(1200 * time.Millisecond)
 	if got := s.lost.Load() - lost; got != 0 {
 		t.Errorf("%d commands after Close", got)
+	}
+}
+
+// A server that cannot say now what it is has not said that it has company. One that does
+// not let the user ask, or that has company, is not asked again.
+func TestAnAnswerThatDoesNotSay(t *testing.T) {
+	for answer, tc := range map[string]struct {
+		asked int64 // once more when a call is served
+		quick bool  // after an outage that follows
+	}{
+		"-BUSY Redis is busy running a script. You can only call SCRIPT KILL.\r\n": {1, true},
+		"-LOADING Redis is loading the dataset in memory\r\n":                      {1, true},
+		"-NOPERM this user has no permissions to run the 'info' command\r\n":       {0, false},
+		"connected_slaves:1": {0, false},
+	} {
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			s := newToldRedis(t)
+			c := s.client(t)
+			learned(t, s, c)
+			s.say("one", answer)
+			c.lone.learned.Store(0)
+			learned(t, s, c)
+			s.say("one", "")
+			c.lone.learned.Store(0)
+			before := s.asked.Load()
+			_ = readNothing(c)
+			time.Sleep(50 * time.Millisecond)
+			if asked := s.asked.Load() - before; asked != tc.asked {
+				t.Errorf("asked %d times more, want %d", asked, tc.asked)
+			}
+			s.away(true, false)
+			opensBy(t, c, readNothing)
+			s.back()
+			time.Sleep(loneAskEvery + loneSettle + 300*time.Millisecond)
+			if c.breaker.open() == tc.quick {
+				t.Errorf("after an outage the breaker is open: %t", !tc.quick)
+			}
+		})
+	}
+}
+
+// What answers after an outage is the server from then on, and a call that failed is no
+// reason to ask.
+func TestTheServerAfterAnOutageIsTheOneThatIsKnown(t *testing.T) {
+	s := newToldRedis(t)
+	c := s.client(t)
+	learned(t, s, c)
+	outage := func(id string) {
+		t.Helper()
+		s.away(true, false)
+		opensBy(t, c, readNothing)
+		s.say(id, "")
+		s.back()
+		time.Sleep(loneAskEvery + loneSettle + 300*time.Millisecond)
+		if !c.breaker.open() {
+			t.Fatalf("calls go on at %s", id)
+		}
+		endCooldown(c)
+		_ = readNothing(c)
+	}
+	outage("two") // another one, and with the next outage the first is another one again
+	outage("one")
+
+	c.lone.learned.Store(0)
+	before := s.asked.Load()
+	_ = c.Do(func(redis.UniversalClient) error { return io.EOF })
+	time.Sleep(50 * time.Millisecond)
+	if s.asked.Load() != before {
+		t.Error("the server was asked after a call that failed")
+	}
+}
+
+// Close ends a question that waits for its answer, and waits for its end.
+func TestCloseEndsAQuestion(t *testing.T) {
+	s := newToldRedis(t)
+	c := s.client(t)
+	learned(t, s, c)
+	s.away(false, true)
+	ended := make(chan struct{})
+	c.lone.run(func() { _, _ = c.lone.ask(); time.Sleep(20 * time.Millisecond); close(ended) })
+	time.Sleep(20 * time.Millisecond)
+	start := time.Now()
+	c.Close()
+	select {
+	case <-ended:
+	default:
+		t.Error("Close did not wait")
+	}
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Errorf("Close took %v", took)
+	}
+}
+
+// Two questions can be on their way at once, and the older answer can come last.
+func TestAServerThatHadCompanyIsNotAloneAnyMore(t *testing.T) {
+	l := newLoneRedis(Config{})
+	if l.note("one"); l.known() != "one" {
+		t.Fatal("a lone server is not known")
+	}
+	l.note("")
+	if l.note("one"); l.known() != "" {
+		t.Error("a server that had company counts as alone")
 	}
 }
 

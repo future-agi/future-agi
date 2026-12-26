@@ -3805,16 +3805,20 @@ calls with an API key get 503. A Redis that runs alone, without a replica, is as
 second in that time whether it is there again. When the same server answers, calls go on.
 The question is `INFO`; it is also asked every ten seconds while calls are served.
 
-The 15 seconds stay for every other Redis: one with a replica, or that had one in the last
-hour, one that was restarted, one in a cluster, and one whose user may not ask for `INFO`.
-They also stay for a Redis that needs more than a quarter of a second for its answer, and
-for one that fails again within a minute.
+The 15 seconds stay for every other Redis: one with a replica, or that had one since the
+gateway started or in the last hour, one that was restarted, one in a cluster, and one whose
+user may not ask for `INFO`. They also stay for a Redis that needs more than half a second
+for the question, and for one that fails again within a minute.
+
+A change of a key that could not be passed on is passed on when Redis is back. The gateway
+that got the change keeps it until then, and its answer is as before.
 
 After a handover the gateway no longer uses idle connections that lead to the old primary,
 which is a read-only replica then. Each of them could fail one more call. When the address
 of Redis leads to a read-only replica, the log names it.
 
 Proof: `TestALoneRedisIsBackWithinASecond`, `TestOnlyALoneRedisIsAsked`,
+`TestAKeyChangeFromAnOutageIsThereFirst`, `TestAdminTellsEverySecretThatEnds`,
 `TestConnectionsToTheOldPrimaryAreNotUsedAgain`, `TestAnAddressWithAReplicaBehindItSettles`.
 
 **Who notices:** everybody who calls a gateway with a single Redis that is away for a

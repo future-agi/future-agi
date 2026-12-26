@@ -16,6 +16,7 @@ const keyRevocationChannel = "agentcc:key:revoke"
 // the 15-second periodic sync window.
 type KeyRevocationBroadcaster struct {
 	client *Client
+	owed   owedChanges // that Redis did not take yet
 }
 
 // NewKeyRevocationBroadcaster creates a new broadcaster backed by the given Redis client.

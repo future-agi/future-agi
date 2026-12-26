@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +66,58 @@ func TestAdminRevokeCapturesCredentialIdentity(t *testing.T) {
 		if !known && ks.Authenticate("synthetic-admin-identity") == nil {
 			t.Error("unknown ID must not disable configured credential")
 		}
+	}
+}
+
+type untilPublisherSpy struct {
+	credentialPublisherSpy
+	until map[string]time.Time
+	ended []string
+}
+
+func (p *untilPublisherSpy) PublishCredentialUntil(_ context.Context, _, hash string, until time.Time) error {
+	p.until[hash] = until
+	return &redisstate.RevocationPublishError{}
+}
+func (p *untilPublisherSpy) EndSecret(hash string) { p.ended = append(p.ended, hash) }
+
+// A revocation that Redis does not take is told for both secrets of a rotated key, with
+// the time at which the key ends. A secret that a push ends is told by itself.
+func TestAdminTellsEverySecretThatEnds(t *testing.T) {
+	ks := auth.NewKeyStore(config.AuthConfig{Enabled: true}, true)
+	pub := &untilPublisherSpy{until: map[string]time.Time{}}
+	h := NewKeyHandlers(ks, "synthetic-identity-admin")
+	h.SetRevocationPublisher(pub)
+	call := func(method, path, body string, handle http.HandlerFunc) int {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer synthetic-identity-admin")
+		w := httptest.NewRecorder()
+		handle(w, req)
+		return w.Code
+	}
+	first, second, third := auth.HashKey("synthetic-first"), auth.HashKey("synthetic-second"), auth.HashKey("synthetic-third")
+	ends := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	push := func(hash, rest string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"keys":[{"id":"key_rotated","name":"n","owner":"o","key_hash":%q,"key_prefix":"sk","metadata":{"org_id":"o"},"expires_at":%q%s}]}`, hash, ends.Format(time.RFC3339), rest)
+		if code := call(http.MethodPost, "/-/keys/sync", body, h.ImportKeys); code != http.StatusOK {
+			t.Fatalf("push: %d", code)
+		}
+	}
+	push(first, "")
+	push(second, fmt.Sprintf(`,"previous_key_expires_at":%q`, time.Now().Add(-time.Second).UTC().Format(time.RFC3339)))
+	if !slices.Equal(pub.ended, []string{first}) {
+		t.Fatalf("a rotation without grace ends %q", pub.ended)
+	}
+	push(third, fmt.Sprintf(`,"previous_key_hash":%q,"previous_key_expires_at":%q`, second, ends.Format(time.RFC3339)))
+	if len(pub.ended) != 1 {
+		t.Fatalf("a rotation with grace ends %q", pub.ended[1:])
+	}
+	if code := call(http.MethodDelete, "/-/keys/key_rotated?key_id=key_rotated", "", h.RevokeKey); code != http.StatusServiceUnavailable {
+		t.Errorf("a revocation that is not passed on: %d", code)
+	}
+	if len(pub.until) != 2 || !pub.until[third].Equal(ends) || !pub.until[second].Equal(ends) {
+		t.Errorf("told %v, want both secrets until %v", pub.until, ends)
 	}
 }
 

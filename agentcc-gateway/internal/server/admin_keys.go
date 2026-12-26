@@ -38,6 +38,18 @@ type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
 }
 
+// keyRevocationUntilPublisher also knows when a key ends by itself: no other replica has
+// to hear of its revocation after that.
+type keyRevocationUntilPublisher interface {
+	PublishCredentialUntil(ctx context.Context, keyID, keyHash string, until time.Time) error
+}
+
+// keySecretEndPublisher makes every replica refuse a secret that a rotation took from its
+// key, without a word about the key itself.
+type keySecretEndPublisher interface {
+	EndSecret(keyHash string)
+}
+
 // keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
 // key this replica does not hold (redisstate TombstoneUnheldKeyID).
 type keyRevocationUnheldPublisher interface {
@@ -334,7 +346,12 @@ func (h *KeyHandlers) ImportKeys(w http.ResponseWriter, r *http.Request) {
 		keys[i] = key
 	}
 
-	loaded := h.keyStore.LoadFromHashes(keys)
+	loaded, ended := h.keyStore.LoadFromHashesEnding(keys)
+	if pub, ok := h.revocationPublisher.(keySecretEndPublisher); ok {
+		for _, hash := range ended {
+			pub.EndSecret(hash)
+		}
+	}
 	slog.Info("keys imported from control plane", "received", len(keys), "loaded", loaded)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -417,6 +434,10 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 			Code: "config_key_not_revocable", Message: "Remove deployment keys from operator configuration"})
 		return
 	}
+	var ends time.Time
+	if key := h.keyStore.Snapshot(h.keyStore.Get(keyID)); key != nil && key.ExpiresAt != nil {
+		ends = *key.ExpiresAt
+	}
 	revoked, keyHash, prevHash := h.keyStore.RevokeWithIdentities(keyID)
 	if h.sharedCreatedKeys != nil {
 		if keyHash != "" {
@@ -448,11 +469,18 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	// the only one that does until the next sync. Unknown IDs are a no-op there.
 	var publishErr error
 	if pub, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
-		publishErr = pub.PublishCredentialWithError(r.Context(), keyID, keyHash)
+		publish := pub.PublishCredentialWithError
+		if until, ok := pub.(keyRevocationUntilPublisher); ok {
+			publish = func(ctx context.Context, keyID, keyHash string) error {
+				return until.PublishCredentialUntil(ctx, keyID, keyHash, ends)
+			}
+		}
+		publishErr = publish(r.Context(), keyID, keyHash)
 		// A rotated key's previous secret is tombstoned too, so a replica that
-		// has not pulled the rotation stops accepting it now (TH-14033).
-		if publishErr == nil && prevHash != "" {
-			publishErr = pub.PublishCredentialWithError(r.Context(), keyID, prevHash)
+		// has not pulled the rotation stops accepting it now, also when Redis did
+		// not take the first one: both are owed then.
+		if prevHash != "" {
+			publishErr = errors.Join(publishErr, publish(r.Context(), keyID, prevHash))
 		}
 	} else if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
 		publishErr = pub.PublishWithError(r.Context(), keyID)

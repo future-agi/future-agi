@@ -1446,11 +1446,34 @@ func newSyncedAPIKey(sk SyncedKey, id string, createdAt, now time.Time) *APIKey 
 // renew that window, and retirement/revocation facts always override it.
 // Returns the number of new keys added.
 func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
+	added, _ := ks.LoadFromHashesEnding(keys)
+	return added
+}
+
+// LoadFromHashesEnding is LoadFromHashes that also returns the hashes of the secrets that
+// stopped working with it: those that a rotation without a grace period replaced, or whose
+// grace period it ended.
+func (ks *KeyStore) LoadFromHashesEnding(keys []SyncedKey) (added int, ended []string) {
 	refused := ks.legacyBalanceRefusals(keys)
 
 	ks.mu.Lock()
 	refused, newlyRefused := ks.recheckLegacyBalanceLocked(keys, refused)
-	added := 0
+	// The secrets that held is before a push, and no longer after it.
+	secrets := func(key *APIKey) (held []string) {
+		for _, hash := range []string{key.KeyHash, key.PrevKeyHash} {
+			if hash != "" && ks.lookupLocked(hash) == key {
+				held = append(held, hash)
+			}
+		}
+		return held
+	}
+	endedOf := func(held []string) {
+		for _, hash := range held {
+			if ks.lookupLocked(hash) == nil {
+				ended = append(ended, hash)
+			}
+		}
+	}
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
@@ -1461,7 +1484,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if existing, exists := ks.byHash[sk.KeyHash]; exists {
 			// The key already holds this secret: a push may still end its
 			// previous secret early (TH-14033).
+			held := secrets(existing)
 			ks.shortenPreviousLocked(existing, sk)
+			endedOf(held)
 			continue
 		}
 
@@ -1471,8 +1496,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		}
 		// A secret rotation: the same key under a new hash (TH-14033).
 		if existing := ks.byID[id]; existing != nil && sk.PrevExpiresAt != nil {
+			held := secrets(existing)
 			if ks.rotateLocked(existing, sk) {
 				added++
+				endedOf(held)
 			}
 			continue
 		}
@@ -1495,7 +1522,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 	ks.mu.Unlock()
 
 	logLegacyBalanceRefusals(newlyRefused)
-	return added
+	return added, ended
 }
 
 // SyncFromHashes replaces all control-plane-sourced keys with the given set.

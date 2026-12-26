@@ -111,7 +111,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	kept, _ := ctx.Value(requestRevocationKey{}).(*requestRevocation)
 	reused := false
 	if binding != nil {
-		freshUntil, reused = kept.answer(binding, id, identity)
+		freshUntil, reused = kept.answer(binding, id, identity+hash)
 	}
 	if binding != nil && !reused {
 		// The check's own timeout, not the request's: a caller's short deadline
@@ -119,6 +119,10 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		freshUntil, _ = checkCtx.Deadline()
 		revoked, err := binding.check(checkCtx, id, identity)
+		if err == nil && !revoked && hash != identity {
+			// The key's previous secret: another replica may have ended it.
+			revoked, err = binding.check(checkCtx, id, hash)
+		}
 		expired := checkCtx.Err() != nil
 		cancel()
 		if err != nil {
@@ -131,7 +135,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 			// No answer in time is not a revocation: the caller retries (503).
 			return nil, nil, fmt.Errorf("%w: revocation check deadline exceeded", ErrAuthStoreUnavailable)
 		}
-		kept.keep(binding, id, identity, freshUntil)
+		kept.keep(binding, id, identity+hash, freshUntil)
 	}
 	if checkFn != nil {
 		revoked, err := checkFn(ctx, key)
