@@ -58,6 +58,9 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
     AGENT_GRAPH_PATH_ORDERING_BASIS,
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    selected_pass_fail_value as _selected_bool,
+)
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hours_to_replay,
 )
@@ -108,6 +111,11 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # Sessions cost and token snapshots that summed root spans only; those charts
 # now sum the billable usage of every live member span.
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 5
+# The same, for observe-eval-graph. 1: retires Pass/Fail snapshots that
+# plotted the pass rate for a "Failed" selection. An older worker taking a
+# version-1 job mid-deploy ignores the version, so a snapshot is also served
+# only when it carries ``pass_fail_value`` (``_snapshot_names_its_verdict``).
+OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION = 1
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -1027,6 +1035,24 @@ def _without_exact_window_bounds(payload: Any) -> Any:
     return payload
 
 
+EVAL_GRAPH_VERDICT_FIELD = "pass_fail_value"
+
+
+def _without_eval_verdict(namespace: str, payload: Any) -> Any:
+    """Drop the eval-graph verdict marker, which the API never serves."""
+    if (
+        namespace == "observe-eval-graph"
+        and isinstance(payload, dict)
+        and EVAL_GRAPH_VERDICT_FIELD in payload
+    ):
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != EVAL_GRAPH_VERDICT_FIELD
+        }
+    return payload
+
+
 EVAL_CHOICE_DENOMINATOR_FIELD = "choice_denominator"
 EVAL_CHOICE_DENOMINATOR_COMPLETED = "completed"
 _EVAL_CHART_NAMESPACES = frozenset({"observe-eval-graph", "observe-eval-chart-series"})
@@ -1142,6 +1168,18 @@ def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
     )
 
 
+def _snapshot_names_its_verdict(namespace: str, payload: Any) -> bool:
+    """An old worker must not publish a pass rate as a "Failed" graph.
+
+    Such a worker ignores ``payload_version`` and writes no
+    ``pass_fail_value``; its snapshot is a miss a current worker
+    recomputes. Other namespaces pass through.
+    """
+    if namespace != "observe-eval-graph":
+        return True
+    return isinstance(payload, dict) and EVAL_GRAPH_VERDICT_FIELD in payload
+
+
 def _read_or_refresh_exact_graph(
     *,
     namespace: str,
@@ -1180,11 +1218,15 @@ def _read_or_refresh_exact_graph(
             snapshot_names_its_statistic(namespace, metric_id, payload)
             and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
             and _snapshot_publishes_path_order(namespace, payload)
+            and _snapshot_names_its_verdict(namespace, payload)
             and _snapshot_reads_exact_window_bounds(namespace, payload)
             and _snapshot_counts_completed_choices(namespace, payload)
         ),
     )
-    return _without_eval_choice_denominator(_without_exact_window_bounds(served))
+    return _without_eval_verdict(
+        namespace,
+        _without_eval_choice_denominator(_without_exact_window_bounds(served)),
+    )
 
 
 def _pending_graph_payload(metric_id: str, **extra: Any) -> dict[str, Any]:
@@ -2921,16 +2963,6 @@ def normalize_eval_graph_output_type(req_data_config: dict[str, Any]) -> str:
     return "SCORE"
 
 
-def _selected_bool(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        return value.strip().lower() not in {"false", "failed", "fail", "no", "0"}
-    return True
-
-
 def _eval_entity_scope(
     sample: GraphCandidateSample, observe_type: str
 ) -> tuple[str, dict[str, Any]]:
@@ -3230,6 +3262,7 @@ def fetch_eval_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                "payload_version": OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(metric_id),
             refresh=refresh,
@@ -3264,6 +3297,7 @@ def fetch_eval_graph_ch(
         )
     if not isinstance(response, dict):
         raise ExactGraphReadError("eval graph returned an invalid payload")
+    response = _without_eval_verdict("observe-eval-graph", response)
     response.update({"query_provenance": "exact_snapshot", "query_exact": True})
     return enforce_exact_graph_data_contract(response)
 
