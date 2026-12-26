@@ -276,6 +276,60 @@ def test_a_start_reads_a_sample_of_every_session_of_the_topic(
     assert EvalTask.objects.filter(project=observe_project).count() == 1
 
 
+def test_a_second_start_of_one_step_is_handed_the_first_run(
+    auth_client, observe_project, eval_template, refunds, yes_no, started
+):
+    """Two tabs that press Create eval together read the topic once, also
+    when each saved the question as an evaluator of its own."""
+    refund, *_ = refunds
+    twin = _question(observe_project, eval_template, "Was the refund explained?")
+    first = _start(
+        auth_client, observe_project, refund, yes_no, sample_size=5, reuse_existing=True
+    ).json()["result"]
+    assert first["reused"] is False
+
+    # Its slot is taken, by the very run that is handed back.
+    with override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=1):
+        second = _start(
+            auth_client,
+            observe_project,
+            refund,
+            twin,
+            sample_size=5,
+            reuse_existing=True,
+        )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    result = second.json()["result"]
+    assert (result["task_id"], result["reused"]) == (first["task_id"], True)
+    # The live task that follows asks the first one's question.
+    assert result["config_ids"] == [str(yes_no.id)]
+    assert len(started) == 1
+
+
+@override_settings(INSTANT_EVAL_MAX_ACTIVE_PER_ORG=10)
+def test_only_the_same_step_is_handed_an_earlier_run(
+    auth_client, observe_project, eval_template, refunds, yes_no, started
+):
+    refund, *_ = refunds
+    other = _question(observe_project, eval_template, "Was the user thanked?")
+
+    def start(question, **extra):
+        body = {"sample_size": 5, "reuse_existing": True, **extra}
+        response = _start(auth_client, observe_project, refund, question, **body)
+        return response.json()["result"]["task_id"]
+
+    first = start(yes_no)
+    # Another question, another number of rows, and a start that asks for a
+    # run of its own each read again.
+    assert start(other) != first
+    assert start(yes_no, sample_size=7) != first
+    assert start(yes_no, reuse_existing=False) != first
+    # A run someone stopped is not handed back.
+    InstantEvalRun.objects.all().update(cancelled_at=IN_WINDOW)
+    assert start(yes_no) != first
+
+
 @override_settings(INSTANT_EVAL_MAX_ROWS=8)
 def test_a_run_keeps_at_most_the_rows_one_run_reads_picked_by_hash_not_time(
     auth_client, observe_project, refunds, yes_no, started
