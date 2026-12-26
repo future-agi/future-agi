@@ -172497,7 +172497,8 @@ export const getTracerTraceSessionGetSessionGraphDataUrl = (
 /**
  * Supports the same metric types as the trace graph endpoint:
 - SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,
-  avg_duration, avg_traces_per_session — all aggregated at session level
+  avg_duration (also as duration), avg_traces_per_session,
+  total_cost, total_traces_count — all aggregated at session level
 - EVAL: eval scores averaged across sessions
 - ANNOTATION: annotation scores averaged across sessions
 

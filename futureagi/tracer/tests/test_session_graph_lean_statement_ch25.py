@@ -72,6 +72,7 @@ METRICS = (
     "error_rate",
     "avg_duration",
     "avg_traces_per_session",
+    "total_traces_count",
 )
 
 
@@ -602,6 +603,42 @@ def _graph_call(calls):
     return graph_calls[0]
 
 
+def _list_trace_totals(client, filters):
+    """``total_traces_count`` per session as the Sessions list returns it:
+    every candidate page, then the page hydration, then ``format_sessions``.
+    ``None`` when the filters are not on the candidate-first page path."""
+
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_settings,
+    )
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SessionListQueryBuilderV2,
+    )
+
+    def run(sql, params):
+        rows, columns = client.execute(
+            sql, params, with_column_types=True, settings=application_read_settings()
+        )
+        return rows, [name for name, _type in columns]
+
+    totals = {}
+    for page in range(1_000):
+        builder = SessionListQueryBuilderV2(
+            project_id=PROJECT_ID, filters=filters, page_size=200, page_number=page
+        )
+        if not builder.supports_candidate_first_page():
+            return None
+        rows, columns = run(*builder.build_candidate_page_query())
+        ids = [str(row[columns.index("session_id")]) for row in rows[:200]]
+        if ids:
+            hydrated, names = run(*builder.build_page_hydration_query(ids))
+            for session in builder.format_sessions(hydrated, names):
+                totals[session["session_id"]] = session["total_traces_count"]
+        if len(rows) <= 200:
+            return totals
+    raise AssertionError("session list did not end")
+
+
 def _session_source(sql):
     head, rest = sql.split("FROM (", 1)
     assert "primary_traffic" in head
@@ -648,6 +685,10 @@ def store():
                     inner[(label, case)] = [
                         dict(zip(names, row, strict=True)) for row in rows
                     ]
+            listed = {
+                case: _list_trace_totals(client, filters)
+                for case, filters in _filter_cases().items()
+            }
             client.execute("SYSTEM FLUSH LOGS")
             log = {}
             for key, read in reads.items():
@@ -689,6 +730,7 @@ def store():
         seed=seed,
         reads=reads,
         inner=inner,
+        listed=listed,
         log=log,
         physical=physical,
         physical_roots=physical_roots,
@@ -747,6 +789,82 @@ def _check_every_bucket_equals_devs_statement(store, case, metric):
         assert mine["primary_traffic"] == theirs["primary_traffic"]
         # The payload rounds to 9 decimals; allow one unit of that rounding.
         assert abs(mine["value"] - theirs["value"]) <= TOLERANCE + 1e-12
+
+
+def _check_trace_total_is_average_times_sessions(store, case):
+    def rows(metric):
+        return {
+            row["time_bucket"]: row
+            for row in _graph_call(store.reads[("lean", case, metric)].calls).rows
+        }
+
+    totals = rows("total_traces_count")
+    averages = rows("avg_traces_per_session")
+    sessions = rows("traffic")
+    assert totals.keys() == averages.keys() == sessions.keys()
+    assert totals
+    for bucket, total in totals.items():
+        expected = float(averages[bucket]["value"]) * float(sessions[bucket]["value"])
+        assert abs(float(total["value"]) - expected) <= 1e-6 * max(1.0, expected), (
+            bucket,
+            total,
+            averages[bucket],
+            sessions[bucket],
+        )
+
+
+def _chain_old_sessions_with_live_mid_root(seed):
+    """Chain-old sessions whose chain-mid root is live after its versions."""
+
+    latest = {}
+    for row in (*seed.base, *(row for rows in seed.versions for row in rows)):
+        current = latest.get(row["id"])
+        if current is None or row["_version"] >= current["_version"]:
+            latest[row["id"]] = row
+    return {
+        _uid("chain-old", number)
+        for number in range(8)
+        if any(
+            str(row["trace_session_id"]) == _uid("chain-mid", number)
+            and row["parent_span_id"] == ""
+            and not row["is_deleted"]
+            for row in latest.values()
+        )
+    }
+
+
+def _check_trace_total_equals_session_list(store, case):
+    listed = store.listed[case]
+    if listed is None:
+        # Not a candidate-first list shape; "none" and "session_id" must be.
+        assert case not in ("none", "session_id"), case
+        return
+    rows = _graph_call(store.reads[("lean", case, "total_traces_count")].calls).rows
+    charted = sum(float(row["value"]) for row in rows)
+    per_session = {
+        str(row["session_id"]): row["session_traces"]
+        for row in store.inner[("lean", case)]
+    }
+    assert listed
+    differing = {
+        session: (per_session.get(session), listed.get(session))
+        for session in per_session.keys() | listed.keys()
+        if per_session.get(session) != listed.get(session)
+    }
+    # TODO: the Sessions list survivor map does not collapse an id that is in
+    # more than one remap group, so a live chain-mid root is counted in its own
+    # session and again in the chain-old session. Drop this once it collapses.
+    double_counted = {
+        session: (1, 2)
+        for session in _chain_old_sessions_with_live_mid_root(store.seed)
+        if session in listed
+    }
+    assert differing == double_counted, (differing, double_counted)
+    assert charted == sum(listed.values()) - len(double_counted), (
+        charted,
+        sum(listed.values()),
+        double_counted,
+    )
 
 
 def _check_every_session_row_equals_devs_statement(store, case):
@@ -829,13 +947,17 @@ def _check_query_log_reads_fewer_rows_on_background_threads(store, case):
 
 
 def test_lean_session_graph_matches_dev_and_reads_fewer_rows(store, subtests):
-    """Run all 66 parity and cost checks against one ``store`` fixture build."""
+    """Run all parity, consistency and cost checks on one ``store`` build."""
     with subtests.test(msg="seed-shapes"):
         _check_seed_exercises_every_version_and_session_shape(store)
     for case in FILTER_CASES:
         for metric in METRICS:
             with subtests.test(msg="bucket-parity", case=case, metric=metric):
                 _check_every_bucket_equals_devs_statement(store, case, metric)
+        with subtests.test(msg="trace-total-consistency", case=case):
+            _check_trace_total_is_average_times_sessions(store, case)
+        with subtests.test(msg="trace-total-equals-list", case=case):
+            _check_trace_total_equals_session_list(store, case)
         with subtests.test(msg="session-rows", case=case):
             _check_every_session_row_equals_devs_statement(store, case)
         with subtests.test(msg="final-scans", case=case):

@@ -5673,6 +5673,7 @@ def read_exact_session_system_graph(
         "error_rate": "avg(session_has_error) * 100.0",
         "avg_duration": "avg(session_duration)",
         "avg_traces_per_session": "avg(session_traces)",
+        "total_traces_count": "sum(session_traces)",
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")

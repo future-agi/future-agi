@@ -466,6 +466,7 @@ SESSION_SUM_METRICS = [
     "tokens",
     "total_cost",
     "total_tokens",
+    "total_traces_count",
 ]
 
 
@@ -499,6 +500,16 @@ def test_unfiltered_session_sum_metrics_schedule_the_exact_snapshot(
     assert identity["filters"] == filters
     assert identity["metric_id"] == metric_id
     assert response["query_status"] == "pending"
+
+
+def test_session_catalog_duration_reads_the_average_duration_series(monkeypatch):
+    response, rollup, scheduled = _session_graph("duration", [WINDOW], monkeypatch)
+
+    assert scheduled == []
+    rollup.assert_called_once()
+    assert rollup.call_args.kwargs["metric_id"] == "avg_duration"
+    assert rollup.call_args.kwargs["filters"] == [WINDOW]
+    assert response["metric_statistic"] == "mean"
 
 
 # ---------------------------------------------------------------------------

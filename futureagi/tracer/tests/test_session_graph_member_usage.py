@@ -55,6 +55,7 @@ OTHER_METRICS = (
     "error_rate",
     "avg_duration",
     "avg_traces_per_session",
+    "total_traces_count",
 )
 
 
@@ -563,6 +564,22 @@ def test_other_charts_keep_the_root_statement(metric_id):
     (call,) = analytics.calls
     assert "session_member_usage" not in call.query
     assert "member_ts_survivor_map" not in call.query
+
+
+@pytest.mark.parametrize(
+    ("metric_id", "value"),
+    [
+        ("avg_traces_per_session", "avg(session_traces)"),
+        ("total_traces_count", "sum(session_traces)"),
+    ],
+)
+def test_trace_count_charts_aggregate_the_session_trace_counts(metric_id, value):
+    analytics = _Analytics()
+
+    _read(analytics, metric_id)
+
+    (call,) = analytics.calls
+    assert f"{value} AS value" in call.query
 
 
 @pytest.mark.parametrize(
