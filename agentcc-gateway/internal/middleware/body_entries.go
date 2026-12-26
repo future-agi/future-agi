@@ -21,6 +21,8 @@ const (
 type entryList struct {
 	name                string
 	object, str, number [3]int64
+	// decoded says that what an entry has in it is decoded too. It stays text otherwise.
+	decoded bool
 }
 
 const (
@@ -28,18 +30,23 @@ const (
 	plannedPerByte = 5
 	// keyMemory is what an object key costs while its object is decoded.
 	keyMemory = 48
-	// leastMemory is what an entry of any list costs.
+	// objectMemory is what an object with a key costs besides its keys, where nothing
+	// but its own fields is known of it.
+	objectMemory = 240
+	// numberMemory is what a number in a list costs there.
+	numberMemory = 40
+	// leastMemory is what an object or a text in any list costs.
 	leastMemory = 60
 )
 
 func always(n int64) [3]int64 { return [3]int64{n, n, n} }
 
 var (
-	chatContent = entryList{name: "content", object: [3]int64{120, 120, 190}, str: [3]int64{110, 120, 260}}
+	chatContent = entryList{name: "content", object: [3]int64{120, 120, 190}, str: [3]int64{110, 120, 470}}
 	stopTexts   = entryList{name: "stop", object: always(340), str: always(340)}
 	chatLists   = []entryList{
 		{name: "messages", object: [3]int64{275, 440, 540}},
-		{name: "tools", object: always(290)},
+		{name: "tools", object: [3]int64{290, 290, 435}},
 		{name: "tool_calls", object: always(290)},
 		chatContent,
 		stopTexts,
@@ -48,7 +55,7 @@ var (
 	// entryLists are the lists of each route's body, by the names of their keys.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
-		"/v1/batches":          append([]entryList{{name: "requests", object: always(390)}}, chatLists...),
+		"/v1/batches":          append([]entryList{{name: "requests", object: always(390), decoded: true}}, chatLists...),
 		"/v1/messages": {
 			{name: "messages", object: [3]int64{690, 920, 920}},
 			{name: "tools", object: always(460)},
@@ -67,40 +74,52 @@ var (
 			stopTexts,
 		},
 		GenAIRoot: {
-			{name: "parts", object: [3]int64{260, 260, 630}},
-			{name: "contents", object: always(100)},
+			{name: "parts", object: [3]int64{260, 260, 630}, decoded: true},
+			{name: "contents", object: always(100), decoded: true},
+			{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
+			{name: "functionDeclarations", object: [3]int64{300, 620, 900}, decoded: true},
+			{name: "function_declarations", object: [3]int64{300, 620, 900}, decoded: true},
+			{name: "stopSequences", object: always(340), str: always(340)},
+			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
 	}
 )
 
 // entryCount is how many entries the lists of a body have. The place after the last
-// list is for all others, which are kept as the text they came in.
+// list is for all others.
 type entryCount struct {
 	lists                 []entryList
 	objects, strs, number [8]int64
-	keys                  int64
+	keys, maps            int64
 }
 
-// memory is what the entries cost once they are decoded, and which list costs most.
+// memory is what the entries cost once they are decoded, and which list costs most, if
+// it is one of the lists with a name.
 func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, entries, each int64) {
-	total = c.keys * keyMemory
+	total = c.keys*keyMemory + c.maps*objectMemory
 	var highest int64
 	for i := range len(c.lists) + 1 {
-		var l entryList
+		l := entryList{number: always(numberMemory)}
 		if i < len(c.lists) {
 			l = c.lists[i]
 		}
 		cost := c.objects[i]*max(l.object[checks], leastMemory) + c.strs[i]*max(l.str[checks], leastMemory) + c.number[i]*l.number[checks]
 		total += cost
-		if n := c.objects[i] + c.strs[i] + c.number[i]; cost > highest && l.name != "" {
-			highest, most, entries, each = cost, l, n, cost/n
+		if cost > highest {
+			highest, most, entries = cost, l, c.objects[i]+c.strs[i]+c.number[i]
 		}
 	}
-	return total, most, entries, each
+	if most.name == "" || c.maps*objectMemory > highest {
+		return total, entryList{}, 0, 0
+	}
+	return total, most, entries, highest / entries
 }
 
-// inObject stands for an open object where an open list has its number.
-const inObject = -1
+// These stand for an open object where an open list has its number.
+const (
+	inObject = -1 // an object that may still get its first key
+	inEntry  = -2 // one that is counted
+)
 
 // countEntries counts the entries of the lists of a JSON body in one pass, without
 // decoding it. What is no valid JSON gets some count: its handler refuses it.
@@ -108,6 +127,7 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 	c := &entryCount{lists: lists}
 	var open []int
 	var text []byte // the last string
+	asText := 0     // how many levels are open where the entries of a list stay text, 0 outside
 	afterKey := false
 	for i := 0; i < len(body); i++ {
 		in := inObject
@@ -120,38 +140,46 @@ func countEntries(lists []entryList, body []byte) *entryCount {
 			start := i + 1
 			i = stringEnd(body, start)
 			text, afterKey = body[start:i], false
-			if in != inObject {
+			if in >= 0 {
 				c.strs[in]++
 			}
 		case ':':
 			c.keys++
 			afterKey = true
+			if in == inObject && asText == 0 {
+				c.maps++
+				open[len(open)-1] = inEntry
+			}
 		case '{', '[':
-			if in != inObject {
+			if in >= 0 {
 				c.objects[in]++
 			}
 			if len(open) > 10000 {
 				return c // deeper than a decoder reads
 			}
 			level := inObject
-			if b == '[' {
-				switch {
-				case in != inObject:
-					level = in
-				case afterKey:
-					level = listNamed(lists, text)
-				default:
-					level = len(lists)
-				}
+			switch {
+			case b == '[' && afterKey:
+				level = listNamed(lists, text)
+			case b == '[':
+				level = len(lists)
+			case in >= 0 && in < len(lists):
+				level = inEntry
 			}
 			open, afterKey = append(open, level), false
+			if asText == 0 && level >= 0 && level < len(lists) && !lists[level].decoded {
+				asText = len(open)
+			}
 		case '}', ']':
 			open, afterKey = open[:max(len(open)-1, 0)], false
+			if len(open) < asText {
+				asText = 0
+			}
 		default:
-			if in != inObject {
+			if in >= 0 {
 				if b == 'n' {
 					c.objects[in]++ // null is a whole entry
-				} else {
+				} else if in < len(lists) || asText == 0 {
 					c.number[in]++
 				}
 			}

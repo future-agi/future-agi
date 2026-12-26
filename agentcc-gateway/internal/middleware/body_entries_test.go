@@ -24,24 +24,30 @@ func TestCountEntries(t *testing.T) {
 	for name, c := range map[string]struct {
 		route, body, list string
 		want              entries
-		keys              int64
+		keys, maps        int64
 	}{
-		"objects and nulls":      {"/v1/chat/completions", `{"messages":[{}, {} ,null]}`, "messages", entries{objects: 3}, 1},
-		"a list in an entry":     {"/v1/chat/completions", `{"messages":[{"content":["a","b",{}]},{}]}`, "content", entries{objects: 1, strs: 2}, 2},
-		"back in the outer list": {"/v1/chat/completions", `{"messages":[{"content":["a"]},{},{}]}`, "messages", entries{objects: 3}, 2},
-		"key in capitals":        {"/v1/chat/completions", `{"MESSAGES":[{},{}]}`, "messages", entries{objects: 2}, 1},
-		"escaped key":            {"/v1/chat/completions", `{"mess\u0061ges":[{},{}]}`, "messages", entries{objects: 2}, 1},
-		"brackets in a text":     {"/v1/chat/completions", `{"messages":[{"content":"[{},{}] \"[{}\" \\"},{}]}`, "messages", entries{objects: 2}, 2},
-		"spaces and lines":       {"/v1/chat/completions", "{ \"messages\" : [\n {} ,\t{}\r\n] }", "messages", entries{objects: 2}, 1},
-		"a list in a list":       {"/v1/embeddings", `{"input":[[1,2],[-3.5e1]]}`, "input", entries{objects: 2, numbers: 3}, 1},
-		"texts":                  {"/v1/embeddings", `{"input":["","a"]}`, "input", entries{strs: 2}, 1},
-		"another route's list":   {"/v1/embeddings", `{"messages":[{},{}]}`, "", entries{objects: 2}, 1},
-		"messages of a batch":    {"/v1/batches", `{"requests":[{"messages":[{},{}]},{"messages":[{}]}]}`, "messages", entries{objects: 3}, 3},
-		"parts of Google's API":  {GenAIRoot, `{"contents":[{"parts":[{},{}]}]}`, "parts", entries{objects: 2}, 2},
-		"no end":                 {"/v1/chat/completions", `{"messages":[{},{"content":"a`, "messages", entries{objects: 2}, 2},
-		"an escape at the end":   {"/v1/chat/completions", `{"messages":[{},"\`, "messages", entries{objects: 1, strs: 1}, 1},
-		"ends without a start":   {"/v1/chat/completions", `]]}}{"messages":[{}]}`, "messages", entries{objects: 1}, 1},
-		"empty":                  {"/v1/chat/completions", ``, "messages", entries{}, 0},
+		"objects and nulls":         {"/v1/chat/completions", `{"messages":[{}, {} ,null]}`, "messages", entries{objects: 3}, 1, 1},
+		"a list in an entry":        {"/v1/chat/completions", `{"messages":[{"content":["a","b",{}]},{}]}`, "content", entries{objects: 1, strs: 2}, 2, 1},
+		"back in the outer list":    {"/v1/chat/completions", `{"messages":[{"content":["a"]},{},{}]}`, "messages", entries{objects: 3}, 2, 1},
+		"key in capitals":           {"/v1/chat/completions", `{"MESSAGES":[{},{}]}`, "messages", entries{objects: 2}, 1, 1},
+		"escaped key":               {"/v1/chat/completions", `{"mess\u0061ges":[{},{}]}`, "messages", entries{objects: 2}, 1, 1},
+		"brackets in a text":        {"/v1/chat/completions", `{"messages":[{"content":"[{},{}] \"[{}\" \\"},{}]}`, "messages", entries{objects: 2}, 2, 1},
+		"spaces and lines":          {"/v1/chat/completions", "{ \"messages\" : [\n {} ,\t{}\r\n] }", "messages", entries{objects: 2}, 1, 1},
+		"a list in a list":          {"/v1/embeddings", `{"input":[[1,2],[-3.5e1]]}`, "input", entries{objects: 2}, 1, 1},
+		"texts":                     {"/v1/embeddings", `{"input":["","a"]}`, "input", entries{strs: 2}, 1, 1},
+		"another route's list":      {"/v1/embeddings", `{"messages":[{},{}]}`, "", entries{objects: 2}, 1, 1},
+		"messages of a batch":       {"/v1/batches", `{"requests":[{"messages":[{},{}]},{"messages":[{}]}]}`, "messages", entries{objects: 3}, 3, 1},
+		"parts of Google's API":     {GenAIRoot, `{"contents":[{"parts":[{},{}]}]}`, "parts", entries{objects: 2}, 2, 1},
+		"numbers in no known list":  {"/v1/chat/completions", `{"a":[1,2,[3]]}`, "", entries{objects: 1, numbers: 3}, 1, 1},
+		"objects outside the lists": {"/v1/chat/completions", `{"messages":[{}],"a":[{"b":1},{}],"c":{"d":{"e":1,"f":2}}}`, "", entries{objects: 2}, 7, 4},
+		"what stays text":           {"/v1/chat/completions", `{"messages":[{"a":[{"b":1},2],"content":[{"c":{"d":1}}]}]}`, "content", entries{objects: 1}, 6, 1},
+		"after what stays text":     {"/v1/chat/completions", `{"messages":[{"content":[{}]}],"a":{"b":1}}`, "messages", entries{objects: 1}, 4, 2},
+		"a request of a batch":      {"/v1/batches", `{"requests":[{"a":{"b":1},"messages":[{"c":{"d":1}}]}]}`, "requests", entries{objects: 1}, 6, 2},
+		"arguments in a part":       {GenAIRoot, `{"contents":[{"parts":[{"functionCall":{"args":{"a":1}}}]}]}`, "parts", entries{objects: 1}, 5, 3},
+		"no end":                    {"/v1/chat/completions", `{"messages":[{},{"content":"a`, "messages", entries{objects: 2}, 2, 1},
+		"an escape at the end":      {"/v1/chat/completions", `{"messages":[{},"\`, "messages", entries{objects: 1, strs: 1}, 1, 1},
+		"ends without a start":      {"/v1/chat/completions", `]]}}{"messages":[{}]}`, "messages", entries{objects: 1}, 1, 1},
+		"empty":                     {"/v1/chat/completions", ``, "messages", entries{}, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lists := entryLists[c.route]
@@ -51,8 +57,8 @@ func TestCountEntries(t *testing.T) {
 					at = i
 				}
 			}
-			if got := (entries{count.objects[at], count.strs[at], count.number[at]}); got != c.want || count.keys != c.keys {
-				t.Errorf("%+v and %d keys, want %+v and %d keys", got, count.keys, c.want, c.keys)
+			if got := (entries{count.objects[at], count.strs[at], count.number[at]}); got != c.want || count.keys != c.keys || count.maps != c.maps {
+				t.Errorf("%+v, %d keys and %d objects with keys, want %+v, %d and %d", got, count.keys, count.maps, c.want, c.keys, c.maps)
 			}
 		})
 	}
@@ -112,6 +118,7 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 		"input":            {"/v1/responses", `{"model":"m","input":[`, `{"role":"user","content":"a"}`, `]}`, responses},
 		"native messages":  {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[`, `{"role":"user","content":"a"}`, `]}`, messages},
 		"native content":   {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[`, `{"type":"text","text":"a"}`, `]}]}`, messages},
+		"another field":    {"/v1/chat/completions", `{"messages":[],"a":[`, `{"b":1}`, `]}`, into(new(map[string]any))},
 		"parts":            {GenAIRoot, `{"contents":[{"role":"user","parts":[`, `{"text":"a"}`, `]}]}`, google},
 	} {
 		t.Run(name, func(t *testing.T) {
