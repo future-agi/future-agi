@@ -337,9 +337,7 @@ class TestUserAlertMonitorCreateAPI:
             if current_count >= 1:
                 raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
 
-        with patch(
-            "tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit
-        ):
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
             response = auth_client.post(
                 "/tracer/user-alerts/",
                 {
@@ -377,9 +375,7 @@ class TestUserAlertMonitorCreateAPI:
             if current_count >= 2:
                 raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
 
-        with patch(
-            "tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit
-        ):
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
             response = auth_client.post(
                 "/tracer/user-alerts/",
                 {
