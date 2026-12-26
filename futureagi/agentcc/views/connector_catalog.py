@@ -663,16 +663,102 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         return self.gm.success_response(result)
 
 
+def _effective_provider_credential_card(
+    provider: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Build the effective ``credential`` card for a non-managed provider
+    without mutating the cached catalog record."""
+    existing = provider.get("credential")
+    if isinstance(existing, Mapping) and existing:
+        return dict(existing)
+
+    auth = provider.get("auth")
+    if not isinstance(auth, Mapping) or not auth.get("kind"):
+        return None
+
+    from agentcc.services import connector_catalog as _catalog_service
+
+    discovered = _catalog_service.oauth2_by_discovery(
+        provider
+    ) or _catalog_service.oauth2_by_org_app(provider)
+    rest = str(provider.get("kind") or "").strip().lower() == "rest"
+    try:
+        plan = _catalog_service._credential_plan(
+            auth,
+            discovered=discovered,
+            rest=rest,
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        plan = None
+    if isinstance(plan, _catalog_service.CredentialPlan):
+        return plan.card()
+
+    kind = str(auth.get("kind") or "").strip().lower()
+    if kind == "none":
+        return {"mode": "none", "kind": "none"}
+    if kind in ("oauth", "oauth2", "mcp_oauth"):
+        card: dict[str, Any] = {
+            "mode": "per_user",
+            "kind": "oauth",
+            "label": str(auth.get("label") or "OAuth account"),
+        }
+        if auth.get("help"):
+            card["help"] = str(auth["help"])
+        help_url = auth.get("helpUrl") or auth.get("help_url")
+        if help_url:
+            card["help_url"] = str(help_url)
+        return card
+    if kind in ("api_key", "bearer", "basic", "service_account"):
+        parts = auth.get("credentialParts")
+        secret_part = (
+            next(
+                (
+                    p
+                    for p in parts
+                    if isinstance(p, Mapping)
+                    and (p.get("secret") is True or p.get("kind") == "secret")
+                ),
+                None,
+            )
+            if isinstance(parts, list)
+            else None
+        )
+        part_map = secret_part if isinstance(secret_part, Mapping) else {}
+        card = {
+            "mode": "shared",
+            "kind": kind,
+            "label": str(part_map.get("label") or auth.get("label") or ""),
+            "help": str(part_map.get("help") or auth.get("help") or ""),
+            "help_url": str(
+                part_map.get("helpUrl")
+                or part_map.get("help_url")
+                or auth.get("helpUrl")
+                or auth.get("help_url")
+                or ""
+            ),
+        }
+        if part_map.get("in"):
+            card["in"] = str(part_map["in"])
+        if part_map.get("name"):
+            card["name"] = str(part_map["name"])
+        return card
+    return None
+
+
 def _annotate_managed_provider_readiness(
     app_id: str,
     provider: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
-    """Attach per-provider ``credential`` and ``managed_ready`` metadata for
-    ``managed_vendor`` providers without mutating cached catalog entries."""
+    """Attach per-provider ``credential`` and ``managed_ready`` metadata
+    without mutating cached catalog entries."""
     if not managed_catalog.is_managed_vendor_provider(provider):
-        return dict(provider)
+        result = dict(provider)
+        cred = _effective_provider_credential_card(provider)
+        if cred is not None:
+            result["credential"] = cred
+        return result
 
     problem = managed_catalog.managed_provider_readiness_problem(
         app_id,
@@ -735,7 +821,17 @@ def _apply_effective_managed_readiness(
     providers = [p for p in (app.get("providers") or []) if isinstance(p, dict)]
     has_managed = any(managed_catalog.is_managed_vendor_provider(p) for p in providers)
     if not has_managed:
-        return dict(app)
+        result = dict(app)
+        if providers:
+            result["providers"] = [
+                _annotate_managed_provider_readiness(
+                    app_id,
+                    p,
+                    rest_runtime_configured=rest_runtime_configured,
+                )
+                for p in providers
+            ]
+        return result
 
     runtime_flag = (
         rest_runtime_configured
