@@ -74,7 +74,11 @@ func authorizeTool(s *Server, cc *CallContext) *Denial {
 					return d
 				}
 			}
-			return &Denial{Type: models.ErrTypeInvalidRequest, Code: "tool_not_found", Message: "Unknown tool: " + name, RPCCode: ErrCodeInvalidParams}
+			d := &Denial{Type: models.ErrTypeInvalidRequest, Code: "tool_not_found", Message: "Unknown tool: " + name, RPCCode: ErrCodeInvalidParams}
+			if item := cc.legacy.listed; item != nil {
+				return withAdminRule(cc, d, v.toolLeftOut(item))
+			}
+			return d
 		}
 		bindTool(cc, v.byRef[e.Ref()], e.Member.Account)
 		if rule := v.callRefusal(cc, e); rule != "" {
@@ -420,7 +424,8 @@ func authorizePrompt(s *Server, cc *CallContext) *Denial {
 	if v := callViewOf(cc); v != nil {
 		e, ok := v.prompts.Lookup(name)
 		rule := ""
-		if item := cc.legacy.listed; item != nil {
+		// Of several prompts with this ref the served one opens.
+		if item := cc.legacy.listed; item != nil && !(item.shared && ok && e.Member.Server == item.server) {
 			if e, ok = v.listedPrompt(cc, item); !ok {
 				rule = v.leftOut(item, v.prompts.Rejected)
 			}

@@ -233,24 +233,41 @@ class _SweepRun:
             self.failed_keys.append([key.gateway_key_id, key.sync_version, status])
 
 
+# Maximum immediate re-sends when a key's sync_version advances while a notice
+# is in flight, so an older gateway that ignores sync_version converges right
+# away instead of staying widened until the next sweep.
+MAX_VERSION_RESENDS = 2
+
+
 def _sweep_key(client, gateway_key_id, run) -> bool:
     """Send the notice of one gateway key ID, built from its authoritative
     row as read now, and once the gateway confirms it, confirm every row of
     that ID at the version read. Returns False when the run is to end here."""
     every_row = AgentccAPIKey._base_manager.using("default")
-    rows = list(every_row.filter(gateway_key_id=gateway_key_id))
-    if not rows:
-        return True
-    key = _authoritative_row(rows)
-    status = _notice_outcome(client, key)
-    run.sent += 1
-    if status == NOTICE_ACKED:
-        for row in rows:
-            if row.sync_version > row.gateway_notified_version:
-                _ack(row.pk, row.sync_version)
-        run.acked += 1
-        run.server_errors_in_a_row = 0
-        return True
+    for attempt in range(MAX_VERSION_RESENDS + 1):
+        rows = list(every_row.filter(gateway_key_id=gateway_key_id))
+        if not rows:
+            return True
+        if not any(row.sync_version > row.gateway_notified_version for row in rows):
+            return True
+        key = _authoritative_row(rows)
+        status = _notice_outcome(client, key)
+        run.sent += 1
+        if status == NOTICE_ACKED:
+            for row in rows:
+                if row.sync_version > row.gateway_notified_version:
+                    _ack(row.pk, row.sync_version)
+            run.acked += 1
+            run.server_errors_in_a_row = 0
+            if attempt < MAX_VERSION_RESENDS:
+                latest = list(every_row.filter(gateway_key_id=gateway_key_id))
+                if (
+                    latest
+                    and _authoritative_row(latest).sync_version > key.sync_version
+                ):
+                    continue
+            return True
+        break
     run.note(key, status)
     run.failed += 1
     if status == NO_ANSWER:
