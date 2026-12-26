@@ -44,6 +44,7 @@ def _setup_queue_and_span(*, annotations_required: int, requires_review: bool):
         organization=org,
         workspace=ws,
         model_type="GenerativeLLM",
+        trace_type="observe",
     )
     now = timezone.now()
     trace = Trace.objects.create(
@@ -107,8 +108,7 @@ def _add_score(org, ws, project, span, label, item, annotator, val):
         organization=org,
         workspace=ws,
         observation_span=span,
-        trace=span.trace,
-        tracer_project=project,
+        tracer_project_id=project.id,
         label=label,
         annotator=annotator,
         source_type="observation_span",
