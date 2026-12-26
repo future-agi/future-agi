@@ -191,6 +191,21 @@ func (h *Handlers) messagesFailure(w http.ResponseWriter, rc *models.RequestCont
 	return nativeStreamProviderFailure(rc, err)
 }
 
+// nameRefusingProvider gives failure, what the caller is told of err, the headers of a
+// single call's refusal when a provider refused the call: that provider, and whose key it
+// ran on. The chain may have asked others after it.
+func (h *Handlers) nameRefusingProvider(w http.ResponseWriter, rc *models.RequestContext, err, failure error) {
+	var refused, told *models.APIError
+	if !errors.As(err, &refused) || refused.ProviderStatus < http.StatusBadRequest || !errors.As(failure, &told) {
+		return
+	}
+	h.setAgentccErrorHeaders(w, rc)
+	about, _ := told.Metadata.(map[string]any)
+	if id, _ := about["provider"].(string); id != "" {
+		w.Header().Set("x-agentcc-provider", id)
+	}
+}
+
 // call is one attempt that is not streamed. The answer's text and usage come back
 // in the chat shape, for the attempt's record.
 func (c *messagesChain) call(ctx context.Context, rc *models.RequestContext, p providers.Provider, model string) (*models.ChatCompletionResponse, error) {

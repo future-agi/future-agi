@@ -281,6 +281,12 @@ func okModelDB() *atomic.Pointer[modeldb.ModelDB] {
 // and the org's config before it is built.
 func newOKGateway(t *testing.T, mutate ...func(*config.Config, *tenant.OrgConfig)) *okGateway {
 	t.Helper()
+	return newOKGatewayWith(t, nil, mutate...)
+}
+
+// newOKGatewayWith is newOKGateway with more plugins.
+func newOKGatewayWith(t *testing.T, plugins []pipeline.Plugin, mutate ...func(*config.Config, *tenant.OrgConfig)) *okGateway {
+	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "org", Key: okOrgKey, Owner: "user", KeyType: "byok", Metadata: map[string]string{"org_id": okOrg}}}
@@ -314,7 +320,7 @@ func newOKGateway(t *testing.T, mutate ...func(*config.Config, *tenant.OrgConfig
 	g.flusher = loggingplugin.NewLogFlusher(g.logs.URL, "", time.Hour, 100)
 	logPlugin := loggingplugin.New(config.RequestLoggingConfig{Enabled: true}, nil)
 	logPlugin.SetFlusher(g.flusher)
-	engine := pipeline.NewEngine(authplugin.New(keyStore, true), costplugin.New(true, mdb.Load, tenants, nil), g.probe, logPlugin)
+	engine := pipeline.NewEngine(append(plugins, authplugin.New(keyStore, true), costplugin.New(true, mdb.Load, tenants, nil), g.probe, logPlugin)...)
 	g.srv = New(cfg, "", registry, engine, keyStore, nil, nil, nil, mdb, tenants, nil)
 	releaseTestServer(t, g.srv, logPlugin.Close)
 	g.srv.ready.Store(true)
