@@ -287,7 +287,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	rc.CredentialSource = credentialSourceOf(p, rc.Metadata["org_id"])
 	clearDispatchedWithoutUsage(rc)
 	clearCallEnd(rc)
-	var sent dispatchTrace
+	sent := dispatchTrace{wrote: h.beforeSend(rc)}
 	started := time.Now()
 	markScheduledDispatch(ctx)
 	handed := rc.Request
@@ -334,6 +334,8 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	}
 	if unanswered {
 		markDispatchedWithoutUsage(rc, attemptID)
+	} else if resp == nil {
+		h.notCharged(rc)
 	}
 	return resp, err
 }
@@ -348,7 +350,10 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // An adapter can send a second request after one that ran nothing
 // (models.NextRequest). The marks are the last one's: those of a refused request
 // can still come when the next one is under way.
-type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
+type dispatchTrace struct {
+	last  atomic.Pointer[dispatchMarks]
+	wrote func() // called after each send, on the transport's goroutine; nil for none
+}
 
 type dispatchMarks struct {
 	written, reused, answered atomic.Bool
@@ -392,6 +397,9 @@ func (d *dispatchTrace) next(ctx context.Context) context.Context {
 				m.written.Store(true)
 				now := time.Now()
 				m.wroteAt.Store(&now)
+				if d.wrote != nil {
+					d.wrote()
+				}
 			}
 		},
 		GotFirstResponseByte: func() { m.answered.Store(true) },

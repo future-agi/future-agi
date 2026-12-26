@@ -89,6 +89,11 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, refusal
 	}
+	if h.stoppedMeanwhile(ctx, rc, kind) {
+		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
+		h.observeHook(hookFinishAttempt, rc)
+		return ctx, nil, models.ReasonPolicy
+	}
 	// No attempt, from any hop source, is sent in another billing mode than
 	// the request's first, unless the node allows mixed billing chains. It
 	// goes to the request's skipped-hop record in its own mode, never to its
@@ -326,8 +331,13 @@ func noteUnbuiltHop(rc *models.RequestContext, orgCfg *tenant.OrgConfig, provide
 // request that sends no other (attemptLimitError).
 // budget_throttled stays: with room for that attempt a retry is served,
 // whatever refused the next one. model is empty for a target that is sent the
-// model the request names.
+// model the request names. Every way to a further attempt comes through here, also those
+// that do not begin it with startAttempt, so it also ends with the stop of the run.
 func (h *Handlers) holdAttemptBudget(ctx context.Context, rc *models.RequestContext, kind models.AttemptKind, providerID, model string) error {
+	if h.stoppedMeanwhile(ctx, rc, kind) {
+		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, cmp.Or(model, rc.Model))
+		return routing.SkipHop(nil, models.ReasonPolicy)
+	}
 	var refusal *models.APIError
 	if refusal = h.capAttempt(rc, kind, providerID, model); refusal == nil {
 		refusal = h.engine.HoldAttempt(ctx, rc, kind, providerID, model)

@@ -510,7 +510,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
+		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("bedrock converse: request timed out")
 		}
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse: %s", common.TransportCause(err)))
@@ -572,7 +572,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 
 		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
-			if ctx.Err() != nil {
+			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock converse stream: timed out")
 				return
 			}
@@ -599,7 +599,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
 				if ctx.Err() == nil {
-					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock converse stream: %s", common.TransportCause(err)))
+					errs <- common.ReadError(err, 0, "bedrock converse: stream read")
 				}
 				return
 			}

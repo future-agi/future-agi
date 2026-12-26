@@ -1947,6 +1947,12 @@ interactive scans always run on the separate bounded `sql_workbench` queue.
     text = "Backend. Positive integer organization byte budget, including in-flight reservations."
 
     [[part.section.row]]
+    keys = ["SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES"]
+    default = "2"
+    setups = ["S", "D", "H"]
+    text = "Backend. Positive integer maximum concurrent active SQL workbench queries per organization."
+
+    [[part.section.row]]
     keys = ["SQL_WORKBENCH_ESTIMATES_PER_MINUTE"]
     default = "30"
     setups = ["S", "D", "H"]

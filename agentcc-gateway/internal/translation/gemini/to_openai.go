@@ -959,6 +959,7 @@ func deterministicToolCallID(name string, seq int) string {
 // the calls. Any other response answers the first call of its function that is still open. One
 // without an id looks first in the answer of the model right before it, when that has an
 // open call for each such response that comes: an older call can have lost its response.
+// A call that a later response names is taken only when there is no other.
 type callIDs struct {
 	byName    map[string]*namedCalls
 	given     map[givenID][]*turnCalls // of all functions, for a response without a name
@@ -982,6 +983,8 @@ type namedCalls struct {
 	calls      []*assignedCall
 	translated int                      // how many of them were translated so far
 	latest     int                      // the first call of latestTurn that can be open
+	latestFree int                      // the same without those that a later response names
+	free       int                      // the first such call of all turns
 	latestTurn int                      // the turn of the call that was translated last
 	latestOpen int                      // how many calls of latestTurn are open
 	open       int                      // all calls before this one have their response
@@ -993,6 +996,18 @@ type assignedCall struct {
 	of       *namedCalls
 	turn     int // 0 until it is translated
 	answered bool
+	named    bool // geminiFunctionCall.named
+}
+
+// firstOpen is the first open call of those that are translated, from from on, or nil.
+// With free it is one that no later response names. from is moved to it.
+func (n *namedCalls) firstOpen(from *int, free bool) *assignedCall {
+	for ; *from < n.translated; *from++ {
+		if call := n.calls[*from]; !call.answered && !(free && call.named) {
+			return call
+		}
+	}
+	return nil
 }
 
 func (call *assignedCall) answer() string {
@@ -1014,7 +1029,8 @@ func newCallIDs() *callIDs {
 }
 
 // countTogether tells each response how many responses that say the same come from it on,
-// itself included, before the next call with this id, or without one of this function.
+// itself included, before the next call with this id, or without one of this function. And
+// it tells each call whether a response comes that says its id.
 func countTogether(contents []geminiContent) {
 	counts := map[responseKey]int{}
 	var count func(parts []geminiPart)
@@ -1027,6 +1043,7 @@ func countTogether(contents []geminiContent) {
 				response.together = counts[key]
 			}
 			if call := part.FunctionCall; call != nil {
+				call.named = call.ID != "" && (counts[responseKey{call.Name, call.ID}] > 0 || counts[responseKey{"", call.ID}] > 0)
 				delete(counts, responseKey{call.Name, ""})
 				delete(counts, responseKey{call.Name, call.ID})
 				delete(counts, responseKey{"", call.ID})
@@ -1056,9 +1073,9 @@ func (c *callIDs) next(call *geminiFunctionCall) string {
 	}
 	assigned := named.calls[named.translated]
 	if named.latestTurn != c.turn {
-		named.latest, named.latestTurn, named.latestOpen = named.translated, c.turn, 0
+		named.latest, named.latestFree, named.latestTurn, named.latestOpen = named.translated, named.translated, c.turn, 0
 	}
-	assigned.turn = c.turn
+	assigned.turn, assigned.named = c.turn, call.named
 	named.translated++
 	named.latestOpen++
 	if call.ID != "" {
@@ -1105,12 +1122,15 @@ func (c *callIDs) answered(response *geminiFuncResponse) string {
 		}
 	}
 	if named != nil {
-		if response.ID == "" && named.latestTurn == c.answer && response.together <= named.latestOpen {
-			for ; named.latest < named.translated; named.latest++ {
-				if call := named.calls[named.latest]; !call.answered {
-					return call.answer()
-				}
-			}
+		inLatest := response.ID == "" && named.latestTurn == c.answer && response.together <= named.latestOpen
+		if call := named.firstOpen(&named.latestFree, true); inLatest && call != nil {
+			return call.answer()
+		}
+		if call := named.firstOpen(&named.free, true); call != nil {
+			return call.answer()
+		}
+		if call := named.firstOpen(&named.latest, false); inLatest && call != nil {
+			return call.answer()
 		}
 		for ; named.open < len(named.calls); named.open++ {
 			if call := named.calls[named.open]; !call.answered {

@@ -135,7 +135,7 @@ func pinQuarantined(name string, v pin.Verdict, seen string) *Denial {
 	if v.Expected != "" {
 		meta["revision_expected"] = v.Expected
 	} else {
-		msg = fmt.Sprintf("tool %q is held for review: the server added it after an admin accepted its tools", name)
+		msg = fmt.Sprintf("tool %q is held for review: no admin has accepted it yet", name)
 	}
 	return &Denial{Type: models.ErrTypePermission, Code: "tool_quarantined", Message: msg, Metadata: meta}
 }
