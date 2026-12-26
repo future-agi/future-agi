@@ -162,9 +162,9 @@ def test_requests_are_counted_whatever_becomes_of_their_places(org, take_in, cli
 
 
 @pytest.mark.django_db
-def test_a_request_id_that_is_no_text_costs_no_count(org, take_in, request):
-    if "logs stored" in request.node.name:
-        pytest.skip("the database does not store such an id")
+@pytest.mark.parametrize("org", [0], indirect=True, ids=["nothing stored"])
+def test_a_request_id_that_is_no_text_costs_no_count(org, take_in):
+    """The database does not store such an id, so not with stored logs."""
     _hold(org, "first")
 
     [event] = take_in(_entry(org, "first"), _entry(org, "\ud800"), _entry(org, "third"))
