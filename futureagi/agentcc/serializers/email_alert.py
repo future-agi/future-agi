@@ -313,7 +313,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         with transaction.atomic():
             current = (
                 AgentccEmailAlert.no_workspace_objects.select_for_update()
-                .filter(pk=instance.pk, deleted=False)
+                .filter(pk=instance.pk)
                 .first()
             )
             if current is None:

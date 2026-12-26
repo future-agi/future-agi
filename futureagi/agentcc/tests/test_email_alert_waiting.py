@@ -236,6 +236,37 @@ def test_a_budget_of_a_send_that_takes_very_long_is_told_once(alert):
     assert set(alert.dispatch_state["budget_keys"]) == {"user:Anna", "user:Ben"}
 
 
+def test_a_budget_that_was_told_late_leaves_the_others_waiting(alert):
+    alert_dispatcher._record([alert.id], [_budget("Anna")])
+    now = timezone.now()
+    first_alert, first, _, _ = alert_dispatcher._claim(alert.id, now)
+    refused = {"success": False, "error": email_sender.PROVIDER_REFUSED}
+    alert_dispatcher._record([alert.id], [_budget("Ben", 1)])
+    assert _named(_run(alert, 6, answer=refused), ["Anna", "Ben"]) == ["Anna", "Ben"]
+    alert_dispatcher._finish(first_alert, first, now, {"success": True})
+    assert _named(_run(alert, 60), ["Anna", "Ben"]) == ["Ben"]
+
+
+def test_a_failure_after_an_unconfirmed_email_is_what_the_alert_says(alert):
+    alert_dispatcher._record([alert.id], [_error()])
+    _run(alert, answer={"success": True, "unconfirmed": True})
+    assert alert.dispatch_state["unconfirmed"] is True
+    alert_dispatcher._record([alert.id], [_error()])
+    _run(alert, 6, answer={"success": False, "error": email_sender.PROVIDER_REFUSED})
+    assert alert.dispatch_state["unconfirmed"] is False
+    assert alert.last_error == email_sender.PROVIDER_REFUSED
+
+
+def test_corrected_settings_are_tried_at_once(auth_client, alert):
+    alert_dispatcher._record([alert.id], [_error()])
+    _run(alert, answer={"success": False, "error": email_sender.PROVIDER_REFUSED})
+    assert _save(auth_client, alert, name="the same settings").status_code == 200
+    assert _run(alert) == []
+    config = {"api_key": "a-new-made-up-key"}
+    assert _save(auth_client, alert, provider_config=config).status_code == 200
+    assert len(_run(alert)) == 1
+
+
 def test_a_budget_that_a_later_email_told_does_not_wait_again(alert):
     """The first send takes longer than the cooldown and fails after the second one."""
     alert_dispatcher._record([alert.id], [_budget("Anna")])
