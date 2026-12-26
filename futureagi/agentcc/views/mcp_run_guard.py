@@ -310,10 +310,10 @@ class _RunGuardView(APIView):
                 if len(failures) == _MAX_FAILED_STOPS:
                     break
         if not states:
-            exc = failures[-1]
+            last = failures[-1]
             if (
-                isinstance(exc, GatewayClientError)
-                and exc.error_code == RUN_GUARD_UNAVAILABLE
+                isinstance(last, GatewayClientError)
+                and last.error_code == RUN_GUARD_UNAVAILABLE
             ):
                 return self._gm.custom_error_response(
                     503, RUN_GUARD_UNAVAILABLE_MESSAGE, code=RUN_GUARD_UNAVAILABLE
