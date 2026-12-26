@@ -51,7 +51,7 @@ def test_save_data_converts_raced_duplicate_create_into_single_updated_score():
     )
     label = AnnotationsLabels.no_workspace_objects.create(
         name=f"score-{uuid.uuid4().hex[:6]}",
-        type=AnnotationTypeChoices.NUMERIC,
+        type=AnnotationTypeChoices.NUMERIC.value,
         organization=org,
         workspace=ws,
         project=project,
