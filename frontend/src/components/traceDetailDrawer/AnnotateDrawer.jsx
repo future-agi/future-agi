@@ -42,6 +42,7 @@ const AnnotateDrawerChild = ({
   onAnnotationChanges = null,
   showCreateLabel = false,
   failedReasons = null,
+  isRefreshing = false,
 }) => {
   const [openCreateEditLabel, setOpenCreateEditLabel] = useState(null);
   const { labels, fetchNextPage, isPending, isFetchingNextPage } =
@@ -63,9 +64,11 @@ const AnnotateDrawerChild = ({
     control,
     handleSubmit,
     setError,
-    formState: { errors, isDirty, dirtyFields },
+    formState: { errors, dirtyFields },
   } = useForm({
     defaultValues,
+    values: defaultValues,
+    resetOptions: { keepDirtyValues: true, keepDirty: true, keepErrors: true },
     resolver: zodResolver(formSchema),
     mode: "onChange",
   });
@@ -229,12 +232,13 @@ const AnnotateDrawerChild = ({
           color="primary"
           variant="contained"
           onClick={() => {
-            if (!isDirty) {
+            if (Object.keys(dirtyFields).length === 0) {
               onClose();
             } else {
               handleSubmit(submitChangedAnswers)();
             }
           }}
+          disabled={isRefreshing}
         >
           Annotate
         </Button>
@@ -257,6 +261,7 @@ AnnotateDrawerChild.propTypes = {
   showCreateLabel: PropTypes.bool,
   onAnnotationChanges: PropTypes.func,
   failedReasons: PropTypes.object,
+  isRefreshing: PropTypes.bool,
 };
 
 const AnnotateDrawer = ({
@@ -275,7 +280,7 @@ const AnnotateDrawer = ({
   const { user } = useAuthContext();
   const updatedSpanId =
     listSpanId ?? (selectedNode ? selectedNode?.id : voiceObserveSpanId);
-  const { data: spanAnnotationData, isPending } = useQuery({
+  const { data: spanAnnotationData, isPending, isFetching } = useQuery({
     queryKey: ["span-annotation", updatedSpanId, [user?.id], "contains"],
     queryFn: () => {
       return axios.get(endpoints.project.getAnnotationsForSpanId(), {
@@ -392,7 +397,7 @@ const AnnotateDrawer = ({
             <Divider />
           </ShowComponent>
 
-          <ShowComponent condition={isPending}>
+          <ShowComponent condition={isPending || isFetching}>
             <LinearProgress />
           </ShowComponent>
           <ShowComponent condition={!isPending}>
@@ -403,6 +408,7 @@ const AnnotateDrawer = ({
               projectId={projectId}
               showCreateLabel={Boolean(voiceObserveSpanId)}
               failedReasons={failedReasons}
+              isRefreshing={isFetching}
             />
           </ShowComponent>
         </Box>
