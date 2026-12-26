@@ -2445,14 +2445,25 @@ describe("WidgetChart — UTC bucket labels", () => {
     h.query.data = {
       data: {
         result: {
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
           granularity: "hour",
           metrics: [
             {
               name: "trace_count",
               aggregation: "count",
-              data: [
-                { timestamp: "2026-12-23T09:00:00Z", value: 4 },
-                { timestamp: "2026-12-23T10:00:00Z", value: 7 },
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "Trace Count",
+                  data: [
+                    { timestamp: "2026-12-23T09:00:00Z", value: 4 },
+                    { timestamp: "2026-12-23T10:00:00Z", value: 7 },
+                  ],
+                },
               ],
             },
           ],
@@ -2515,14 +2526,25 @@ describe("WidgetChart — UTC bucket labels", () => {
     h.query.data = {
       data: {
         result: {
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
           granularity: "week",
           metrics: [
             {
               name: "trace_count",
               aggregation: "count",
-              data: [
-                { timestamp: "2026-12-07T00:00:00Z", value: 10 },
-                { timestamp: "2026-12-14T00:00:00Z", value: 20 },
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "Trace Count",
+                  data: [
+                    { timestamp: "2026-12-07T00:00:00Z", value: 10 },
+                    { timestamp: "2026-12-14T00:00:00Z", value: 20 },
+                  ],
+                },
               ],
             },
           ],
