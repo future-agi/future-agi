@@ -167,7 +167,7 @@ func TestKeyPolicyRedactReachesPassThroughUpstream(t *testing.T) {
 						// A projection with tools or tool items is incomplete, so the
 						// policy's check records why it could not run, not "redacted".
 						// The action redact records its run on the body sent.
-						if !found && (tc.action == "redact" || !strings.Contains(route.name, "tool") && !strings.Contains(route.name, "code")) {
+						if !found && (tc.action == "redact" || !strings.Contains(route.name, "tool") && !strings.Contains(route.name, "code") && !strings.Contains(route.name, "mcp")) {
 							t.Fatalf("missing redacted attribution: %+v", audit.results)
 						}
 					}
