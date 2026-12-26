@@ -431,20 +431,30 @@ export default function Findings({ summary, engine, renderActions }) {
   // In the hub the most severe come first; elsewhere, in the summary's order.
   const normalized = normalizeFindings(summary);
   const findings = inHub ? bySeverity(normalized) : normalized;
-  if (!findings.length)
+  const note = verificationNote(summary, findings.length, engine);
+  if (!findings.length) {
+    if (!note.checked)
+      return (
+        <Stack
+          direction="row"
+          spacing={0.75}
+          alignItems="center"
+          sx={{ color: "status.warning.fg" }}
+        >
+          <Iconify icon="solar:danger-triangle-linear" width={13} />
+          <Typography variant="body2" color="text.secondary">
+            The summary&apos;s findings could not be verified and were held back.
+            The categories below are complete.
+          </Typography>
+        </Stack>
+      );
     return (
       <Typography variant="body2" color="text.secondary">
         The summary found nothing it could state with numbers from this run. The
         categories below are complete.
       </Typography>
     );
-  // In the hub the verdict is read from where the run's engine records it,
-  // as the Checks row in "How this report was made" reads it.
-  const note = verificationNote(
-    summary,
-    findings.length,
-    inHub ? engine : undefined,
-  );
+  }
   // In the hub what the findings were checked against sits in the method
   // popover on the meta line. A failed check still shows here, as a warning.
   if (inHub)
