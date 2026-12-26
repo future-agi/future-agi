@@ -20,6 +20,8 @@ from tracer.utils.skill_files_read import (
     nonspan_attributes,
     nonspan_attributes_as_sent,
     sanitize_skill_files_read,
+    stored_attribute_value,
+    stored_file_attributes,
 )
 from tracer.utils.trace_ingestion import _parse_otel_request
 
@@ -687,6 +689,20 @@ def test_container_keys_below_the_top_level_keep_text_and_lists_without_the_mark
     assert sanitize_skill_files_read(attributes) is attributes
     assert nonspan_attributes_as_sent(attributes) is attributes
     assert file_attributes_as_sent(attributes) is attributes
+    assert nonspan_attributes(attributes) is attributes
+    assert stored_file_attributes(attributes) is attributes
+    assert (
+        stored_attribute_value(attributes["labels"], key="labels")
+        is attributes["labels"]
+    )
+    assert stored_attribute_value({"fi": ["Hei", "Moi"]}, key="tags") == {
+        "fi": ["Hei", "Moi"]
+    }
 
     marked = {"labels": {"fi": "see files_read", "fi.skill": ["files_read"]}}
     assert sanitize_skill_files_read(marked) == {}
+    assert nonspan_attributes(marked) == {"labels": {}}
+    assert stored_file_attributes(marked) == {"labels": {}}
+    # Top-level container keys holding non-JSON text are still dropped.
+    assert nonspan_attributes({"fi": "Hei", "kept": "yes"}) == {"kept": "yes"}
+    assert stored_file_attributes({"fi": "Hei", "kept": "yes"}) == {"kept": "yes"}
