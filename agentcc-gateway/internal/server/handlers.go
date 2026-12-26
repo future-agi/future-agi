@@ -52,6 +52,7 @@ const maxSessionIDLen = 255
 // Handlers holds dependencies for HTTP handlers.
 // Routing fields use atomic.Pointer for hot-reload support.
 type Handlers struct {
+	schemas        sentSchemas // added_parts.go
 	registry       *providers.Registry
 	engine         *pipeline.Engine
 	catalogue      *modeldb.Catalogue
@@ -118,11 +119,13 @@ type Handlers struct {
 	mixedBillingChains bool
 
 	// The model shutdown calendar (catalog/deprecations.json) and each
-	// configured provider's calendar host (modeldb.DeprecationHost of its
-	// api_format and base URL, or a managed provider's type), set at wiring.
+	// configured provider's calendar host (providers.DeprecationHost of its
+	// api_format and base URL, or of a managed provider's type and list
+	// address), set at wiring.
 	// Eligibility rule 4 and the image handler
 	// refuse a model past its shutdown date with 410 model_expired.
 	deprecations  *modeldb.Deprecations
+	goneModels    goneModels // gone_models.go
 	providerHosts map[string]string
 	// thoughtSignatureModels is catalog.thought_signature_models as the
 	// operator set it, passed into every eligibility input; nil (unset)
@@ -1588,6 +1591,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")

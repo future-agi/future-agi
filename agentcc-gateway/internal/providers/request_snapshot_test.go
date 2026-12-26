@@ -75,7 +75,7 @@ func TestG1ProviderRequestSnapshot(t *testing.T) {
 			req := &models.ChatCompletionRequest{Model: first, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"synthetic"`)}}}
 			chunks, errs := p.StreamChatCompletion(ctx, req)
 			req.Model = next
-			slots.Release()
+			slots.Release(ctx)
 			for chunks != nil || errs != nil {
 				select {
 				case _, ok := <-chunks:

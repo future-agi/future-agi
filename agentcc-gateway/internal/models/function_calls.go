@@ -3,6 +3,7 @@ package models
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -47,6 +48,89 @@ func (m *Message) CloneCalls() {
 		call := *m.FunctionCall
 		m.FunctionCall = &call
 	}
+}
+
+// NormalizeLegacyFunctionCalls returns a copy of msgs with legacy assistant
+// function_call entries rewritten into tool_calls and legacy function-role
+// messages rewritten into tool-role messages paired by a synthetic call ID.
+// When msgs contains neither, it returns msgs unchanged without allocating.
+func NormalizeLegacyFunctionCalls(msgs []Message) []Message {
+	needed := false
+	for i := range msgs {
+		if msgs[i].hasLegacyCall() || msgs[i].Role == "function" {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return msgs
+	}
+	usedIDs := make(map[string]struct{})
+	for i := range msgs {
+		for _, tc := range msgs[i].ToolCalls {
+			if tc.ID != "" {
+				usedIDs[tc.ID] = struct{}{}
+			}
+		}
+		if msgs[i].ToolCallID != "" {
+			usedIDs[msgs[i].ToolCallID] = struct{}{}
+		}
+	}
+	nextNum := 1
+	nextID := func() string {
+		for {
+			id := fmt.Sprintf("call_legacy_%d", nextNum)
+			nextNum++
+			if _, exists := usedIDs[id]; !exists {
+				usedIDs[id] = struct{}{}
+				return id
+			}
+		}
+	}
+
+	out := make([]Message, len(msgs))
+	pendingByName := make(map[string][]string)
+	var pendingAll []string
+	for i, m := range msgs {
+		if m.hasLegacyCall() {
+			id := nextID()
+			call := *m.FunctionCall
+			m.ToolCalls = append(slices.Clip(m.ToolCalls), ToolCall{
+				ID:       id,
+				Type:     "function",
+				Function: call,
+			})
+			m.FunctionCall = nil
+			pendingByName[call.Name] = append(pendingByName[call.Name], id)
+			pendingAll = append(pendingAll, id)
+		}
+		if m.Role == "function" {
+			m.Role = "tool"
+			if m.ToolCallID == "" {
+				if ids := pendingByName[m.Name]; len(ids) > 0 {
+					m.ToolCallID = ids[0]
+					pendingByName[m.Name] = ids[1:]
+					pendingAll = removeFirstString(pendingAll, m.ToolCallID)
+				} else if len(pendingAll) > 0 {
+					m.ToolCallID = pendingAll[0]
+					pendingAll = pendingAll[1:]
+				} else {
+					m.ToolCallID = nextID()
+				}
+			}
+		}
+		out[i] = m
+	}
+	return out
+}
+
+func removeFirstString(s []string, target string) []string {
+	for i, v := range s {
+		if v == target {
+			return append(s[:i], s[i+1:]...)
+		}
+	}
+	return s
 }
 
 // CallBytes is the length of the names and arguments of the function calls d

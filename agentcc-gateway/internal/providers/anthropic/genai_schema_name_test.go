@@ -13,7 +13,7 @@ import (
 func TestGenAISchemaNameIsNotSentToAnthropic(t *testing.T) {
 	schema := `{"type":"object","properties":{"city":{"type":"string"}}}`
 	rf := &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"response","schema":` + schema + `}`)}
-	if got := string(extractResponseFormatSchema(rf)); got != schema {
+	if got := string(models.AnswerSchema(rf)); got != schema {
 		t.Fatalf("schema = %s, want %s", got, schema)
 	}
 }

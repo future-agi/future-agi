@@ -26,6 +26,9 @@ const (
 	// minAPIVersionMaxCompletionTokens is the first Azure api-version that accepts
 	// max_completion_tokens. Earlier ones reject it.
 	minAPIVersionMaxCompletionTokens = "2024-09-01"
+	// minAPIVersionSchemas is the first that takes the schema of an answer:
+	// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs
+	minAPIVersionSchemas = "2024-08-01-preview"
 )
 
 // Provider implements the Provider interface for Azure OpenAI.
@@ -101,6 +104,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the deployment every call names for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveDeployment(model) }
@@ -117,8 +123,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -163,6 +169,12 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 		req.MaxCompletionTokens = req.MaxTokens
 	}
 	req.MaxTokens = nil
+}
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for Azure's own
+// hosts and an api-version that has structured outputs.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.apiVersion >= minAPIVersionSchemas && p.OutputLimitVendor() != ""
 }
 
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
@@ -392,7 +404,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 
@@ -441,7 +453,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 
@@ -496,14 +508,14 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("marshaling speech request: %v", err))
 	}
 
 	url := p.deploymentURL(deployment, "audio/speech")
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("creating speech request: %v", err))
 	}
 
@@ -512,7 +524,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
@@ -521,7 +533,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		if readErr != nil {
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
@@ -536,7 +548,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	// Wrap the body to release semaphore on close.
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, contentType, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, contentType, nil
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -556,7 +568,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 

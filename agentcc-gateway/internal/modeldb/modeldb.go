@@ -17,6 +17,7 @@ type ModelMode string
 const (
 	ModeChat               ModelMode = "chat"
 	ModeEmbedding          ModelMode = "embedding"
+	ModeRealtime           ModelMode = "realtime" // the Realtime API: priced by tokens as chat, and no chat model
 	ModeImageGeneration    ModelMode = "image_generation"
 	ModeAudioTranscription ModelMode = "audio_transcription"
 	ModeAudioSpeech        ModelMode = "audio_speech"
@@ -190,7 +191,7 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 	}
 	for key, ov := range overrides {
 		d, known := zero[key]
-		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding {
+		if !known && ov.Mode != "" && mapMode(ov.Mode) != ModeChat && mapMode(ov.Mode) != ModeEmbedding && mapMode(ov.Mode) != ModeRealtime {
 			declared[key] = priceUnknown
 		} else if ov.Pricing != nil && (known || bundled[key] == nil) {
 			declared[key] = declaredPrice(d.raw, ov.Pricing)

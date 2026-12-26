@@ -163,10 +163,12 @@ func requestParameters(req *models.ChatCompletionRequest, out []string) []string
 			out = append(out, name)
 		}
 	}
-	add(len(req.Tools) > 0, "tools")
+	offered, _ := req.OfferedTools()
+	add(len(offered) > 0, "tools")
 	add(len(req.ToolChoice) > 0, "tool_choice")
-	add(req.ResponseFormat != nil, "response_format")
-	add(req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema", "structured_outputs")
+	format := req.RequiredFormat()
+	add(format != nil, "response_format")
+	add(format != nil && format.Type == "json_schema", "structured_outputs")
 	add(req.MaxTokens != nil || req.MaxCompletionTokens != nil, "max_tokens")
 	add(req.Temperature != nil, "temperature")
 	add(req.TopP != nil, "top_p")

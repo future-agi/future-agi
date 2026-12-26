@@ -61,6 +61,12 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	if rc.Flags.AdmissionDryRun != nil {
 		return ctx, nil, models.ReasonPolicy
 	}
+	dispatched := false
+	defer func() {
+		if !dispatched && rc.Billing.LastAddPending {
+			h.releaseLastAdd(rc)
+		}
+	}()
 	if h.hookObserver != nil {
 		h.hookObserver(hookBeginAttempt, string(kind)+" "+providerID+" "+model, rc)
 	}
@@ -201,6 +207,8 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, models.ReasonAttemptBudget
 	}
+	dispatched = true
+	rc.Billing.LastAddPending = false
 	// Whose credential this attempt uses, for a request routed to a pooled
 	// account: its outcome is that account's only when the account's own
 	// instance is called (recordAccountPoolStatusOutcome).
