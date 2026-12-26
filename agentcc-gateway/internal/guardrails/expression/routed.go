@@ -144,8 +144,9 @@ func (n *fieldNode) isModel() bool {
 	return len(n.parts) == 2 && n.parts[0] == "request" && n.parts[1] == "model"
 }
 
-// namesAtOnce is how many names a rule is asked about in one walk.
-const namesAtOnce = 4
+// namesAtOnce is how many names a rule is asked about in one walk: with the unlisted ones
+// they are the bits of a set.
+const namesAtOnce = 64 - len(unlistedNames)
 
 // question asks a rule about names of the model, in one walk. Each condition is asked about
 // all of them together, so a pattern is compiled once at most.
@@ -159,10 +160,10 @@ type question struct {
 }
 
 // answers are for each name the cases in which a part is true, and those in which it is not.
-type answers [namesAtOnce]struct{ yes, no cases }
+type answers []struct{ yes, no cases }
 
 // ask puts the answers of p into out, which has none yet.
-func (p *part) ask(q *question, out *answers) {
+func (p *part) ask(q *question, out answers) {
 	switch p.op {
 	case 0:
 		p.askCondition(q, out)
@@ -175,17 +176,17 @@ func (p *part) ask(q *question, out *answers) {
 		return
 	}
 	p.parts[0].ask(q, out)
-	next := new(answers)
+	next := make(answers, q.names)
 	for i := 1; i < len(p.parts) && !q.stopped; i++ {
-		*next = answers{}
+		clear(next)
 		p.parts[i].ask(q, next)
-		out.join(p.op, next, q.names)
+		out.join(p.op, next)
 	}
 }
 
 // join makes out the answers of two parts with op between them.
-func (out *answers) join(op byte, next *answers, names int) {
-	for name := range names {
+func (out answers) join(op byte, next answers) {
+	for name := range out {
 		a, b := &out[name], &next[name]
 		if op == '&' {
 			a.yes, a.no = a.yes.and(b.yes), a.no.or(b.no)
@@ -195,13 +196,13 @@ func (out *answers) join(op byte, next *answers, names int) {
 	}
 }
 
-func (p *part) askCondition(q *question, out *answers) {
+func (p *part) askCondition(q *question, out answers) {
 	if q.stopped = q.ctx.Err() != nil; q.stopped {
 		return
 	}
 	if !p.readsModel {
 		holds := triggers(p.condition, q.env)
-		for name := range q.names {
+		for name := range out {
 			if holds {
 				out[name].yes.add(0)
 			} else {
@@ -215,14 +216,17 @@ func (p *part) askCondition(q *question, out *answers) {
 		names = q.each
 	}
 	holds := p.holds(q, names)
+	if q.stopped {
+		return
+	}
 	if set == 0 {
-		set = holds>>q.names | known
+		set = uint32(holds>>q.names) | known
 		if !p.readsOther {
 			p.holdsFor.Store(set)
 		}
 	}
 	set &^= known
-	for name := range q.names {
+	for name := range out {
 		if holds>>name&1 != 0 {
 			out[name].yes.add(allUnlisted &^ set)
 		} else {
@@ -232,7 +236,7 @@ func (p *part) askCondition(q *question, out *answers) {
 }
 
 // holds is the set of names for which the condition p holds.
-func (p *part) holds(q *question, names []interface{}) (set uint32) {
+func (p *part) holds(q *question, names []interface{}) (set uint64) {
 	if p.is != 0 {
 		for i, name := range names {
 			if (toString(name) == p.text) == (p.is == '=') {
@@ -241,46 +245,51 @@ func (p *part) holds(q *question, names []interface{}) (set uint32) {
 		}
 		return set
 	}
-	values := q.evalEach(p.condition, names)
-	for i := range names {
-		if holds, _ := toBool(values.of(i)); holds {
+	value := q.evalEach(p.condition)
+	for i, name := range names {
+		if q.stopped = q.ctx.Err() != nil; q.stopped {
+			return 0
+		}
+		if holds, _ := toBool(value.of(name)); holds {
 			set |= 1 << i
 		}
 	}
 	return set
 }
 
-// valueOfEach is what a part of a condition is for each of several names, or the same for
-// all of them.
+// valueOfEach is what a part of a condition is for each name of the model: what each says,
+// or the same for all of them. It is asked for one name after the other, so that a large
+// request is never written down for all of them at a time.
 type valueOfEach struct {
 	same interface{}
-	each []interface{}
+	each func(name interface{}) interface{}
 }
 
-func (v valueOfEach) of(name int) interface{} {
+func (v valueOfEach) of(name interface{}) interface{} {
 	if v.each != nil {
-		return v.each[name]
+		return v.each(name)
 	}
 	return v.same
 }
 
-// evalEach is eval for each of names in place of the model.
-func (q *question) evalEach(n node, names []interface{}) valueOfEach {
+// evalEach is eval for each name in place of the model. What does not depend on the name,
+// as most patterns, is computed once.
+func (q *question) evalEach(n node) valueOfEach {
 	switch v := n.(type) {
 	case *fieldNode:
-		return q.fieldOfEach(v, names)
+		return q.fieldOfEach(v)
 	case *callNode:
-		return q.evalEach(v.arg, names).to(called(v.fn))
+		return q.evalEach(v.arg).to(called(v.fn))
 	case *unaryNode:
-		return q.evalEach(v.operand, names).to(opposite)
+		return q.evalEach(v.operand).to(opposite)
 	case *binaryNode:
-		left := q.evalEach(v.left, names)
-		return computeEach(v.op, left, q.evalEach(v.right, names))
+		left := q.evalEach(v.left)
+		return v.computeEach(left, q.evalEach(v.right))
 	case *chainNode:
-		return combine(len(names), q.evalAll(v.parts, names), chainOf(v.op))
+		return combine(q.evalAll(v.parts), chainOf(v.op))
 	case *listNode:
 		if v.fixed == nil {
-			return combine(len(names), q.evalAll(v.items, names), listOf)
+			return combine(q.evalAll(v.items), listOf)
 		}
 	}
 	return valueOfEach{same: eval(n, q.env)}
@@ -292,64 +301,7 @@ func called(fn string) func(interface{}) interface{} {
 
 func opposite(value interface{}) interface{} { return not(value) }
 
-func listOf(items []interface{}) interface{} { return slices.Clone(items) }
-
-func (q *question) evalAll(nodes []node, names []interface{}) []valueOfEach {
-	all := make([]valueOfEach, len(nodes))
-	for i, n := range nodes {
-		all[i] = q.evalEach(n, names)
-	}
-	return all
-}
-
-func (q *question) fieldOfEach(field *fieldNode, names []interface{}) valueOfEach {
-	switch {
-	case field.isRequest():
-		requests := make([]interface{}, len(names))
-		for i, name := range names {
-			request := maps.Clone(q.request)
-			request["model"] = name
-			requests[i] = request
-		}
-		return valueOfEach{each: requests}
-	case field.isModel():
-		return valueOfEach{each: names}
-	}
-	return valueOfEach{same: resolveField(q.env, field.parts)}
-}
-
-// to is what of makes of v. It is not put into evalEach, which calls itself and stays small
-// on the stack.
-//
-//go:noinline
-func (v valueOfEach) to(of func(interface{}) interface{}) valueOfEach {
-	if v.each == nil {
-		return valueOfEach{same: of(v.same)}
-	}
-	each := make([]interface{}, len(v.each))
-	for i, value := range v.each {
-		each[i] = of(value)
-	}
-	return valueOfEach{each: each}
-}
-
-// computeEach is left op right. A pattern that is the same for all names is compiled once.
-func computeEach(op string, left, right valueOfEach) valueOfEach {
-	switch {
-	case op == "matches" && right.each == nil:
-		re := compilePattern(toString(right.same))
-		return left.to(func(value interface{}) interface{} { return re != nil && re.MatchString(toString(value)) })
-	case right.each == nil:
-		return left.to(func(value interface{}) interface{} { return compute(op, value, right.same) })
-	case left.each == nil:
-		return right.to(func(value interface{}) interface{} { return compute(op, left.same, value) })
-	}
-	each := make([]interface{}, len(left.each))
-	for i := range each {
-		each[i] = compute(op, left.each[i], right.each[i])
-	}
-	return valueOfEach{each: each}
-}
+func listOf(items []interface{}) interface{} { return items }
 
 // chainOf is the value of parts with op, && or ||, between them.
 func chainOf(op string) func(parts []interface{}) interface{} {
@@ -363,24 +315,65 @@ func chainOf(op string) func(parts []interface{}) interface{} {
 	}
 }
 
-// combine is what of makes of the parts, for each name, and once when they are the same for
-// all of them.
-func combine(names int, parts []valueOfEach, of func([]interface{}) interface{}) valueOfEach {
-	values := make([]interface{}, len(parts))
-	if !slices.ContainsFunc(parts, func(part valueOfEach) bool { return part.each != nil }) {
-		for i, part := range parts {
-			values[i] = part.same
-		}
-		return valueOfEach{same: of(values)}
+func (q *question) evalAll(nodes []node) []valueOfEach {
+	all := make([]valueOfEach, len(nodes))
+	for i, n := range nodes {
+		all[i] = q.evalEach(n)
 	}
-	each := make([]interface{}, names)
-	for name := range each {
+	return all
+}
+
+func (q *question) fieldOfEach(field *fieldNode) valueOfEach {
+	switch {
+	case field.isRequest():
+		return valueOfEach{each: func(name interface{}) interface{} {
+			request := maps.Clone(q.request)
+			request["model"] = name
+			return request
+		}}
+	case field.isModel():
+		return valueOfEach{each: func(name interface{}) interface{} { return name }}
+	}
+	return valueOfEach{same: resolveField(q.env, field.parts)}
+}
+
+// to is what of makes of v. It is not put into evalEach, which calls itself and stays small
+// on the stack.
+//
+//go:noinline
+func (v valueOfEach) to(of func(interface{}) interface{}) valueOfEach {
+	if v.each == nil {
+		return valueOfEach{same: of(v.same)}
+	}
+	return valueOfEach{each: func(name interface{}) interface{} { return of(v.each(name)) }}
+}
+
+// computeEach is compute for each name. A pattern that is the same for all names is
+// compiled once.
+func (n *binaryNode) computeEach(left, right valueOfEach) valueOfEach {
+	switch {
+	case right.each == nil && n.op == "matches":
+		re := n.compiled(right.same)
+		return left.to(func(value interface{}) interface{} { return matches(value, re) })
+	case right.each == nil:
+		return left.to(func(value interface{}) interface{} { return n.compute(value, right.same) })
+	}
+	return valueOfEach{each: func(name interface{}) interface{} { return n.compute(left.of(name), right.of(name)) }}
+}
+
+// combine is what of makes of the parts.
+func combine(parts []valueOfEach, of func([]interface{}) interface{}) valueOfEach {
+	each := func(name interface{}) interface{} {
+		values := make([]interface{}, len(parts))
 		for i, part := range parts {
 			values[i] = part.of(name)
 		}
-		each[name] = of(values)
+		return of(values)
 	}
-	return valueOfEach{each: each}
+	if slices.ContainsFunc(parts, func(part valueOfEach) bool { return part.each != nil }) {
+		return valueOfEach{each: each}
+	}
+	return valueOfEach{same: each(nil)}
 }
 
 // split is the rule of g, split when it is first asked for.
@@ -399,8 +392,8 @@ func (g *ExpressionGuardrail) checkRoute(ctx context.Context, e env, request map
 		for _, name := range slices.Concat(routed, unlistedNames[:]) {
 			q.each = append(q.each, name)
 		}
-		var got answers
-		rule.ask(&q, &got)
+		got := make(answers, q.names)
+		rule.ask(&q, got)
 		if q.stopped {
 			return &guardrails.CheckResult{Err: ctx.Err()}
 		}

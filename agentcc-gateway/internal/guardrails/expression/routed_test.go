@@ -284,6 +284,22 @@ func TestNobodyIsAskedForAfterTheCallerHasLeft(t *testing.T) {
 	}
 }
 
+// The same between two names, for a rule about the whole of a large request. What was asked
+// until then is not taken for an answer, also not by the next check.
+func TestNobodyIsAskedForAfterTheCallerHasLeftBetweenTwoNames(t *testing.T) {
+	for _, rule := range []string{`request contains "secret"`, `len(request.model) > 3`} {
+		check := New("models", map[string]interface{}{"expression": rule})
+		input := &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Model: "fa"}, Route: guardrails.Route{Names: []string{"one/first", "first"}}}
+		caller := &leaves{Context: context.Background()}
+		if got := check.Check(caller, input); got.Err == nil || caller.looked != 4 {
+			t.Errorf("%s: %+v after %d looks at the caller", rule, got, caller.looked)
+		}
+		if got := check.Check(context.Background(), input); !got.Pass {
+			t.Errorf("%s: refused by the next check", rule)
+		}
+	}
+}
+
 // Rules about the length or the form of a name, for a name that they hold for. None of them
 // names it.
 func TestARuleAboutTheFormOfANameNamesNoModel(t *testing.T) {
@@ -330,14 +346,14 @@ func TestAConditionIsAskedAboutAllNamesAtOnce(t *testing.T) {
 		}
 		request := map[string]interface{}{"model": "asked", "user": "a", "stream": true}
 		q := question{env: env{"request": request, "metadata": map[string]interface{}{"key": "zx"}}, request: request}
-		at := q.evalEach(parsed, names)
+		at := q.evalEach(parsed)
 		if at.each != nil {
 			differ++
 		}
-		for i, name := range names {
+		for _, name := range names {
 			alone := map[string]interface{}{"model": name, "user": "a", "stream": true}
 			want := eval(parsed, env{"request": alone, "metadata": q.env["metadata"]})
-			if got := at.of(i); !reflect.DeepEqual(got, want) {
+			if got := at.of(name); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s for %v is %#v, alone %#v", text, name, got, want)
 			}
 		}

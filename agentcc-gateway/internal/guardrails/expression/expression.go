@@ -220,12 +220,26 @@ type fieldNode struct {
 func (n *fieldNode) nodeType() string { return "field" }
 
 type binaryNode struct {
-	op    string
-	left  node
-	right node
+	op      string
+	left    node
+	right   node
+	pattern *pattern // for matches, when its pattern stands in the rule
 }
 
 func (n *binaryNode) nodeType() string { return "binary" }
+
+// newBinary is not put into parseComparison, as chained.
+//
+//go:noinline
+func newBinary(op string, left, right node) node {
+	n := &binaryNode{op: op, left: left, right: right}
+	if literal, ok := right.(*literalNode); ok && op == "matches" {
+		if _, ok := literal.value.(string); ok {
+			n.pattern = new(pattern)
+		}
+	}
+	return n
+}
 
 // chainNode is two or more parts that are joined by && or by ||. It is one node, so that a
 // long chain takes no more of the stack than a short one.
@@ -518,7 +532,7 @@ func (p *parser) parseComparison() node {
 			op := cur.val
 			p.advance()
 			right := p.parseUnary()
-			left = &binaryNode{op: op, left: left, right: right}
+			left = newBinary(op, left, right)
 			continue
 		}
 		if cur.kind == tokIdent {
@@ -527,7 +541,7 @@ func (p *parser) parseComparison() node {
 				op := cur.val
 				p.advance()
 				right := p.parseUnary()
-				left = &binaryNode{op: op, left: left, right: right}
+				left = newBinary(op, left, right)
 				continue
 			}
 		}
@@ -789,7 +803,7 @@ func eval(n node, e env) interface{} {
 		if text, ok := v.right.(*literalNode); ok && text.isText && (v.op == "==" || v.op == "!=") {
 			return (toString(left) == text.value) == (v.op == "==")
 		}
-		return compute(v.op, left, eval(v.right, e))
+		return v.compute(left, eval(v.right, e))
 	}
 	return nil
 }
@@ -821,9 +835,9 @@ func not(value interface{}) bool {
 	return !holds
 }
 
-// compute is the value of left op right.
-func compute(op string, left, right interface{}) interface{} {
-	switch op {
+// compute is the value of n for these two sides of it.
+func (n *binaryNode) compute(left, right interface{}) interface{} {
+	switch n.op {
 	case "==":
 		return compare(left, right) == 0
 	case "!=":
@@ -843,8 +857,7 @@ func compute(op string, left, right interface{}) interface{} {
 	case "endsWith":
 		return strings.HasSuffix(toString(left), toString(right))
 	case "matches":
-		re := compilePattern(toString(right))
-		return re != nil && re.MatchString(toString(left))
+		return matches(left, n.compiled(right))
 	case "in":
 		if list, ok := right.([]interface{}); ok {
 			for _, item := range list {
@@ -856,6 +869,19 @@ func compute(op string, left, right interface{}) interface{} {
 		return false
 	}
 	return nil
+}
+
+// compiled is the pattern on the right of matches, and nil for one that cannot be compiled.
+func (n *binaryNode) compiled(right interface{}) *regexp.Regexp {
+	if n.pattern != nil {
+		return n.pattern.compile(toString(right))
+	}
+	re, _ := regexp.Compile(toString(right))
+	return re
+}
+
+func matches(value interface{}, re *regexp.Regexp) bool {
+	return re != nil && re.MatchString(toString(value))
 }
 
 // --- Helpers ---
