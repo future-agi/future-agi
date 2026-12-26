@@ -7,6 +7,26 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A cost counts once on a budget when the answer of Redis is lost
+
+- When the gateway adds a cost to a budget and Redis does not answer, the gateway can
+  send the cost again. The budgets of a run, an organization and a key, and those of
+  the configuration file, count it once.
+- A `grant` budget keeps a cost that Redis did not confirm, and sends it again with the
+  next call of its key. It counts once when that call comes within a minute. Until then
+  only this gateway counts it.
+
+**Who notices:** operators of a gateway with Redis. For about a minute and a half, Redis
+keeps one small key more for each cost that is added to a budget.
+
+**What to do:** nothing.
+
+Proof: `TestBookingCountsOnceAfterAFault`, `TestMarkerHasTheSlotOfItsCounter`,
+`TestTwoCostsOfOneCallCountBoth`,
+`TestGrantSendsAnOpenChargeAgainWithItsIDAndAmount`,
+`TestGrantKeepsOneChargeOpenWhileTheStoreRefuses`, `TestGrantCallsThatEndTogether`,
+`TestGrantCallSendsForTheOthersForAShortTime`, `TestGrantCheckDuringAConfirmation`.
+
 ### The results of a large batch are read in small steps
 
 - The results of a finished batch came from Redis in one call. With large results that

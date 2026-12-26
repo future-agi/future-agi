@@ -17,7 +17,9 @@ import (
 // write, staying available: Redis at maxmemory under noeviction.
 type fullStore struct{ usd float64 }
 
-func (f *fullStore) RecordSpend(_, _, _, _, _ string, _ float64) (float64, bool) { return -1, false }
+func (f *fullStore) RecordSpendOnce(_, _, _, _, _, _ string, _ float64) (float64, bool) {
+	return -1, false
+}
 func (f *fullStore) GetSpend(_, _, _, _ string) (float64, map[string]float64, bool) {
 	return f.usd, nil, true
 }

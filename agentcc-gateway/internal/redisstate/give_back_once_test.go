@@ -24,6 +24,7 @@ type faultyRedis struct {
 	prefix  string
 	word    atomic.Pointer[string]
 	unsent  atomic.Bool  // the command with word does not reach Redis at all
+	silent  atomic.Bool  // the connection stays open after the lost answer
 	opened  atomic.Int64 // connections so far
 	demoted atomic.Int64 // the connections up to this one lead to a read-only replica
 	lost    atomic.Int32 // answers that were lost
@@ -33,6 +34,10 @@ type faultyRedis struct {
 // lose lets the next command with word run in Redis, and ends its connection before
 // the answer.
 func (f *faultyRedis) lose(word string) { f.unsent.Store(false); f.word.Store(&word) }
+
+// hush lets the next command with word run in Redis, and leaves its connection open
+// without an answer.
+func (f *faultyRedis) hush(word string) { f.silent.Store(true); f.lose(word) }
 
 // reset ends the connection of the next command with word before Redis gets it.
 func (f *faultyRedis) reset(word string) { f.unsent.Store(true); f.word.Store(&word) }
@@ -112,6 +117,9 @@ func (f *faultyRedis) relay(client net.Conn, number int64) {
 		}
 		if cut.Load() {
 			f.lost.Add(1)
+			if f.silent.Load() {
+				continue
+			}
 			return
 		}
 		if _, err := client.Write(buf[:n]); err != nil {
