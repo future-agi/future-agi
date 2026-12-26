@@ -292,6 +292,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               onToggleTracing={togglePreflightTracing}
               tracesSent={tracesSent}
               installsPackages={newLimits.installsPackages}
+              hasPython={newLimits.hasPython}
             />
           </>
         )}

@@ -504,19 +504,24 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// readAnswer gives the plugins after the call the usage and the text of
 	// respBody.
 	readAnswer := func() {
-		applyAnthropicUsage(rc, respBody)
-		rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
-		setNativeOutputProjection(rc, "anthropic", respBody)
+		answerInTurn(ctx, respBody, func() {
+			applyAnthropicUsage(rc, respBody)
+			rc.GuardrailResponse = assistantText(anthropicResponseText(respBody))
+			setNativeOutputProjection(rc, "anthropic", respBody)
+		})
 		// An output check reads the answer the client gets, not only its
 		// usage.
 		if rc.Flags.AnswerReaders != 0 {
-			if answer, err := anthropicprov.AnswerFromNative(respBody); err == nil {
-				giveChecksTheAnswer(rc, answer)
+			var answer *models.ChatCompletionResponse
+			var err error
+			answerInTurn(ctx, respBody, func() { answer, err = anthropicprov.AnswerFromNative(respBody) })
+			if err == nil {
+				giveChecksTheAnswer(ctx, rc, answer)
 			} else {
 				markAnswerUnreadable(rc)
 			}
 		} else {
-			completeOutputInspection(rc)
+			inspectOutput(ctx, rc)
 		}
 	}
 
@@ -600,7 +605,10 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(redactAnthropicPassedThroughBody(respBody, true, rc.ProviderSecrets()...))
+	answerInTurn(ctx, respBody, func() {
+		respBody = redactAnthropicPassedThroughBody(respBody, true, rc.ProviderSecrets()...)
+	})
+	w.Write(respBody)
 }
 
 // redactAnthropicPassedThroughBody is a native 2xx answer as the client gets
@@ -1196,15 +1204,13 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	var respBody []byte
 	var marshalErr error
 
-	if mapping != nil {
-		if mr, ok := translator.(MappingRestorer); ok {
+	answerInTurn(ctx, nil, func() {
+		if mr, ok := translator.(MappingRestorer); ok && mapping != nil {
 			respBody, marshalErr = mr.ResponseFromCanonicalWithMapping(canonicalResp, mapping)
 		} else {
 			respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp)
 		}
-	} else {
-		respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp)
-	}
+	})
 
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{

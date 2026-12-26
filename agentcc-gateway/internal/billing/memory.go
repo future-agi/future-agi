@@ -221,7 +221,10 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 			return SettleResult{Applied: true, AccountMissing: !o.acct.Exists, Account: o.acct}, nil
 		}
 		another := strings.HasPrefix(rec.LateID, MarkLateID) && !strings.HasPrefix(late, MarkLateID)
-		return SettleResult{Account: o.acct, Late: late != "" && !another}, nil
+		if late == "" || another {
+			return SettleResult{Account: o.acct}, nil
+		}
+		return SettleResult{Account: o.acct, Late: true, LateAge: SettledMarkerTTL - until.Sub(now)}, nil
 	}
 	if rec.LateID != "" {
 		o.late[holdID] = rec.LateID

@@ -147,7 +147,7 @@ func (p *Plugin) Keep(context.Context, json.RawMessage, time.Duration) error { r
 
 // Book implements finalcost.Booker: the cost takes the place of the estimate, in the
 // windows of the time at which the call was admitted.
-func (p *Plugin) Book(ctx context.Context, raw json.RawMessage, micros int64) error {
+func (p *Plugin) Book(ctx context.Context, _ string, _ bool, raw json.RawMessage, micros int64) error {
 	var b booking
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return err

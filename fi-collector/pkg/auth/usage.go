@@ -540,9 +540,10 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // during a Redis stall with a full queue the caller can wait up to that
 // deadline.
 //
-// "Never dropped" means never discarded before a write is attempted. There is
-// no spool or retry: when Redis is unavailable or refuses the write, the
-// claimed event is lost, as ordinary usage is on dev. Every such loss is
+// "Never dropped" means never discarded before a write is attempted, unless
+// maxKeptUsage events wait for Redis already. When Redis does not take an event of
+// the worker's batch, it waits in memory and is sent again (keptUsage), as ordinary
+// usage is; on the other paths it is lost. Every loss is
 // counted under the reason for the path whose write failed (ClaimedFailedBatch,
 // ClaimedFailedInline, ClaimedFailedClose or, with no buffered worker,
 // ClaimedFailedUnbuffered in UsageSnapshot) and logged as a "usage loss" line

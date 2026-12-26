@@ -29,6 +29,8 @@ type Client struct {
 	// owner is set on a client made by WithOwnBreaker: the client whose
 	// connection pool it uses, and which alone closes that pool.
 	owner *Client
+	// address is Config's, for the log.
+	address string
 	// asking is set while this client's askRedis runs. A probe that ends while
 	// it runs gets no PING; that needs a Redis timeout close to the cooldown or
 	// longer. pings is used on the client that owns the pool: every askRedis on
@@ -58,7 +60,7 @@ func (c *Client) WithOwnBreaker() *Client {
 	if c.breaker.open() {
 		cb.openNow()
 	}
-	return &Client{rdb: c.rdb, breaker: cb, timeout: c.timeout, owner: c.poolOwner()}
+	return &Client{rdb: c.rdb, breaker: cb, timeout: c.timeout, owner: c.poolOwner(), address: c.address}
 }
 
 // Config holds Redis connection parameters.
@@ -107,6 +109,7 @@ func NewClient(cfg Config) (*Client, error) {
 		rdb:     rdb,
 		breaker: newCircuitBreaker(3, 15*time.Second),
 		timeout: cfg.Timeout,
+		address: cfg.Address,
 	}, nil
 }
 
@@ -143,13 +146,14 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		cb.openNow()
-		return &Client{rdb: rdb, breaker: cb, timeout: cfg.Timeout}, false, nil
+		return &Client{rdb: rdb, breaker: cb, timeout: cfg.Timeout, address: cfg.Address}, false, nil
 	}
 
 	return &Client{
 		rdb:     rdb,
 		breaker: cb,
 		timeout: cfg.Timeout,
+		address: cfg.Address,
 	}, true, nil
 }
 
@@ -201,6 +205,9 @@ func (c *Client) Do(fn func(rdb redis.UniversalClient) error) error {
 	var end commandEnd
 	if !errors.As(err, &end) || !end.byCaller {
 		c.breaker.record(err)
+		if isReplicaRefusal(err) && c.breaker.failures.Load() >= c.breaker.threshold {
+			c.warnReplica()
+		}
 	} else if probe != 0 {
 		c.askRedis(probe)
 	}
@@ -291,14 +298,34 @@ func (h callerHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pr
 	}
 }
 
+// oncePerMinute reports whether a minute has passed since it did so for last.
+func oncePerMinute(last *atomic.Int64) bool {
+	now, before := time.Now().UnixNano(), last.Load()
+	return now-before >= int64(time.Minute) && last.CompareAndSwap(before, now)
+}
+
+var lastReplicaWarn atomic.Int64
+
+// warnReplica says why the breaker is open, at most once a minute. One refused write is no
+// reason: the connection can be from before a handover.
+func (c *Client) warnReplica() {
+	if oncePerMinute(&lastReplicaWarn) {
+		slog.Warn("redis at this address is a read-only replica: writes fail, and calls with an API key are refused while it stays one", "address", c.address)
+	}
+}
+
+// isReplicaRefusal reports whether err is what a replica says to a write, or to any
+// command while it has no primary.
+func isReplicaRefusal(err error) bool {
+	return redis.IsReadOnlyError(err) || redis.IsMasterDownError(err)
+}
+
 var lastStoreFullWarn atomic.Int64
 
 // warnStoreFull logs, at most once a minute, that the store refused a write
 // at its memory cap (the breaker no longer reports this by opening).
 func warnStoreFull() {
-	now := time.Now().UnixNano()
-	last := lastStoreFullWarn.Load()
-	if now-last < int64(time.Minute) || !lastStoreFullWarn.CompareAndSwap(last, now) {
+	if !oncePerMinute(&lastStoreFullWarn) {
 		return
 	}
 	slog.Warn("redis refused a write at its maxmemory cap (OOM); budget and credit writes fail closed until memory is freed")
@@ -419,7 +446,7 @@ func (cb *circuitBreaker) record(err error) {
 	switch {
 	case err == nil:
 		cb.recordSuccess()
-	case redis.IsReadOnlyError(err) || redis.IsMasterDownError(err):
+	case isReplicaRefusal(err):
 		// The address is not a writable, in-sync primary: its reads may be
 		// stale, so revocation freshness must fail closed like an outage.
 		cb.recordFailure()

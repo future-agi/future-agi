@@ -222,7 +222,8 @@ func (c *messagesChain) call(ctx context.Context, rc *models.RequestContext, p p
 	if status >= http.StatusMultipleChoices {
 		return nil, c.refused(rc, status, answerHeaders, answer)
 	}
-	resp, err := anthropicprov.AnswerFromNative(answer)
+	var resp *models.ChatCompletionResponse
+	answerInTurn(callCtx, answer, func() { resp, err = anthropicprov.AnswerFromNative(answer) })
 	if err != nil {
 		// The provider has run the call and is paid for it, so this is the answer, as of a
 		// single call. The checks after it learn that it cannot be read (readAnswer).
