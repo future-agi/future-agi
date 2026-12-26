@@ -862,6 +862,42 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
 `TestTheProvidersErrorCodeReachesTheClient`,
 `TestClaudeCodeRequestsToTheGatewaysOwnProviders`.
 
+### A provider's refusal reads the same on `/v1/messages`, streamed or not
+
+- A request that goes to a provider of the Messages API as it was written gets one
+  answer for one refusal: the provider's own status and text, and the code
+  `provider_<status>`, whether it is streamed and whether the organization has
+  failover, retries or a fallback chain. Before, a stream without these settings
+  answered a provider's 5xx, such as 529, with 502, and an unstreamed request with
+  them had a code such as `provider_overloaded_error`.
+- The provider's `Retry-After` goes back to the caller, also for
+  `/v1/messages/count_tokens`. Before, it was lost. A refused provider key has none,
+  because waiting does not cure it.
+- Retries wait that long too, up to their `max_delay`, when nothing else can take the
+  request. Where another provider, connected account or fallback model can, they keep
+  to their own delays, as before, and the request moves on.
+- A connected account that is refused with 429 rests as long as the provider asks, and
+  five minutes at most, as after a chat request. Before, it rested for the time that
+  the gateway sets when the provider names none. The caller that met the refusal is
+  told how long the account rests, as the next one is, on every API. Before, that
+  caller was told what the provider asked for, up to days.
+- Retries and failover judge both kinds of request by the provider's own status. 502 is
+  in the retry list when an organization names no list of its own. It no longer repeats
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
+  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  the next provider.
+
+Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
+`TestAProvidersRefusalIsJudgedTheSameInEveryForm`,
+`TestARetryWaitsAsLongAsAskedOnlyWhereNothingElseCanServe`,
+`TestARefusedTokenCountTellsHowLongToWait`,
+`TestAConnectedAccountRestsAsLongAsItsProviderAsks`.
+
+**Who notices:** programs that call `/v1/messages` and read the status or the code of
+a failed call. **What to do:** where a program looks for 502 on a stream, or for a code
+such as `provider_overloaded_error`, let it look for the provider's status or for
+`provider_529`. `error.metadata.provider_type` still holds the provider's own type.
+
 ### Failover and fallback models follow the provider's own status
 
 - With no status list set, a request now also moves to the next provider or
