@@ -3213,11 +3213,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPending: isUpdatingWorkspaceView,
   } = useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
-  // activeViewConfig is the only dep that re-reads the URL after a view
-  // switch, so keep it even though the body doesn't use it.
+  // activeViewConfig and observeId re-read the URL after a view or project
+  // switch, so keep both even though the body reads window.location directly.
   const activeViewTabId = useMemo(
     () => readActiveViewTabId(isUserMode),
-    [activeViewConfig, isUserMode],
+    [activeViewConfig, isUserMode, observeId],
   );
 
   const activeSavedView = (

@@ -29,6 +29,13 @@ Without the prefix the guard refuses the command and nothing runs. The commands 
 display name is reserved today, for example because a word was added to the list. Rename a handle on
 the Hub if need be. A display name stays until its owner changes it.
 
+`python manage.py omega_hub_other_scripts` only reads too and needs no prefix. It lists the versions on
+the Hub with a script that is not on the short list of today, or with a settings file of a package
+manager. Look at each of them, and yank it if need be. Then run
+`python manage.py omega_hub_start_lines --again` with the prefix: a page whose version has another
+script shows no install line any more. A version that was taken off the Hub is not listed. Run both
+again after one is put back.
+
 ### Bootstrap the Official publisher
 
 On hosted or self-hosted, an operator can create or repair only the reserved `future-agi`

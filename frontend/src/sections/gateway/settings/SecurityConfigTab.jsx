@@ -30,6 +30,8 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { NOTHING_TYPED } from "./typedEntries";
+import { OPEN_IP_LIST_NOTE, isOpenIpList } from "./orgConfigSections";
 
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
@@ -45,6 +47,9 @@ const SecurityConfigTab = ({
   gatewayConfigQuery = undefined,
   onFindGateway = undefined,
   logStorageRef = undefined,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -53,17 +58,16 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  // IP ACL state
-  const [newAllowIP, setNewAllowIP] = useState("");
-  const [newDenyIP, setNewDenyIP] = useState("");
-
-  // Privacy state
-  const [newPatternName, setNewPatternName] = useState("");
-  const [newPatternRegex, setNewPatternRegex] = useState("");
-
-  // Tool policy state
-  const [newAllowTool, setNewAllowTool] = useState("");
-  const [newDenyTool, setNewDenyTool] = useState("");
+  const [ownTyped, setOwnTyped] = useState(NOTHING_TYPED);
+  const typed = editorTyped ?? ownTyped;
+  const type = (values) =>
+    (onTypedChange ?? setOwnTyped)({ ...typed, ...values });
+  const newAllowIP = typed.allowIP ?? "";
+  const newDenyIP = typed.denyIP ?? "";
+  const newPatternName = typed.patternName ?? "";
+  const newPatternRegex = typed.patternRegex ?? "";
+  const newAllowTool = typed.allowTool ?? "";
+  const newDenyTool = typed.denyTool ?? "";
 
   // IP ACL handlers
   const updateAcl = (key, value) =>
@@ -71,13 +75,13 @@ const SecurityConfigTab = ({
   const allowList = aclConfig.allow || [];
   const denyList = aclConfig.deny || [];
 
-  const addIP = (listKey, value, setter) => {
+  const addIP = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = aclConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateAcl(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeIP = (listKey, idx) => {
@@ -101,8 +105,7 @@ const SecurityConfigTab = ({
       { name: newPatternName.trim(), pattern: newPatternRegex.trim() },
     ];
     updatePrivacy("redact_patterns", updated);
-    setNewPatternName("");
-    setNewPatternRegex("");
+    type({ patternName: "", patternRegex: "" });
   };
 
   const removePattern = (idx) => {
@@ -122,13 +125,13 @@ const SecurityConfigTab = ({
   const toolAllow = toolConfig.allow || [];
   const toolDeny = toolConfig.deny || [];
 
-  const addTool = (listKey, value, setter) => {
+  const addTool = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = toolConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateTool(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeTool = (listKey, idx) => {
@@ -197,6 +200,13 @@ const SecurityConfigTab = ({
 
           {aclConfig.enabled && (
             <Stack spacing={2}>
+              {isOpenIpList(aclConfig) &&
+                !newAllowIP.trim() &&
+                !newDenyIP.trim() && (
+                  <Typography variant="s1" data-testid="ip-acl-open">
+                    {OPEN_IP_LIST_NOTE}
+                  </Typography>
+                )}
               <Typography variant="m3" component="h5">
                 Allow list
               </Typography>
@@ -225,11 +235,11 @@ const SecurityConfigTab = ({
                   size="small"
                   label="IP or CIDR"
                   value={newAllowIP}
-                  onChange={(e) => setNewAllowIP(e.target.value)}
+                  onChange={(e) => type({ allowIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("allow", newAllowIP, setNewAllowIP);
+                      addIP("allow", newAllowIP, "allowIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -237,7 +247,7 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("allow", newAllowIP, setNewAllowIP)}
+                  onClick={() => addIP("allow", newAllowIP, "allowIP")}
                 >
                   Add
                 </Button>
@@ -273,11 +283,11 @@ const SecurityConfigTab = ({
                   size="small"
                   label="IP or CIDR"
                   value={newDenyIP}
-                  onChange={(e) => setNewDenyIP(e.target.value)}
+                  onChange={(e) => type({ denyIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("deny", newDenyIP, setNewDenyIP);
+                      addIP("deny", newDenyIP, "denyIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -285,7 +295,7 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("deny", newDenyIP, setNewDenyIP)}
+                  onClick={() => addIP("deny", newDenyIP, "denyIP")}
                 >
                   Add
                 </Button>
@@ -444,14 +454,14 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Pattern name"
                 value={newPatternName}
-                onChange={(e) => setNewPatternName(e.target.value)}
+                onChange={(e) => type({ patternName: e.target.value })}
                 sx={{ width: 150 }}
               />
               <TextField
                 size="small"
                 label="Regex pattern"
                 value={newPatternRegex}
-                onChange={(e) => setNewPatternRegex(e.target.value)}
+                onChange={(e) => type({ patternRegex: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -595,11 +605,11 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Tool or function name"
                 value={newAllowTool}
-                onChange={(e) => setNewAllowTool(e.target.value)}
+                onChange={(e) => type({ allowTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("allow", newAllowTool, setNewAllowTool);
+                    addTool("allow", newAllowTool, "allowTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -607,7 +617,7 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("allow", newAllowTool, setNewAllowTool)}
+                onClick={() => addTool("allow", newAllowTool, "allowTool")}
               >
                 Add
               </Button>
@@ -639,11 +649,11 @@ const SecurityConfigTab = ({
                 size="small"
                 label="Tool or function name"
                 value={newDenyTool}
-                onChange={(e) => setNewDenyTool(e.target.value)}
+                onChange={(e) => type({ denyTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("deny", newDenyTool, setNewDenyTool);
+                    addTool("deny", newDenyTool, "denyTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -651,7 +661,7 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("deny", newDenyTool, setNewDenyTool)}
+                onClick={() => addTool("deny", newDenyTool, "denyTool")}
               >
                 Add
               </Button>

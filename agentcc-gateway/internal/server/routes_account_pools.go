@@ -690,8 +690,8 @@ const accountPoolReservationKey = "account_pool_reservation_id"
 // metaAccountPoolModel holds the asked model's key on the connected account, which a rate limit rests.
 const metaAccountPoolModel = "account_pool_model"
 
-// metaAccountPoolNextServed is set when the next call for the model, which rests on the account after a 429, is served elsewhere.
-const metaAccountPoolNextServed = "account_pool_next_served"
+// metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
+const metaAccountPoolWait = "account_pool_wait"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
 // caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
@@ -1258,8 +1258,16 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 			if status == http.StatusUnauthorized {
 				h.markAccountPoolReauth(accountID, own)
 			}
-			if status == http.StatusTooManyRequests && h.nextCallServed(ctx, rc) {
-				rc.Metadata[metaAccountPoolNextServed] = "true"
+			if status == http.StatusTooManyRequests {
+				// The next call is served by something else, or it is told how long the account
+				// rests: this one is told the same.
+				wait := time.Second
+				if !h.nextCallServed(ctx, rc) {
+					wait = time.Until(h.accountPoolMgr.Quota().RestUntil(accountID, accountpool.RestingModel(rc.Metadata[metaAccountPoolModel], err)))
+				}
+				if wait > 0 {
+					rc.Metadata[metaAccountPoolWait] = strconv.Itoa(int(math.Ceil(wait.Seconds())))
+				}
 			}
 		}
 		return

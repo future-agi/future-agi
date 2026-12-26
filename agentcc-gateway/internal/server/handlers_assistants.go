@@ -242,12 +242,12 @@ var withheldErrorBody = []byte(`{"error":{"message":"` + upstreamErrorWithheld +
 // provider did not follow, is answered the same way, with that status and the
 // code made from it, rather than passed on; with no such credential it is nil,
 // and the caller passes the answer on as it came.
-func withheldNativeFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+func withheldNativeFailure(rc *models.RequestContext, status int, body []byte, headers ...http.Header) *models.APIError {
 	if status >= http.StatusBadRequest {
 		if withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status) {
 			body = withheldErrorBody
 		}
-		return nativeProviderFailure(rc, status, body)
+		return nativeProviderFailure(rc, status, body, headers...)
 	}
 	if status >= http.StatusContinue && (status < http.StatusOK || status >= http.StatusMultipleChoices) &&
 		(withholdUpstreamError(rc, status, body) || withholdRemovedRequestSecrets(rc, status)) {

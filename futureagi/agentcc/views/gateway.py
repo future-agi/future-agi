@@ -118,6 +118,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     allow_server_removal,
+    changed_mcp_server_error,
     connector_server_removal,
     futureagi_checks,
     ip_acl_error,
@@ -166,6 +167,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
 )
+from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
@@ -340,6 +342,10 @@ GUARDRAIL_SETTINGS_REFUSED = (
 
 class _ServerNotFound(SettingsRefused):
     """remove-mcp-server names a server the active config does not hold."""
+
+
+class _ServerIdTaken(SettingsRefused):
+    """update-mcp-server is to add a server under an ID that is in use."""
 
 
 # Each AWS credential's names in the encrypted credentials, contract name
@@ -1816,6 +1822,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             shown=shown,
                             actor=request.user,
                         )
+                        if reason := changed_mcp_server_error(value, existing):
+                            raise SettingsRefused(reason)
                         # As remove-mcp-server does.
                         for server_id in sent_servers(existing):
                             if mcp_servers.get(server_id, "") is None:
@@ -3696,6 +3704,50 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
+        vs = (request.query_params.get("vs") or "").strip() or None
+        return self._mcp_list(
+            request, "tools", lambda client, org_id: client.mcp_tools(org_id, vs=vs)
+        )
+
+    def _mcp_gateway_failed(self, e, org, kind):
+        """The answer when the gateway did not serve the organization's ``kind``. The
+        error's own text can hold the gateway's internal address, so it stays out."""
+        if e.status_code == 404:
+            if e.error_code == "org_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "The gateway serves no MCP server of this organization.",
+                    code="org_not_found",
+                )
+            if e.error_code == "virtual_server_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "Virtual server not found.",
+                    code="virtual_server_not_found",
+                )
+            return self._gm.custom_error_response(
+                404,
+                "Gateway MCP is disabled.",
+                code="gateway_mcp_disabled",
+            )
+        logger.warning(
+            "mcp_gateway_unavailable",
+            kind=kind,
+            org_id=str(org.id),
+            status_code=e.status_code,
+            error_code=e.error_code,
+        )
+        status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
+        return self._gm.custom_error_response(
+            status_code,
+            f"Gateway MCP {kind} are currently unavailable.",
+            code=e.error_code,
+        )
+
+    def _mcp_list(self, request, kind, fetch):
+        """What the organization's own MCP servers list: ``kind`` is tools,
+        resources or prompts. ``fetch`` asks the gateway for one organization,
+        and an item of a server that is not in its config is left out here."""
         org = self._current_org(request)
         if not org:
             return self._gm.success_response([])
@@ -3712,51 +3764,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ):
             return self._gm.success_response([])
 
-        vs = (request.query_params.get("vs") or "").strip() or None
         try:
-            payload = get_gateway_client().mcp_tools(org_id=str(org.id), vs=vs)
+            payload = fetch(get_gateway_client(), str(org.id))
         except GatewayClientError as e:
-            if e.status_code == 404:
-                if e.error_code == "org_not_found":
-                    return self._gm.success_response([])
-                if e.error_code == "virtual_server_not_found":
-                    return self._gm.custom_error_response(
-                        404,
-                        "Virtual server not found.",
-                        code="virtual_server_not_found",
-                    )
-                return self._gm.custom_error_response(
-                    404,
-                    "Gateway MCP is disabled.",
-                    code="gateway_mcp_disabled",
-                )
-            logger.warning(
-                "mcp_tools_gateway_unavailable",
-                org_id=str(org.id),
-                status_code=e.status_code,
-                error_code=e.error_code,
-            )
-            status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
-            return self._gm.custom_error_response(
-                status_code,
-                "Gateway MCP tools are currently unavailable.",
-                code=e.error_code,
-            )
+            if e.status_code == 404 and e.error_code == "org_not_found":
+                return self._gm.success_response([])
+            return self._mcp_gateway_failed(e, org, kind)
 
         if isinstance(payload, dict):
-            raw_tools = payload.get("tools") or []
+            items = payload.get(kind) or []
         elif isinstance(payload, list):
-            raw_tools = payload
+            items = payload
         else:
-            raw_tools = []
-
-        tools = [
-            tool
-            for tool in raw_tools
-            if isinstance(tool, dict)
-            and (tool.get("server_id") or tool.get("server")) in servers
-        ]
-        return self._gm.success_response(tools)
+            items = []
+        return self._gm.success_response(
+            [
+                item
+                for item in items
+                if isinstance(item, dict)
+                and (item.get("server_id") or item.get("server")) in servers
+            ]
+        )
 
     @validated_request(
         query_serializer=GatewayMCPServedToolsQuerySerializer,
@@ -3827,20 +3855,32 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-server")
     def update_mcp_server(self, request, pk=None):
+        """Add a server, or replace the one with this ID.
+
+        With ``add_only`` it only adds: an ID that is in use answers 409 and
+        nothing is saved.
+        """
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
+            add_only = request.validated_data.get("add_only") is True
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
+                if add_only and server_id in (mcp_cfg.get("servers") or {}):
+                    raise _ServerIdTaken(
+                        f'A server with the ID "{server_id}" exists already. '
+                        "Choose another ID, or edit that server."
+                    )
                 if reason := mcp_server_id_error(
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
@@ -3871,12 +3911,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
-            new_config, synced = self._update_mcp_servers(
-                org,
-                updater,
-                user=request.user,
-                desc=f"Update MCP server {server_id}",
-            )
+            try:
+                new_config, synced = self._update_mcp_servers(
+                    org,
+                    updater,
+                    user=request.user,
+                    desc=f"{'Add' if add_only else 'Update'} MCP server {server_id}",
+                )
+            except _ServerIdTaken as taken:
+                return self._gm.custom_error_response(
+                    409, str(taken), code="mcp_server_exists"
+                )
             data = {
                 "server": server_id,
                 "action": "updated",
@@ -4041,7 +4086,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-resources")
     def mcp_resources(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "resources", lambda client, org_id: client.mcp_resources(org_id)
+        )
 
     @swagger_auto_schema(
         responses={
@@ -4050,7 +4097,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "prompts", lambda client, org_id: client.mcp_prompts(org_id)
+        )
 
     @validated_request(
         request_serializer=GatewayMCPResourceReadRequestSerializer,
@@ -4076,11 +4125,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             client = get_gateway_client()
             result = client.mcp_read_resource(org.id, uri)
-            return self._gm.success_response(result)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to read MCP resource from gateway."
-            )
+            return self._mcp_gateway_failed(e, org, "resources")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("read_mcp_resource_error", e)
 
@@ -4109,11 +4156,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         try:
             client = get_gateway_client()
             result = client.mcp_get_prompt(org.id, name, arguments)
-            return self._gm.success_response(result)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
         except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to render MCP prompt from gateway."
-            )
+            return self._mcp_gateway_failed(e, org, "prompts")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("get_mcp_prompt_error", e)
 
@@ -4208,6 +4253,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
 
         # After the commit: the removal of a replaced token has run then.

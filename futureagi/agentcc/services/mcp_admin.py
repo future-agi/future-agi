@@ -68,6 +68,13 @@ MCP_ACCESS_DEFAULT_DENY_MESSAGE = (
     "a virtual server that serves it as the organization default, or change the MCP access "
     "default through the org-config API."
 )
+# The same refusal for a resource or a prompt that a person opens in the console.
+MCP_ITEM_ACCESS_DEFAULT_DENY_MESSAGE = (
+    "This was refused: the organization's MCP access default (access.default) is Deny. "
+    "An Owner or Admin can change it to Allow in Gateway > Settings > Deny rules, or set a "
+    "virtual server that has this server as the organization default in Gateway > MCP > "
+    "Virtual servers."
+)
 # Try a tool on a tool its virtual server holds for an approval (the gateway's
 # approval_required): the admin's call asks for no approval, so the tool did
 # not run and nothing waits under MCP > Approvals for it.
@@ -424,6 +431,25 @@ def _run_answer(result: dict[str, Any]) -> dict[str, Any]:
             "guardrail_post",
             "server",
         }
+    }
+
+
+def with_access_refusal(result: Any) -> Any:
+    """The gateway's answer to reading a resource or a prompt, with the setting
+    named when an access rule hides an item that is there."""
+    rule = result.get("rule") if isinstance(result, dict) else None
+    if not rule or not isinstance(rule, str):
+        return result
+    if rule == "access.default":
+        return {
+            **result,
+            "code": MCP_ACCESS_DEFAULT_DENY,
+            "error": MCP_ITEM_ACCESS_DEFAULT_DENY_MESSAGE,
+        }
+    return {
+        **result,
+        "code": MCP_ACCESS_DENIED,
+        "error": f"An access rule of your organization refused this ({rule}).",
     }
 
 

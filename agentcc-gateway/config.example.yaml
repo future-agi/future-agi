@@ -13,7 +13,8 @@ server:
   # Bytes of request bodies in progress at once, so that many large bodies do
   # not use up the gateway's memory. A body that does not fit waits up to 30 s,
   # then gets 503 server_overloaded with Retry-After: 1. A larger single body
-  # runs when no other large one does. Unset, it follows the Go memory limit
+  # runs when no other large one does. A long list of short entries counts for
+  # more than its bytes. Unset, it follows the Go memory limit
   # (80% of the container's memory unless GOMEMLIMIT is set): (limit - 240 MiB)
   # / 7, at most 256 MiB, so 75 MiB with GOMEMLIMIT=768MiB. The limit of a
   # memory cache that is on is subtracted first. 0 = no limit, also none per
@@ -30,7 +31,8 @@ server:
   # takes at once: max_in_flight when set, else 1.5 times its default. The gateway
   # decodes one fewer than it has CPUs at once, at least one, so that the checks of
   # all other calls stay fast. The next body gets 503 server_overloaded with
-  # Retry-After: 1. 0 or less = no waiting, every body is decoded at once.
+  # Retry-After: 1. 0 or less = no waiting for a turn, every body is decoded at
+  # once; the limit of bytes above stays.
   # max_waiting_bodies: 512
   max_header_bytes: 1048576 # request header cap; 0 or unset = 1MB
   # max_in_flight: 1024 # concurrent requests, never exceeded; unset = 64 per CPU, at least 512, and 50% more for organizations below their share
@@ -615,10 +617,12 @@ managed:
 #   claude-sonnet-4-20250514: anthropic
 
 # Virtual API key authentication.
-# When enabled, all requests must include Authorization: Bearer sk-agentcc-xxx
-# Setting AGENTCC_INTERNAL_API_KEY in the environment turns this on automatically
-# and registers that key. Running with no key and no auth block leaves the
-# gateway open — only do that on a trusted, non-public network.
+# Enabled by default when auth.enabled is omitted: requests must include
+# Authorization: Bearer sk-agentcc-xxx. Setting AGENTCC_INTERNAL_API_KEY in
+# the environment also registers that key.
+# Upgrade note: existing installs that relied on unauthenticated access must
+# either configure auth.keys / control_plane or explicitly set
+# auth.enabled: false (or AGENTCC_AUTH_ENABLED=false) on a trusted network.
 # auth:
 #   enabled: true
 #   keys:
