@@ -14,6 +14,7 @@ import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { Box, ToggleButton, Typography } from "@mui/material";
 import { remarkHtmlAsText } from "./markdownModel";
+import ReadingBody from "./reading";
 
 const components = {
   a: ({ node: _n, href, children }) => (
@@ -40,9 +41,35 @@ components.img.propTypes = { node: PropTypes.any, alt: PropTypes.string };
 
 const REMARK = [remarkGfm, remarkHtmlAsText];
 const REHYPE = [rehypeSanitize];
+const NONE = [];
 
-/** The Markdown body only (no toggle). */
-export function MarkdownBody({ text }) {
+/**
+ * The Markdown body only (no toggle). `size="reading"` sets a whole message
+ * to be read (reading.jsx) where the default suits a comment. There,
+ * `plugins` are rehype plugins that run on the sanitized tree, and
+ * `extra` components for the elements they add; keep both the same between
+ * renders.
+ */
+export function MarkdownBody({
+  text,
+  size = "note",
+  lang,
+  plugins = NONE,
+  extra,
+}) {
+  if (size === "reading") {
+    return (
+      <ReadingBody
+        text={String(text ?? "")}
+        lang={lang}
+        remark={REMARK}
+        rehype={REHYPE}
+        components={components}
+        plugins={plugins}
+        extra={extra}
+      />
+    );
+  }
   return (
     <Box
       data-testid="safe-markdown"
@@ -87,7 +114,14 @@ export function MarkdownBody({ text }) {
   );
 }
 
-MarkdownBody.propTypes = { text: PropTypes.string };
+MarkdownBody.propTypes = {
+  text: PropTypes.string,
+  size: PropTypes.oneOf(["note", "reading"]),
+  // The text's language, where it is known.
+  lang: PropTypes.string,
+  plugins: PropTypes.array,
+  extra: PropTypes.object,
+};
 
 /** Markdown with a `Raw` toggle. */
 export default function SafeMarkdown({
