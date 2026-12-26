@@ -130,14 +130,25 @@ describe("the receipt of a payment", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the payment as the credit ledger and its download do", async () => {
+    await renderInvoices({ ...creditPayment, payment_id: "pi_1" });
+    expect(screen.queryByText(/pi_1/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Paid"));
+    expect(await screen.findByText("Payment ID pi_1")).toBeInTheDocument();
+  });
+
   it.each([
     [{ receipt_url: null }, 1],
     [{}, 0],
     [{ kind: undefined, receipt_url: null }, 0],
-  ])("says when a payment for credits has no receipt: %j", async (more, said) => {
-    await renderInvoices({ ...creditPayment, ...more });
-    expect(screen.queryAllByText("No receipt available")).toHaveLength(said);
-  });
+  ])(
+    "says when a payment for credits has no receipt: %j",
+    async (more, said) => {
+      await renderInvoices({ ...creditPayment, ...more });
+      expect(screen.queryAllByText("No receipt available")).toHaveLength(said);
+    },
+  );
 
   it.each([
     [0, "Dispute raised"],
