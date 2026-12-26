@@ -307,6 +307,32 @@ describe("one score", () => {
     );
   });
 
+  it("draws no trend through one day or two", () => {
+    const { unmount } = one(
+      thumbsReport({
+        window: {
+          start: "2026-11-19T00:00:00Z",
+          end: "2026-11-20T12:00:00Z",
+        },
+        trend: [],
+      }),
+    );
+    expect(screen.queryByTestId("score-day")).toBeNull();
+    expect(screen.queryByText(/day by day/)).toBeNull();
+    expect(screen.getAllByTestId("score-bar")).toHaveLength(2);
+    unmount();
+    one(
+      thumbsReport({
+        window: {
+          start: "2026-11-18T00:00:00Z",
+          end: "2026-11-20T12:00:00Z",
+        },
+        trend: [],
+      }),
+    );
+    expect(screen.getByText("Thumbs up, day by day")).toBeInTheDocument();
+  });
+
   it("writes at the end of the line what the last seven days say", () => {
     const report = thumbsReport();
     const last = (date, n, ratio) => ({

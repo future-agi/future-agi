@@ -8,7 +8,7 @@ import CompareScores from "./CompareScores";
 import OpenedItem from "./OpenedItem";
 import ScoreTrend from "./ScoreTrend";
 import Written from "./Written";
-import { scoreBars, trendSlots } from "./scoreBars";
+import { MIN_TREND_SLOTS, scoreBars, trendSlots } from "./scoreBars";
 import { markColor, quietMarkColor } from "./scoreColors";
 import { barAnswer, openLinks } from "./scoreLinks";
 import {
@@ -391,6 +391,8 @@ export default function OneScore({
     window,
     now,
   });
+  // One day or two are no trend: the answers get the width.
+  const hasTrend = trend.length >= MIN_TREND_SLOTS;
   const measure = measureName(distribution, details.headline.category);
   const isText = distribution.kind === "text";
   const others = comparable(details, labels, compareId);
@@ -430,18 +432,28 @@ export default function OneScore({
             ...line,
             gridTemplateColumns: {
               xs: "minmax(0, 1fr)",
-              md: "minmax(0, 5fr) minmax(0, 7fr)",
+              md: hasTrend
+                ? "minmax(0, 5fr) minmax(0, 7fr)"
+                : "minmax(0, 1fr)",
             },
           }}
         >
           <Box
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "1px",
-              // The last one takes the height the chart leaves.
-              "& > section:last-of-type": { flex: 1 },
-            }}
+            sx={
+              hasTrend
+                ? {
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "1px",
+                    // The last one takes the height the chart leaves.
+                    "& > section:last-of-type": { flex: 1 },
+                  }
+                : {
+                    ...line,
+                    gridTemplateColumns:
+                      "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+                  }
+            }
           >
             {!isText && (
               <Part
@@ -459,12 +471,14 @@ export default function OneScore({
               <Givers report={report} linksOf={linksOf} />
             </Part>
           </Box>
-          <Part
-            title={`${measure}, ${report.trend_step} by ${report.trend_step}`}
-            sx={{ display: "flex", flexDirection: "column" }}
-          >
-            <ScoreTrend report={{ ...report, trend }} linksOf={linksOf} />
-          </Part>
+          {hasTrend && (
+            <Part
+              title={`${measure}, ${report.trend_step} by ${report.trend_step}`}
+              sx={{ display: "flex", flexDirection: "column" }}
+            >
+              <ScoreTrend report={{ ...report, trend }} linksOf={linksOf} />
+            </Part>
+          )}
         </Box>
         {details.reviewers && canDiffer && (
           <Agreement projectId={projectId} report={report} />
