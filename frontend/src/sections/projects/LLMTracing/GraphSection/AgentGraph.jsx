@@ -1400,6 +1400,8 @@ const AgentGraphInner = ({
           if (
             node.data?.type !== "start" &&
             node.data?.type !== "end" &&
+            node.data?.type !== "aggregate" &&
+            !node.data?.is_aggregate &&
             onNodeClick
           ) {
             onNodeClick(node.data);

@@ -90,12 +90,15 @@ const SankeyChart = ({ layout, width, height, zoom, onNodeClick, theme }) => {
         </div>
       </div>
     );
+    const isAggregateNode =
+      Boolean(node?.is_aggregate) || node?.type === "aggregate";
+    const isClickable = Boolean(onNodeClick) && !isAggregateNode;
     nodeElements.push(
       <g
         key={id}
         className="agent-path-node"
-        style={{ cursor: onNodeClick ? "pointer" : "default" }}
-        onClick={() => onNodeClick?.(node)}
+        style={{ cursor: isClickable ? "pointer" : "default" }}
+        onClick={isClickable ? () => onNodeClick(node) : undefined}
       >
         <rect
           x={x - 4}
