@@ -45,6 +45,10 @@ describe("PII detection of phone numbers and IBANs of all countries", () => {
     expect(formToConfig(PII, fresh.fields)).toEqual({
       international_formats: true,
     });
+    // Off is no value, as in a rule from before the setting.
+    expect(
+      formToConfig(PII, { ...fresh.fields, international_formats: false }),
+    ).toEqual({});
     for (const config of [{}, { international_formats: false }, undefined]) {
       const stored = formValuesFor(PII, { action: "block", config }, actionOf);
       expect(stored.fields.international_formats).toBe(false);
