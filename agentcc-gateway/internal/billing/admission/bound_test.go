@@ -47,8 +47,12 @@ func TestPartOfAnUnknownTypeCountsAtLeastItsBytes(t *testing.T) {
 
 // onePage is the base64 of a PDF with one page and size bytes.
 func onePage(size int) string {
+	return onePageWithPrefix("", size)
+}
+
+func onePageWithPrefix(prefix string, size int) string {
 	const start, end = "%PDF-1.7\n1 0 obj\n<</Type/Page>>\nendobj\n%", "\nstartxref\n9\n%%EOF"
-	return base64.StdEncoding.EncodeToString([]byte(start + strings.Repeat("x", size-len(start+end)) + end))
+	return base64.StdEncoding.EncodeToString([]byte(prefix + start + strings.Repeat("x", size-len(prefix)-len(start+end)) + end))
 }
 
 // A file is held by its size only when the part carries the file and nothing
@@ -86,7 +90,7 @@ func TestFileInsideTheRequestIsHeldByItsSize(t *testing.T) {
 		{"a PDF without a type, with a text type", `{"type":"file","file":{"type":"text","file_data":"data:;base64,` + small + `"}}`, 4 * mediabound.PageTokens},
 		{"a PDF without a type, with an escaped comma", `{"type":"file","file":{"file_data":"data:;base64\u002c` + small + `"}}`, 4 * mediabound.PageTokens},
 		{"a large PDF without a type, with an escaped comma", `{"type":"file","file":{"media_type":"text/plain","file_data":"data:;base64\u002c` + b64("%PDF-1.4\n", 99_999) + `"}}`, 40 * mediabound.PageTokens},
-		{"a PDF without a type, with a leading byte", `{"type":"file","file":{"file_data":"data:;base64,` + b64(" %PDF-1.4\n", 9_000) + `"}}`, 4 * mediabound.PageTokens},
+		{"a PDF without a type, with a leading byte", `{"type":"file","file":{"file_data":"data:;base64,` + onePageWithPrefix(" ", 9_000) + `"}}`, 4 * mediabound.PageTokens},
 		{"a PDF without a type, with its label", `{"type":"file","file":{"file_data":"data:;base64,` + small + `","format":"application/pdf"}}`, 4 * mediabound.PageTokens},
 		{"text without a type, in base64", `{"type":"file","file":{"file_data":"data:;base64,` + b64("a", 300_000) + `"}}`, 300_000},
 		{"text without a type", `{"type":"file","file":{"file_data":"data:,` + strings.Repeat("7", 3_000) + `"}}`, 3_000},
