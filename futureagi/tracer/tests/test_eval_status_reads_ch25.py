@@ -274,3 +274,58 @@ def test_eval_status_result_and_detail_use_latest_live_candidate_on_ch25(
     assert scores[0]["bool_count"] == 1
     assert scores[0]["bool_score"] == 100.0
     assert scores[0]["pending_count"] == 0
+
+
+def test_trace_eval_scores_keep_latest_completed_choice_lists_on_ch25(
+    ch_client,
+    eval_table,
+):
+    trace_id = uuid.uuid4()
+    config_id = uuid.uuid4()
+    choice_id = uuid.uuid4()
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def row(row_id, str_list, error, version):
+        return (
+            row_id,
+            trace_id,
+            "span-choice",
+            config_id,
+            "span",
+            None,
+            None,
+            str_list,
+            None,
+            None,
+            error,
+            None,
+            "{}",
+            "completed",
+            None,
+            now,
+            now,
+            0,
+            version,
+        )
+
+    ch_client.execute(
+        f"INSERT INTO {eval_table} VALUES",
+        [
+            # Superseded version: dropped by LIMIT 1 BY id.
+            row(choice_id, '["stale"]', 0, 1),
+            row(choice_id, '["positive","neutral"]', 0, 2),
+            # Errored row: excluded by the completed-result guard.
+            row(uuid.uuid4(), '["broken"]', 1, 1),
+        ],
+    )
+
+    with override_settings(CH25_EVAL_LOGGER_TABLE=eval_table):
+        service = _service()
+        try:
+            scores = service.get_trace_eval_scores_ch([str(trace_id)], [str(config_id)])
+        finally:
+            service.ch_client.close()
+
+    assert len(scores) == 1
+    assert scores[0]["str_lists"] == ['["positive","neutral"]']
+    assert scores[0]["error_count"] == 1

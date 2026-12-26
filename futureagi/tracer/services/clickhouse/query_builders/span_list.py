@@ -51,6 +51,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     supports_span_filters,
     targets_span_filter_domain,
 )
+from tracer.services.clickhouse.query_builders.trace_list import (
+    per_choice_from_str_lists,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
     resolved_id_expr,
@@ -2762,35 +2765,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     result.setdefault(span_key, {})[config_id] = None
                 continue
 
-            # CHOICES eval: compute per-choice percentage across all
-            # non-errored eval rows for this (span, config) pair.
-            #
-            # ClickHouse stores ``output_str_list`` as ``String DEFAULT '[]'``,
-            # so non-CHOICES evals (Pass/Fail, score) come back as the string
-            # ``'[]'`` — truthy, slipping past the ``if not sl`` guard. Only
-            # treat entries with actual choice values as CHOICES data; empty
-            # inner lists must fall through to ``avg_score``/``pass_rate``.
-            parsed = []
-            for sl in str_lists:
-                if not sl:
-                    continue
-                if isinstance(sl, list):
-                    if sl:
-                        parsed.append([str(x) for x in sl])
-                elif isinstance(sl, str) and sl.startswith("["):
-                    try:
-                        p = _json.loads(sl)
-                        if isinstance(p, list) and p:
-                            parsed.append([str(x) for x in p])
-                    except _json.JSONDecodeError:
-                        continue
-            if parsed:
-                total = len(parsed)
-                counts: dict[str, int] = {}
-                for lst in parsed:
-                    for choice in set(lst):
-                        counts[choice] = counts.get(choice, 0) + 1
-                per_choice = {k: round(100.0 * v / total, 2) for k, v in counts.items()}
+            # CHOICES eval: per-choice percentage across all non-errored eval
+            # rows for this (span, config) pair; empty lists fall through to
+            # ``avg_score``/``pass_rate``.
+            per_choice = per_choice_from_str_lists(str_lists)
+            if per_choice:
                 result.setdefault(span_key, {})[config_id] = per_choice
                 continue
 

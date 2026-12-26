@@ -112,4 +112,22 @@ describe("EvaluationsContent (session trace card)", () => {
     expect(line).toHaveStyle({ color: p.text.secondary });
     expect(line).not.toHaveStyle({ color: SUCCESS });
   });
+
+  it("renders a choices eval's labels in the neutral color, not as a score", () => {
+    renderMetrics({
+      c6: {
+        score: ["positive", "neutral"],
+        name: "Sentiment",
+        explanation: null,
+      },
+      c7: { score: ["1"], name: "Rating", explanation: null },
+    });
+    expect(screen.getByText("Sentiment: positive, neutral")).toHaveStyle({
+      color: p.text.secondary,
+    });
+    const rating = screen.getByText("Rating: 1");
+    expect(rating).toHaveStyle({ color: p.text.secondary });
+    expect(rating).not.toHaveStyle({ color: DANGER });
+    expect(screen.queryByText("Rating: 1%")).not.toBeInTheDocument();
+  });
 });

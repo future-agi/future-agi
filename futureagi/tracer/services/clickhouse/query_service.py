@@ -1039,6 +1039,8 @@ class AnalyticsQueryService:
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS float_count,
                 countIf(output_bool IS NOT NULL AND error = 0 AND ifNull(output_str, '') != 'ERROR'
                     AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS bool_count,
+                groupArrayIf(output_str_list, error = 0 AND ifNull(output_str, '') != 'ERROR'
+                    AND status NOT IN ('pending', 'running', 'skipped', 'errored')) AS str_lists,
                 countIf(error = 1 OR ifNull(output_str, '') = 'ERROR' OR status = 'errored') AS error_count,
                 countIf(status = 'skipped') AS skipped_count,
                 countIf(status = 'running') AS running_count,
@@ -1052,6 +1054,7 @@ class AnalyticsQueryService:
                     eval_scan.output_float,
                     eval_scan.output_bool,
                     eval_scan.output_str,
+                    eval_scan.output_str_list,
                     eval_scan.error,
                     {lifecycle_projection},
                     {live_projection}
