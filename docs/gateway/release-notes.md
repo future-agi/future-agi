@@ -965,6 +965,8 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
   at once) is named as `tool_schema` in `x-agentcc-translation-drops`.
 - When Gemini refuses a request with such a schema, it goes out once more with the
   functions exactly as before, and for an hour at once.
+- The examples in a tool of a Messages client (`input_examples`) have a place in
+  Anthropic's own API only. Elsewhere the answer names `input_examples_unsupported`.
 - **Who notices:** agents with tools on Gemini and Vertex. A description that is longer
   now counts as input. **What to do:** nothing.
 
