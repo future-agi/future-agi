@@ -861,6 +861,7 @@ const ScopedOrgConfigEditor = ({
                 <BudgetsConfigTab
                   budgets={budgetsForSave}
                   gatewayId={gatewayId}
+                  waitingTags={gatewayConfigQuery.data?.waiting_tag_budgets}
                   admissionActive={admissionActive}
                   alertEntry={alertEntry}
                   onAlertEntryChange={setAlertEntry}

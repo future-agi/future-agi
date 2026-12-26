@@ -78,6 +78,12 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.provider_key_hint import KEY_HINT_FIELD
+from agentcc.services.request_tag_budgets import (
+    refuses_request_tags,
+    remember_older_gateway,
+    with_request_tags,
+    without_request_tags,
+)
 from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
@@ -2067,7 +2073,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False, with_upstream_key
         ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
-        "budgets": _transform_budgets(config.budgets),
+        "budgets": with_request_tags(config, _transform_budgets(config.budgets)),
         "cost_tracking": config.cost_tracking,
         "ip_acl": config.ip_acl,
         "alerting": _normalize_alerting(config.alerting),
@@ -2454,7 +2460,19 @@ def validate_org_config(config, *, stored_routing=None):
 def _set_org_config(client, org_id, config, payload):
     """Push payload and return whether the gateway applied it, not kept a newer
     config of the org."""
-    answer = client.set_org_config(org_id, payload)
+    plain = without_request_tags(payload)
+    older = False
+    try:
+        answer = client.set_org_config(org_id, payload)
+    except GatewayClientError as e:
+        if plain is None or not refuses_request_tags(e):
+            raise
+        # A gateway of the release before refuses the whole config for a name that it
+        # does not know. Its tag budgets hold what they held before.
+        answer, older = client.set_org_config(org_id, plain), True
+        logger.info("gateway_does_not_count_request_tags", org_id=org_id)
+    if plain is not None:
+        remember_older_gateway(org_id, older)
     # A gateway from before this field leaves it out: it counts as applied.
     if isinstance(answer, dict) and answer.get("applied") is False:
         logger.warning("config_push_not_applied", org_id=org_id, version=config.version)
