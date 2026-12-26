@@ -15,12 +15,15 @@ package keyscope
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
+	"github.com/futureagi/agentcc-gateway/internal/capability"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -31,9 +34,9 @@ import (
 // authenticated, and before RBAC (30), the cache (35) and every budget.
 const Priority = 21
 
-// PostPriority records the call's cost right after the cost plugin (post 1)
-// prices it.
-const PostPriority = 2
+// PostPriority records the call's cost after credits (510) has settled the call:
+// credits can replace the cost plugin's price, or let the call wait for its cost.
+const PostPriority = 512
 
 // Plugin is the scoped-key pipeline plugin.
 type Plugin struct {
@@ -42,6 +45,8 @@ type Plugin struct {
 	reporter atomic.Pointer[ks.Reporter]
 	now      func() time.Time
 }
+
+var _ finalcost.Booker = (*Plugin)(nil)
 
 // New returns the plugin over the gateway's key store and a spend store.
 func New(keys *auth.KeyStore, spend *ks.Spend) *Plugin {
@@ -108,7 +113,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 // ProcessResponse adds the call's cost to a budgeted key's spend, whatever
 // the call's outcome: a failed call the cost plugin priced was paid for.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if rc.Flags.CacheHit {
+	if rc.Flags.CacheHit || rc.Billing.WaitsForCost {
+		return pipeline.ResultContinue()
+	}
+	// A search, OCR or similar call has its cost on rc by now. A key's budget does not
+	// count these calls.
+	if _, ok := capability.CallOf(rc); ok {
 		return pipeline.ResultContinue()
 	}
 	key, metadata := p.key(rc)
@@ -125,6 +135,44 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 	p.spend.Record(metadata["org_id"], key.ID, b, int64(math.Round(cost*1_000_000)), p.now())
 	return pipeline.ResultContinue()
+}
+
+// booking names the key of a call that waits for its cost.
+type booking struct {
+	KeyID string `json:"key_id"`
+}
+
+// Booking implements finalcost.Booker.
+func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
+	key, metadata := p.key(rc)
+	if key == nil {
+		return nil, nil
+	}
+	if _, ok := ks.ParseBudget(metadata); !ok {
+		return nil, nil
+	}
+	return json.Marshal(booking{KeyID: key.ID})
+}
+
+// Keep implements finalcost.Booker: a key's budget holds nothing for a call.
+func (p *Plugin) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
+
+// Book implements finalcost.Booker: it adds the cost to the spend of the key's budget
+// as that is now.
+func (p *Plugin) Book(_ context.Context, raw json.RawMessage, micros int64) error {
+	var b booking
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return err
+	}
+	key := p.keys.Get(b.KeyID)
+	if key == nil {
+		return nil // deleted while the call waited
+	}
+	metadata := p.keys.MetadataOf(key)
+	if budget, ok := ks.ParseBudget(metadata); ok {
+		p.spend.Record(metadata["org_id"], key.ID, budget, micros, p.now())
+	}
+	return nil
 }
 
 func (p *Plugin) report(keyID, code string, rc *models.RequestContext) {
