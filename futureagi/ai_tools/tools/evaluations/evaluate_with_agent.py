@@ -10,6 +10,7 @@ from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
+from evaluations.usage_step import single_run_event_id
 
 
 class EvaluateWithAgentInput(PydanticBaseModel):
@@ -304,6 +305,7 @@ def _charge_ai_credits(
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
             UsageEvent(
+                event_id=single_run_event_id(),
                 org_id=org_id,
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
