@@ -107,17 +107,19 @@ check the numbers that your program sends: they count now for each new key.
   `output_format`, `moderation`, `instructions`, `chunking_strategy`,
   `known_speaker_names[]`, `include[]` and others. Before, they were left out
   without a word.
-- **No provider's refusal of an option costs a call that it answers without it.** When it
-  refuses the request with 400 or 422, it is asked again: first without the option that it
-  names, if it names one, and then without any.
+- **A provider's refusal of an option with 400 or 422 does not cost a call that it answers
+  without it.** It is asked again: first without the option that it names, if it names one,
+  and then without any. A refusal for the content of a prompt or a picture is not asked
+  again.
 - They stay out for a provider of another API, such as Gemini or Deepgram. The response
-  header `x-agentcc-translation-drops` names every field that was left out.
+  header `x-agentcc-translation-drops` names the fields that were left out.
 - The gateway's own fields, `session_id` and `agent` and `omega` in `metadata`, are not
-  sent on, as on chat.
+  sent on, as on chat. In a form that holds for `metadata[agent][run_id]` too.
 - Guardrails read the free texts among the options that are sent, such as `instructions`,
   `negative_prompt` and `hotwords`, and rewrite them where the provider reads them. A
-  setting such as `webp` or `low` is not read. Rules on the length, the language and the
-  topic of a request judge its prompt or input alone, as before.
+  setting such as `webp` or `low` is not read, nor is a picture or a sound in base64. Rules
+  on the length, the language and the topic of a request judge its prompt or input alone,
+  as before.
 - A picture with `stream: true` is answered with the events of the API
   (`image_generation.completed`), made when the whole answer is there. Before, the answer
   was one JSON object, which the client libraries read as a stream without events.
@@ -125,8 +127,8 @@ check the numbers that your program sends: they count now for each new key.
 - A transcript with `stream: true` is answered with events too (`transcript.text.delta`,
   `transcript.text.done`, and `transcript.text.segment` for one with speakers) when they
   carry all of it. One with the times of its words, segments, its language or log
-  probabilities, one as text, `srt` or `vtt`, and each of `whisper-1` is answered whole,
-  as before.
+  probabilities, one as text, `srt` or `vtt`, and each of a model with `whisper` in its
+  name is answered whole, as before.
 - `/v1/audio/speech/stream` packs the sound in pieces of its own, so `stream_format` is
   left out there.
 
@@ -137,9 +139,9 @@ Proof: `TestMediaOptionsReachTheProvider`, `TestAMediaCallIsNotRefusedForItsOpti
 
 **Who notices:** programs that send such options: they work now, and an option can
 change what the provider charges on the organization's own key. Organizations with
-guardrails: a blocked word in an option such as `instructions` refuses the call. **What to
-do:** a program that sends `stream: true` with a picture and reads the answer as one JSON
-object leaves `stream` out.
+guardrails: such options are sent and checked now, so a blocked word in an option such as
+`instructions` refuses the call. **What to do:** a program that sends `stream: true` with a
+picture or a transcript and reads the answer as one JSON object leaves `stream` out.
 
 ### The key self-check says what the key's budget has spent
 

@@ -36,7 +36,8 @@ const (
 // refuses, and names it as names says.
 type mediaVendor struct {
 	refuses []string
-	names   string // "param", "message" or nothing
+	names   string // "param", "message", "option" or nothing
+	code    string
 	status  int
 	answers string // in place of the usual answer
 	calls   []map[string]string
@@ -68,11 +69,13 @@ func (v *mediaVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch v.names {
 			case "param":
 				param = fmt.Sprintf("%q", strings.TrimSuffix(refused, "[]"))
+			case "option":
+				param = fmt.Sprintf("%q", refused[:strings.IndexByte(refused, '[')])
 			case "message":
 				message += ": '" + refused + "'"
 			}
 			w.WriteHeader(v.status)
-			fmt.Fprintf(w, `{"error":{"message":%q,"type":"invalid_request_error","param":%s}}`, message, param)
+			fmt.Fprintf(w, `{"error":{"message":%q,"type":"invalid_request_error","param":%s,"code":%q}}`, message, param, v.code)
 			return
 		}
 	}
@@ -190,9 +193,6 @@ func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 			{"429", "param", names[:1], http.StatusTooManyRequests, 1, 0, nil},
 			{"500", "param", names[:1], http.StatusInternalServerError, 1, 0, nil},
 		} {
-			if how.names == "message" && strings.HasSuffix(names[1], "[]") {
-				how.left = names // no word of a message
-			}
 			t.Run(tc.name+"/"+how.name, func(t *testing.T) {
 				vendor := &mediaVendor{refuses: how.refuses, names: how.names, status: how.status}
 				srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
@@ -214,6 +214,44 @@ func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 					t.Errorf("the answer names %q, want %q", drops, how.left)
 				}
 			})
+		}
+	}
+}
+
+// A client writes an option of a form in parts, and the provider names all of it.
+func TestAnOptionInPartsIsLeftOutWhole(t *testing.T) {
+	parts := map[string]any{"chunking_strategy[type]": "server_vad", "chunking_strategy[threshold]": "0.5"}
+	for _, tc := range []struct {
+		names  string
+		others map[string]any
+		last   map[string]string
+		calls  int
+	}{
+		{"option", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
+		{"param", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
+		{"message", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
+		{"option", nil, map[string]string{}, 2},
+	} {
+		vendor := &mediaVendor{refuses: []string{"chunking_strategy[type]", "chunking_strategy[threshold]"}, names: tc.names, status: http.StatusBadRequest}
+		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		w := sendMedia(t, srv, "/v1/audio/transcriptions", mediaFields(parts, tc.others))
+		if w.Code != http.StatusOK || len(vendor.calls) != tc.calls || !maps.Equal(vendor.calls[len(vendor.calls)-1], tc.last) {
+			t.Errorf("named by its %s: %d, the provider got %v", tc.names, w.Code, vendor.calls)
+		}
+		if left := w.Header().Get("x-agentcc-translation-drops"); left != "chunking_strategy[threshold],chunking_strategy[type]" {
+			t.Errorf("named by its %s: left out %q", tc.names, left)
+		}
+	}
+}
+
+// A refusal of the content is the answer: without its options the request says the same.
+func TestARefusalOfTheContentIsNotAskedAgain(t *testing.T) {
+	for code, calls := range map[string]int{"moderation_blocked": 1, "content_policy_violation": 1, "content_filter": 1, "contentFilter": 1, "unknown_parameter": 2} {
+		vendor := &mediaVendor{refuses: []string{"all"}, names: "message", code: code, status: http.StatusBadRequest}
+		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		w := sendMedia(t, srv, "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "moderation": "low"}))
+		if w.Code != http.StatusBadRequest || len(vendor.calls) != calls {
+			t.Errorf("%s: %d after %d calls, want %d", code, w.Code, len(vendor.calls), calls)
 		}
 	}
 }
@@ -252,6 +290,11 @@ func TestAMediaCallThatAsksForAStreamGetsEvents(t *testing.T) {
 		&models.TranscriptionResponse{Body: []byte(`{"text":"a b","segments":[{"id":"s0","speaker":"Ada","text":"a"},{"id":"s1","speaker":"Ben","text":"b"}]}`)})
 	if len(speakers) != 3 || speakers[1]["speaker"] != "Ben" || speakers[1]["type"] != "transcript.text.segment" || speakers[2]["type"] != "transcript.text.done" {
 		t.Errorf("events of a transcript with speakers: %v", speakers)
+	}
+	for model, events := range map[string]int{"gpt-4o-transcribe": 2, "az-Whisper": 0, "whisper-large-v3": 0} {
+		if got := transcriptEvents(&models.TranscriptionRequest{Model: model}, &models.TranscriptionResponse{Body: []byte(aTranscript)}); len(got) != events {
+			t.Errorf("%s: %v", model, got)
+		}
 	}
 }
 
@@ -322,6 +365,39 @@ func TestTheGatewaysOwnFieldsStayHere(t *testing.T) {
 		if sendMedia(t, srv, tc.path, fields); len(vendor.calls) != 2 || len(vendor.calls[1]) != 0 {
 			t.Errorf("%s: the provider got %v", tc.name, vendor.calls)
 		}
+	}
+}
+
+// Nor does it when a client writes them in other letters, or one field of a form for each
+// value, as the vendor's libraries do.
+func TestTheGatewaysOwnFieldsStayHereInEveryForm(t *testing.T) {
+	const own = `{"agent":{"run_id":"run-77"},"team":"blue"}`
+	for _, tc := range mediaRequests {
+		vendor := &mediaVendor{}
+		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		fields, want := mediaFields(tc.basic, map[string]any{"Session_ID": "s-9", "Metadata": json.RawMessage(own)}), map[string]string{"Metadata": `{"team":"blue"}`}
+		if strings.HasSuffix(tc.path, "transcriptions") {
+			fields["Metadata"] = own
+			for _, name := range []string{"metadata[agent][run_id]", "metadata[omega][run_id]", "METADATA[Agent][x]", "metadata[agent]", "metadata.agent", "metadata.omega.step", "metadata.agent[run_id]"} {
+				fields[name] = "own"
+			}
+			for _, name := range []string{"metadata[team]", "metadata[agents]", "metadata.agents", "metadata[session]", "session_ids"} {
+				fields[name], want[name] = "theirs", "theirs"
+			}
+		}
+		if w := sendMedia(t, srv, tc.path, fields); len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], want) {
+			t.Errorf("%s: %d, the provider got %v, want %v", tc.name, w.Code, vendor.calls, want)
+		}
+	}
+}
+
+// Metadata of the gateway's own alone is no option.
+func TestOwnMetadataAloneIsNoOption(t *testing.T) {
+	const own = `{"agent":{"run_id":"run-77"}}`
+	form := formOptionsFor(optionsProvider{takes: true}, models.FormOptions{"Metadata": {own, own}, "metadata": {own}}, nil)
+	options := optionsFor(optionsProvider{takes: true}, models.MediaOptions{"Metadata": json.RawMessage(own)}, nil)
+	if len(form) != 0 || len(options) != 0 {
+		t.Errorf("kept %v and %v", form, options)
 	}
 }
 

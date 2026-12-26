@@ -17,6 +17,12 @@ import (
 // no text. An option that a provider reads as text is always read.
 func TestSettingsAreNoTexts(t *testing.T) {
 	sound := base64.StdEncoding.EncodeToString([]byte("RIFF some sound"))
+	noise := make([]byte, 3000)
+	for i := range noise {
+		noise[i] = byte(i * i >> 3)
+	}
+	sample := base64.StdEncoding.EncodeToString(noise)
+	together := strings.Repeat("sayitslowlynow", 100)
 	for option, want := range map[string][]string{
 		`"output_format":"webp"`: nil, `"size":"1024x1536"`: nil, `"seed":7`: nil, `"moderation":"low"`: nil, `"aspect":"16:9"`: nil, `"x":""`: nil,
 		`"note":"say it slowly"`: {"say it slowly"}, `"note":"alice@example.com"`: {"alice@example.com"}, `"note":"123-45-6789"`: {"123-45-6789"},
@@ -25,6 +31,23 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"instructions":"Sing"`:                                   {"Sing"},
 		`"x":{"b":[1,{"instructions":"low"}],"a":"low"}`:          {"low"},
 		`"x":{"a name of words":1}`:                               {"a name of words"},
+		`"x":{"silence_duration_ms":1,"top_k":2,"a.b":3}`:         nil,
+		`"x":{"123-45-6789":1,"say-it-slowly-now":2}`:             {"123-45-6789", "say-it-slowly-now"},
+		`"x":{"AKIA0123456789ABCDEF":"low"}`:                      {"AKIA0123456789ABCDEF"},
+		`"say-it-slowly-now":1`:                                   {"say-it-slowly-now"},
+		`"hotwords":[{"word":"Ada","boost":2}]`:                   {"boost", "word", "Ada"},
+		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                 {"Ada", "like", "Eda"},
+		`"voice_sample":"` + sample + `"`:                         nil,
+		`"voice_sample":["` + sample[:1000] + `"]`:                nil,
+		`"voice_sample":"` + sample[:996] + `"`:                   {sample[:996]},
+		`"voice_sample":"` + sample + `\n"`:                       {sample + "\n"},
+		`"voice_sample":"` + sample + `."`:                        {sample + "."},
+		`"voice_sample":"` + together + `"`:                       {together},
+		`"voice_sample":"` + together + `+1"`:                     {together + "+1"},
+		`"voice_sample":"` + strings.ToUpper(together) + `+1"`:    {strings.ToUpper(together) + "+1"},
+		`"voice_sample":"` + together + `Now1"`:                   {together + "Now1"},
+		`"voice_sample":"` + together + `Now+"`:                   {together + "Now+"},
+		`"instructions":"` + sample + `"`:                         {sample},
 		`"voice_sample":"data:audio/wav;base64,` + sound + `"`:    nil,
 		`"voice_sample":"data:image/png;base64,QUJD"`:             nil,
 		`"voice_sample":"data:audio/wav;base64,QUI"`:              nil,
@@ -53,16 +76,16 @@ func TestSettingsAreNoTexts(t *testing.T) {
 			t.Errorf("%s: %q, want %q", option, got, want)
 		}
 	}
-	form := &models.TranscriptionRequest{Options: models.FormOptions{"hotwords[]": {"Ada"}, "language_hint": {"en"}, "note": {"say it", "low"}}}
+	form := &models.TranscriptionRequest{Options: models.FormOptions{"hotwords[]": {"Ada"}, "language_hint": {"en"}, "note": {"say it", "low"}, "hotwords[0][word]": {"Ben"}, "chunking_strategy[silence_duration_ms]": {"200"}, "x[123-45-6789]": {"1"}}}
 	fields, _ := Transcription(form).read()
 	var got []string
 	for _, field := range fields[1:] {
 		got = append(got, field.Text)
 	}
-	if !slices.Equal(got, []string{"Ada", "say it"}) {
+	if !slices.Equal(got, []string{"Ben", "Ada", "say it", "x[123-45-6789]"}) {
 		t.Errorf("a form: %q", got)
 	}
-	if fields[2].Set("sing it"); form.Options["note"][0] != "sing it" || form.Options["note"][1] != "low" {
+	if fields[3].Set("sing it"); form.Options["note"][0] != "sing it" || form.Options["note"][1] != "low" {
 		t.Errorf("a rewrite: %v", form.Options)
 	}
 }

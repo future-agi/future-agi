@@ -28,16 +28,22 @@ func optionsFor(p providers.Provider, options models.MediaOptions, leftOut *[]st
 
 // formOptionsFor is optionsFor for a form.
 func formOptionsFor(p providers.Provider, options models.FormOptions, leftOut *[]string) models.FormOptions {
-	delete(options, "session_id")
-	var metadata []string
-	for _, value := range options["metadata"] {
-		own := models.MediaOptions{"metadata": json.RawMessage(value)}
-		if stripOwnFields(own); own["metadata"] != nil {
-			metadata = append(metadata, string(own["metadata"]))
+	for name, values := range options {
+		switch {
+		case ownFormField.MatchString(name):
+			delete(options, name)
+		case strings.EqualFold(name, "metadata"):
+			var kept []string
+			for _, value := range values {
+				own := models.MediaOptions{name: json.RawMessage(value)}
+				if stripOwnFields(own); own[name] != nil {
+					kept = append(kept, string(own[name]))
+				}
+			}
+			if options[name] = kept; kept == nil {
+				delete(options, name)
+			}
 		}
-	}
-	if delete(options, "metadata"); metadata != nil {
-		options["metadata"] = metadata
 	}
 	if !takesMediaOptions(p) {
 		*leftOut = append(*leftOut, options.Names()...)
@@ -46,9 +52,23 @@ func formOptionsFor(p providers.Provider, options models.FormOptions, leftOut *[
 	return options
 }
 
+// ownFormField is a field of the gateway's own in a form, where a client writes one for
+// each value: metadata[agent][run_id].
+var ownFormField = regexp.MustCompile(`(?i)^(?:session_id$|metadata(?:\[(?:agent|omega)\]|\.(?:agent|omega)(?:$|[.\[])))`)
+
 func stripOwnFields(options models.MediaOptions) {
-	delete(options, "session_id")
-	stripAgentMetadata(&models.ChatCompletionRequest{Extra: options})
+	for name, value := range options {
+		switch {
+		case strings.EqualFold(name, "session_id"):
+			delete(options, name)
+		case strings.EqualFold(name, "metadata"):
+			own := map[string]json.RawMessage{"metadata": value}
+			stripAgentMetadata(&models.ChatCompletionRequest{Extra: own})
+			if options[name] = own["metadata"]; own["metadata"] == nil {
+				delete(options, name)
+			}
+		}
+	}
 }
 
 func takesMediaOptions(p providers.Provider) bool {
@@ -58,19 +78,18 @@ func takesMediaOptions(p providers.Provider) bool {
 
 // sendWithOptions makes a picture or sound call with the options that the gateway does
 // not know (names), where p takes them. They are left out, as all of them were before
-// the gateway sent any, on credits, whose price does not count them, and for a provider
-// of another API. A provider that refuses the request is asked once more without the one
-// option that it names, when it names one, and then without any, so that no option costs
-// a call that is answered without it. left is what the call did not carry, with leftOut
-// (nameLeftOut).
+// the gateway sent any, on Future AGI credits and for a provider of another API. A
+// provider that refuses the request is asked once more without the one option that it
+// names, when it names one, and then without any. left is what the call did not carry,
+// with leftOut (nameLeftOut).
 func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, names, leftOut []string, call func(names []string) (T, error)) (answer T, left []string, err error) {
 	sent := names
 	if !takesMediaOptions(p) || credentialType(rc) == models.CredentialManaged {
 		sent = nil
 	}
 	answer, err = call(sent)
-	if refused, named := refusedRequest(err, sent); refused && len(sent) > 1 && named != "" {
-		sent = slices.DeleteFunc(slices.Clone(sent), func(name string) bool { return name == named })
+	if refused, named := refusedRequest(err, sent); refused && named != "" {
+		sent = slices.DeleteFunc(slices.Clone(sent), func(name string) bool { return optionOf(name) == named })
 		answer, err = call(sent)
 	}
 	if refused, _ := refusedRequest(err, sent); refused && len(sent) > 0 {
@@ -106,8 +125,21 @@ func nameLeftOut(rc *models.RequestContext, names []string) {
 	}
 }
 
+// optionOf is the option that name is a part of. A form has a field for each part, and a
+// provider can name a place in an option: chunking_strategy[type], include[0].
+func optionOf(name string) string {
+	if end := strings.IndexAny(name, ".["); end > 0 {
+		return name[:end]
+	}
+	return name
+}
+
+// contentCodes are those of a refusal of what the caller wrote, or of the picture that
+// came of it. No other form of the request changes it.
+var contentCodes = []string{"moderation_blocked", "content_policy_violation", "content_filter", "contentFilter", "ResponsibleAIPolicyViolation"}
+
 // refusedRequest reports whether err is a provider's refusal of the request itself, and
-// which of names it is about, when the provider names one.
+// which option of names it is about, when the provider names one.
 func refusedRequest(err error, names []string) (refused bool, named string) {
 	var apiErr *models.APIError
 	if !errors.As(err, &apiErr) {
@@ -117,20 +149,21 @@ func refusedRequest(err error, names []string) (refused bool, named string) {
 	if status == 0 {
 		status = apiErr.UpstreamStatus
 	}
-	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity ||
+		slices.ContainsFunc(contentCodes, func(code string) bool { return strings.EqualFold(code, apiErr.Code) }) {
 		return false, ""
 	}
-	if param := apiErr.ProviderParam; param != "" {
-		param = strings.TrimSuffix(param, "[]")
-		for _, name := range names { // the field, or a place in it: metadata.team, include[0]
-			if rest, ok := strings.CutPrefix(param, strings.TrimSuffix(name, "[]")); ok && (rest == "" || rest[0] == '.' || rest[0] == '[') {
-				return true, name
-			}
+	isOption := func(option string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return optionOf(name) == option })
+	}
+	if apiErr.ProviderParam != "" {
+		if named = optionOf(apiErr.ProviderParam); !isOption(named) {
+			named = ""
 		}
-		return true, ""
+		return true, named
 	}
 	for _, word := range optionWord.FindAllString(apiErr.Message, -1) {
-		if slices.Contains(names, word) && word != named {
+		if isOption(word) && word != named {
 			if named != "" {
 				return true, "" // two of them: which one is not said
 			}
@@ -215,11 +248,11 @@ var (
 
 // transcriptEvents is the events of the transcript that req asked for: its segments when
 // it names the speakers, else its text, and then the end. It is nil when the events would
-// not carry all of the transcript, such as the times of its words, and for whisper-1,
-// which has no stream: the vendor ignores stream there. Such a transcript is answered as
-// it is.
+// not carry all of the transcript, such as the times of its words, and for whisper, under
+// any name, which has no stream: the vendor ignores stream there. Such a transcript is
+// answered as it is.
 func transcriptEvents(req *models.TranscriptionRequest, resp *models.TranscriptionResponse) []map[string]any {
-	if req.Model[strings.LastIndexByte(req.Model, '/')+1:] == "whisper-1" || req.ResponseFormat == "verbose_json" {
+	if strings.Contains(strings.ToLower(req.Model), "whisper") || req.ResponseFormat == "verbose_json" {
 		return nil
 	}
 	var fields map[string]json.RawMessage
