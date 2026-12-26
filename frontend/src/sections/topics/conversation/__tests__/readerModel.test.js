@@ -389,6 +389,21 @@ describe("what the page checks itself", () => {
     expect(namedLines(model, model.broken, other)).toEqual([]);
   });
 
+  it("takes no line numbers from a log that counts them", () => {
+    const log = code.map((line, k) => `app.py: line ${k + 1}: ${line}`);
+    const talk = (ask) =>
+      read(
+        answer([
+          said(1, "user", ask),
+          said(1, "agent", fence(code), { broke: true }),
+        ]),
+      );
+    const few = talk(log.slice(2, 4).join("\n"));
+    expect(namedLines(few, few.broken, code)).toEqual([3, 4]);
+    const many = talk(log.join("\n"));
+    expect(namedLines(many, many.broken, code)).toEqual([]);
+  });
+
   it("sets code a user pasted as code", () => {
     const model = again(code);
     const text = `I get this\n${code.slice(3, 7).join("\n")}\nwhy?`;

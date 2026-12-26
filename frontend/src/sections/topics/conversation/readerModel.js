@@ -613,6 +613,8 @@ export function pastedCode(model, text) {
   return [from, Math.min(text.length, to + 1)];
 }
 
+const MOST_NAMED = 10;
+
 /**
  * The lines of a piece of code the user named in the message right before
  * ("line 33"). The number belongs to the code they ran: it is taken over only
@@ -628,7 +630,10 @@ export function namedLines(model, message, lines) {
     .at(-1);
   if (!ask || ask.x !== message.x) return [];
   const said = [...ask.text.matchAll(/\blines? (\d{1,6})\b/gi)];
-  return [...new Set(said.map((m) => Number(m[1])))]
+  const numbers = [...new Set(said.map((m) => Number(m[1])))];
+  // A log or a linter's output counts lines, it names none.
+  if (numbers.length > MOST_NAMED) return [];
+  return numbers
     .filter(
       (n) =>
         n >= 1 &&
