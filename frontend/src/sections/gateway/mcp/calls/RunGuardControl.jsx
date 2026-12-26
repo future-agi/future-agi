@@ -83,7 +83,7 @@ function runGuardError(error, runId, outcome) {
   const status = statusOf(error);
   if (status === 403) return apiMessage(error) || RUN_GUARD_ADMIN_ONLY;
   if (status === 404)
-    return `No tool call in this organization belongs to run ${runId}.`;
+    return `No tool call in this organization belongs to run ${runId}, and no model call of the last 7 days.`;
   if (outcome) {
     const detail = apiMessage(error);
     const refused = `The run was not ${outcome}.`;
@@ -101,7 +101,7 @@ function runGuardError(error, runId, outcome) {
 const isGuard = (value) =>
   Boolean(value) && typeof value === "object" && "stopped" in value;
 
-// One run's guard on MCP > Tool calls: Running, Paused (the calls its
+// One run's guard on MCP > Tool calls and on the run's own page: Running, Paused (the calls its
 // envelope allows are used) or Stopped (with the reason), and Stop (after a
 // confirmation) and Resume, which clears the stop and gives the run a fresh
 // call allowance. Owner or Admin only; others see the actions disabled and

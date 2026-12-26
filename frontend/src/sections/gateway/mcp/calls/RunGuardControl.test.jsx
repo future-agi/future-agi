@@ -101,7 +101,7 @@ describe("RunGuardControl state", () => {
     routeGuard(httpError(404, { detail: "Not found." }));
     renderMcp(<RunGuardControl runId={RUN} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "No tool call in this organization belongs to run run-7.",
+      "No tool call in this organization belongs to run run-7, and no model call of the last 7 days.",
     );
   });
 
@@ -239,7 +239,7 @@ describe("RunGuardControl for an Owner or Admin", () => {
     [
       404,
       { detail: "Not found." },
-      "No tool call in this organization belongs to run run-7.",
+      "No tool call in this organization belongs to run run-7, and no model call of the last 7 days.",
     ],
     [
       502,

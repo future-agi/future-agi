@@ -213,7 +213,7 @@ describe("RunGuardControl when a write is definitely refused", () => {
         result: "Run not found in this organization.",
         code: "not_found",
       },
-      "No tool call in this organization belongs to run run-7.",
+      "No tool call in this organization belongs to run run-7, and no model call of the last 7 days.",
     ],
     [409, {}, "The run was not stopped."],
   ])(

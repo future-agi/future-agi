@@ -7,6 +7,23 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An agent run that has called only models can be stopped
+
+- Stop and Resume now take a run by its model calls too. Before, they answered 404
+  "Run not found" until the run had called a tool, and the run went on. This holds
+  for `/agentcc/mcp/runs/<run id or budget scope>/guard/`, `/stop/` and `/resume/`
+  and for the Call log page.
+- A run that has called no tool is looked for in the request logs of the last seven
+  days. A request stands there a few seconds after it ended.
+- The run's own page (AI Gateway > Runs) has Stop run and Resume run, for an Owner or
+  Admin, up to seven days after its last request.
+
+Proof: `test_a_run_that_has_called_only_models_is_stopped_and_resumed`,
+`test_a_model_call_makes_a_run_only_for_its_organization_and_period`, and the flow
+GW-E2E-083.
+
+**Who notices:** Owners and Admins who stop a run. **What to do:** nothing.
+
 ### A changed gateway key takes effect on every gateway
 
 - Where several gateways, or one with Redis, serve an install, a gateway leaves a copy

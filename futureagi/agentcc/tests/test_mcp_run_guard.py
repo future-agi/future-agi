@@ -1,6 +1,6 @@
 """DB, API, tenancy, audit, and error-boundary tests for MCP run guard."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +10,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models import Organization, User
 from accounts.models.audit_log import AuditLog
 from accounts.models.organization_membership import OrganizationMembership
-from agentcc.models import AgentccToolCall
+from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
     MCPRunResumeView,
@@ -195,3 +195,99 @@ def test_run_guard_ambiguous_scope_invalid_body_and_error_mapping():
         db_req.organization = org
         force_authenticate(db_req, user=admin)
         assert MCPRunStopView.as_view()(db_req, run_id="run-one").status_code == 503
+
+
+def _log_model_call(org: Organization, request_id: str, **fields) -> None:
+    values = {
+        "started_at": datetime.now(UTC),
+        "agent_run_id": "run-models",
+        "budget_scope": None,
+        **fields,
+    }
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=org, request_id=request_id, model="gpt-test", **values
+    )
+
+
+def _call_guard(view, org, user, run_id, scope):
+    client = MagicMock()
+    client.get_run_guard.return_value = _state(org, scope)
+    client.stop_run.return_value = _state(org, scope, stopped=True)
+    client.resume_run.return_value = _state(org, scope)
+    factory = APIRequestFactory()
+    path = f"/agentcc/mcp/runs/{run_id}/"
+    request = (
+        factory.get(path)
+        if view is MCPRunGuardView
+        else factory.post(path, {}, format="json")
+    )
+    request.organization = org
+    force_authenticate(request, user=user)
+    with patch("agentcc.views.mcp_run_guard.get_gateway_client", return_value=client):
+        response = view.as_view()(request, run_id=run_id)
+    return response, client
+
+
+@pytest.mark.parametrize(
+    "budget_scope, asked, scope",
+    [
+        (None, "run-models", "run-models"),
+        ("", "run-models", "run-models"),
+        ("budget-7", "run-models", "budget-7"),
+        ("budget-7", "budget-7", "budget-7"),
+    ],
+)
+def test_a_run_that_has_called_only_models_is_stopped_and_resumed(
+    budget_scope, asked, scope
+):
+    org, admin = _make_org_and_user("rg-models")
+    for index in range(2):
+        _log_model_call(org, f"req-{index}", budget_scope=budget_scope)
+
+    for view, command in (
+        (MCPRunGuardView, "get_run_guard"),
+        (MCPRunStopView, "stop_run"),
+        (MCPRunResumeView, "resume_run"),
+    ):
+        response, client = _call_guard(view, org, admin, asked, scope)
+        assert response.status_code == 200, response.data
+        assert response.data["run_id"] == asked
+        assert getattr(client, command).call_args.args == (str(org.pk), scope)
+    assert set(
+        AuditLog.objects.filter(organization=org).values_list("action", flat=True)
+    ) == {"mcp_run_stop", "mcp_run_resume"}
+
+
+def test_a_model_call_makes_a_run_only_for_its_organization_and_period():
+    org, admin = _make_org_and_user("rg-models-a")
+    other, _ = _make_org_and_user("rg-models-b")
+    now = datetime.now(UTC)
+    _log_model_call(other, "req-other", agent_run_id="run-other")
+    _log_model_call(
+        org, "req-old", agent_run_id="run-old", started_at=now - timedelta(days=8)
+    )
+    _log_model_call(org, "req-erased", agent_run_id="run-erased", deleted=True)
+    _log_model_call(org, "req-one", agent_run_id="run-two-scopes", budget_scope="one")
+    _log_model_call(org, "req-two", agent_run_id="run-two-scopes", budget_scope="two")
+
+    for run_id, status in (
+        ("run-other", 404),
+        ("run-old", 404),
+        ("run-erased", 404),
+        ("run-two-scopes", 409),
+    ):
+        for view in (MCPRunGuardView, MCPRunStopView, MCPRunResumeView):
+            response, client = _call_guard(view, org, admin, run_id, run_id)
+            assert response.status_code == status, run_id
+            assert client.mock_calls == []
+
+
+def test_the_scope_of_a_tool_call_decides_before_the_request_logs():
+    org, admin = _make_org_and_user("rg-models-tools")
+    _seed_run(org, "evt-mixed", run_id="run-models", budget_scope="tools-scope")
+    _log_model_call(org, "req-mixed", budget_scope="another-scope")
+    response, client = _call_guard(
+        MCPRunStopView, org, admin, "run-models", "tools-scope"
+    )
+    assert response.status_code == 200
+    assert client.stop_run.call_args.args == (str(org.pk), "tools-scope")

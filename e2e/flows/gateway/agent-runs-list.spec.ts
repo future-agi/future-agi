@@ -43,11 +43,13 @@ test(
         "search for the quiet agent and see only its run",
         `page through the ${TEAM_RUNS} runs of a team while one of them goes on working, and see each run once`,
         "open the busy run by its id and read its summary",
+        "stop the busy run, which has called no tool, on its page, and resume it",
       ],
       backendChecks: [
         "every request is stored in PG agentcc_request_log under the org",
         "the runs API lists both runs, newest first, with all of their requests counted",
         "a request that its caller stopped is counted as a request and not as an error",
+        "the run guard says that the run is stopped, and after Resume that it is not",
       ],
     }),
   },
@@ -208,6 +210,26 @@ test(
         request_count: BUSY_CALLS,
         error_count: 0,
       });
+    });
+
+    await test.step("UI: a run that has called only models is stopped and resumed", async () => {
+      const guardPath = `/agentcc/mcp/runs/${encodeURIComponent(busy.runId)}/guard/`;
+      const stopped = async () =>
+        (await actor.api.get<{ stopped: boolean }>(guardPath)).stopped;
+      const guard = page.getByRole("region", { name: "Run guard" });
+      await expect(guard.getByText("Running", { exact: true })).toBeVisible({
+        timeout: UI_READY,
+      });
+      await guard.getByRole("button", { name: "Stop run" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Stop run" })
+        .click();
+      await expect(guard.getByText("Stopped", { exact: true })).toBeVisible();
+      expect(await stopped()).toBe(true);
+      await guard.getByRole("button", { name: "Resume run" }).click();
+      await expect(guard.getByText("Running", { exact: true })).toBeVisible();
+      expect(await stopped()).toBe(false);
     });
 
     await req.dispose();

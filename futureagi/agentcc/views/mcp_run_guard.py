@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 
 import structlog
 from django.db import DatabaseError, transaction
+from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
 from rest_framework.exceptions import ParseError, UnsupportedMediaType
@@ -15,12 +16,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.audit_log import AuditLog, AuditScope
-from agentcc.models import AgentccToolCall
+from agentcc.models import AgentccRequestLog, AgentccToolCall
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
 )
+from agentcc.services.agent_runs import DEFAULT_PERIOD
 from agentcc.services.gateway_client import get_gateway_client
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -118,13 +120,7 @@ def _run_target(org_id, run_id):
     return uuid5(org_id, f"agentcc:mcp-run:{run_id}")
 
 
-def _run_scopes(org_id, run_id):
-    """Resolve a run ID or budget scope to the key the gateway guard reads.
-
-    The gateway keys a run by its budget scope, else its run ID, and its
-    paused and stopped refusals name that scope in the resume path.
-    """
-    calls = AgentccToolCall.objects.filter(organization_id=org_id)
+def _scopes_in(calls, run_id):
     scopes = {
         scope or run_id
         for scope in calls.filter(agent_run_id=run_id)
@@ -135,6 +131,30 @@ def _run_scopes(org_id, run_id):
     if calls.filter(budget_scope=run_id).exists():
         scopes.add(run_id)
     return scopes
+
+
+def _run_scopes(org_id, run_id):
+    """Resolve a run ID or budget scope to the key the gateway guard reads.
+
+    The gateway keys a run by its budget scope, else its run ID, and its
+    paused and stopped refusals name that scope in the resume path.
+
+    A run that has called no tool stands only in the request logs. They have no
+    index on the run, so only the period that the Runs page lists is read. A run
+    without a call for so long has nothing to stop, and a refused call of a
+    stopped run is logged too, so it can be resumed.
+    """
+    scopes = _scopes_in(AgentccToolCall.objects.filter(organization_id=org_id), run_id)
+    if scopes:
+        return scopes
+    return _scopes_in(
+        AgentccRequestLog.no_workspace_objects.filter(
+            organization_id=org_id,
+            deleted=False,
+            started_at__gte=timezone.now() - DEFAULT_PERIOD,
+        ),
+        run_id,
+    )
 
 
 def _guard_state(payload, org_id, run_id):
