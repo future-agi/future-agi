@@ -844,8 +844,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		held = newHeldStream(w)
 		answer.holdAll()
 	}
+	var errs *passedOnErrors // the client's writer, once the stream has started
 	finalize := func(detach bool) {
 		closeStream()
+		if errs != nil {
+			holdTail(held, errs.ended())
+		}
 		applyAnthropicStreamUsage(rc, &usage, output.chars)
 		chain.ended(ctx, nativeReason != capbudget.NativeCompleted, clientGone)
 		chain.book(rc)
@@ -856,6 +860,10 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
 		h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
+		if errs != nil {
+			errs.settled(rc)
+			held.chargeFailure(rc)
+		}
 	}
 
 	// If upstream answered with a status of 300 or above, an error status or a
@@ -895,6 +903,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		return
 	}
 	flusher.Flush()
+	errs = newPassedOnErrors(w, flusher, rc)
+	defer errs.ended()
+	w, flusher = errs, errs
 
 	// Relay the stream one event at a time, each as it arrived. The
 	// boundaries let the relay act on message_stop and on an error event the
@@ -963,12 +974,14 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
 			held.failedWith(ev.Raw)
+			errs.failed()
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
 			sawTerminal = true
 			ev = streaming.RedactErrorEventWithSecrets(ev, providerSecrets...)
 			held.failedWith(ev.Raw)
+			errs.failed()
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are

@@ -561,8 +561,14 @@ in the gateway's settings.
   not known.
 - These are additions. `x-agentcc-dispatched: false` still says that nothing was sent to
   a provider.
-- An error event of the provider's own that is passed on as it came, such as
-  `response.failed`, does not have the field.
+- An error event of the provider's own that `/v1/messages` and `/v1/responses` pass on has
+  the field too when the call was paid from credits or from a prepaid key: in the `metadata`
+  of its error object, or of the event when it has no such object. Such an event waits for
+  the settlement. When the provider leaves its stream open for more than a second after it,
+  it goes out as it came, without the field. For any other call it goes out as it came, at
+  once: we charge nothing for that.
+- The listener for the platform's own services keeps the two fields in the neutral error that
+  it writes.
 
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
