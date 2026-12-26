@@ -67,6 +67,9 @@ func raise(est Estimate, req *models.ChatCompletionRequest, size promptSize, car
 	}
 	est.UnansweredMicros = &owed
 	est.Micros = max(est.Micros, billing.WithMarkup(usd, markupBps))
+	for _, card := range cards {
+		est.FeeMicros = max(est.FeeMicros, billing.WithMarkup(size.fees(card), markupBps))
+	}
 	return est
 }
 

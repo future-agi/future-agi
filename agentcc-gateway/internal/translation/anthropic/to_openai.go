@@ -22,6 +22,7 @@ import (
 //   - tool_use assistant blocks → message.tool_calls[]
 //   - base64 images            → data: URLs
 //   - thinking config          → Extra["anthropic_thinking_config"]
+//   - output_config.format     → response_format (json_schema)
 //   - top_k                    → dropped, recorded in drops
 //   - tool names > 64 chars    → truncated, mapping stored in Extra["tool_name_mapping"]
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
@@ -55,6 +56,11 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			return nil, nil, fmt.Errorf("anthropic: marshal stop_sequences: %w", err)
 		}
 		out.Stop = stopJSON
+	}
+
+	out.ResponseFormat = req.responseFormat()
+	if out.ResponseFormat == nil && req.answerFormat() != nil {
+		drops = append(drops, "output_format_unsupported")
 	}
 
 	// ── Tools + tool name truncation ───────────────────────────────────────────
@@ -158,6 +164,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	if asksForCitations(req.Messages) {
 		drops = append(drops, "citations_unsupported")
 	}
+	drops = append(drops, omittedFieldDrops(body)...)
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
@@ -301,68 +308,41 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 }
 
 // buildToolMessage creates a single role:"tool" Message for all tool_result
-// blocks that share a tool_use_id. Multiple results are collapsed into one
-// message with an array content body.
+// blocks that share a tool_use_id. Several results become one text, or one list
+// of parts when one of them has a picture in it.
 func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message, error) {
-	if len(results) == 1 {
-		// Simple case: single tool result.
-		content, err := toolResultContent(results[0])
-		if err != nil {
-			return models.Message{}, err
-		}
-		return models.Message{
-			Role:       "tool",
-			ToolCallID: toolUseID,
-			Content:    content,
-		}, nil
+	msg := models.Message{Role: "tool", ToolCallID: toolUseID}
+	var texts []string
+	var blocks []ContentBlock
+	var pictures bool
+	for _, r := range results {
+		msg.IsError = msg.IsError || r.IsError
+		text, nested := toolResultBlocks(r)
+		texts = append(texts, text)
+		blocks = append(blocks, nested...)
+		pictures = pictures || slices.ContainsFunc(nested, func(b ContentBlock) bool { return b.Type == "image" })
 	}
-
-	// Multiple results collapsed into one content string (concatenation).
-	var sb strings.Builder
-	for i, r := range results {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		if r.Content != nil {
-			var s string
-			if err := json.Unmarshal(r.Content, &s); err == nil {
-				sb.WriteString(s)
-				continue
-			}
-		}
-		if r.Text != "" {
-			sb.WriteString(r.Text)
-		}
+	var err error
+	if pictures {
+		blocks = slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		msg.Content, err = convertContentParts(blocks)
+	} else {
+		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
 	}
-	content, _ := json.Marshal(sb.String())
-	return models.Message{
-		Role:       "tool",
-		ToolCallID: toolUseID,
-		Content:    content,
-	}, nil
+	return msg, err
 }
 
-// toolResultContent extracts the OpenAI content from a single tool_result block.
-func toolResultContent(b ContentBlock) (json.RawMessage, error) {
+// toolResultBlocks is the content of one tool_result block, as text and as
+// blocks.
+func toolResultBlocks(b ContentBlock) (string, []ContentBlock) {
+	text := b.Text
 	if b.Content != nil {
-		// content can be a string or an array of blocks.
-		var s string
-		if err := json.Unmarshal(b.Content, &s); err == nil {
-			return json.Marshal(s)
-		}
-		// Array of nested blocks — extract text.
 		var nested []ContentBlock
-		if err := json.Unmarshal(b.Content, &nested); err == nil {
-			return json.Marshal(extractText(nested))
+		if json.Unmarshal(b.Content, &text) != nil && json.Unmarshal(b.Content, &nested) == nil {
+			return extractText(nested), nested
 		}
-		// Fall through: return raw.
-		return b.Content, nil
 	}
-	if b.Text != "" {
-		return json.Marshal(b.Text)
-	}
-	empty, _ := json.Marshal("")
-	return empty, nil
+	return text, []ContentBlock{{Type: "text", Text: text}}
 }
 
 // convertAssistantMessage handles role:"assistant" turns. It:
@@ -831,4 +811,31 @@ func removeDrop(drops []string, target string) []string {
 		return nil
 	}
 	return out
+}
+
+func (r *MessagesRequest) answerFormat() *AnswerFormat {
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		return r.OutputConfig.Format
+	}
+	return r.OutputFormat
+}
+
+// responseFormat is the caller's schema of the answer as a json_schema response
+// format. OpenAI requires a name; the Messages API has none to give.
+func (r *MessagesRequest) responseFormat() *models.ResponseFormat {
+	format := r.answerFormat()
+	if format == nil || format.Type != "json_schema" || len(format.Schema) == 0 {
+		return nil
+	}
+	// Strict is off: the Messages API has no mark for OpenAI's strict rules, which
+	// refuse a schema whose objects are open.
+	schema, err := json.Marshal(struct {
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict bool            `json:"strict"`
+	}{"response", format.Schema, false})
+	if err != nil {
+		return nil
+	}
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
 }

@@ -10,6 +10,9 @@ import (
 func TestOneAnswerInsteadOfTwoIsNamed(t *testing.T) {
 	one, two := 1, 2
 	for route := range omittedParams {
+		if route == RouteChat {
+			continue // n is sent as it came
+		}
 		if !slices.Contains(OmittedParams(route, &ChatCompletionRequest{N: &two}), "n") || len(OmittedParams(route, &ChatCompletionRequest{N: &one})) != 0 {
 			t.Errorf("%s: n of 1 and of 2 must be told apart", route)
 		}

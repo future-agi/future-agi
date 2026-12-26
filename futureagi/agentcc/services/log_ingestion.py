@@ -18,14 +18,14 @@ from agentcc.models import (
     AgentccRequestOutcome,
     AgentccSession,
 )
-from agentcc.services.cost_pricing import is_unpriced
+from agentcc.services.cost_pricing import COST_PENDING, is_unpriced, waits_for_cost
 from agentcc.services.key_metadata import (
     KEY_BILLING_METADATA,
     PLATFORM_FUNDED_BILLING,
     RL_SESSION_METERING_PURPOSE,
 )
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
-from agentcc.services.request_metrics import settles_request
+from agentcc.services.request_metrics import request_id_of, settles_request
 from model_hub.services.credit_ledger_port import (
     CODE_CREDITS_INSUFFICIENT,
     CREDIT_REPEAT_TAG,
@@ -54,7 +54,9 @@ _BUDGET_PERIOD_SKEW = timedelta(days=1)
 _COST_CAME_FIRST = "cost_came_first"
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
-RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode", _COST_CAME_FIRST})
+RESERVED_LOG_METADATA_KEYS = frozenset(
+    {"gateway_log_storage_mode", _COST_CAME_FIRST, COST_PENDING}
+)
 # What the late cost of a request sets on the request's row, with its metadata.
 _LATE_COST_FIELDS = (
     "resolved_model",
@@ -706,8 +708,11 @@ def _warn_unpriced_models(org, models: set[str]) -> None:
 def _compute_cost(entry, unpriced_models: set[str] | None = None):
     """Return the cost of one request, 0 when nothing prices it.
 
-    A model without a known price is added to ``unpriced_models``.
+    A model without a known price is added to ``unpriced_models``. A request
+    that waits for its cost is not priced here.
     """
+    if waits_for_cost(entry):
+        return 0
     gateway_cost = entry.get("cost", 0)
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -1288,6 +1293,9 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
+    stored_metadata = _sanitize_entry_metadata(metadata)
+    if waits_for_cost(entry):
+        stored_metadata[COST_PENDING] = True
 
     row = AgentccRequestLog(
         organization=org,
@@ -1317,7 +1325,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
         user_id=entry.get("user_id", ""),
         session_id=_sanitize_session_id(entry.get("session_id", "")),
         routing_strategy=entry.get("routing_strategy", ""),
-        metadata=_sanitize_entry_metadata(metadata),
+        metadata=stored_metadata,
         request_body=_truncate_json(entry.get("request_body")),
         response_body=_truncate_json(entry.get("response_body")),
         request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -1421,6 +1429,7 @@ def _ingest_org_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=stored_bytes,
         storage_mode=storage_mode,
     )
@@ -1499,7 +1508,8 @@ def _save_late_costs(org, entries) -> None:
 
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
-    """Set the values of ``late`` on its request's row; whether there is one."""
+    """Set the values of ``late`` on its request's row, which waits no longer;
+    whether there is one."""
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1509,7 +1519,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 metadata=models.Func(
                     models.F("metadata"),
                     models.Value(late.metadata, output_field=models.JSONField()),
-                    template="%(expressions)s",
+                    template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
                 updated_at=timezone.now(),
@@ -1539,6 +1549,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
                 setattr(obj, field, getattr(row, field))
             obj.metadata = {**obj.metadata, **row.metadata}
             del obj.metadata[_COST_CAME_FIRST]
+            obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
             completed.add(obj.id)
     return completed
@@ -1579,6 +1590,7 @@ def _ingest_unstored_logs(org, logs):
     _meter_requests(
         org,
         entries=billed_entries,
+        logged=entries,
         stored_bytes=0,
         storage_mode="off",
     )
@@ -1635,14 +1647,17 @@ def _is_refused_credit_repeat(entry) -> bool:
     )
 
 
-def _meter_requests(org, *, entries, stored_bytes, storage_mode):
+def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
     """Emit usage events for gateway requests, semantic cache hits, and stored payload bytes.
+
+    ``logged`` are all new entries of the batch, also those of the platform's own
+    keys: the gateway can keep a place for each (``held_requests``).
 
     The entries were not seen before, by request id. Their events get an id of
     their own, so they are kept while Redis is away (see ``emit``). An entry
     without a request id can come again, and nothing tells.
     """
-    if not entries and stored_bytes <= 0:
+    if not logged and stored_bytes <= 0:
         return
     try:
         try:
@@ -1655,6 +1670,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
 
         from ee.usage.schemas.event_types import BillingEventType
         from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services import held_requests
         from ee.usage.services.emitter import emit
 
         def own_id() -> dict[str, Any]:
@@ -1670,14 +1686,21 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
         )
         # A refused try is not a use. Counted, it would push the usage further
         # over the very limit that refused it.
-        regular_requests = sum(
-            1
+        counted = [
+            e
             for e in calls
             if not _is_semantic_cache_hit(e) and not _refused_by_usage_limit(e)
+        ]
+        held = held_requests.settle(
+            str(org.id),
+            logged=map(request_id_of, logged),
+            counted=map(request_id_of, counted),
         )
 
-        if regular_requests > 0:
+        if counted:
             props: dict[str, Any] = {"batch_size": len(entries)}
+            if held:
+                props[held_requests.EVENT_PROPERTY] = held
             if exact_or_cond_hits > 0:
                 props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
             if stored_bytes > 0:
@@ -1686,7 +1709,7 @@ def _meter_requests(org, *, entries, stored_bytes, storage_mode):
                 UsageEvent(
                     org_id=str(org.id),
                     event_type=BillingEventType.GATEWAY_REQUEST,
-                    amount=regular_requests,
+                    amount=len(counted),
                     properties=props,
                     **own_id(),
                 )
