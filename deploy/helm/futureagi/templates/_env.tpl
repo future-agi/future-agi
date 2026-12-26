@@ -590,6 +590,33 @@ envFrom:
 {{- end -}}
 {{- end -}}
 
+{{/*
+The gateway config as the ConfigMap gets it. An install that sets no limit of
+its own for requests at once gets one with a share for each organization, and a
+provider entry with room for as many. Whoever sets one of the two limits, in
+the config or in the environment, keeps max_in_flight 1024 and gets no share.
+extraEnvFrom counts as set: its variables are not known here.
+*/}}
+{{- define "futureagi.gateway.config" -}}
+{{- $g := .Values.agentccGateway -}}
+{{- $config := deepCopy ($g.config | default dict) -}}
+{{- $server := get $config "server" | default dict -}}
+{{- $env := $g.extraEnv | default dict -}}
+{{- $own := or (hasKey $server "max_in_flight") (hasKey $server "max_in_flight_per_org") (hasKey $env "AGENTCC_MAX_IN_FLIGHT") (hasKey $env "AGENTCC_MAX_IN_FLIGHT_PER_ORG") (not (empty $g.extraEnvFrom)) -}}
+{{- if not $own -}}
+{{- $_ := set $server "max_in_flight" 1536 -}}
+{{- $_ := set $server "max_in_flight_per_org" 1024 -}}
+{{- else if not (hasKey $server "max_in_flight") -}}
+{{- $_ := set $server "max_in_flight" 1024 -}}
+{{- end -}}
+{{- $_ := set $config "server" $server -}}
+{{- $openai := dig "providers" "openai" dict $config -}}
+{{- if and $openai (not (hasKey $openai "max_concurrent")) -}}
+{{- $_ := set $openai "max_concurrent" (ternary 1024 1536 $own) -}}
+{{- end -}}
+{{- toYaml $config -}}
+{{- end -}}
+
 {{- define "futureagi.env.gateway" -}}
 {{- $root := .root -}}
 {{- $v := $root.Values -}}

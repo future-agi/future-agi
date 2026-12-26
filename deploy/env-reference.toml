@@ -2245,7 +2245,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT", "AGENTCC_MAX_IN_FLIGHT_PER_ORG"]
-    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1024`; and no share" }
+    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1536`; and `1024` for each organization. With one of the two set, or with `agentccGateway.extraEnvFrom`: `1024`, and no share" }
     setups = ["S", "D", "H"]
     text = "How many requests the gateway runs at once, and how many places each organization keeps when it is full. A request past the first gets `503` with `Retry-After: 1`. With the first unset, organizations below their share are still served, up to 50% above the first. A value you set is never exceeded, and there is no share unless you set the second. A positive second value is also a cap on each organization at any time; a negative one turns the share off. `0` for the first turns the limit off. The names in the gateway config are `server.max_in_flight` and `server.max_in_flight_per_org`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 

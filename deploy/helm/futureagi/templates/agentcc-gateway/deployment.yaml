@@ -53,7 +53,7 @@ spec:
       annotations:
         checksum/secrets: {{ include "futureagi.secretsChecksum" . }}
         {{- if not $g.existingConfigMap }}
-        checksum/config: {{ toYaml $g.config | sha256sum }}
+        checksum/config: {{ include "futureagi.gateway.config" . | sha256sum }}
         {{- end }}
         {{- with $g.podAnnotations }}
         {{- toYaml . | nindent 8 }}

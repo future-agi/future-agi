@@ -74,8 +74,7 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
   before.
 - An Owner or Admin changes the limit through the key's `metadata`
   (`{"rate_limit_rpm": "10"}`), and `"0"` takes it off. An edit of the metadata that
-  does not name it keeps it. A member cannot change it. The number is a whole one up to
-  1000000000. More than that in a request that makes a key is taken as 1000000000.
+  does not name it keeps it. A member cannot change it. The number is a whole one up to 1000000000. More than that in a request that makes a key is taken as 1000000000.
 - A key made with one of the two limits can get the other one by an edit. A key made
   with none cannot: the number is saved as a note, as before. Replace the key and give
   the limit.
@@ -410,8 +409,15 @@ An organization with a slow or failing provider could hold every place under
 A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
 never exceeded. Without a positive `server.max_in_flight_per_org`
 (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
-and no `org_overloaded`, and one organization can still hold every place. The
-Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+and no `org_overloaded`, and one organization can still hold every place.
+
+The Helm chart sets both when you set neither: `max_in_flight: 1536` and
+`max_in_flight_per_org: 1024`. Before, it set `max_in_flight: 1024` and no share.
+So one organization can hold as many places as before, and 512 stay free for the
+others. This protects against one busy organization; with several of them, set a
+lower share. The chart's OpenAI provider gets `max_concurrent: 1536` to match.
+Limits that you set stay as they are (see "The gateway keeps places for the other
+organizations" in the chart's `UPGRADING.md`).
 
 `server.max_in_flight_per_org` works with both:
 
@@ -440,8 +446,8 @@ On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did
 not set `max_in_flight` must allow memory for 50% more calls, or set it. An
-operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
-several organizations should set `max_in_flight_per_org` too, for example to 512
+operator who sets `max_in_flight` by hand and serves several organizations
+should set `max_in_flight_per_org` too, for example to 512
 of 1,024. Until then, one organization can hold every place. We measured this on
 one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
 1,100 slow calls at once: about 85% of the calls of the other organizations were

@@ -12,8 +12,8 @@ backend:
   granian:
     workers: 2
   resources:
-    requests: {cpu: "1", memory: 2Gi}
-    limits: {cpu: "2", memory: 4Gi}
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { cpu: "2", memory: 4Gi }
   autoscaling:
     enabled: true
     minReplicas: 2
@@ -29,8 +29,8 @@ worker:
   allQueues:
     maxConcurrentActivities: 100
     resources:
-      requests: {cpu: "1", memory: 3Gi}
-      limits: {cpu: "2", memory: 6Gi}
+      requests: { cpu: "1", memory: 3Gi }
+      limits: { cpu: "2", memory: 6Gi }
     autoscaling:
       enabled: true
       minReplicas: 2
@@ -48,8 +48,8 @@ frontend:
 fiCollector:
   goMemLimit: 1800MiB
   resources:
-    requests: {cpu: 500m, memory: 2Gi}
-    limits: {cpu: "1", memory: 2Gi}
+    requests: { cpu: 500m, memory: 2Gi }
+    limits: { cpu: "1", memory: 2Gi }
   autoscaling:
     enabled: true
     minReplicas: 2
@@ -63,15 +63,13 @@ agentccGateway:
     enabled: auto
   goMemLimit: 1200MiB
   config:
-    server:
-      max_in_flight: 1024
     rate_limiting:
       enabled: true
       global_rpm: 300
       fair_share_rpm: 5000
   resources:
-    requests: {cpu: "1", memory: 512Mi}
-    limits: {cpu: "2", memory: 1536Mi}
+    requests: { cpu: "1", memory: 512Mi }
+    limits: { cpu: "2", memory: 1536Mi }
   autoscaling:
     enabled: true
     minReplicas: 2
