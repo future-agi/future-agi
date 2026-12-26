@@ -1,9 +1,7 @@
 package bedrock
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -140,35 +138,31 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	req = prepared
 
+	// A call that waits for its files must not hold a slot.
+	modelID := askedModelID(req.Model)
+	var body *invokeBody
+	if !usesConverse(modelID) {
+		var err error
+		if body, err = newInvokeBody(ctx, req); err != nil {
+			return nil, err
+		}
+		defer body.close()
+	}
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
 	defer p.releaseSemaphore(ctx)
 
-	modelID := askedModelID(req.Model)
-	if usesConverse(modelID) {
+	if body == nil {
 		return p.chatCompletionConverse(ctx, req)
 	}
 
-	files := newNamedFiles(ctx)
-	defer files.close()
-	br, _ := files.translateRequest(req)
-	if files.err != nil {
-		return nil, files.err
-	}
-	models.LeaveOut(ctx, req, br.leftOut...)
-
-	body, err := json.Marshal(br)
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
-	}
-	files.sent()
-
 	reqURL := fmt.Sprintf("%s/model/%s/invoke", p.baseURL, url.PathEscape(modelID))
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+	httpReq, err := body.request(ctx, reqURL)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+		return nil, err
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -186,6 +180,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("bedrock: request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
+	body.answered()
 
 	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
@@ -224,14 +219,25 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		req = prepared
 
+		// A call that waits for its files must not hold a slot.
+		modelID := askedModelID(req.Model)
+		var body *invokeBody
+		if !usesConverse(modelID) {
+			var err error
+			if body, err = newInvokeBody(ctx, req); err != nil {
+				errs <- err
+				return
+			}
+			defer body.close()
+		}
+
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- err
 			return
 		}
 		defer p.releaseSemaphore(ctx)
 
-		modelID := askedModelID(req.Model)
-		if usesConverse(modelID) {
+		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
 			for {
 				select {
@@ -264,27 +270,11 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 		}
 
-		files := newNamedFiles(ctx)
-		defer files.close()
-		br, _ := files.translateRequest(req)
-		if files.err != nil {
-			errs <- files.err
-			return
-		}
-		models.LeaveOut(ctx, req, br.leftOut...)
-
-		body, err := json.Marshal(br)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
-			return
-		}
-		files.sent()
-
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+		httpReq, err := body.request(ctx, reqURL)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+			errs <- err
 			return
 		}
 
@@ -306,6 +296,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 		defer resp.Body.Close()
+		body.answered()
 
 		if resp.StatusCode != http.StatusOK {
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))

@@ -147,6 +147,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				}
 			}
 		}
+		if err != nil && sent.preparing.Load() && beginCtx.Err() == context.DeadlineExceeded {
+			err = models.ErrEndedBeforeSend(beginCtx) // as the adapter says a moment later
+		}
 		stampProvider(rc, err, providerID)
 		if known == nil {
 			h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)

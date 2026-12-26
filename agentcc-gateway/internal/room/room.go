@@ -8,19 +8,17 @@ import (
 	"sync"
 )
 
-// Room is memory that calls share. A call takes it in steps through a Share, and
-// waits when a step does not fit. The call that takes for the longest time can always
-// get the most that one call may hold, so calls never wait for each other in a circle.
-// Of the others, the caller that holds the least is next.
+// Room is memory that calls share. A call holds a part of it as a Share. It never
+// waits while it holds something, so calls do not wait for each other in a circle.
+// The calls that wait are in one line, in which the caller that holds the least is next.
 type Room struct {
 	limit int64 // what all calls hold together
-	whole int64 // the most that one call holds
+	spare int64 // what a caller that holds more than half leaves for the others
 
-	mu     sync.Mutex
-	used   int64
-	held   map[string]int64 // by caller
-	taking []*Share         // that may take more, the oldest first
-	line   []*step          // that wait, the oldest first
+	mu   sync.Mutex
+	used int64
+	held map[string]int64 // by caller
+	line []*waiter        // the oldest first
 }
 
 // Share is what one call holds of a Room. It is not for concurrent use.
@@ -30,16 +28,16 @@ type Share struct {
 	held   int64
 }
 
-type step struct {
+type waiter struct {
 	share  *Share
 	n      int64
 	served chan struct{}
 }
 
-// New returns a room of limit bytes in which one call holds at most whole. The room
-// has at least that much.
-func New(limit, whole int64) *Room {
-	return &Room{limit: max(limit, whole), whole: whole, held: make(map[string]int64)}
+// New returns a room of limit bytes. A caller gets more than half of it only as long as
+// spare bytes stay free. A call must not ask for more than limit less spare.
+func New(limit, spare int64) *Room {
+	return &Room{limit: limit, spare: spare, held: make(map[string]int64)}
 }
 
 // Share is the empty share of a call of caller. Close gives back what it holds.
@@ -47,52 +45,66 @@ func (r *Room) Share(caller string) *Share {
 	return &Share{room: r, caller: caller}
 }
 
-// Take adds n bytes to the share, up to the most that one call holds. It waits for
-// them until ctx ends, and reports whether it waited.
-func (s *Share) Take(ctx context.Context, n int64) (waited bool, err error) {
+// Held is what the share holds.
+func (s *Share) Held() int64 { return s.held }
+
+// Grow makes the share hold n bytes, and reports whether they fit. It does not wait. A
+// share that holds nothing yet does not go before those in line.
+func (s *Share) Grow(n int64) bool {
 	r := s.room
 	r.mu.Lock()
-	n = min(n, r.whole-s.held)
-	if n <= 0 {
-		r.mu.Unlock()
-		return false, nil
+	defer r.mu.Unlock()
+	if n <= s.held {
+		return true
 	}
-	if !slices.Contains(r.taking, s) {
-		r.taking = append(r.taking, s)
+	if s.held == 0 {
+		if next := r.next(); next != nil && r.held[next.share.caller] <= r.held[s.caller] {
+			return false
+		}
 	}
-	w := &step{share: s, n: n, served: make(chan struct{})}
+	if !r.fits(s.caller, n-s.held) {
+		return false
+	}
+	r.add(s, n-s.held)
+	return true
+}
+
+// Wait gives back what the share holds and waits until it holds n bytes, or until ctx
+// ends. The call must have let go of what it had in the share.
+func (s *Share) Wait(ctx context.Context, n int64) error {
+	r := s.room
+	w := &waiter{share: s, n: n, served: make(chan struct{})}
+	r.mu.Lock()
+	r.add(s, -s.held)
 	r.line = append(r.line, w)
 	r.serve()
-	waited = slices.Contains(r.line, w)
 	r.mu.Unlock()
-	if !waited {
-		return false, nil
-	}
 
 	select {
 	case <-w.served:
-		return true, nil
+		return nil
 	case <-ctx.Done():
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if i := slices.Index(r.line, w); i >= 0 {
 		r.line = slices.Delete(r.line, i, i+1)
-		r.serve()
+	} else {
+		r.add(s, -s.held)
 	}
-	return true, ctx.Err()
+	r.serve()
+	return ctx.Err()
 }
 
-// Keep gives back all but n bytes. The share takes no more after it.
+// Keep gives back all but n bytes.
 func (s *Share) Keep(n int64) {
 	r := s.room
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if i := slices.Index(r.taking, s); i >= 0 {
-		r.taking = slices.Delete(r.taking, i, i+1)
+	if n < s.held {
+		r.add(s, n-s.held)
+		r.serve()
 	}
-	r.add(s, min(n, s.held)-s.held)
-	r.serve()
 }
 
 // Close gives back all that the share holds.
@@ -106,33 +118,32 @@ func (r *Room) add(s *Share, n int64) {
 	}
 }
 
-// serve gives the steps in line their bytes, as long as they fit.
-func (r *Room) serve() {
-	for len(r.line) > 0 {
-		next := slices.IndexFunc(r.line, func(w *step) bool { return w.share == r.taking[0] })
-		if next < 0 || !r.fits(r.line[next]) {
-			next = 0
-			for i, w := range r.line {
-				if r.held[w.share.caller] < r.held[r.line[next].share.caller] {
-					next = i
-				}
-			}
-			if !r.fits(r.line[next]) {
-				return
-			}
+// fits reports whether caller can have n bytes more.
+func (r *Room) fits(caller string, n int64) bool {
+	free := r.limit - r.used - n
+	if r.held[caller]+n > r.limit/2 {
+		free -= r.spare
+	}
+	return free >= 0
+}
+
+// next is the call in line whose caller holds the least, nil when none waits.
+func (r *Room) next() *waiter {
+	var next *waiter
+	for _, w := range r.line {
+		if next == nil || r.held[w.share.caller] < r.held[next.share.caller] {
+			next = w
 		}
-		w := r.line[next]
-		r.line = slices.Delete(r.line, next, next+1)
+	}
+	return next
+}
+
+// serve gives the calls in line their bytes, as long as they fit.
+func (r *Room) serve() {
+	for w := r.next(); w != nil && r.fits(w.share.caller, w.n); w = r.next() {
+		i := slices.Index(r.line, w)
+		r.line = slices.Delete(r.line, i, i+1)
 		r.add(w.share, w.n)
 		close(w.served)
 	}
-}
-
-// fits reports whether the step fits beside what the oldest share can still need.
-func (r *Room) fits(w *step) bool {
-	kept := int64(0)
-	if oldest := r.taking[0]; w.share != oldest {
-		kept = r.whole - oldest.held
-	}
-	return r.used+w.n+kept <= r.limit
 }

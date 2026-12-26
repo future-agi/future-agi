@@ -3,6 +3,7 @@ package bedrock
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,34 +22,107 @@ const (
 	// https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_InvokeModel.html
 	maxNamedFilesBytes = 25_000_000
 
+	// smallNamedFilesBytes is the most text that has room among the small ones.
+	smallNamedFilesBytes = 1_000_000
+
 	// memoryOfNamedFiles is the memory for each byte of that text until the request
 	// is ready to be sent. From then on only the request holds it, once.
 	memoryOfNamedFiles = 5
+
+	// maxNamedFilesMemory is the memory limit above which the rooms grow no more: with
+	// more than this, the processors and not the memory are what files use up.
+	maxNamedFilesMemory = 16 << 30
 )
 
-// namedFilesRoom is the memory for the files of all requests: an eighth of the Go
-// memory limit, and at least what one request can need.
-var namedFilesRoom = sync.OnceValue(func() *room.Room {
-	return room.New(debug.SetMemoryLimit(-1)/8, maxNamedFilesBytes*memoryOfNamedFiles)
+// namedFilesRooms is the memory for the files of all requests, together an eighth of
+// the Go memory limit, and what one request can need at least. Requests whose files are
+// small have a quarter of it to themselves, so they do not wait for large ones.
+var namedFilesRooms = sync.OnceValue(func() (rooms struct{ small, any *room.Room }) {
+	const small, most = smallNamedFilesBytes * memoryOfNamedFiles, maxNamedFilesBytes * memoryOfNamedFiles
+	part := min(debug.SetMemoryLimit(-1), maxNamedFilesMemory) / 32
+	rooms.small = room.New(max(part, 2*small), small)
+	rooms.any = room.New(max(3*part, most), 0)
+	return rooms
 })
 
-// namedFiles loads the files that one request names by address.
+// errNoRoom is the namedFiles.err of a request whose files do not fit now.
+var errNoRoom = errors.New("no room for the files of the request")
+
+// namedFiles loads the files that one request names by address. A request whose files
+// do not fit lets go of them, waits for the room that they need, and loads them again.
 type namedFiles struct {
-	ctx   context.Context
-	share *room.Share
-	size  int64 // of the base64 text of the files so far
-	taken int64 // the part of a size that the share has room for
-	err   error // why the request cannot be sent, nil when it can
+	ctx        context.Context
+	small, any *room.Share
+	size       int64 // of the base64 text of the files so far
+	need       int64 // the text to wait for, after errNoRoom
+	waited     bool
+	err        error // why the request cannot be sent, nil when it can
 }
 
 func newNamedFiles(ctx context.Context) *namedFiles {
-	return &namedFiles{ctx: ctx, share: namedFilesRoom().Share(admission.Caller(ctx))}
+	rooms, caller := namedFilesRooms(), admission.Caller(ctx)
+	return &namedFiles{ctx: ctx, small: rooms.small.Share(caller), any: rooms.any.Share(caller)}
 }
 
-// sent gives back the room that only the preparation of the request needed.
-func (f *namedFiles) sent() { f.share.Keep(f.size) }
+// again reports whether the request is to be translated again, after the wait for room.
+// Nothing may hold the files of the last time any more.
+func (f *namedFiles) again() bool {
+	if f.err != errNoRoom {
+		return false
+	}
+	f.small.Close()
+	f.any.Close()
+	share := f.any
+	if f.need <= smallNamedFilesBytes {
+		share = f.small
+	}
+	f.size, f.waited, f.err = 0, true, nil
+	if share.Wait(f.ctx, f.need*memoryOfNamedFiles) != nil {
+		f.err = models.ErrEndedBeforeSend(f.ctx)
+		return false
+	}
+	return true
+}
 
-func (f *namedFiles) close() { f.share.Close() }
+// ready gives back the room that only the preparation of the request needed. A small
+// request leaves the room of the small ones if it can, so that those which wait for
+// Bedrock do not hold up those which load.
+func (f *namedFiles) ready() {
+	f.any.Keep(f.size)
+	if f.any.Grow(f.size) {
+		f.small.Close()
+	}
+	f.small.Keep(f.size)
+}
+
+func (f *namedFiles) close() {
+	f.small.Close()
+	f.any.Close()
+}
+
+// fits gets the room for size bytes of text, or sets f.need to what the request waits
+// for. The files so far and this one have total bytes, 0 when that is not known. Large
+// files get the room for all of them at once, small ones only for what has arrived, so
+// a slow server does not take the room of other small ones.
+func (f *namedFiles) fits(size, total int64) bool {
+	f.need = int64(maxNamedFilesBytes)
+	if max(size, total) <= smallNamedFilesBytes && f.any.Held() == 0 {
+		if f.small.Grow(size * memoryOfNamedFiles) {
+			return true
+		}
+		f.need = smallNamedFilesBytes
+	}
+	if f.any.Grow(max(size, total) * memoryOfNamedFiles) {
+		f.small.Close()
+		return true
+	}
+	// A second wait is for the most, so it is the last one in its room.
+	if total >= size && !f.waited {
+		f.need = total
+	}
+	f.err = errNoRoom
+	return false
+}
 
 // image is the block of an image part, nil when the image cannot be sent. Claude on
 // Bedrock takes images as base64 only, so one with an address is loaded.
@@ -66,34 +140,36 @@ func (f *namedFiles) image(address string) *bedrockContentBlock {
 // load returns the media type and the base64 text of the file at address. An error is
 // about this file alone unless f.err is set.
 func (f *namedFiles) load(address string) (mediaType, data string, err error) {
-	for f.err == nil {
-		file := &namedFile{files: f}
-		mediaType, err = file.download(address)
-		if err == nil {
-			f.size += int64(file.text.Len())
-			return mediaType, file.text.String(), nil
-		}
-		if f.err == nil && f.ctx.Err() != nil {
-			f.err = models.ErrGatewayTimeout("bedrock: the files of the request were not loaded in time")
-		}
-		// The server may have ended a download that waited for room. The next try has it.
-		if !file.waited {
-			return "", "", err
-		}
+	if f.err != nil {
+		return "", "", f.err
 	}
-	return "", "", f.err
+	file := &namedFile{files: f}
+	if mediaType, err = file.download(address); err != nil {
+		if f.err == nil && f.ctx.Err() != nil {
+			f.err = models.ErrEndedBeforeSend(f.ctx)
+		}
+		return "", "", err
+	}
+	f.size += int64(file.text.Len())
+	return mediaType, file.text.String(), nil
 }
 
 // namedFile is one download. It writes the file to text as base64.
 type namedFile struct {
-	files  *namedFiles
-	text   strings.Builder
-	bytes  int64
-	waited bool
+	files *namedFiles
+	text  strings.Builder
+	bytes int64
+	total int64 // text of the files so far with all of this one, 0 when it is not known
 }
 
 func (n *namedFile) download(address string) (mediaType string, err error) {
-	req, err := http.NewRequestWithContext(n.files.ctx, http.MethodGet, address, nil)
+	// The download ends with the call, but it is not the call: what watches the call's
+	// own request, on its context, must not see this one.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer context.AfterFunc(n.files.ctx, cancel)()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return "", fmt.Errorf("downloading file: %w", err)
 	}
@@ -104,6 +180,12 @@ func (n *namedFile) download(address string) (mediaType string, err error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("downloading file: HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > 0 {
+		n.total = n.files.size + textBytes(resp.ContentLength)
+		if err := n.files.tooLarge(n.total); err != nil {
+			return "", err
+		}
 	}
 
 	text := base64.NewEncoder(base64.StdEncoding, &n.text)
@@ -121,25 +203,32 @@ func (n *namedFile) download(address string) (mediaType string, err error) {
 
 // Write gets the room for p before p is kept.
 func (n *namedFile) Write(p []byte) (int, error) {
-	f := n.files
 	n.bytes += int64(len(p))
-	size := f.size + int64(base64.StdEncoding.EncodedLen(int(n.bytes)))
-	if size > maxNamedFilesBytes {
-		f.err = &models.APIError{
-			Status:  http.StatusRequestEntityTooLarge,
-			Type:    models.ErrTypeInvalidRequest,
-			Code:    "request_too_large",
-			Message: fmt.Sprintf("bedrock: the files that the request names by address are together larger than %d bytes, the most that Bedrock accepts", maxNamedFilesBytes/4*3),
-		}
-		return 0, f.err
+	size := n.files.size + textBytes(n.bytes)
+	if err := n.files.tooLarge(size); err != nil {
+		return 0, err
 	}
-	if size > f.taken {
-		waited, err := f.share.Take(f.ctx, (size-f.taken)*memoryOfNamedFiles)
-		n.waited = n.waited || waited
-		if err != nil {
-			return 0, err
-		}
-		f.taken = size
+	if !n.files.fits(size, n.total) {
+		return 0, errNoRoom
 	}
 	return len(p), nil
+}
+
+// textBytes is the length of n bytes as base64.
+func textBytes(n int64) int64 { return (n + 2) / 3 * 4 }
+
+// tooLarge refuses the request when its files have size bytes of text and Bedrock takes
+// no request with that much.
+func (f *namedFiles) tooLarge(size int64) error {
+	if size <= maxNamedFilesBytes {
+		return nil
+	}
+	f.err = &models.APIError{
+		NotSent: true,
+		Status:  http.StatusRequestEntityTooLarge,
+		Type:    models.ErrTypeInvalidRequest,
+		Code:    "request_too_large",
+		Message: fmt.Sprintf("bedrock: the files that the request names by address are together larger than %d bytes, the most that Bedrock accepts", maxNamedFilesBytes/4*3),
+	}
+	return f.err
 }
