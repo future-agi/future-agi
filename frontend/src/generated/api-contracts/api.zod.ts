@@ -59188,9 +59188,16 @@ DELETE /model-hub/scores/<id>/
 
 export const modelHubScoresListQueryLimitMax = 1000;
 
+export const modelHubScoresListQueryPageSizeMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresListQueryPageSizeMax)
+    .optional(),
   source_type: zod
     .enum([
       "dataset_row",

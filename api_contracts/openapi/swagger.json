@@ -71968,6 +71968,14 @@
                         "minimum": 1
                     },
                     {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
+                    },
+                    {
                         "name": "source_type",
                         "in": "query",
                         "required": false,

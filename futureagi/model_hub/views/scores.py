@@ -493,9 +493,19 @@ def _auto_create_queue_items_for_default_queues(
 
 
 class _ScorePagination(ExtendedPageNumberPagination):
-    """``ScoreListQuerySerializer`` accepts ``limit`` up to 1000; keep that cap."""
+    """``ScoreListQuerySerializer`` accepts ``limit`` or ``page_size`` up to 1000."""
 
     max_page_size = 1000
+
+    def get_page_size(self, request):
+        if self.page_size_query_param in request.query_params:
+            return super().get_page_size(request)
+
+        page_size = getattr(request, "validated_query_data", {}).get("page_size")
+        if page_size is not None:
+            return min(page_size, self.max_page_size)
+
+        return super().get_page_size(request)
 
 
 class ScoreViewSet(viewsets.ModelViewSet):

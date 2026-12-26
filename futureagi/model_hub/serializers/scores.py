@@ -185,6 +185,7 @@ class UpdateScoreSerializer(StrictInputSerializer):
 class ScoreListQuerySerializer(StrictInputSerializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=1000)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=1000)
     source_type = serializers.ChoiceField(
         choices=list(SCORE_SOURCE_FK_MAP.keys()),
         required=False,
