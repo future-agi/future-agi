@@ -52,7 +52,7 @@ func providerTool(rc *models.RequestContext, model string) string {
 	sends := rc.Billing.SendsTool
 	for _, tool := range rc.Request.Tools {
 		name := tool.Capability()
-		callers := tool.IsFunction() || name == "custom" || slices.ContainsFunc(callerTools, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		callers := tool.IsFunction() || tool.Type == models.ToolTypeCustom || slices.ContainsFunc(callerTools, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 		if !callers && (sends == nil || sends(name)) {
 			return cmp.Or(name, "tools")
 		}

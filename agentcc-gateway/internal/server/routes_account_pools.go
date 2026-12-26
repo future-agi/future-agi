@@ -788,8 +788,8 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 	if len(req.Tools) > 0 {
 		tools = make([]string, 0, len(req.Tools))
 		for _, t := range req.Tools {
-			if t.Function.Name != "" {
-				tools = append(tools, t.Function.Name)
+			if name := t.OwnName(); name != "" {
+				tools = append(tools, name)
 			}
 		}
 	}

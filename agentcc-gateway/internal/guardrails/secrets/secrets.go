@@ -302,6 +302,11 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		appendMessageText(parts, req.Messages[i])
 	}
 	for _, t := range req.Tools {
+		if custom, ok := t.Custom(); ok {
+			*parts = append(*parts, custom.Name, custom.Description)
+			appendTextOrJSONStrings(parts, string(custom.Format))
+			continue
+		}
 		if t.Function.Name != "" {
 			*parts = append(*parts, t.Function.Name)
 		}

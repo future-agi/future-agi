@@ -102,6 +102,9 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := common.RefuseCustomTools("bedrock", req); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeToolChoice(req)
 	if err != nil {
 		return nil, err

@@ -639,8 +639,10 @@ type MessageAudio struct {
 }
 
 type ToolCall struct {
-	ID       string       `json:"id"`
-	Type     string       `json:"type"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// Function has the name and the input of a custom tool's call as well
+	// (ToolTypeCustom).
 	Function FunctionCall `json:"function"`
 	// Native Gemini uses the ID marker; OpenRouter keeps signatures here.
 	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
@@ -765,7 +767,7 @@ func CanonicalCapabilities(names []string) []string {
 }
 
 // Capability reports the one thing a tools entry asks the provider to do: the
-// function it declares, or the provider-executed tool it names.
+// function or the custom tool it declares, or the provider-executed tool it names.
 //
 // Policy and provider must read a tool's identity from here, and only from
 // here. They used to disagree: the tool-policy plugin read Function.Name while
@@ -778,6 +780,11 @@ func CanonicalCapabilities(names []string) []string {
 // A declared type that is not "function" wins, because that is what a provider
 // forwards. ContradictsItsType reports the entry that declares both.
 func (t Tool) Capability() string {
+	if t.Type == ToolTypeCustom {
+		if name := t.OwnName(); name != "" {
+			return name // the application's own, as a function's
+		}
+	}
 	if t.Type != "" && t.Type != "function" {
 		return CanonicalCapability(t.Type)
 	}
@@ -844,10 +851,10 @@ func (t Tool) rawKey() string {
 }
 
 // ContradictsItsType reports an entry that declares a non-function capability
-// and a function name at the same time. Such an entry asks for two different
+// and a function name at the same time, or two names for one custom tool. Such an entry asks for two different
 // things, and whichever one a reader picks, the other is silently ignored.
 func (t Tool) ContradictsItsType() bool {
-	return t.Type != "" && t.Type != "function" && t.Function.Name != ""
+	return t.Type != "" && t.Type != "function" && t.Function.Name != "" || t.twoNames()
 }
 
 // MarshalJSON replays those bytes, so a server tool survives the round trip

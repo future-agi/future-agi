@@ -41,6 +41,9 @@ var toolPolicySupport = common.ToolPolicySupport{
 // the functions the model may call. Any shape that
 // cannot be honoured is refused with a 400 before any upstream work.
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := common.RefuseCustomTools("cohere", req); err != nil {
+		return nil, err
+	}
 	for _, t := range req.Tools {
 		if t.Type == "function" && strings.TrimSpace(t.Function.Name) == "" {
 			return nil, models.ErrToolRefusal("invalid_tool_policy", msgToolFunctionUnnamed)

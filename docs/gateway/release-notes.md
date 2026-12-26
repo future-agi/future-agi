@@ -3861,6 +3861,29 @@ without. The cost, the credits, the budgets and the limits show what these calls
 Nothing is charged afterwards for calls of the past. **What to do:** look at the budgets
 and the limits of keys that make such calls; they are used up faster than before.
 
+### Custom tools on `/v1/chat/completions`
+
+- A call of a custom tool (OpenAI's tools that take free text, `"type": "custom"`)
+  came back without its name and its input. It now arrives whole, in an answer, in a
+  stream, and in the history of the next request.
+- Guardrails, tool permissions, the tool policy, the request log, traces, the cache
+  and the token estimate read the name and the text of such a call. A rule knows a
+  custom tool by its own name, as it knows a function. A list with the entry `custom`
+  still means all of them.
+- `tool_choice` with `allowed_tools` can name custom tools.
+- Anthropic, Bedrock, Cohere and Gemini have no custom tools of this form. A request
+  with one, or with a call of one in its history, is refused with a 400
+  `unsupported_tool`. Bedrock and Cohere, and Gemini beside other tools, left the tool
+  out and answered without it.
+
+Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
+`TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentOrRefused`.
+
+**Who notices:** callers with custom tools; and owners of a tool policy or a tool
+permission: a list that allows only some tools now needs the custom tool's name (or
+`custom`), and a list that forbids one by its name now holds. **What to do:** add the
+names of your custom tools to a list of allowed tools that lacks them.
+
 ### A limit refusal says which limit it is, also with a guardrail
 
 - With an enforced guardrail on a key, a request that a gateway limit refused

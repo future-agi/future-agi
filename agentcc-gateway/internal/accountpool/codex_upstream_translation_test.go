@@ -242,6 +242,18 @@ func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.
 			wantParam: "temperature",
 		},
 		{
+			name:      "a custom tool",
+			req:       `{"model":"gpt-5.3-codex","tools":[{"type":"function","function":{"name":"lookup"}},{"type":"custom","custom":{"name":"run_code"}}],"messages":[{"role":"user","content":"hi"}]}`,
+			wantCode:  "unsupported_tool",
+			wantParam: "tools[1]",
+		},
+		{
+			name:      "a call of a custom tool",
+			req:       `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"print(1)"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`,
+			wantCode:  "unsupported_tool",
+			wantParam: "messages[1].tool_calls",
+		},
+		{
 			name:     "json_schema without a schema",
 			req:      `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":{"name":"answer"}},"messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "invalid_response_format",

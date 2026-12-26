@@ -3,16 +3,19 @@ package openai
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // The answer the output checks read from a Responses API body: the text of
 // every output_text part of its message items (not a refusal, not reasoning),
-// and its function calls.
+// and its calls of functions and custom tools.
 func TestResponsesAnswer(t *testing.T) {
 	body := []byte(`{"id":"resp_1","status":"completed","output":[
 		{"type":"reasoning","summary":[{"type":"summary_text","text":"not the answer"}]},
 		{"type":"message","role":"assistant","content":[{"type":"output_text","text":"You can run DROP "},{"type":"refusal","refusal":"no"},{"type":"output_text","text":"TABLE users;"}]},
-		{"type":"function_call","call_id":"call_1","name":"db_write","arguments":"{\"sql\":\"DROP` + ` TABLE users\"}"}],
+		{"type":"function_call","call_id":"call_1","name":"db_write","arguments":"{\"sql\":\"DROP` + ` TABLE users\"}"},
+		{"type":"custom_tool_call","call_id":"call_2","name":"run_code","input":"print(1)\n"}],
 		"usage":{"input_tokens":5,"output_tokens":9,"total_tokens":14}}`)
 	answer, err := ResponsesAnswer(body)
 	if err != nil {
@@ -26,8 +29,9 @@ func TestResponsesAnswer(t *testing.T) {
 		t.Errorf("text %q (%v), want the output_text parts joined", text, err)
 	}
 	calls := answer.Choices[0].Message.ToolCalls
-	if len(calls) != 1 || calls[0].Function.Name != "db_write" || calls[0].ID != "call_1" {
-		t.Errorf("tool calls %+v, want db_write", calls)
+	if len(calls) != 2 || calls[0].Function.Name != "db_write" || calls[0].ID != "call_1" ||
+		calls[1].ID != "call_2" || !calls[1].IsCustom() || calls[1].Function != (models.FunctionCall{Name: "run_code", Arguments: "print(1)\n"}) {
+		t.Errorf("tool calls %+v, want db_write and run_code", calls)
 	}
 	if answer.Choices[0].FinishReason != "tool_calls" {
 		t.Errorf("finish %q, want tool_calls", answer.Choices[0].FinishReason)

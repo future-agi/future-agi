@@ -153,10 +153,14 @@ type ResponsesCall struct {
 var partsOf = map[string]string{"shell_call": "commands", "apply_patch_call": "diff"}
 
 func (i responsesItem) call() (ResponsesCall, bool) {
-	if i.Type != "function_call" && i.Type != "custom_tool_call" && !i.callersOwn {
+	kind := "function"
+	switch {
+	case i.Type == "custom_tool_call":
+		kind = models.ToolTypeCustom
+	case i.Type != "function_call" && !i.callersOwn:
 		return ResponsesCall{}, false
 	}
-	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], Local: i.local, ToolCall: models.ToolCall{ID: i.CallID, Type: "function",
+	return ResponsesCall{ItemID: i.ID, Asks: i.callersOwn, PartsOf: partsOf[i.Type], Local: i.local, ToolCall: models.ToolCall{ID: i.CallID, Type: kind,
 		Function: models.FunctionCall{Name: i.Name, Arguments: i.Arguments}}}, true
 }
 

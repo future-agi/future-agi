@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,6 +181,16 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	for _, m := range req.Modalities {
 		if strings.EqualFold(strings.TrimSpace(m), "audio") {
 			return CodexResponsesRequest{}, codexUnsupported("unsupported_parameter", "modalities", "modalities=audio")
+		}
+	}
+	for i, tool := range req.Tools {
+		if _, custom := tool.Custom(); custom {
+			return CodexResponsesRequest{}, codexUnsupported("unsupported_tool", fmt.Sprintf("tools[%d]", i), "a custom tool")
+		}
+	}
+	for i, m := range req.Messages {
+		if slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom) {
+			return CodexResponsesRequest{}, codexUnsupported("unsupported_tool", fmt.Sprintf("messages[%d].tool_calls", i), "a call of a custom tool")
 		}
 	}
 	// 1 is the backend's own default, so dropping it changes nothing.

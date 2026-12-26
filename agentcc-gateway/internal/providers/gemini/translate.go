@@ -288,7 +288,8 @@ var emptyToolConfig = json.RawMessage(`{}`)
 // policy came to approve one capability while this forwarded another.
 func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) {
 	key = tool.Capability()
-	if _, named := geminiServerTools[key]; !named {
+	// An application can call a tool of its own as Gemini calls one of these.
+	if _, named := geminiServerTools[key]; !named || !tool.NamesBuiltinCapability() {
 		return "", nil, false
 	}
 	config = emptyToolConfig

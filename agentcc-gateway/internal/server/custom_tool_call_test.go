@@ -1,0 +1,256 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cache"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
+)
+
+// A call of a custom tool (OpenAI's tools that take free text) is a call as any
+// other: it reaches the client whole, and every check, the log and the token count
+// read its name and its input.
+
+// customCall is a call of the custom tool name, whole and in the parts of a stream.
+func customCall(name, input string) (message, delta string) {
+	in, _ := json.Marshal(input)
+	call := fmt.Sprintf(`"id":"c1","type":"custom","custom":{"name":%q,"input":%s}`, name, in)
+	return `"tool_calls":[{` + call + `}]`, `"tool_calls":[{"index":0,` + call + `}]`
+}
+
+func customUpstream(name, input string) http.HandlerFunc {
+	message, delta := customCall(name, input)
+	return callingUpstream(message, delta, "tool_calls")
+}
+
+const codeInput = "print(\"<a> & b\")\nprint(12345678901234567890)\n"
+
+func TestACustomCallReachesTheClientAndTheLogWhole(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream %t", stream), func(t *testing.T) {
+			setup := answerToolRule(customUpstream("run_code", codeInput))
+			setup.capture = true
+			g := newPostBlockGateway(t, setup)
+			code, body := g.do(t, "/v1/chat/completions", answerChatBody(stream))
+			message, delta := customCall("run_code", codeInput)
+			want := message
+			if stream {
+				want = delta
+			}
+			if code != http.StatusOK || !strings.Contains(decodedStream(t, body), decodedJSON(t, "{"+want+"}")[1:len(decodedJSON(t, "{"+want+"}"))-1]) {
+				t.Errorf("status %d, body %s; want %s", code, body, want)
+			}
+			if strings.Contains(body, `"function"`) {
+				t.Errorf("the custom call has a function: %s", body)
+			}
+			logged, _ := json.Marshal(g.entry(t)["response_body"])
+			if !strings.Contains(string(logged), `\"custom\"`) && !strings.Contains(string(logged), `"custom":{"input"`) && !strings.Contains(string(logged), `"custom":{"name"`) ||
+				!strings.Contains(string(logged), "12345678901234567890") {
+				t.Errorf("the log has %s, want the call", logged)
+			}
+		})
+	}
+}
+
+// decodedStream is each event of an SSE body, or the body itself, as decodedJSON.
+func decodedStream(t *testing.T, body string) string {
+	t.Helper()
+	var out strings.Builder
+	for line := range strings.Lines(body) {
+		out.WriteString(decodedJSON(t, strings.TrimSpace(strings.TrimPrefix(line, "data: "))))
+	}
+	return out.String()
+}
+
+// The rules for an answer: the tool's name, and what stands in the input.
+func TestAnswerCheck_ACustomCallIsRead(t *testing.T) {
+	const secret = "AKIA" + "QYLPMN5HFIQR7BBC"
+	for name, tc := range map[string]struct {
+		check guardrails.Guardrail
+		setup func(http.HandlerFunc) postBlockSetup
+		tool  string
+		input string
+	}{
+		"the tool permissions, by the name": {setup: answerToolRule, tool: legacyForbidden, input: "x"},
+		"the secret detection, by the input": {check: secrets.New(nil), tool: "run_code",
+			input: "client(\"" + secret + "\")"},
+		"the tool security, by the input": {check: mcpsec.New("mcp-security", map[string]any{"validate_outputs": true}), tool: "run_code",
+			input: "run '; DROP " + "TABLE users; --"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream %t", name, stream), func(t *testing.T) {
+				upstream := customUpstream(tc.tool, tc.input)
+				setup := postBlockSetup{upstream: upstream}
+				rule := toolPermissions
+				if tc.setup != nil {
+					setup = tc.setup(upstream)
+				} else {
+					rule = tc.check.Name()
+					setup.staticRule, setup.checks = rule, map[string]guardrails.Guardrail{rule: tc.check}
+				}
+				g := newPostBlockGateway(t, setup)
+				code, body := g.do(t, "/v1/chat/completions", answerChatBody(stream))
+				if strings.Contains(body, `"input"`) || !strings.Contains(body, "content_blocked") {
+					t.Errorf("status %d, body %s; want the call withheld", code, body)
+				}
+				assertBlockLogged(t, g.entry(t), rule)
+			})
+		}
+	}
+}
+
+// An answer of /v1/responses has a custom call as an item of its own.
+func TestAnswerCheck_ACustomCallOfTheResponsesAPIIsRead(t *testing.T) {
+	for name, item := range map[string]string{
+		"a function's call": `{"type":"function_call","id":"i1","call_id":"c1","status":"completed","name":%q,"arguments":"{}"}`,
+		"a custom call":     `{"type":"custom_tool_call","id":"i1","call_id":"c1","status":"completed","name":%q,"input":"rows()"}`,
+	} {
+		for _, tool := range []string{"lookup", legacyForbidden} {
+			t.Run(name+"/"+tool, func(t *testing.T) {
+				g := newPostBlockGateway(t, answerToolRule(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPost {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprintf(w, `{"id":"resp_1","object":"response","created_at":1760000000,"status":"completed","model":"gpt-4o","output":[`+item+`],"usage":{"input_tokens":5,"output_tokens":9,"total_tokens":14}}`, tool)
+					}
+				}))
+				code, body := g.do(t, "/v1/responses", `{"model":"gpt-4o","input":"hello"}`)
+				if served := strings.Contains(body, `"call_id"`); served != (tool == "lookup") {
+					t.Errorf("status %d, the client got the call: %v; body %s", code, served, body)
+				}
+			})
+		}
+	}
+}
+
+// Parts of two forms at one index are not one call that a check could read.
+func TestAnswerCheck_ACallInTwoFormsIsRefused(t *testing.T) {
+	const custom = `{"index":0,"delta":{"tool_calls":[{"index":0,%s"custom":{"name":%q,"input":"x"}}]}}`
+	for name, chunks := range map[string][]string{
+		"a function, then a custom part":          {toolChunk(`"id":"c1","type":"function",`, "lookup", "{}"), fmt.Sprintf(custom, "", "delete_all")},
+		"a custom call, then a function":          {fmt.Sprintf(custom, `"id":"c1","type":"custom",`, "lookup"), toolChunk("", "delete_all", "{}")},
+		"no type, a function, then a custom part": {toolChunk(`"id":"c1",`, "lookup", "{}"), fmt.Sprintf(custom, "", "")},
+		"no type, a custom call, then a function": {fmt.Sprintf(custom, `"id":"c1",`, "lookup"), toolChunk("", "", "{}")},
+		"a function's type, custom parts":         {fmt.Sprintf(custom, `"id":"c1",`, "lookup"), fmt.Sprintf(custom, `"type":"function",`, "")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newPostBlockGateway(t, answerToolRule(chunksUpstream(chunks...)))
+			_, body := g.do(t, "/v1/chat/completions", answerChatBody(true))
+			if strings.Contains(body, "lookup") || strings.Contains(body, "delete_all") {
+				t.Errorf("the client got the call: %s", body)
+			}
+			assertStreamEndsWithGuardrailError(t, body, "answer_unavailable")
+		})
+	}
+}
+
+func customHistory(input string) string {
+	call, _ := customCall("run_code", input)
+	return `{"model":"gpt-4o","tools":[{"type":"custom","custom":{"name":"run_code"}}],"messages":[{"role":"user","content":"Look my record up."},` +
+		`{"role":"assistant","content":null,` + call + `},` +
+		`{"role":"tool","tool_call_id":"c1","content":"found"}]}`
+}
+
+// The checks on a request read a custom call of its history, and what they rewrite
+// goes to the provider and to the log.
+func TestRequestCheck_ACustomCallOfTheHistoryIsRead(t *testing.T) {
+	const input = "find(ssn=\"" + requestCheckSSN + "\")\n"
+	for _, shape := range requestCheckShapes {
+		t.Run("a match is refused / "+shape.name, func(t *testing.T) {
+			g, calls := newRequestCheckGateway(t, shape.setup)
+			code, body := g.do(t, "/v1/chat/completions", customHistory(input))
+			assertRequestRefused(t, g, calls, openaiWire, code, body, requestCheck)
+		})
+		t.Run("no match is sent whole / "+shape.name, func(t *testing.T) {
+			g, calls := newRequestCheckGateway(t, shape.setup)
+			code, body := g.do(t, "/v1/chat/completions", customHistory("find(7)\n"))
+			if code != http.StatusOK || calls.count() != 1 || !strings.Contains(calls.bodies[0], `{"id":"c1","type":"custom","custom":{"name":"run_code","input":"find(7)\n"}}`) {
+				t.Errorf("status %d, body %s, the provider got %v; want the call as sent", code, body, calls.bodies)
+			}
+		})
+	}
+	for _, shape := range remediationShapes("mask") {
+		t.Run("a rewrite reaches the provider and the log / "+shape.name, func(t *testing.T) {
+			setup := shape.setup
+			setup.capture = true
+			g, calls := newRequestCheckGateway(t, setup)
+			code, resp := g.do(t, "/v1/chat/completions", customHistory(input))
+			const masked = `"input":"find(ssn=\"***\")\n"`
+			if sent := assertRewriteSent(t, calls, code, resp, "***", 1); !strings.Contains(sent, masked) {
+				t.Errorf("the provider got %s, want the input masked in place", sent)
+			}
+			logged, _ := json.Marshal(g.entry(t)["request_body"])
+			if strings.Contains(string(logged), requestCheckSSN) || !strings.Contains(string(logged), "***") {
+				t.Errorf("the log keeps %s, want the input masked", logged)
+			}
+		})
+	}
+}
+
+// The rules on tools know a custom tool by its own name, in OpenAI's form and in
+// Anthropic's.
+func TestRequestCheck_CustomToolsAreHeldToTheToolRules(t *testing.T) {
+	for tools, allowed := range map[string]bool{
+		`[{"type":"custom","custom":{"name":"lookup"}}]`:                                true,
+		`[{"type":"custom","custom":{"name":"delete_all"}}]`:                            false,
+		`[{"type":"custom","name":"delete_all","input_schema":{"type":"object"}}]`:      false,
+		`[{"type":"custom","custom":{"name":"lookup"},"name":"delete_all"}]`:            true, // the provider reads the first
+		`[{"type":"custom","Custom":{"name":"lookup"},"custom":{"name":"delete_all"}}]`: false,
+	} {
+		g, calls := newRequestCheckGateway(t, toolPermissionsSetup())
+		code, body := g.do(t, "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"tools":`+tools+`}`)
+		if !allowed {
+			assertRequestRefused(t, g, calls, openaiWire, code, body, toolPermissions)
+		} else if code != http.StatusOK || calls.count() != 1 || !strings.Contains(calls.bodies[0], tools) {
+			t.Errorf("%s: status %d, body %s, sent %v; want the tool sent as it is", tools, code, body, calls.bodies)
+		}
+	}
+}
+
+// An estimate counts the input, and two requests that differ in it do not share an
+// answer in the cache.
+func TestTheInputOfACustomCallCounts(t *testing.T) {
+	message := func(input string) models.Message {
+		var m models.Message
+		if err := json.Unmarshal([]byte(`{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"`+input+`"}}]}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	short, long := message("x"), message(strings.Repeat("abcd", 100))
+	if more := tokenizer.EstimateTokens([]models.Message{long}) - tokenizer.EstimateTokens([]models.Message{short}); more < 90 {
+		t.Errorf("400 characters of input count %d tokens more in a request", more)
+	}
+	req := func(m models.Message) *models.ChatCompletionRequest {
+		return &models.ChatCompletionRequest{Model: "gpt-4o", Messages: []models.Message{m}}
+	}
+	answer := func(m models.Message) *models.ChatCompletionResponse {
+		return &models.ChatCompletionResponse{Choices: []models.Choice{{Message: m}}}
+	}
+	if usage := billing.EstimateResponseUsage(req(short), answer(long)); usage == nil || usage.CompletionTokens < 100 {
+		t.Errorf("400 characters of input are the usage %+v of an answer", usage)
+	}
+	if cache.BuildCacheKey("org", "", req(short)) == cache.BuildCacheKey("org", "", req(long)) {
+		t.Error("two requests with another input have one cache key")
+	}
+}
+
+func TestACustomCallIsOutputInAStream(t *testing.T) {
+	part := models.StreamChunk{Choices: []models.StreamChoice{{}}}
+	if err := json.Unmarshal([]byte(`{"tool_calls":[{"index":0,"custom":{"input":"print(1)"}}]}`), &part.Choices[0].Delta); err != nil {
+		t.Fatal(err)
+	}
+	var output streamedOutput
+	output.observe(part)
+	if !chunkCarriesOutput(part) || output.chars != len("print(1)") {
+		t.Errorf("counted %d characters of output, want the input", output.chars)
+	}
+}

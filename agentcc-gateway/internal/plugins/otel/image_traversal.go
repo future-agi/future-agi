@@ -117,14 +117,14 @@ func imageChildContext(parent map[string]any, key string, context imageContext) 
 		return imageContent
 	case "parts", "images":
 		return imageContent
-	case "function", "function_call", "functionCall", "function_response", "functionResponse":
+	case "function", "custom", "function_call", "functionCall", "function_response", "functionResponse":
 		return imageToolEnvelope
 	case "arguments", "args":
 		if context == imageToolEnvelope || typ == "function_call" {
 			return imageToolEnvelope
 		}
 	case "input":
-		if typ == "tool_use" {
+		if context == imageToolEnvelope || typ == "tool_use" {
 			return imageToolEnvelope
 		}
 	case "response", "result", "output":

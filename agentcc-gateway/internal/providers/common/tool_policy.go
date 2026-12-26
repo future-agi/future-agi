@@ -2,6 +2,7 @@ package common
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -15,6 +16,21 @@ type ToolPolicySupport struct {
 	NamedChoice            bool
 	NoneChoice             bool
 	StructuredAllowedTools bool
+}
+
+// RefuseCustomTools refuses a request with a custom tool (OpenAI's tools that take
+// free text) or with a call of one in its history, for a provider that has no such
+// thing. Without the tool the model would answer as if it had not been offered.
+func RefuseCustomTools(provider string, req *models.ChatCompletionRequest) error {
+	custom := slices.ContainsFunc(req.Tools, func(t models.Tool) bool { _, ok := t.Custom(); return ok }) ||
+		slices.ContainsFunc(req.Messages, func(m models.Message) bool {
+			return slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom)
+		})
+	if !custom {
+		return nil
+	}
+	return models.ErrToolRefusal("unsupported_tool",
+		provider+" has no custom tools (tools that take free text). Offer a function tool instead, or use an OpenAI model.")
 }
 
 // PrepareDirectToolPolicy returns an independent request for adapters whose

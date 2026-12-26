@@ -416,9 +416,10 @@ func redactMessage(m models.Message, r *privacy.Redactor, mode string) models.Me
 		for i := range m.ToolCalls {
 			m.ToolCalls[i].ID = r.RedactForMode(m.ToolCalls[i].ID, mode)
 		}
-		for _, call := range m.FunctionCalls() {
+		for i, call := range m.FunctionCalls() {
+			custom := i < len(m.ToolCalls) && m.ToolCalls[i].IsCustom()
 			call.Name = r.RedactForMode(call.Name, mode)
-			call.Arguments = redactToolArguments(call.Arguments, r, mode)
+			call.Arguments = redactToolArguments(call.Arguments, custom, r, mode)
 		}
 	}
 	return m

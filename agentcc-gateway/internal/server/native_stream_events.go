@@ -54,7 +54,7 @@ func (a *nativeAnswer) start(choice int, call models.ToolCall) (number int) {
 // add is more of the call with this number.
 func (a *nativeAnswer) add(choice, number int, call models.ToolCall) {
 	a.out.observe(models.StreamChunk{Choices: []models.StreamChoice{{Index: choice, Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{
-		Index: number, ID: call.ID, Type: call.Type, Function: &models.FunctionCallDelta{Name: call.Function.Name, Arguments: call.Function.Arguments},
+		Index: number, ID: call.ID, Type: call.Type, Custom: call.IsCustom(), Function: &models.FunctionCallDelta{Name: call.Function.Name, Arguments: call.Function.Arguments},
 	}}}}}})
 }
 
@@ -399,6 +399,7 @@ const noPlace = -1
 // tells whether an event says more.
 type responsesCall struct {
 	number int
+	custom bool // a call of a custom tool
 	name   string
 	length int
 	sum    maphash.Hash
@@ -433,6 +434,10 @@ func (e *responsesEvents) read(data []byte) bool {
 		return false
 	}
 	key := responsesItemKey{place: placeOf(ev.Place, noPlace), id: ev.ItemID}
+	var kind string // of the call that the event is a part of
+	if strings.HasPrefix(ev.Type, "response.custom_tool_call_input.") {
+		kind = models.ToolTypeCustom
+	}
 	switch ev.Type {
 	case "response.output_text.delta":
 		text := openai.ResponsesText(ev.Delta)
@@ -462,12 +467,12 @@ func (e *responsesEvents) read(data []byte) bool {
 		}
 	case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		if part := openai.ResponsesText(ev.Delta); part != "" && !e.out.truncated {
-			e.part(key, part)
+			e.part(key, kind, part)
 		}
 	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
 		if !e.out.truncated {
 			arguments := openai.ResponsesText(ev.Arguments) + openai.ResponsesText(ev.Input)
-			e.whole(key, models.ToolCall{Function: models.FunctionCall{Name: ev.Name, Arguments: arguments}})
+			e.whole(key, models.ToolCall{Type: kind, Function: models.FunctionCall{Name: ev.Name, Arguments: arguments}})
 		}
 	case "response.shell_call_command.added", "response.shell_call_command.delta":
 		e.askPart(key, "commands", placeOf(ev.CommandAt, 0), openai.ResponsesText(ev.Command)+openai.ResponsesText(ev.Delta), false)
@@ -529,7 +534,7 @@ func (e *responsesEvents) unnamed(key responsesItemKey) bool {
 }
 
 func (e *responsesEvents) begin(key responsesItemKey, call models.ToolCall) *responsesCall {
-	begun := &responsesCall{number: e.start(0, call), name: call.Function.Name}
+	begun := &responsesCall{number: e.start(0, call), name: call.Function.Name, custom: call.IsCustom()}
 	begun.read(call.Function.Arguments)
 	e.keep(len(key.id)) // the capture counts the rest
 	e.remember(key, begun)
@@ -557,13 +562,22 @@ func (c *responsesCall) read(arguments string) {
 	c.sum.WriteString(arguments)
 }
 
-func (e *responsesEvents) part(key responsesItemKey, arguments string) {
+// more reads more of the arguments of call. Each part of a custom call says that it is one.
+func (e *responsesEvents) more(call *responsesCall, arguments string) {
+	call.read(arguments)
+	part := argumentsOnly(arguments)
+	if call.custom {
+		part.Type = models.ToolTypeCustom
+	}
+	e.add(0, call.number, part)
+}
+
+func (e *responsesEvents) part(key responsesItemKey, kind, arguments string) {
 	call := e.find(key)
 	if call == nil || call.ask != nil || call.providersShell {
-		call = e.begin(key, models.ToolCall{})
+		call = e.begin(key, models.ToolCall{Type: kind})
 	}
-	call.read(arguments)
-	e.add(0, call.number, argumentsOnly(arguments))
+	e.more(call, arguments)
 }
 
 // whole reads a call as an event has it once it is done. What the call lacks so far is
@@ -577,14 +591,13 @@ func (e *responsesEvents) whole(key responsesItemKey, call models.ToolCall) {
 	}
 	if known.name == "" && name != "" {
 		known.name = name
-		e.add(0, known.number, functionCall(call.ID, name, ""))
+		e.add(0, known.number, models.ToolCall{ID: call.ID, Type: call.Type, Function: models.FunctionCall{Name: name}})
 	}
 	switch {
 	case arguments == "":
 	case len(arguments) >= known.length && maphash.String(known.sum.Seed(), arguments[:known.length]) == known.sum.Sum64():
 		if rest := arguments[known.length:]; rest != "" {
-			known.read(rest)
-			e.add(0, known.number, argumentsOnly(rest))
+			e.more(known, rest)
 		}
 	default:
 		call.Function.Name = known.name
@@ -682,7 +695,7 @@ func (e *responsesEvents) askPart(key responsesItemKey, field string, index int,
 		if done {
 			e.whole(key, argumentsOnly(text))
 		} else {
-			e.part(key, text)
+			e.part(key, "", text)
 		}
 		return
 	}
