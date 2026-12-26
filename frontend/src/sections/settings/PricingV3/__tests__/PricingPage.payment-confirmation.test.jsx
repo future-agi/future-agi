@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
 import PricingPage from "../PricingPage";
+import { savePurchase } from "../planPurchase";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -130,6 +138,64 @@ describe("a payment the bank wants confirmed", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+    sessionStorage.clear();
+  });
+
+  const bankNotice = () => screen.queryByTestId("bank-payment-notice");
+
+  it("shows the way to the bank again after its page was left", async () => {
+    const location = at("?upgrade=success&session_id=cs_1");
+    mockPut.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+    await renderPlans("developer");
+    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    // The browser shows this page again as it was left.
+    expect(bankNotice()).toHaveTextContent("nothing is charged");
+    cleanup();
+
+    // Or it is opened anew.
+    at("");
+    await renderPlans("developer");
+    expect(bankNotice()).toHaveTextContent(
+      "Your bank still asks you to confirm a payment",
+    );
+    expect(
+      screen.getByRole("link", { name: "Go to the payment" }),
+    ).toHaveAttribute("href", INVOICE_URL);
+  });
+
+  it("says nothing of the bank once the plan is there", async () => {
+    savePurchase({ plan: "business", before: "developer" });
+    at("?upgrade=success&session_id=cs_1");
+    mockPut.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+    await renderPlans("developer");
+    await waitFor(() => expect(bankNotice()).toBeInTheDocument());
+    cleanup();
+
+    at("");
+    await renderPlans("business");
+    expect(bankNotice()).not.toBeInTheDocument();
+    cleanup();
+    // Nor when the plan is changed again.
+    await renderPlans("developer");
+    expect(bankNotice()).not.toBeInTheDocument();
+  });
+
+  it("lets the person close the notice about an add-on", async () => {
+    const location = at("");
+    answerAdd(waiting({ hosted_invoice_url: INVOICE_URL }));
+    await renderPlans("business");
+    await addSecurityPack();
+    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+
+    // Once the window of the add-on is gone.
+    fireEvent.click(
+      await within(bankNotice()).findByRole("button", { name: "Close" }),
+    );
+
+    expect(bankNotice()).not.toBeInTheDocument();
+    cleanup();
+    await renderPlans("business");
+    expect(bankNotice()).not.toBeInTheDocument();
   });
 
   it("opens the confirmation page on return from the card page", async () => {

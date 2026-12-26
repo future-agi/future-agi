@@ -53,6 +53,7 @@ import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import { formatUsdCents } from "src/sections/common/format/money";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
@@ -60,6 +61,8 @@ import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCust
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
+import BankPaymentNotice from "./BankPaymentNotice";
+import { goToTheBank, useBankPayment } from "./bankPayment";
 import CardProblemNotice from "./CardProblemNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
@@ -149,12 +152,36 @@ function storageBillingNote(storage) {
 
 // ── Pricing V2 catalog helpers ─────────────────────────────────────────────
 
+// One part of what is charged today, under the sum. Named to the cent, as on the
+// invoice.
+function ChargePart({ label, amount }) {
+  return (
+    <Stack direction="row" justifyContent="space-between" mt={0.5}>
+      <Typography variant="caption" color="text.secondary">
+        {label}
+      </Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {amount}
+      </Typography>
+    </Stack>
+  );
+}
+
+ChargePart.propTypes = { label: PropTypes.string, amount: PropTypes.string };
+
 // For a window without an amount. A saved payment method is charged at once;
 // only without one does Stripe's page open first.
 const CHARGED_ON_CONFIRM =
   "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
 const CHARGED_ON_CONFIRM_IF_SAVED =
   "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
+
+const PLAN_UNKNOWN =
+  "It is not known whether your plan was changed. Please check your plan here before you choose it again.";
 
 const V2_PLAN_KEYS = ["developer", "team", "business", "enterprise"];
 const V2_ADDON_KEYS = ["security_pack", "sandbox_burst"];
@@ -173,11 +200,11 @@ const removeAddonRequest = (key) =>
 // The bank wants the customer to confirm the payment, so nothing has changed
 // yet. Sends them to the confirmation page, or passes on the server's message
 // when there is none. True when the reply was such a request.
-function handlePaymentConfirmation(result) {
+function handlePaymentConfirmation(result, what) {
   if (result?.requires_action !== true) return false;
   const confirmUrl = result.checkout_url || result.hosted_invoice_url;
   if (confirmUrl) {
-    window.location.href = confirmUrl;
+    goToTheBank(confirmUrl, what);
   } else {
     enqueueSnackbar(
       result.message || "Your bank needs you to confirm this payment.",
@@ -1569,7 +1596,7 @@ export default function PricingPage() {
             );
             return;
           }
-          if (handlePaymentConfirmation(result)) return;
+          if (handlePaymentConfirmation(result, bought)) return;
           enqueueSnackbar("Plan upgraded successfully!", {
             variant: "success",
           });
@@ -1704,13 +1731,15 @@ export default function PricingPage() {
         // The browser can show this page again as it was left: it must not wait
         // for the purchase from before, and nothing is being set up for this one.
         endPurchase();
-        savePurchase({
+        const bought = {
           plan: payload.plan,
           interval: payload.billing_interval,
           before: String(data?.plan_v2 || "").toLowerCase(),
-          cap: data?.hard_cap_usd,
-        });
-        window.location.href = result.checkout_url;
+        };
+        savePurchase({ ...bought, cap: data?.hard_cap_usd });
+        if (!handlePaymentConfirmation(result, bought)) {
+          window.location.href = result.checkout_url;
+        }
         return result;
       }
       return result;
@@ -1719,7 +1748,8 @@ export default function PricingPage() {
     onMutate: () => setCardProblem(null),
     onSuccess: (result) => {
       if (result?.checkout_url) return;
-      if (handlePaymentConfirmation(result)) {
+      const bought = { plan: result?.plan, before: data?.plan_v2 };
+      if (handlePaymentConfirmation(result, bought)) {
         closeUpgradeDialog();
         return;
       }
@@ -1743,6 +1773,15 @@ export default function PricingPage() {
       closeUpgradeDialog();
     },
     onError: (err) => {
+      if (!isRefusal(err)) {
+        // No answer, or a fault in the middle: it can have been changed and paid.
+        enqueueSnackbar(errorReason({ result: err?.result }, PLAN_UNKNOWN), {
+          variant: "warning",
+        });
+        readPlanAgain();
+        closeUpgradeDialog();
+        return;
+      }
       if (showChangeError(err, "Upgrade failed")) closeUpgradeDialog();
     },
   });
@@ -1785,7 +1824,7 @@ export default function PricingPage() {
         return;
       }
       const result = res.data?.result;
-      if (handlePaymentConfirmation(result)) {
+      if (handlePaymentConfirmation(result, { addon: plan })) {
         closeDialog();
         return;
       }
@@ -2018,13 +2057,37 @@ export default function PricingPage() {
     forgetPurchase();
     setPurchase(null);
   }, [purchase, isPlanThere]);
-  const planSetupNotice = isWaitingForPlan && (
+  // Bought by a colleague, or in another window, and not there yet.
+  const setUpByOthers = purchase ? null : data?.plan_being_set_up;
+  const [bankPayment, closeBankPayment] = useBankPayment(data);
+  const isAnyPlanAwaited = Boolean(setUpByOthers || bankPayment);
+  useEffect(() => {
+    if (!isAnyPlanAwaited) return undefined;
+    const timer = setInterval(
+      () => queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY }),
+      15_000,
+    );
+    return () => clearInterval(timer);
+  }, [isAnyPlanAwaited, queryClient]);
+  const planSetupNotice = isWaitingForPlan ? (
     <PlanSetupNotice isLate={isPurchaseLate} isDone={purchase.isDone} />
+  ) : setUpByOthers ? (
+    <PlanSetupNotice
+      planOfOthers={
+        catalogPlansByKey(data.pricing_v2)[setUpByOthers.plan]?.display_name ||
+        "A new plan"
+      }
+    />
+  ) : (
+    bankPayment && (
+      <BankPaymentNotice url={bankPayment.url} onClose={closeBankPayment} />
+    )
   );
   // Off only while the page can expect the answer. After that the purchase can
   // have ended at the bank, and these buttons are the way there.
   const arePlansLocked =
-    isWaitingForPlan && !isPurchaseLate && !purchase.canChooseAgain;
+    Boolean(setUpByOthers) ||
+    (isWaitingForPlan && !isPurchaseLate && !purchase.canChooseAgain);
 
   if (isLoading) {
     return (
@@ -2889,9 +2952,38 @@ export default function PricingPage() {
                     fontWeight={600}
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {fCurrency(previewState.data.estimated_charge_today_usd)}
+                    {formatUsdCents(
+                      previewState.data.estimated_charge_today_usd,
+                    )}
                   </Typography>
                 </Stack>
+                {Boolean(
+                  previewState.data.unused_plan_usd ||
+                    previewState.data.other_today_usd,
+                ) && (
+                  <Box data-testid="upgrade-charge-parts">
+                    <ChargePart
+                      label={`${previewState.data.target_plan_display_name} for the rest of this period`}
+                      amount={formatUsdCents(
+                        previewState.data.new_plan_today_usd,
+                      )}
+                    />
+                    {previewState.data.unused_plan_usd > 0 && (
+                      <ChargePart
+                        label={`Unused time on ${previewState.data.current_plan_display_name}`}
+                        amount={`-${formatUsdCents(previewState.data.unused_plan_usd)}`}
+                      />
+                    )}
+                    {Boolean(previewState.data.other_today_usd) && (
+                      <ChargePart
+                        label="Earlier changes, account credit, discounts and tax"
+                        amount={formatUsdCents(
+                          previewState.data.other_today_usd,
+                        )}
+                      />
+                    )}
+                  </Box>
+                )}
                 <Stack
                   direction="row"
                   justifyContent="space-between"
@@ -3144,7 +3236,9 @@ export default function PricingPage() {
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
-                      {fCurrency(previewState.data.estimated_charge_today_usd)}
+                      {formatUsdCents(
+                        previewState.data.estimated_charge_today_usd,
+                      )}
                       {previewState.data.next_renewal_date
                         ? ` · Renews ${previewState.data.next_renewal_date}`
                         : ""}

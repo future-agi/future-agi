@@ -7,6 +7,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { PLANS_QUERY_KEY } from "src/hooks/use-plans-and-addons";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import { goToTheBank } from "./bankPayment";
 import ExactChargeSummary from "./ExactChargeSummary";
 import { isRefusal, refusalReason, useExactCharge } from "./exactCharge";
 import { firstYearlyPayment } from "./yearlyChange";
@@ -51,6 +52,14 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
     meta: { errorHandled: true },
     onSuccess: (result, day) => {
       // The bank wants a confirmation, or there is no card: Stripe's page.
+      if (result?.checkout_url && result.requires_action) {
+        goToTheBank(result.checkout_url, {
+          plan: planKey,
+          interval: "annual",
+          before: planKey,
+        });
+        return;
+      }
       if (result?.checkout_url) {
         window.location.href = result.checkout_url;
         return;

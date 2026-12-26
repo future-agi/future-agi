@@ -620,6 +620,48 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText(/Current:\s*Security Pack/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "what comes back for the plan of now",
+      [138.3, 26.7, 0, 111.6],
+      "Business for the rest of this period$138.30Unused time on Team-$26.70",
+    ],
+    [
+      "the rest, so that the parts make the sum",
+      [24.14, 4.64, -0.45, 19.05],
+      "Business for the rest of this period$24.14Unused time on Team-$4.64Earlier changes, account credit, discounts and tax-$0.45",
+    ],
+    ["no parts of a first purchase", [4.8, 0, 0, 4.8], null],
+    [
+      "a credit that pays a part of a first purchase",
+      [4.8, 0, -1, 3.8],
+      "Business for the rest of this period$4.80Earlier changes, account credit, discounts and tax-$1.00",
+    ],
+  ])("shows today's amount to the cent and %s", async (_n, amounts, parts) => {
+    const [now, back, other, today] = amounts;
+    mockPost.mockResolvedValue({
+      data: {
+        result: {
+          current_plan_display_name: "Team",
+          target_plan_display_name: "Business",
+          estimated_charge_today_usd: today,
+          unused_plan_usd: back,
+          new_plan_today_usd: now,
+          other_today_usd: other,
+          recurring_usd: 150,
+          billing_interval: "monthly",
+        },
+      },
+    });
+    await renderPage(v2Reply({ plan: "team" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+
+    const preview = await screen.findByTestId("upgrade-proration-preview");
+    expect(preview).toHaveTextContent(`$${today.toFixed(2)}`);
+    const shown = screen.queryByTestId("upgrade-charge-parts");
+    expect(shown?.textContent ?? null).toBe(parts);
+  });
+
   it("calls a lower plan a switch in the window as well", async () => {
     mockPost.mockResolvedValue({
       data: {
