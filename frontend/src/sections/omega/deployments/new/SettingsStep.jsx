@@ -17,6 +17,7 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import DeployIcon from "../components/DeployIcon";
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import { DEFAULT_TRACING, tracesProjectOf } from "../lib/scalingTracing";
+import { switchoverWords } from "../lib/switchover";
 import ExistingVariables from "./ExistingVariables";
 import SecretsField from "./SecretsField";
 import TracingField from "./TracingField";
@@ -200,6 +201,7 @@ export default function SettingsStep({
   grandfatheredMaxReplicas,
   nameLocked,
   existing,
+  switchover,
   lookup = READY,
   onChange,
 }) {
@@ -241,6 +243,14 @@ export default function SettingsStep({
     set({ studio: checked });
   };
 
+  const nextRevision = existing ? existing.revisionCount + 1 : 1;
+  // The list does not say how a new revision takes over, only the deployment's
+  // own detail does. Until that is read nothing is promised or announced.
+  const callersNotice = switchover
+    ? switchoverWords(switchover.mode, nextRevision) ||
+      switchoverSentence(noDowntime && !switchover.briefGap, nextRevision)
+    : "";
+
   const layout = {
     display: "flex",
     flexDirection: "column",
@@ -252,7 +262,7 @@ export default function SettingsStep({
       label="Name"
       hint={
         existing
-          ? `Deploys revision ${existing.revisionCount + 1} of ${existing.name}. ${switchoverSentence(noDowntime, existing.revisionCount + 1)}`
+          ? `Deploys revision ${nextRevision} of ${existing.name}. ${callersNotice}`.trim()
           : "Lowercase letters, digits and dashes. Deploying again under the same name adds a revision."
       }
     >
@@ -414,6 +424,11 @@ SettingsStep.propTypes = {
   grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
+  /** How a new revision of it takes over (lib/redeploy.js); absent until it is read. */
+  switchover: PropTypes.shape({
+    mode: PropTypes.string.isRequired,
+    briefGap: PropTypes.bool,
+  }),
   lookup: NameNotice.propTypes.lookup,
   onChange: PropTypes.func.isRequired,
 };
