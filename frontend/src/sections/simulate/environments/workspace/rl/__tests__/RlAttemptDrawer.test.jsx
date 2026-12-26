@@ -136,6 +136,29 @@ describe("RlAttemptDrawer", () => {
     renderDrawer(4, "failed");
     await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
     expect(screen.getByText("No log for this attempt.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Replay" })).toBeNull();
+  });
+
+  it.each([
+    [
+      "outside_agent",
+      "This log lists tool calls. See the conversation in Replay.",
+    ],
+    ["hosted_agent", "See the conversation in Replay."],
+    [undefined, "See the conversation in Replay."],
+  ])("points from a %s attempt's log to its replay", async (kind, line) => {
+    const attempt = ok(1);
+    reads.attempt = { ...attempt, data: { ...attempt.data, kind } };
+    reads.log = logOk(1);
+    renderDrawer(1);
+    await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
+    const link = screen.getByRole("button", { name: "Replay" });
+    expect(link.parentElement.textContent).toBe(line);
+    link.focus();
+    await userEvent.keyboard("{Enter}");
+    const replay = screen.getByRole("tab", { name: "Replay" });
+    expect(replay).toHaveAttribute("aria-selected", "true");
+    expect(replay).toHaveFocus();
   });
 
   it("loads as a skeleton, fails with one Try again, and says when nothing was sent", async () => {
@@ -159,11 +182,15 @@ describe("RlAttemptDrawer", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("says when an attempt has no replay yet", () => {
+  it("says when an attempt has no replay yet, and its log doesn't point there", async () => {
     reads.attempt = ok(1, "empty");
+    reads.log = logOk(1);
     renderDrawer();
     expect(
       screen.getByText("No replay for this attempt yet."),
     ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
+    expect(screen.getByText("Attempt log")).toBeInTheDocument();
+    expect(screen.queryByText(/See the conversation/)).toBeNull();
   });
 });

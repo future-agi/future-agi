@@ -12,7 +12,7 @@ import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import SectionCard from "../../../components/SectionCard";
-import { RL_RUN_VIEW_COPY } from "../rl.constants";
+import { RL_RUN_VIEW_COPY, labelledPoints } from "../rl.constants";
 
 const COPY = RL_RUN_VIEW_COPY.chart;
 
@@ -94,6 +94,12 @@ export default function RlPassRateCard({ name, byRound }) {
         : "",
     )
     .join(" ");
+  const roundLabels = rows.map((row) => COPY.round(row.round));
+  const lastIndex = rows.length - 1;
+  const labelAnchor = (index) => {
+    if (index === 0) return "start";
+    return index === lastIndex ? "end" : "middle";
+  };
   const axis = { fontSize: FONT, fill: theme.palette.text.tertiary };
   return (
     <RlChartFrame>
@@ -121,14 +127,17 @@ export default function RlPassRateCard({ name, byRound }) {
               </text>
             </g>
           ))}
-          <text x={L} y={H - 4} {...axis}>
-            {COPY.round(rows[0].round)}
-          </text>
-          {rows.length > 1 && (
-            <text x={W - 8} y={H - 4} textAnchor="end" {...axis}>
-              {COPY.round(rows.at(-1).round)}
+          {labelledPoints(roundLabels, x(1) - L).map((index) => (
+            <text
+              key={rows[index].round}
+              x={x(index)}
+              y={H - 4}
+              textAnchor={labelAnchor(index)}
+              {...axis}
+            >
+              {roundLabels[index]}
             </text>
-          )}
+          ))}
           <path
             d={path}
             fill="none"

@@ -96,7 +96,7 @@ describe("RlCompareView", () => {
     });
     // The training row has its own call: 4 pts is not enough.
     expect(scoreRow("Training score")).toBe(
-      "Training score | 51% → 55% | not enough to tell",
+      "Training score | 51% → 55% | too small to tell",
     );
   });
 
@@ -116,6 +116,38 @@ describe("RlCompareView", () => {
     expect(screen.getByText("+16 pts")).toHaveStyle({
       color: theme.palette.status.success.fg,
     });
+  });
+
+  it.each([
+    [0.096, 3, "Training score change is under 10 points, too small to tell"],
+    [0.096, 2, "Not enough training scores to tell"],
+    [0.3, 2, "Not enough training scores to tell"],
+  ])(
+    "says why a %s change on %s scores gets no call",
+    (delta, fewestScored, line) => {
+      const { data, ...read } = comparing(12, 1);
+      const training = { delta, verdict: "not enough to tell", fewestScored };
+      reads.compare = {
+        ...read,
+        data: { ...data, headline: { ...data.headline, training } },
+      };
+      renderView();
+      expect(screen.getByText(line)).toBeInTheDocument();
+    },
+  );
+
+  it("doesn't blame size for a held-out change whose score count isn't sent", () => {
+    const { data, ...read } = comparing(4, 2);
+    const headline = {
+      ...data.headline,
+      delta: 0.04,
+      verdict: "not enough to tell",
+    };
+    reads.compare = { ...read, data: { ...data, headline } };
+    renderView();
+    expect(
+      screen.getByText("Not enough held-out scores to tell"),
+    ).toBeInTheDocument();
   });
 
   it("colours a worse held-out change red", () => {
@@ -195,5 +227,13 @@ describe("RlCompareView", () => {
     expect(retry).toHaveLength(1);
     await userEvent.click(retry[0]);
     expect(reads.compare.refetch).toHaveBeenCalled();
+  });
+
+  it("says the limit, with no Try again, for a link with too many runs", () => {
+    reads.compare = { data: undefined, isError: false, refetch: vi.fn() };
+    renderView(["a", "b", "c", "d", "e", "f"]);
+    expect(screen.getByText("You can compare 2 to 5 runs")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByTestId("rl-compare-table-skeleton")).toBeNull();
   });
 });

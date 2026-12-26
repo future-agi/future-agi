@@ -17,7 +17,7 @@ const clampSx = {
 
 /*
   A ready environment as the design's card shows it: what it tests and its
-  published split and lock status. The whole card is one target: it opens the
+  task count. The whole card is one target: it opens the
   environment on its Use with my agent tab, beside World and Customize.
 */
 export default function ReadyEnvironmentCard({ world, onOpen }) {
@@ -91,7 +91,7 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
             }}
           >
             {world.lock
-              ? `${world.scenarioCount} tasks · Train ${world.lock.train} · Test ${world.lock.test} · Locked`
+              ? `${world.scenarioCount} ${world.scenarioCount === 1 ? "task" : "tasks"}`
               : `${world.scenarioCount} tasks · ${world.copyOf ? "Unlocked copy" : "Not locked"}`}
           </Typography>
         </Box>

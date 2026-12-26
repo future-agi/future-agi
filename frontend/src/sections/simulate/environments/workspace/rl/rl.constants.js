@@ -143,12 +143,18 @@ export const RL_COPY = {
   subtitle:
     "Train a model with your own trainer. Each attempt scores 1 if it passes, 0 if not.",
   loadError: "Couldn't load RL training",
+  voice: {
+    title: "RL training isn't available for voice environments",
+    body: "It works with chat environments only.",
+  },
   retry: "Try again",
   lock: {
     lockedTitle: (label, at) =>
       at ? `Trains on ${label}, locked ${at}` : `Trains on ${label}`,
     lockedLine: (train, test, reward) =>
       `Train ${train.toLocaleString()} · Test ${test.toLocaleString()} · Reward ${reward}. Test tasks never reach your trainer.`,
+    newestLine:
+      "Training always uses the newest locked version. Locking a newer one moves new attempts to it, so finish a run before locking again.",
     openTitle: "Lock versions first",
     openLine:
       "Locking fixes the tasks, the train/test split and the scorer, so rewards stay comparable.",
@@ -163,10 +169,7 @@ export const RL_COPY = {
     },
     key: {
       title: "Add your trainer key",
-      body: (scope, envName) =>
-        scope === "environment"
-          ? `This key works only on ${envName}. The secret shows once.`
-          : "One key works on every RL environment in this workspace. The secret shows once.",
+      body: "Your trainer signs in with a key. The secret shows once.",
     },
     run: {
       title: "Run your trainer on this environment",
@@ -186,7 +189,11 @@ export const RL_COPY = {
     },
   },
   key: {
-    scopeLabel: "Key works on",
+    worksOn: (scope, envName) =>
+      scope === "environment"
+        ? `Works only on ${envName}`
+        : "Works on all RL environments",
+    newScope: "New key works on",
     scopeWorkspace: "All RL environments in this workspace",
     scopeEnvironment: (envName) => `Only ${envName}`,
     none: "No key yet",
@@ -206,6 +213,7 @@ export const RL_COPY = {
   },
   facts: {
     endpoint: "Endpoint",
+    endpointAfterLock: "Shows once you lock versions",
     toolFormat: "Tool format",
     toolFormatValue:
       "ORS by default · OpenAI tools, Anthropic tools or MCP with ?format=",
@@ -250,10 +258,13 @@ export const pts = (change) =>
     ? "0 pts"
     : `${change > 0 ? "+" : "−"}${Math.abs(change).toLocaleString()} pts`;
 
+const API_TRAINS = { ownTrainerLoop: "model", agentHostedWithUs: "agent" };
+
 // Runs › Training runs.
 export const RL_RUNS_COPY = {
   tabBar: (count) =>
     `Held-out score uses ${count ? count.toLocaleString() : "the"} scenarios your trainer never sees.`,
+  runsOn: (label) => `Runs on lock ${label}`,
   loadError: "Couldn't load training runs",
   empty: "No training runs yet.",
   setup: "Set up RL training",
@@ -286,7 +297,10 @@ export const RL_RUNS_COPY = {
     credits: "Credits",
     status: "Status",
   },
-  kinds: { agent: "Your agent", model: "Your model" },
+  kinds: {
+    [API_TRAINS.ownTrainerLoop]: "Your agent",
+    [API_TRAINS.agentHostedWithUs]: "Your model",
+  },
   // finished isn't in the product's status map; the design reads "Done".
   status: { finished: "Done" },
   partial: "partial",
@@ -298,6 +312,7 @@ export const RL_RUNS_COPY = {
     notScored: "Not scored",
     stillTraining: "Still training",
     cancelled: "Cancelled before it finished",
+    noneLinked: "No held-out test is linked to this run",
     testing: "Testing",
     coverageTooLow: "Not enough test tasks graded",
     notEnough: "not enough to tell",
@@ -482,6 +497,23 @@ export const lockDays = (lock) =>
 // "2026.11.2 Nov 20 – Dec 1", for the Training runs line.
 export const lockSpan = (lock) => `${lock.label} ${lockDays(lock)}`;
 
+const LABEL_CHAR_WIDTH = 6;
+const LABEL_GAP = 8;
+export const labelledPoints = (labels, spacing) => {
+  const last = labels.length - 1;
+  const longest = Math.max(...labels.map((label) => label.length));
+  const room = longest * LABEL_CHAR_WIDTH * 1.5 + LABEL_GAP;
+  const every = Math.max(1, Math.ceil(room / spacing));
+  return labels
+    .map((_, index) => index)
+    .filter(
+      (index) =>
+        index === 0 ||
+        index === last ||
+        (index % every === 0 && last - index >= every),
+    );
+};
+
 // The run view, opened in place from a Training runs row with ?rlRun=<id>.
 export const RL_RUN_PARAM = "rlRun";
 
@@ -527,6 +559,9 @@ export const RL_RUN_VIEW_COPY = {
       failure: "Most common failure",
     },
     last20: "Last 20 attempts",
+    missed: (count) => `${count.toLocaleString()}×`,
+    missedTip: (count) =>
+      `Missed in ${count.toLocaleString()} scored attempt${count === 1 ? "" : "s"}`,
     empty:
       "No attempts in this run yet. Each scenario shows here once your trainer plays it.",
     loadError: "Couldn't load scenarios",
@@ -625,6 +660,8 @@ export const RL_ATTEMPT_COPY = {
   noReason: "No reason was sent.",
   logStep: "Attempt log",
   truncated: "This log was cut short.",
+  toolCallsOnly: "This log lists tool calls.",
+  seeConversation: "See the conversation in",
   loadError: "Couldn't load this attempt",
 };
 
@@ -647,6 +684,7 @@ export const RL_COMPARE_COPY = {
   scores: { training: "Training score", heldOut: "Held-out score" },
   // The headline compares one score, baseline to latest, and says on which.
   notEnough: RL_RUNS_COPY.heldOut.notEnough,
+  changeTooSmall: "too small to tell",
   notScored: RL_RUNS_COPY.heldOut.notScored,
   // compare/'s call, as one line above the scores: held-out's when that is the basis,
   // else training's.
@@ -660,6 +698,8 @@ export const RL_COMPARE_COPY = {
       improved: "Better on training scenarios",
       worse: "Worse on training scenarios",
       "not enough to tell": "Not enough training scores to tell",
+      changeTooSmall:
+        "Training score change is under 10 points, too small to tell",
     },
   },
   search: "Search",
@@ -672,6 +712,7 @@ export const RL_COMPARE_COPY = {
   noMatchBody: "Clear the search.",
   empty: "No scenarios scored in these runs yet.",
   loadError: "Couldn't load this comparison",
+  tooMany: `You can compare 2 to ${RL_COMPARE_MAX} runs`,
 };
 
 // "?rlCompare=a,b" as ids; fewer than two is no comparison.

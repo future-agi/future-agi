@@ -29,15 +29,26 @@ const TRAINING_RUNS_TAB = "rl-training";
   actions need the versions read and the lock preview beside rl-access, as the
   Overview's locked-version card does.
 */
-export default function RlTrainingDrawer({ env }) {
+export default function RlTrainingDrawer({ env, detailRead }) {
   const [params, setParams] = useSearchParams();
   const open = params.get(RL_SETUP_PARAM) === "1";
-  const access = useRlAccess(env.id, { enabled: open });
-  const versions = useEnvironmentVersions(env.id, { enabled: open });
-  const preview = useLockPreview(env.id, { enabled: open });
-  const runs = useTrainingRuns(env.id, { enabled: open });
+  const isVoice = env.surface === "voice";
+  const access = useRlAccess(env.id, { enabled: open && !isVoice });
+  const channelKnown =
+    Boolean(env.surface) ||
+    detailRead.isSuccess ||
+    access.data?.rlAvailable === true;
+  const enabled = open && !isVoice && channelKnown;
+  const versions = useEnvironmentVersions(env.id, { enabled });
+  const preview = useLockPreview(env.id, { enabled });
+  const runs = useTrainingRuns(env.id, { enabled });
 
-  const reads = [access, versions, preview];
+  const reads = [
+    ...(channelKnown ? [] : [detailRead]),
+    access,
+    versions,
+    preview,
+  ];
   const failed = reads.filter((read) => read.isLoadingError);
   const loading = reads.some((read) => read.isPending);
 
@@ -98,7 +109,25 @@ export default function RlTrainingDrawer({ env }) {
           data-testid="rl-training-body"
           sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2.5, py: 2 }}
         >
-          {failed.length > 0 ? (
+          {isVoice ? (
+            <Box
+              sx={{
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1,
+                p: 1.5,
+              }}
+            >
+              <Typography
+                sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
+              >
+                {RL_COPY.voice.title}
+              </Typography>
+              <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+                {RL_COPY.voice.body}
+              </Typography>
+            </Box>
+          ) : failed.length > 0 ? (
             <ErrorState
               title={RL_COPY.loadError}
               action={
@@ -131,56 +160,65 @@ export default function RlTrainingDrawer({ env }) {
           )}
         </Box>
 
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          sx={{
-            px: 2.5,
-            py: 1.5,
-            borderTop: 1,
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            {/* runs/ waits on rl-access, so the body's error covers it. */}
-            {runs.isPending && failed.length ? null : runs.isPending ? (
-              <Skeleton
-                variant="rounded"
-                width={120}
-                height={14}
-                sx={{ bgcolor: "divider" }}
-              />
-            ) : (
-              // One Try again at a time: the body's covers runs while the body has failed too.
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {runs.isLoadingError
-                  ? !failed.length && (
-                      <>
-                        {RL_COPY.footer.loadError}{" "}
-                        <TextLink onClick={() => runs.refetch()}>
-                          {RL_COPY.retry}
-                        </TextLink>
-                      </>
-                    )
-                  : count
-                    ? RL_COPY.footer.count(count)
-                    : RL_COPY.footer.none}
-              </Typography>
-            )}
-          </Box>
-          <TextLink onClick={() => leave(TRAINING_RUNS_TAB)}>
-            {RL_COPY.footer.seeRuns}
-          </TextLink>
-        </Stack>
+        {!isVoice && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            sx={{
+              px: 2.5,
+              py: 1.5,
+              borderTop: 1,
+              borderColor: "divider",
+              flexShrink: 0,
+            }}
+          >
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              {/* runs/ waits on rl-access, so the body's error covers it. */}
+              {runs.isPending && failed.length ? null : runs.isPending ? (
+                <Skeleton
+                  variant="rounded"
+                  width={120}
+                  height={14}
+                  sx={{ bgcolor: "divider" }}
+                />
+              ) : (
+                // One Try again at a time: the body's covers runs while the body has failed too.
+                <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+                  {runs.isLoadingError
+                    ? !failed.length && (
+                        <>
+                          {RL_COPY.footer.loadError}{" "}
+                          <TextLink onClick={() => runs.refetch()}>
+                            {RL_COPY.retry}
+                          </TextLink>
+                        </>
+                      )
+                    : count
+                      ? RL_COPY.footer.count(count)
+                      : RL_COPY.footer.none}
+                </Typography>
+              )}
+            </Box>
+            <TextLink onClick={() => leave(TRAINING_RUNS_TAB)}>
+              {RL_COPY.footer.seeRuns}
+            </TextLink>
+          </Stack>
+        )}
       </Stack>
     </SideDrawer>
   );
 }
 RlTrainingDrawer.propTypes = {
+  detailRead: PropTypes.shape({
+    isPending: PropTypes.bool,
+    isSuccess: PropTypes.bool,
+    isLoadingError: PropTypes.bool,
+    refetch: PropTypes.func,
+  }).isRequired,
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string,
+    surface: PropTypes.string,
   }).isRequired,
 };
