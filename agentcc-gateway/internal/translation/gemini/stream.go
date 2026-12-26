@@ -123,12 +123,14 @@ type toolCallAccum struct {
 // streamAccumulator makes the events of a stream. Every one has content with a part,
 // as Google's have: the chat of the google-genai SDK drops the whole turn from its
 // history, the user's question with it, when one event has none. So what brings no
-// part (a role, a fragment of a call, the usage) waits for the next event, and the end
-// of the answer is one event with its finishReason and the usage.
+// part (a role, a fragment of a call) waits for the next event, and the end of the answer
+// is one event with its finishReason and the usage. No event before it has the usage: a
+// client can count it once more for each event that comes after without one.
 type streamAccumulator struct {
 	toolArgs map[int]*toolCallAccum
 	usage    *models.Usage    // of the stream so far
 	unsent   bool             // usage has not gone out yet
+	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
 	last     *geminiCandidate // the end of the answer; it waits for the usage
 	ended    bool             // last has gone out
 	sentAt   time.Time        // of the latest event, or the start
@@ -151,7 +153,9 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 			parts = append(parts, geminiPart{Text: *sc.Delta.Content})
 		}
 		a.addCalls(sc.Delta.ToolCalls)
-		if sc.FinishReason != nil {
+		if sc.FinishReason != nil && *sc.FinishReason == "" {
+			a.blank = true // no end: the server only names the field
+		} else if sc.FinishReason != nil {
 			parts = append(parts, a.calls()...)
 			if a.last == nil {
 				a.last = &geminiCandidate{Content: geminiContent{Role: "model"}}
@@ -172,7 +176,7 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 		}
 		parts = []geminiPart{{}}
 	}
-	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}})
+	return a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}}, false)
 }
 
 // addCalls keeps the fragments of the calls. A call goes out whole, at the end.
@@ -215,14 +219,14 @@ func (a *streamAccumulator) finish() ([]byte, error) {
 	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
 		a.last.Content.Parts = []geminiPart{{}}
 	}
-	return a.event(a.last)
+	return a.event(a.last, true)
 }
 
 // end returns what is left when the stream has ended: the end of the answer, calls that
-// got no finish_reason, or a late usage.
+// got no finish_reason or an empty one, or a late usage.
 func (a *streamAccumulator) end() []byte {
 	if a.last == nil {
-		if parts := a.calls(); len(parts) > 0 {
+		if parts := a.calls(); len(parts) > 0 || a.blank {
 			a.last = &geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}, FinishReason: "STOP"}
 		}
 	}
@@ -232,9 +236,9 @@ func (a *streamAccumulator) end() []byte {
 	case a.last != nil && !a.ended:
 		ev, err = a.finish()
 	case a.unsent && a.ended:
-		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{}}}})
+		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: []geminiPart{{}}}}, true)
 	case a.unsent:
-		ev, err = a.event(nil)
+		ev, err = a.event(nil, true)
 	}
 	if err != nil {
 		return nil
@@ -242,14 +246,14 @@ func (a *streamAccumulator) end() []byte {
 	return ev
 }
 
-// event is the SSE event of candidate, nil for none, with the usage that has not gone
-// out yet.
-func (a *streamAccumulator) event(candidate *geminiCandidate) ([]byte, error) {
+// event is the SSE event of candidate, nil for none, at the end with the usage that has
+// not gone out yet.
+func (a *streamAccumulator) event(candidate *geminiCandidate, atEnd bool) ([]byte, error) {
 	gr := geminiResponse{}
 	if candidate != nil {
 		gr.Candidates = []geminiCandidate{*candidate}
 	}
-	if a.unsent {
+	if atEnd && a.unsent {
 		gr.UsageMetadata = usageMetadata(a.usage)
 		// A usage that came in two halves has the total of the second one only.
 		gr.UsageMetadata.TotalTokenCount = max(a.usage.TotalTokens, a.usage.PromptTokens+a.usage.CompletionTokens)

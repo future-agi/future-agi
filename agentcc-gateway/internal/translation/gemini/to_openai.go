@@ -105,6 +105,32 @@ func inspectionRequest(body []byte) (*models.ChatCompletionRequest, []string, er
 	return view, drops, err
 }
 
+// emptyAnswer stands in a history for an answer of the model that was empty. Without it
+// two messages of the user would follow each other, and some providers refuse that.
+const emptyAnswer = "(empty answer)"
+
+// joinAnswers makes one content of the model's contents that follow each other: a chat of
+// Google's SDKs keeps each event of a stream as a content of its own. Some providers
+// want the turns to alternate, and others count tokens for each message.
+func joinAnswers(contents []geminiContent) []geminiContent {
+	joined := make([]geminiContent, 0, len(contents))
+	for i, content := range contents {
+		if i > 0 && content.Role == "model" && contents[i-1].Role == "model" {
+			last := &joined[len(joined)-1]
+			last.Parts = append(last.Parts, content.Parts...)
+			continue
+		}
+		joined = append(joined, content)
+	}
+	for i, content := range joined {
+		if content.Role == "model" && len(content.Parts) > 0 && i+1 < len(joined) &&
+			!slices.ContainsFunc(content.Parts, func(part geminiPart) bool { return part != geminiPart{} }) {
+			joined[i].Parts = []geminiPart{{Text: emptyAnswer}}
+		}
+	}
+	return joined
+}
+
 func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatCompletionRequest, []string, error) {
 	var drops []string
 	out := &models.ChatCompletionRequest{}
@@ -115,6 +141,10 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 	}
 	if err = req.foldProtoParts(system); err != nil {
 		return nil, nil, err
+	}
+
+	if !nativeInspect {
+		req.Contents = joinAnswers(req.Contents)
 	}
 
 	// ── 1. Pre-assign per-call IDs ────────────────────────────────────────────

@@ -245,6 +245,11 @@ func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 	text := func(s string) models.StreamChunk {
 		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Content: &s}}}}
 	}
+	blank := func(s string) models.StreamChunk {
+		c, none := text(s), ""
+		c.Choices[0].FinishReason = &none
+		return c
+	}
 	call := func(name, args string) models.StreamChunk {
 		return models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{ID: "c", Function: &models.FunctionCallDelta{Name: name, Arguments: args}}}}}}}
 	}
@@ -271,7 +276,12 @@ func TestStreamEventsFromCanonical_EveryEventHasAPart(t *testing.T) {
 		{"text and a call", []models.StreamChunk{role, text("a"), call("look", ""), call("", `{"n":`), call("", `1}`), end(&called), usage(12, 4)},
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"functionCall":{"id":"c","name":"look","args":{"n":1}}}`, `,"finishReason":"STOP"}],`+counts)}},
 		{"a usage at the start", []models.StreamChunk{usage(12, 0), role, text("a"), {Choices: end(&stop).Choices, Usage: used(12, 4)}},
-			[]string{event(`{"text":"a"}`, `}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":0,"totalTokenCount":12}`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"an empty finish_reason on each chunk", []models.StreamChunk{blank("a"), blank("b"), end(&stop), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":"b"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"an empty finish_reason and never another", []models.StreamChunk{blank("a"), usage(12, 4)},
+			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
+		{"no finish_reason at all, as before", []models.StreamChunk{text("a")}, []string{event(`{"text":"a"}`, `}]`)}},
 		{"a usage in two halves", []models.StreamChunk{text("a"), {Usage: models.NewUsage(&twelve, nil)}, end(&stop), {Usage: models.NewUsage(nil, &four)}},
 			[]string{event(`{"text":"a"}`, `}]`), event(`{"text":""}`, `,"finishReason":"STOP"}],`+counts)}},
 		{"a usage in two halves, with tokens of a cache", []models.StreamChunk{text("a"), {Usage: cached}, end(&stop), {Usage: models.NewUsage(nil, &four)}},
