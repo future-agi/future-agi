@@ -92,6 +92,18 @@ func TestTheLargestRealAnswersAreFarFromTheLimit(t *testing.T) {
 			})},
 		{"transcription with words", filled(tenMiB, `{"text":"a","words":[`, `]}`,
 			same(`{"word":"the","start":1234.5600000000,"end":1234.7800000000}`))},
+		{"vLLM with the token ids of the prompt", filled(tenMiB, `{"id":"x","choices":[{"message":{"role":"assistant","content":"a"},"token_ids":[1,2]}],"prompt_token_ids":[`, `]}`,
+			func(i int) string { return fmt.Sprint(i * 7919 % 150000) })},
+		{"vLLM with a million token ids of the prompt", `{"choices":[],"prompt_token_ids":` + numbers(1_000_000, func(i int) string { return fmt.Sprint(i * 7919 % 150000) }) + `}`},
+		{"vLLM with one logprob for each prompt token", filled(tenMiB, `{"choices":[],"prompt_logprobs":[null,`, `]}`,
+			func(i int) string {
+				return fmt.Sprintf(`{"%d":{"logprob":-0.0032153,"rank":1,"decoded_token":" the"}}`, i*7919%150000)
+			})},
+		{"vLLM with five logprobs for each prompt token", filled(tenMiB, `{"choices":[],"prompt_logprobs":[null,`, `]}`,
+			func(i int) string {
+				value := `"%d":{"logprob":-0.0032153,"rank":1,"decoded_token":" the"}`
+				return fmt.Sprintf(`{`+strings.Repeat(value+`,`, 4)+value+`}`, i, i+1, i+2, i+3, i+4)
+			})},
 		{"Mistral with many parts", filled(tenMiB, `{"id":"x","choices":[{"message":{"role":"assistant","content":[`, `]}}]}`,
 			same(`{"type":"thinking","thinking":[{"type":"text","text":"The next step."}]},{"type":"reference","reference_ids":[1,2]},{"type":"text","text":"It is so."}`))},
 		{"list of 5,000 models", `{"object":"list","data":[` + strings.Repeat(`{"id":"vendor/model","object":"model","created":1700000000,"owned_by":"vendor","pricing":{"prompt":"0.1","completion":"0.2"},"supported_parameters":["tools","temperature","top_p"]},`, 4999) + `{"id":"m"}]}`},
@@ -103,6 +115,9 @@ func TestTheLargestRealAnswersAreFarFromTheLimit(t *testing.T) {
 			t.Logf("%.1f MiB of text: %.0f %% of the limit", float64(len(tt.text))/(1<<20), 100*part)
 			if part > 0.5 {
 				t.Errorf("needs %.0f %% of the limit", 100*part)
+			}
+			if err := Check(tt.text); err != nil {
+				t.Errorf("as an event of a stream: %v", err)
 			}
 		})
 	}
@@ -120,6 +135,9 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 		{"lists near the top", top, `[]`, `]}`},
 		{"spaces between the entries", top, " {\n} ", `]}`},
 		{"the answer is a list", `[`, `{}`, `]`},
+		{"numbers after the token ids", `{"prompt_token_ids":[1,2],"choices":[`, `1`, `]}`},
+		{"numbers under a longer name", `{"prompt_token_ids2":[`, `1`, `]}`},
+		{"numbers beside a text of that name", `{"a":"prompt_token_ids","choices":[`, `1`, `]}`},
 		{"empty objects deeper", inner, `{}`, `]}}]}`},
 		{"numbers as the parts of a content", `{"id":"x","choices":[{"message":{"content":[`, `1`, `]}}]}`},
 		{"texts with brackets and quotes before the list", `{"a":"[{\"]}\\","choices":[`, `{}`, `]}`},
@@ -177,12 +195,13 @@ func TestReadIsTheTextUpToItsLimit(t *testing.T) {
 // How the bytes arrive changes nothing: an entry, a text or an escape can be
 // cut at any byte.
 func TestTheCountIsTheSameForEveryCut(t *testing.T) {
-	text := `{"a":[1,-2.5e3,{"b":[null,"x\\",["\"[,:"]]} , [], true],"c":{"d":{}}}`
+	text := `{"a":[1,-2.5e3,{"b":[null,"x\\",["\"[,:"]]} , [], true],"c":{"d":{}},"prompt_token_ids" : [12,3,[4],null]}`
 	want := needs(t, text)
 	// The list of a: five entries. The list of b: null, a text and a list. The
-	// innermost list: a text. Four keys; the values that open are the list of a,
-	// the list of b, the object of c and the object of d.
-	exact := int64(5*topEntryMemory + 3*entryMemory[4] + entryMemory[5] + 4*keyMemory + 4*valueMemory + valueMemory)
+	// innermost list: a text. The token ids: two numbers, a list with a number, a null.
+	// Five keys; the values that open are the whole, the list of a, the list of b, the
+	// object of c, the object of d and the token ids.
+	exact := int64(5*topEntryMemory + 3*entryMemory[4] + entryMemory[5] + 2*deepNumberMemory + 2*topEntryMemory + numberMemory[3] + 5*keyMemory + 6*valueMemory)
 	if want != exact {
 		t.Errorf("counted %d, want %d", want, exact)
 	}

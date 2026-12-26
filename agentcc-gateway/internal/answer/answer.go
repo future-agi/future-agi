@@ -37,6 +37,10 @@ const (
 	valueMemory = 100 // an object or a list that is the value of a key
 )
 
+// promptTokenIDs is a list of numbers that vLLM puts at the top of a chat answer
+// (return_token_ids). The gateway keeps it as text.
+const promptTokenIDs = "prompt_token_ids"
+
 // smallEvent is a size below which no text can need MaxMemory.
 const smallEvent = MaxMemory / (topEntryMemory / 2)
 
@@ -82,7 +86,10 @@ type scan struct {
 	open     []byte // the objects and lists open here, as '{' and '['
 	inString bool
 	escaped  bool
-	newEntry bool // the next value is an entry of the innermost list
+	newEntry bool   // the next value is an entry of the innermost list
+	key      []byte // the last text of the outermost object, its beginning
+	inKey    bool
+	tokenIDs bool // the list in the outermost object is promptTokenIDs
 }
 
 func (s *scan) Write(p []byte) (int, error) {
@@ -94,7 +101,10 @@ func (s *scan) Write(p []byte) (int, error) {
 			case c == '\\':
 				s.escaped = true
 			case c == '"':
-				s.inString = false
+				s.inString, s.inKey = false, false
+			}
+			if s.inKey && len(s.key) <= len(promptTokenIDs) {
+				s.key = append(s.key, c)
 			}
 			continue
 		}
@@ -122,6 +132,12 @@ func (s *scan) Write(p []byte) (int, error) {
 			}
 			s.newEntry = c == '['
 			s.inString = c == '"'
+			if len(s.open) == 1 {
+				if s.inString {
+					s.key, s.inKey = s.key[:0], true
+				}
+				s.tokenIDs = c == '[' && string(s.key) == promptTokenIDs
+			}
 			if opens {
 				s.open = append(s.open, c)
 			}
@@ -137,6 +153,8 @@ func (s *scan) Write(p []byte) (int, error) {
 func (s *scan) entry(number bool) int64 {
 	depth := len(s.open)
 	switch {
+	case number && depth == 2 && s.tokenIDs:
+		return deepNumberMemory
 	case number && depth < len(numberMemory):
 		return numberMemory[depth]
 	case number:
