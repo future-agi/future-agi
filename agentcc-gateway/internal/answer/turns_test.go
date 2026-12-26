@@ -30,13 +30,13 @@ func TestOnlyLargeAnswersTakeATurn(t *testing.T) {
 	ctx := log.with(t.Context())
 	text := func(size int) []byte { return []byte(`"` + strings.Repeat("x", size-2) + `"`) }
 	var got string
-	if err := Unmarshal(ctx, text(smallText), &got); err != nil || len(got) != smallText-2 {
+	if err := Unmarshal(ctx, text(SmallText), &got); err != nil || len(got) != SmallText-2 {
 		t.Fatalf("%d bytes, %v", len(got), err)
 	}
 	if body, err := Encode(ctx, got); err != nil || len(log.sizes) != 0 {
 		t.Fatalf("an answer of %d bytes took turns %v, %v", len(body), log.sizes, err)
 	}
-	if err := Unmarshal(ctx, text(smallText+1), &got); err != nil {
+	if err := Unmarshal(ctx, text(SmallText+1), &got); err != nil {
 		t.Fatal(err)
 	}
 	// The next steps do not know the size: they count what the request has seen.
@@ -50,7 +50,7 @@ func TestOnlyLargeAnswersTakeATurn(t *testing.T) {
 	if want := `{"text":"\u003cé\u003e"}` + "\n"; err != nil || string(body) != want {
 		t.Errorf("Encode = %q, %v, want %q as an Encoder writes it", body, err, want)
 	}
-	if want := slices.Repeat([]int{smallText + 1}, 4); !slices.Equal(log.sizes, want) || log.open != 0 {
+	if want := slices.Repeat([]int{SmallText + 1}, 4); !slices.Equal(log.sizes, want) || log.open != 0 {
 		t.Errorf("turns %v, %d open, want %v", log.sizes, log.open, want)
 	}
 }

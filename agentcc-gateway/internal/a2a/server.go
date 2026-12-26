@@ -1,6 +1,7 @@
 package a2a
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -107,19 +109,21 @@ func (s *syncTaskStore) ClaimLease(task *Task, owner string, leaseTTL time.Durat
 // is already canceled: a cancel is final, so a result that loses the race
 // with it is dropped.
 func (s *syncTaskStore) StoreResult(task *Task) {
-	_ = s.StoreUnlessCanceledErr(task, taskLease{})
+	s.StoreUnlessCanceled(task)
 }
 
 // StoreUnlessCanceled stores task unless the stored copy was already
 // canceled, so a worker that finishes after tasks/cancel cannot undo it.
 func (s *syncTaskStore) StoreUnlessCanceled(task *Task) {
-	_ = s.StoreUnlessCanceledErr(task, taskLease{})
+	_ = s.StoreUnlessCanceledErr(context.Background(), task, taskLease{}, func() {})
 }
 
-func (s *syncTaskStore) StoreUnlessCanceledErr(task *Task, lease taskLease) error {
+// StoreUnlessCanceledErr saves task in the shared store and ends lease. It calls
+// stopRenewal between the turn of the task, for which it can wait, and the save.
+func (s *syncTaskStore) StoreUnlessCanceledErr(ctx context.Context, task *Task, lease taskLease, stopRenewal func()) error {
 	snapshot := cloneTask(task)
 	if s.redis != nil {
-		return s.redis.storeUnlessCanceled(snapshot, lease)
+		return s.redis.storeUnlessCanceled(ctx, snapshot, lease, stopRenewal)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -135,16 +139,16 @@ func (s *syncTaskStore) StoreUnlessCanceledErr(task *Task, lease taskLease) erro
 // is reported missing, exactly like an unknown id, and is left unchanged; a caller
 // with no org or key reaches only tasks created with the same empty owner.
 func (s *syncTaskStore) CancelForCaller(id string, caller Caller) (*Task, bool) {
-	task, ok, _ := s.CancelForCallerErr(id, caller)
+	task, ok, _ := s.CancelForCallerErr(context.Background(), id, caller)
 	return task, ok
 }
 
-func (s *syncTaskStore) CancelForCallerErr(id string, caller Caller) (*Task, bool, error) {
+func (s *syncTaskStore) CancelForCallerErr(ctx context.Context, id string, caller Caller) (*Task, bool, error) {
 	if id == "" {
 		return nil, false, nil
 	}
 	if s.redis != nil {
-		return s.redis.cancelTaskForCaller(id, caller)
+		return s.redis.cancelTaskForCaller(ctx, id, caller)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,16 +169,16 @@ func (s *syncTaskStore) CancelForCallerErr(id string, caller Caller) (*Task, boo
 // Another key's or org's task is reported missing, exactly like an unknown id; a
 // caller with no org or key reaches only tasks created with the same empty owner.
 func (s *syncTaskStore) GetForCaller(id string, caller Caller) (*Task, bool) {
-	task, ok, _ := s.GetForCallerErr(id, caller)
+	task, ok, _ := s.GetForCallerErr(context.Background(), id, caller)
 	return task, ok
 }
 
-func (s *syncTaskStore) GetForCallerErr(id string, caller Caller) (*Task, bool, error) {
+func (s *syncTaskStore) GetForCallerErr(ctx context.Context, id string, caller Caller) (*Task, bool, error) {
 	if id == "" {
 		return nil, false, nil
 	}
 	if s.redis != nil {
-		task, ok, err := s.redis.get(id)
+		task, ok, err := s.redis.get(ctx, id)
 		if err != nil || !ok || task.owner != caller {
 			return nil, false, err
 		}
@@ -230,7 +234,7 @@ func (s *syncTaskStore) GetForOrgErr(id, orgID string) (*Task, bool, error) {
 		return nil, false, nil
 	}
 	if s.redis != nil {
-		task, ok, err := s.redis.get(id)
+		task, ok, err := s.redis.get(context.Background(), id)
 		if err != nil || !ok || task.owner.OrgID != orgID {
 			return nil, false, err
 		}
@@ -252,7 +256,7 @@ func (s *syncTaskStore) Get(id string) (*Task, bool) {
 
 func (s *syncTaskStore) GetErr(id string) (*Task, bool, error) {
 	if s.redis != nil {
-		return s.redis.get(id)
+		return s.redis.get(context.Background(), id)
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -388,9 +392,9 @@ func (s *Server) HandleMessage(w http.ResponseWriter, r *http.Request) {
 	case MethodMessageSend, MethodTasksSend:
 		s.handleMessageSend(w, r, &msg, caller)
 	case MethodTasksGet:
-		s.handleTasksGet(w, &msg, caller)
+		s.handleTasksGet(w, r, &msg, caller)
 	case MethodTasksCancel:
-		s.handleTasksCancel(w, &msg, caller)
+		s.handleTasksCancel(w, r, &msg, caller)
 	default:
 		writeA2AError(w, msg.ID, mcp.ErrCodeMethodNotFound, "unknown method: "+msg.Method)
 	}
@@ -529,7 +533,7 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 			writeA2AStoreUnavailable(w, msg.ID, err)
 			return
 		}
-		writeA2AResult(w, msg.ID, task)
+		writeA2AResult(r.Context(), w, msg.ID, task)
 		return
 	}
 
@@ -542,7 +546,7 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 				writeA2AStoreUnavailable(w, msg.ID, err)
 				return
 			}
-			ctx, cancel := taskContext(traceID, clientIP)
+			ctx, cancel := taskContext(r, traceID, clientIP)
 			s.taskCancels.Store(task.ID, cancel)
 			// The execution gets its own copy: it writes the result while this
 			// handler is still encoding the accepted task. It releases its
@@ -554,7 +558,8 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 				defer cancel()
 				s.runMessageSendWithPipelineLeased(ctx, authHeader, execTask, inputText, params, lease)
 			}()
-			writeA2AResult(w, msg.ID, task)
+			// This answer is small. It does not wait: the turns of r are the run's now.
+			writeA2AResult(context.Background(), w, msg.ID, task)
 			return
 		}
 
@@ -564,7 +569,7 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 				return
 			}
 		}
-		s.handleMessageSendWithPipeline(w, msg, r.Header.Get("Authorization"), traceID, clientIP, task, inputText, params)
+		s.handleMessageSendWithPipeline(w, r, msg, r.Header.Get("Authorization"), traceID, clientIP, task, inputText, params)
 		return
 	}
 
@@ -587,17 +592,17 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request, msg *
 		return
 	}
 	slog.Info("a2a task completed (echo)", "task_id", task.ID)
-	writeA2AResult(w, msg.ID, task)
+	writeA2AResult(r.Context(), w, msg.ID, task)
 }
 
 // handleMessageSendWithPipeline converts the A2A message to a ChatCompletionRequest,
 // processes it through the full pipeline (pre-plugins → provider → post-plugins),
 // and converts the response back to an A2A task.
-func (s *Server) handleMessageSendWithPipeline(w http.ResponseWriter, msg *mcp.Message, authHeader, traceID, clientIP string, task *Task, inputText string, params MessageSendParams) {
-	ctx, cancel := taskContext(traceID, clientIP)
+func (s *Server) handleMessageSendWithPipeline(w http.ResponseWriter, r *http.Request, msg *mcp.Message, authHeader, traceID, clientIP string, task *Task, inputText string, params MessageSendParams) {
+	ctx, cancel := taskContext(r, traceID, clientIP)
 	defer cancel()
 	s.runMessageSendWithPipeline(ctx, authHeader, task, inputText, params)
-	writeA2AResult(w, msg.ID, task)
+	writeA2AResult(r.Context(), w, msg.ID, task)
 }
 
 // requestTraceID is the trace id of the A2A request r: the one the gateway's
@@ -614,10 +619,11 @@ func requestTraceID(w http.ResponseWriter, r *http.Request) string {
 // request's own context (a return-immediately task outlives it), carrying
 // that request's trace id and its client IP (middleware.ClientIP), so the
 // task's model call meets the IP rules (ip_acl, a key's allowed_ips) as the
-// caller, not as the address of a request the gateway built itself.
-func taskContext(traceID, clientIP string) (context.Context, context.CancelFunc) {
+// caller, not as the address of a request the gateway built itself. The large answers of
+// the run take the turns of r.
+func taskContext(r *http.Request, traceID, clientIP string) (context.Context, context.CancelFunc) {
 	ctx := middleware.WithClientIP(models.WithTraceID(context.Background(), traceID), clientIP)
-	return context.WithTimeout(ctx, 120*time.Second)
+	return context.WithTimeout(answer.WithTurnsOf(ctx, r.Context()), 120*time.Second)
 }
 
 func (s *Server) runMessageSendWithPipeline(ctx context.Context, authHeader string, task *Task, inputText string, params MessageSendParams) {
@@ -641,9 +647,7 @@ func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeade
 			defer ticker.Stop()
 			for {
 				select {
-				case <-hbDone:
-					return
-				case <-ctx.Done():
+				case <-hbDone: // not at the end of ctx: the result can still wait for its turn
 					return
 				case <-ticker.C:
 					ok, err := s.tasks.redis.renewLease(lease, s.leaseTTL)
@@ -665,8 +669,7 @@ func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeade
 	}
 
 	persist := func() {
-		stopHeartbeat()
-		if err := s.tasks.StoreUnlessCanceledErr(task, lease); err != nil {
+		if err := s.tasks.StoreUnlessCanceledErr(ctx, task, lease, stopHeartbeat); err != nil {
 			slog.Warn("a2a: failed to persist task state", "task_id", task.ID, "error", err)
 		}
 	}
@@ -703,7 +706,7 @@ func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeade
 			persist()
 			return
 		}
-		s.finishTaskFromResponse(task, resp)
+		answer.InTurn(ctx, 0, func() { s.finishTaskFromResponse(task, resp) })
 		persist()
 		return
 	}
@@ -779,7 +782,7 @@ func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeade
 		return
 	}
 
-	s.finishTaskFromResponse(task, rc.Response)
+	answer.InTurn(ctx, 0, func() { s.finishTaskFromResponse(task, rc.Response) })
 
 	persist()
 	slog.Info("a2a task completed (pipeline)", "task_id", task.ID, "model", model, "provider", rc.Provider)
@@ -802,7 +805,7 @@ func (s *Server) finishTaskFromResponse(task *Task, resp *models.ChatCompletionR
 	task.Status.Message = []MessagePart{{Type: "text", Text: "No response from provider"}}
 }
 
-func (s *Server) handleTasksGet(w http.ResponseWriter, msg *mcp.Message, caller Caller) {
+func (s *Server) handleTasksGet(w http.ResponseWriter, r *http.Request, msg *mcp.Message, caller Caller) {
 	var params TaskGetParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil {
 		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "invalid tasks/get params")
@@ -810,7 +813,7 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, msg *mcp.Message, caller 
 	}
 
 	// Another key's or org's task answers "task not found", the same as an unknown id.
-	task, ok, err := s.tasks.GetForCallerErr(params.TaskID, caller)
+	task, ok, err := s.tasks.GetForCallerErr(r.Context(), params.TaskID, caller)
 	if err != nil {
 		writeA2AStoreUnavailable(w, msg.ID, err)
 		return
@@ -820,10 +823,10 @@ func (s *Server) handleTasksGet(w http.ResponseWriter, msg *mcp.Message, caller 
 		return
 	}
 
-	writeA2AResult(w, msg.ID, task)
+	writeA2AResult(r.Context(), w, msg.ID, task)
 }
 
-func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message, caller Caller) {
+func (s *Server) handleTasksCancel(w http.ResponseWriter, r *http.Request, msg *mcp.Message, caller Caller) {
 	var params TaskCancelParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil {
 		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "invalid tasks/cancel params")
@@ -832,7 +835,7 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message, call
 
 	// Another key's or org's task answers "task not found", the same as an unknown id,
 	// and is neither cancelled nor changed.
-	task, ok, err := s.tasks.CancelForCallerErr(params.TaskID, caller)
+	task, ok, err := s.tasks.CancelForCallerErr(r.Context(), params.TaskID, caller)
 	if err != nil {
 		writeA2AStoreUnavailable(w, msg.ID, err)
 		return
@@ -846,7 +849,7 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message, call
 	if task.Status.State == TaskStatusCanceled {
 		s.cancelLocalTask(task.ID)
 	}
-	writeA2AResult(w, msg.ID, task)
+	writeA2AResult(r.Context(), w, msg.ID, task)
 }
 
 func (s *Server) cancelLocalTask(id string) {
@@ -903,14 +906,28 @@ func (s *Server) Registry() *Registry {
 	return s.registry
 }
 
-func writeA2AResult(w http.ResponseWriter, id json.RawMessage, result interface{}) {
-	resp, err := mcp.NewResponse(id, result)
+// writeA2AResult answers with task. The client gets it after the turn for its text.
+func writeA2AResult(ctx context.Context, w http.ResponseWriter, id json.RawMessage, task *Task) {
+	size := 0
+	for _, a := range task.Artifacts {
+		for _, p := range a.Parts {
+			size += len(p.Text) + len(p.Data)
+		}
+	}
+	var body bytes.Buffer
+	var err error
+	answer.InTurn(ctx, size, func() {
+		var resp *mcp.Message
+		if resp, err = mcp.NewResponse(id, task); err == nil {
+			_ = json.NewEncoder(&body).Encode(resp)
+		}
+	})
 	if err != nil {
 		writeA2AError(w, id, mcp.ErrCodeInternal, "failed to marshal result")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	_, _ = w.Write(body.Bytes())
 }
 
 // writeA2AUnauthorized answers a request that carries no authenticated caller

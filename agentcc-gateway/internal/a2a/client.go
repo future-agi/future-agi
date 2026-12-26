@@ -127,7 +127,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	}
 
 	var task Task
-	if err := json.Unmarshal(rpcResp.Result, &task); err != nil {
+	if err := answer.Unmarshal(ctx, rpcResp.Result, &task); err != nil {
 		return nil, fmt.Errorf("decode task: %w", err)
 	}
 
