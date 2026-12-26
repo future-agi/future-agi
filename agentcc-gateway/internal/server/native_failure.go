@@ -53,7 +53,7 @@ func nativeStreamOpenFailure(rc *models.RequestContext, status int, body []byte)
 // pass on as it came.
 func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	secrets := rc.ProviderSecrets()
-	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...), DetailCode: anthropicfmt.DetailCode(body)}
+	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...), DetailCode: anthropicfmt.DetailCode(body), RetryAfter: rc.NativeRetryAfter()}
 	var envelope struct {
 		Error struct {
 			Type   string          `json:"type"`

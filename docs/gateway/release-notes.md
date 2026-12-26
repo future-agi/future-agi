@@ -995,6 +995,15 @@ that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
 
+### Clients of the Messages and Gemini APIs are told how long to wait
+
+- When Claude or Gemini refuses a call that the gateway passes on as it came (429, 503,
+  529), the answer now has the provider's `Retry-After`. It was left out, so an SDK
+  tried again after a time of its own. Translated calls had it before.
+
+**Who notices:** clients of `/v1/messages` and the Gemini API that reach a limit.
+**What to do:** nothing.
+
 ### Tokens from a provider's prompt cache are counted and told
 
 - **Some calls cost more than before.** Amazon Bedrock's Converse API counts the

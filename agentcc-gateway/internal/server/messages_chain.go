@@ -155,7 +155,9 @@ func (c *messagesChain) refused(rc *models.RequestContext, status int, answer []
 	if withholdUpstreamError(rc, status, answer) || withholdRemovedRequestSecrets(rc, status) {
 		answer = withheldErrorBody
 	}
-	return anthropicprov.NativeError(status, answer, rc.ProviderSecrets()...)
+	refusal := anthropicprov.NativeError(status, answer, rc.ProviderSecrets()...)
+	refusal.RetryAfter = rc.NativeRetryAfter()
+	return refusal
 }
 
 // answered is err, which ended the loop, with the status that the provider gave:

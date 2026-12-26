@@ -773,7 +773,9 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 				return nil, resp.StatusCode, withheld
 			}
 		}
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+		return nil, resp.StatusCode, refusal
 	}
 
 	body := resp.Body
@@ -815,6 +817,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
+		models.NoteRetryAfter(ctx, resp.Header)
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentSecret)
 		}

@@ -352,6 +352,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
+		models.NoteRetryAfter(ctx, resp.Header)
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
@@ -387,6 +388,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
+		models.NoteRetryAfter(ctx, resp.Header)
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
@@ -424,6 +426,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 		refusal.DetailCode = anthropicfmt.DetailCode(respBody)
+		refusal.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
 		return nil, resp.StatusCode, refusal
 	}
 
