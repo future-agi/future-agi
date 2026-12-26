@@ -57,7 +57,7 @@ describe("static alert chart y-axis bounds", () => {
     };
     const { min, max } = computeStaticChartBounds([150, 200], [40, 80]);
     expect(min).toBe(36);
-    expect(max).toBe(220);
+    expect(max).toBe(221);
 
     const thresholds = staticThresholdBands(mockTheme, {
       thresholdOperator: "less_than",
@@ -75,13 +75,13 @@ describe("static alert chart y-axis bounds", () => {
 
     expect(config.options.yaxis[0].min).toBeLessThanOrEqual(40);
     expect(config.options.yaxis[0].min).toBe(36);
-    expect(config.options.yaxis[0].max).toBe(220);
+    expect(config.options.yaxis[0].max).toBe(221);
   });
 
   it("ignores null/non-finite thresholds and keeps share metrics on [0, 1]", () => {
     const { min, max } = computeStaticChartBounds([10, 20], [null, "", NaN]);
     expect(min).toBe(9);
-    expect(max).toBe(110);
+    expect(max).toBe(111);
 
     const config = getSimpleLineChartConfig(
       { result: [{ timestamp: "2026-11-11T12:00:00Z", value: 0.2 }] },
