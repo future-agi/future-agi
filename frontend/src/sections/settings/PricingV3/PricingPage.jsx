@@ -61,6 +61,7 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
 import AddonSpendLimitWarning from "./AddonSpendLimitWarning";
 import CardProblemNotice from "./CardProblemNotice";
+import LatePaymentNotice from "./LatePaymentNotice";
 import SalesPlanCard from "./SalesPlanCard";
 import PlanSetupNotice from "./PlanSetupNotice";
 import {
@@ -2167,6 +2168,8 @@ export default function PricingPage() {
       )}
 
       {planSetupNotice}
+
+      <LatePaymentNotice payment={data?.late_payment} />
 
       {planChangeLocked && (
         <Alert severity="info" sx={{ mb: 3 }}>

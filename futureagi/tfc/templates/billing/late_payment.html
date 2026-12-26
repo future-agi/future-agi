@@ -1,0 +1,17 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}Your payment has arrived — Future AGI{% endblock %}
+{% block preheader %}{% if is_plan_set %}{{ paid_for }} is on now.{% else %}The amount is a credit on your account.{% endif %}{% endblock %}
+{% block txid %}◦ BILLING / PAYMENT{% endblock %}
+{% block content %}
+<h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.2; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:0 0 14px 0;">Your payment has arrived</h1>
+<p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 16px 0;">
+  Your bank needed longer than a day for the payment of {{ amount }} for {{ paid_for }}, and the change had ended by then.
+</p>
+<p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#c7c7cc; margin:0 0 20px 0;">
+  {% if is_plan_set %}{{ paid_for }} is on now, and nothing else was charged for it.{% else %}Nothing was changed. The amount is a credit on your account and pays your next invoices. If you have a question about it, reply to this mail.{% endif %}
+</p>
+
+<div style="margin: 8px 0 0 0;">
+  {% include "billing/_button.html" with url=base_url|add:"/dashboard/settings/billing" text="Open Billing" variant="primary" %}
+</div>
+{% endblock %}
