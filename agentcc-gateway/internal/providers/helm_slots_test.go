@@ -10,8 +10,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Exercise the shipped chart, not a hand-written equivalent. No discovery or
-// upstream call is made: both registry and org instances only resolve config.
+// Exercise the chart's own values, not a hand-written equivalent. They name no
+// max_concurrent: the chart's template sets it (test_helm_launch_hardening.py),
+// and here the default of a remote entry applies. No discovery or upstream call
+// is made: both registry and org instances only resolve config.
 func TestHelmProviderSlotDefaults(t *testing.T) {
 	text, err := os.ReadFile("../../../deploy/helm/futureagi/values.yaml")
 	if err != nil {
