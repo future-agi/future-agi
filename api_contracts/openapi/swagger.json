@@ -188636,11 +188636,13 @@
                 },
                 "require_approval_for_write": {
                     "title": "Require approval for write",
+                    "description": "Whether write and destructive tools need approval. Left out: a bundle that is saved already keeps its rule, a new one asks for approval. False keeps a weaker rule, and is refused for a bundle that has this one, unless approval_policy is {\"mode\": \"none\"}.",
                     "type": "boolean",
                     "x-nullable": true
                 },
                 "approval_policy": {
                     "title": "Approval policy",
+                    "description": "{\"mode\": \"none\"} next to require_approval_for_write false takes away the approval rule the bundle has: its tools then run without approval, except those that the own server of a connector lists.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -188667,6 +188669,8 @@
                 "members",
                 "mode",
                 "require_approval_for_write",
+                "closed_tools",
+                "waiting_tools",
                 "version",
                 "gateway_synced"
             ],
@@ -188722,6 +188726,22 @@
                     }
                 },
                 "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "closed_tools": {
+                    "description": "Tools that the bundle refuses since this save, to everybody or to somebody. Written as connector/tool, some with a star.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "waiting_tools": {
+                    "description": "Tools that this save put on the bundle's approval list, because the own server of their connector lists them. Written like closed_tools.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -191022,6 +191042,11 @@
             "properties": {
                 "approvals": {
                     "title": "Approvals",
+                    "type": "boolean"
+                },
+                "approval_store": {
+                    "title": "Approval store",
+                    "description": "Whether the gateway has a store for tool approvals. False: every call that needs approval is refused, and an approval rule cannot be switched on. Left out when the gateway does not say.",
                     "type": "boolean"
                 },
                 "virtual_servers": {

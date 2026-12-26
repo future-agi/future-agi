@@ -163,6 +163,12 @@ from agentcc.services.alert_channels import (
     edit_alert_channel,
     send_stored_channel_test,
 )
+from agentcc.services.approval_store import (
+    NO_STORE_CODE,
+    NO_STORE_MESSAGE,
+    approval_store,
+    refused_switch_on,
+)
 from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
@@ -1637,6 +1643,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 if field in config_patch:
                     refuse_control_characters(field, config_patch[field])
                     refuse_ciphertext(field, config_patch[field])
+            if refused_switch_on(org, config_patch.get("mcp")):
+                return self._gm.custom_error_response(
+                    409, NO_STORE_MESSAGE, code=NO_STORE_CODE
+                )
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -3698,6 +3708,12 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             },
         }
         caps = probe_gateway_runtime_capabilities()
+        # Approvals are part of MCP: a gateway with MCP off, down or too old to
+        # say has none, so it is not asked for their store.
+        if caps.get("mcp_enabled") is True:
+            store = approval_store()
+            if store is not None:
+                payload["features"]["approval_store"] = store
         profile = caps.get("deployment_profile")
         if profile:
             payload["deployment_profile"] = profile

@@ -30,6 +30,8 @@ const SERVES_NONE =
   "Approvals aren't available here: MCP is off on this deployment's gateway, or the gateway is older than approvals. If you run this deployment, turn MCP on in the gateway's configuration file (mcp.enabled: true, with its state keys), update the gateway if it is older, and restart it. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.";
 const NEEDS_REDIS =
   "Approvals need Redis, and this deployment's gateway has no working Redis connection. If you run this deployment, give the gateway process its Redis connection (AGENTCC_REDIS_ADDRESS, and AGENTCC_REDIS_PASSWORD if your Redis needs one), then restart the gateway. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.";
+const NO_REDIS_AT_ALL =
+  "Approvals need Redis, and this deployment's gateway has none. If you run this deployment, give the gateway a Redis of its own that saves to disk (AGENTCC_REDIS_ADDRESS and AGENTCC_REDIS_PASSWORD). The gateway then keeps uploaded files in it too. Files from before are not copied, so download the ones you still need first.";
 const MISSING = "Approval not found.";
 const UNCONFIRMED =
   "Approval state could not be confirmed. Refresh before retrying a decision.";
@@ -98,6 +100,27 @@ describe("approvals the gateway cannot serve or read", () => {
     fireEvent.click(refresh());
     expect(await screen.findByText("No approval requests")).toBeInTheDocument();
     expect(screen.queryByText(words)).not.toBeInTheDocument();
+  });
+
+  it("names a Redis of its own, with the guide, when the gateway has none", async () => {
+    http.get.mockRejectedValue({ message: NO_REDIS_AT_ALL, statusCode: 503 });
+    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
+    const box = (await screen.findByText(NO_REDIS_AT_ALL)).closest(
+      '[role="alert"]',
+    );
+    expect(
+      within(box).getByRole("link", { name: "How to set it up" }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("INSTALLATION.md#tool-approvals-on-standalone"),
+    );
+  });
+
+  it("shows no guide link when its Redis does not answer", async () => {
+    http.get.mockRejectedValue({ message: NEEDS_REDIS, statusCode: 503 });
+    renderMcp(<ApprovalsTab gatewayId="synthetic-gateway" />);
+    expect(await screen.findByText(NEEDS_REDIS)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "How to set it up" })).toBeNull();
   });
 
   it.each([

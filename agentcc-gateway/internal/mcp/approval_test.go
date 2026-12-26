@@ -102,6 +102,7 @@ func TestW5ApprovalPolicy(t *testing.T) {
 		name, require, validity string
 		annotations             *ToolAnnotations
 		trusted, want, invalid  bool
+		also                    []string
 	}{
 		{name: "listed glob", require: "listed", want: true},
 		{name: "default none", require: "none"},
@@ -117,6 +118,11 @@ func TestW5ApprovalPolicy(t *testing.T) {
 		{name: "write policy allows explicit readOnly on trusted server", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: true, want: false},
 		{name: "write policy blocks destructive even with readOnly true", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &yes}, trusted: true, want: true},
 		{name: "write policy blocks readOnly on untrusted server", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: false, want: true},
+		{name: "a listed reading tool waits next to write", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: true, also: []string{"mock/*"}, want: true},
+		{name: "a list left beside write from another rule holds nothing", require: "write", annotations: &ToolAnnotations{ReadOnlyHint: &yes, DestructiveHint: &no}, trusted: true, also: []string{"other/*"}},
+		{name: "a listed reading tool waits next to destructive", require: "destructive", annotations: &ToolAnnotations{ReadOnlyHint: &yes}, trusted: true, also: []string{"mock/*"}, want: true},
+		{name: "a listed write waits next to destructive", require: "destructive", annotations: &ToolAnnotations{DestructiveHint: &no}, trusted: true, also: []string{"mock/*"}, want: true},
+		{name: "a list without a rule holds nothing", require: "none", also: []string{"mock/*"}},
 		{name: "step closed", require: "listed", validity: "step", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +130,7 @@ func TestW5ApprovalPolicy(t *testing.T) {
 			cc.Tool.Annotations = tc.annotations
 			p := cc.OrgConfig.MCP.VirtualServers["review"].Approval
 			p.Require = tc.require
+			p.AlsoTools = tc.also
 			if tc.validity != "" {
 				p.Validity = tc.validity
 			}

@@ -40,6 +40,7 @@ import { SavedButNotAppliedError } from "../../providers/hooks/useGatewayConfig"
 import ToolLimitsFields from "./ToolLimitsFields";
 import ToolInventoryNotice from "./ToolInventoryNotice";
 import ApprovalPolicyFields from "./ApprovalPolicyFields";
+import { approvalStoreMissing } from "../approvals/approvalStore";
 import { keyPrefixLabel } from "../../keys/key-format";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { useMCPWriteHold } from "../hooks/useMCPReleaseFeatures";
@@ -616,6 +617,7 @@ export default function VirtualServerDrawer({
           <ApprovalPolicyFields
             policy={entry?.approval}
             disabled={!canEdit || patch.isPending}
+            storeMissing={approvalStoreMissing(status)}
             toolsPreview={inventory.known ? approvalPreview : undefined}
             onChange={(approvalPatch, approvalError) =>
               setForm((prev) => ({ ...prev, approvalPatch, approvalError }))

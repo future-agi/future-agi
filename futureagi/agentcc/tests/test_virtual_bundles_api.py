@@ -103,8 +103,9 @@ class TestVirtualBundlesAPI:
         assert body["approval"] == {
             "require": "write",
             "validity": "once",
-            "tools": ["github__create_issue"],
+            "also_tools": ["github/create_issue", "github__create_issue"],
         }
+        assert (body["closed_tools"], body["waiting_tools"]) == ([], [])
         assert body["version"] == 2
         assert body["gateway_synced"] is True
         assert gateway_request.called
@@ -117,7 +118,8 @@ class TestVirtualBundlesAPI:
         stored_vs = active.mcp["virtual_servers"]["ops-bundle"]
         assert stored_vs["id"] == body["virtual_server_id"]
         assert stored_vs["members"] == ["github", "linear"]
-        assert stored_vs["tools"] == {"exclude": ["github__delete_repo"]}
+        # Hidden without its server on the own server, where it hides nothing.
+        assert "tools" not in stored_vs
         assert stored_vs["approval"]["require"] == "write"
         assert active.mcp["enabled"] is True
 
@@ -327,3 +329,343 @@ class TestVirtualBundlesAPI:
         auth_client.set_workspace(peer_ws)
         cross_ws = auth_client.get(VIRTUAL_BUNDLES_URL)
         assert cross_ws.status_code == 403
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestABundleThatIsSavedAgain:
+    """A save changes what it names. What somebody set on the bundle, or on
+    the server of a connector that comes in, still holds after it."""
+
+    # Everything a virtual server can have (agentcc-admin.schema.json).
+    BUNDLE = {
+        "id": "vs_01M4ZEB9E0J3AADR85Z4T4428B",
+        "title": "Desk tools",
+        "description": "For the support desk",
+        "members": ["github"],
+        "tools": {"include": ["github/*"], "exclude": ["github/delete_repo"]},
+        "overrides": {
+            "github/create_issue": {"name": "open_ticket", "title": "Open a ticket"},
+            "github/merge": {"hidden": True},
+        },
+        "naming": "flat",
+        "mode": "direct",
+        "step_profiles": {"plan": {"include": ["github/read"]}},
+        "access": {
+            "keys": ["key-1"],
+            "agents": ["agent-1"],
+            "users": ["user-1", "group:ws-1"],
+            "default_for_org": True,
+            "rules": [
+                {"match": {"key_ids": ["key-2"]}, "allow": ["github/read"]},
+                {"match": {}, "deny": ["github/secrets"]},
+            ],
+        },
+        "approval": {"require": "write", "validity": "ttl", "ttl_seconds": 60},
+        "budgets": {
+            "max_tool_calls_per_run": 20,
+            "max_tool_usd_per_run": 1.5,
+            "rpm_per_key": 30,
+            "per_tool": {"github/read": {"rpm": 5}},
+        },
+        "cache_scope": "private",
+    }
+
+    @pytest.fixture(autouse=True)
+    def _gateway(self):
+        with patch("agentcc.services.gateway_client.GatewayClient._request"):
+            yield
+
+    def _seed(self, org, desk=None, **own):
+        """The org with github and slack connected, ``own`` their own servers,
+        and the bundle "desk"."""
+        servers = {n: {"url": f"https://{n}.example.com"} for n in ("github", "slack")}
+        virtual = {slug: {"members": [slug], **entry} for slug, entry in own.items()}
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": servers,
+                "virtual_servers": {**virtual, **({"desk": desk} if desk else {})},
+            },
+        )
+        validate_org_config(config)
+
+    def _save(self, client, connectors=("github",), **sent):
+        response = client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "desk", "connectors": list(connectors), **sent},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        return response.json()["result"]
+
+    def _desk(self, org):
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=org, is_active=True, deleted=False
+        )
+        validate_org_config(config)
+        return config.mcp["virtual_servers"]["desk"]
+
+    @pytest.mark.parametrize(
+        ("sent", "changed"),
+        [
+            ({}, {}),
+            ({"mode": "search"}, {"mode": "search"}),
+            ({"title": "Desk"}, {"title": "Desk"}),
+            ({"description": "New"}, {"description": "New"}),
+        ],
+    )
+    def test_keeps_what_it_does_not_name(self, auth_client, user, sent, changed):
+        # What the server of its connector shows, allows and limits came in with
+        # it once. The bundle may say something else since.
+        self._seed(
+            user.organization,
+            self.BUNDLE,
+            github={
+                "tools": {"include": ["github/read"]},
+                "access": {"rules": [{"match": {}, "allow": ["github/read"]}]},
+                "budgets": {"rpm_per_key": 1},
+            },
+        )
+        result = self._save(auth_client, **sent)
+        wanted = {**self.BUNDLE, **changed}
+        assert self._desk(user.organization) == wanted
+        for name in ("title", "description", "mode", "members", "approval"):
+            assert result[name] == wanted[name]
+
+    def test_keeps_a_setting_this_version_does_not_know(self, auth_client, user):
+        self._seed(user.organization, self.BUNDLE)
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True
+        )
+        config.mcp["virtual_servers"]["desk"]["later"] = {"wall": ["github/read"]}
+        config.save()
+        with patch("agentcc.services.connector_virtual_bundles.validate_org_config"):
+            self._save(auth_client)
+        saved = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True
+        )
+        desk = saved.mcp["virtual_servers"]["desk"]
+        assert desk["later"] == {"wall": ["github/read"]}
+
+    def test_groups_replace_groups_only(self, auth_client, user):
+        self._seed(user.organization, self.BUNDLE)
+        self._save(auth_client, allowed_groups=["ws-2"])
+        access = self._desk(user.organization)["access"]
+        assert access == {
+            **self.BUNDLE["access"],
+            "users": ["user-1", "group:ws-2"],
+        }
+
+    def test_the_list_goes_out_of_every_virtual_server_at_once(self, auth_client, user):
+        """What the release note says to do before the app goes back a version."""
+        rule = {"require": "write", "validity": "once"}
+        held = {"approval": {**rule, "also_tools": ["github/read"]}}
+        self._seed(user.organization, {**self.BUNDLE, **held}, github=held)
+        without = {"approval": {"also_tools": None}}
+        response = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"mcp": {"virtual_servers": {"desk": without, "github": without}}},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True, deleted=False
+        )
+        for virtual_server in config.mcp["virtual_servers"].values():
+            assert virtual_server["approval"] == rule
+        # The rest of the bundle is as it was.
+        assert config.mcp["virtual_servers"]["desk"] == {
+            **self.BUNDLE,
+            "approval": rule,
+        }
+
+    @pytest.mark.parametrize("member", ["github", "github@work"])
+    def test_what_is_hidden_or_denied_later_is_so_in_the_bundle_too(
+        self, auth_client, user, member
+    ):
+        self._seed(
+            user.organization,
+            {**self.BUNDLE, "members": [member]},
+            github={
+                "tools": {"exclude": ["github/ban", "github/delete_repo"]},
+                "overrides": {
+                    "github/wipe": {"hidden": True},
+                    "github/read": {"title": "Read", "hidden": False},
+                },
+                "access": {
+                    "rules": [
+                        {"match": {}, "deny": ["github/invite"]},
+                        {
+                            "match": {"key_ids": ["key-3"]},
+                            "allow": ["github/read"],
+                            "deny": ["github/post"],
+                        },
+                    ]
+                },
+            },
+        )
+        result = self._save(auth_client, [member])
+        names = ("ban", "wipe", "invite", "post")
+        assert result["closed_tools"] == [f"{member}/{name}" for name in names]
+        desk = self._desk(user.organization)
+        allowed = self.BUNDLE["access"]["rules"][0]
+        wanted = {
+            **self.BUNDLE,
+            "members": [member],
+            "tools": {
+                "include": ["github/*"],
+                "exclude": ["github/delete_repo", "github/ban", "github/wipe"],
+            },
+            "access": {
+                **self.BUNDLE["access"],
+                "rules": [
+                    allowed,
+                    # Denied to one key there, to everybody in the bundle.
+                    {
+                        "match": {},
+                        "deny": ["github/secrets", "github/invite", "github/post"],
+                    },
+                ],
+            },
+        }
+        assert desk == wanted
+
+        # Shown again there, it stays hidden here: nothing is taken away.
+        config = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True
+        )
+        del config.mcp["virtual_servers"]["github"]
+        config.save()
+        self._save(auth_client, [member])
+        assert self._desk(user.organization) == wanted
+
+    def test_a_connector_brings_what_holds_for_its_tools(self, auth_client, user):
+        slack = {
+            "tools": {
+                "include": ["slack/read", "slack/post", "slack/ban"],
+                "exclude": ["slack/ban"],
+            },
+            "overrides": {
+                "slack/post": {"title": "Post"},
+                "slack/wipe": {"hidden": True},
+            },
+            "access": {
+                "rules": [
+                    {"match": {}, "deny": ["slack/invite"]},
+                    {
+                        "match": {"key_ids": ["key-9"]},
+                        "allow": ["slack/read"],
+                        "deny": ["slack/post"],
+                    },
+                ]
+            },
+            "budgets": {
+                "rpm_per_key": 4,
+                "max_tool_calls_per_run": 9,
+                "per_tool": {"slack/post": {"rpm": 2}, "slack/*": {"rpm": 6}},
+            },
+        }
+        limits = {
+            "slack/post": {"rpm": 2},
+            "slack/*": {"rpm": 4, "max_calls_per_run": 9},
+        }
+        self._seed(user.organization, slack=slack)
+
+        # A new bundle. Of github everything is shown, as before.
+        self._save(auth_client, ["github", "slack"], require_approval_for_write=False)
+        desk = self._desk(user.organization)
+        assert desk["tools"] == {
+            "include": ["github/*", "slack/read", "slack/post", "slack/ban"],
+            "exclude": ["slack/ban", "slack/wipe"],
+        }
+        assert desk["access"]["rules"] == [
+            {"match": {"key_ids": ["key-9"]}, "allow": ["slack/read", "github/*"]},
+            {"match": {}, "deny": ["slack/invite", "slack/post"]},
+        ]
+        assert desk["budgets"] == {"per_tool": limits}
+        assert "overrides" not in desk
+
+        # A save after it brings nothing a second time.
+        self._save(auth_client, ["github", "slack"])
+        assert self._desk(user.organization) == desk
+
+    def test_a_connector_that_comes_in_later_brings_it_too(self, auth_client, user):
+        self._seed(
+            user.organization,
+            self.BUNDLE,
+            slack={
+                "tools": {"exclude": ["slack/ban"]},
+                "access": {"rules": [{"match": {}, "deny": ["slack/invite"]}]},
+                "budgets": {"per_tool": {"slack/a": {"rpm": 0}}},
+            },
+        )
+        self._save(auth_client, ["github", "slack"])
+        desk = self._desk(user.organization)
+        allowed, denied = self.BUNDLE["access"]["rules"]
+        assert desk == {
+            **self.BUNDLE,
+            "members": ["github", "slack"],
+            # The list of the bundle stays, and the new one's tools join it.
+            "tools": {
+                "include": ["github/*", "slack/*"],
+                "exclude": ["github/delete_repo", "slack/ban"],
+            },
+            "access": {
+                **self.BUNDLE["access"],
+                "rules": [
+                    allowed,
+                    {**denied, "deny": ["github/secrets", "slack/invite"]},
+                ],
+            },
+            "budgets": {
+                **self.BUNDLE["budgets"],
+                "per_tool": {
+                    "github/read": {"rpm": 5},
+                    "slack/a": {"rpm": 0},
+                },
+            },
+        }
+
+    def test_a_description_nobody_wrote_follows_the_connectors(self, auth_client, user):
+        self._seed(user.organization)
+        first = self._save(auth_client)
+        assert first["description"] == "Virtual MCP bundle composing github"
+        assert first["mode"] == "search"
+        assert first["title"] == "desk"
+        second = self._save(auth_client, ["github", "slack"])
+        assert second["description"] == "Virtual MCP bundle composing github, slack"
+
+    def test_a_member_written_with_an_account_stays(self, auth_client, user):
+        self._seed(user.organization, {**self.BUNDLE, "members": ["github@work"]})
+        self._save(auth_client, ["github@work"])
+        assert self._desk(user.organization)["members"] == ["github@work"]
+        # Without the account its tools would open beside it.
+        both = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "desk", "connectors": ["github@work", "github"]},
+            format="json",
+        )
+        assert both.status_code == 409, both.json()
+        assert both.json()["code"] == "bundle_connector_twice"
+        assert "github@work" in both.json()["message"]
+        assert self._desk(user.organization)["members"] == ["github@work"]
+
+    @pytest.mark.parametrize("member", ["gone", "gone@work"])
+    @pytest.mark.parametrize("others", [[], ["slack"]])
+    def test_a_bundle_whose_connectors_are_gone_needs_connected_ones(
+        self, auth_client, user, member, others
+    ):
+        self._seed(user.organization, {**self.BUNDLE, "members": [member]})
+        response = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {"slug": "desk", "connectors": [member, *others]},
+            format="json",
+        )
+        assert response.status_code == 409, response.json()
+        assert response.json()["code"] == "bundle_connector_not_connected"
+        assert member in str(response.json())
+        assert self._desk(user.organization)["members"] == [member]

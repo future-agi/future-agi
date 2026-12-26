@@ -4688,6 +4688,73 @@ need `tools.managed.enabled`, an account and credit (`402` when credit is
 short, `503 managed_billing_unavailable` with no account), are held and
 settled as before, and respect `max_cost_usd_per_call`.
 
+### A save of a Virtual MCP bundle changes only what it names
+
+- What a save does not name stays as it is. What a connector's own server hides,
+  denies or lists for approval counts in the bundle from the next save on.
+- The approval rule of a virtual server has a new list, `also_tools`, for
+  `require: write` and `require: destructive`. The tools in it wait for approval
+  beside those that the rule holds, for example one that only reads. A `tools`
+  list beside these two rules has no effect, as before.
+- A name with a star on one connector's own server, such as `*` or `*delete*`, is
+  about the tools of that connector. Before, a save applied it to every connector
+  of the bundle.
+- What a connector's own server denies or lists for approval holds for the same
+  connector with an account too, whichever form of the tool's name the list uses,
+  also when that server gives the tool another name. For a name over 64 signs a client
+  sees the first 55 and a checksum. When such a list has that short form, the bundle
+  holds or refuses every tool of the connector whose name begins like it. A list that
+  allows tools opens none by the short form in a bundle that has the connector with an
+  account: write the tool's full name there.
+- The answer of a save has two new lists, and the bundle builder says what is in
+  them: `closed_tools`, the tools that the bundle refuses since that save, to everybody
+  or to some callers, and `waiting_tools`, the tools that it put on the bundle's
+  approval list. A name with a star stands for some or all of the tools that it fits.
+  When a list has more than 100 names with a star, `closed_tools` can also name a tool
+  that was closed before.
+- When a connector's own server has thousands of names with a star and thousands of
+  tools with another name, the rest of these names holds for all of these tools.
+- An access rule of the bundle can allow the same tools of one connector as a rule on
+  that connector's own server, and every tool of each other connector the bundle has at
+  that time. A save takes such a rule for one that a save wrote: a connector that comes
+  in, or comes back, is allowed in it too. To keep one closed, deny its tools in the
+  bundle, for example `jira/*`.
+- `require_approval_for_write: false` alone does not switch off the rule of a
+  bundle that asks for writes: it is answered 409 `bundle_approval_rule_on`.
+
+Proof: `TestW5ApprovalPolicy`, `test_a_list_that_another_rule_left_has_no_effect`,
+`test_a_save_says_what_it_closed_and_what_waits`, `test_random_histories`,
+`test_what_an_own_server_denies_or_holds_is_so_with_an_account_too`,
+`test_a_list_uses_the_name_that_a_client_sees`,
+`test_a_list_uses_the_short_form_of_a_long_name`,
+`test_long_lists_take_no_time`,
+`test_a_connector_that_comes_later_is_open_like_the_others`,
+`test_the_list_goes_out_of_every_virtual_server_at_once`,
+`test_is_not_dropped_by_a_page_that_does_not_know_it`.
+
+**Who notices:** organizations that use a name with a star on the own server of one
+connector, that hide a tool on a connector's own server while a bundle still shows it,
+that list a tool for approval there which runs in a bundle until now, or whose programs
+switch a bundle's approval off. **What to do:** to refuse a tool on every connector,
+write the name on the bundle itself, under Gateway > Connectors & MCP > MCP servers &
+bundles, Virtual servers. A tool that a save hid stays hidden in the bundle: to have it
+back, show it on the connector's own server and take it out of the bundle's hidden
+tools there. A program that switches approval off sends
+`approval_policy: {"mode": "none"}`.
+
+**Update the app and the gateway together, and go back with both together.** An older
+gateway refuses the push of a configuration that has `also_tools`, takes the rest at
+its next regular load, and lets the tools in that list run without a yes. An older app
+refuses such a configuration as a whole: the model calls of that organization are
+answered 503, and its gateway settings cannot be saved. **Before going back**, look for
+`also_tools` under `mcp.virtual_servers` in the organization's configuration, and take
+it out of every virtual server that has it in one call of
+`POST /agentcc/gateways/default/update-config/`:
+`{"mcp": {"virtual_servers": {"team": {"approval": {"also_tools": null}}, "jira": {"approval": {"also_tools": null}}}}}`.
+The tools in the list then run without a yes. The same call works in the older app.
+There a save of one bundle after the other does not: each is refused while another
+virtual server still has the list.
+
 ### A virtual bundle, the managed tools switch or a guardrail policy sync no longer loses a config save made at the same moment
 
 - A virtual MCP bundle saved while a connector, another bundle or another config

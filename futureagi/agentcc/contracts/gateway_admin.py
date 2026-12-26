@@ -801,6 +801,7 @@ class MCPVirtualServerAccess(GatewayAdminContractModel):
 class MCPApprovalConfig(GatewayAdminContractModel):
     require: Literal["none", "write", "destructive", "listed"] | None = None
     tools: list[str] | None = None
+    also_tools: list[str] | None = Field(None, validation_alias=AliasChoices('also_tools', 'alsoTools'))
     validity: Literal["once", "ttl", "step"] | None = None
     ttl_seconds: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('ttl_seconds', 'ttlSeconds'))
 
