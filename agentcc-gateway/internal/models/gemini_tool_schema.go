@@ -1,6 +1,8 @@
 package models
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"maps"
 	"math"
@@ -28,6 +30,33 @@ func GeminiToolSchema(raw json.RawMessage, before bool) (sent json.RawMessage, m
 		return plain, lost
 	}
 	return fuller, stillLost
+}
+
+// withLongerToolSchemas is req with the parameters of its functions as Gemini is sent them,
+// where that is longer than what the client wrote: a definition is written out at each of
+// its places.
+func withLongerToolSchemas(model string, req *ChatCompletionRequest) *ChatCompletionRequest {
+	if !strings.Contains(strings.ToLower(model), "gemini") {
+		return req
+	}
+	var longer *ChatCompletionRequest
+	for i, t := range req.Tools {
+		raw := t.Function.Parameters
+		if !bytes.ContainsAny(raw, `$\`) && !bytes.Contains(raw, []byte("const")) {
+			continue // nothing in it grows
+		}
+		sent, _ := GeminiToolSchema(raw, req.SchemaAsBefore)
+		if len(sent) <= len(raw) {
+			continue
+		}
+		if longer == nil {
+			clone := *req
+			clone.Tools = slices.Clone(req.Tools)
+			longer = &clone
+		}
+		longer.Tools[i].Function.Parameters = sent
+	}
+	return cmp.Or(longer, req)
 }
 
 // withoutUnknownWords is raw without the keywords that Gemini refuses, and whether one

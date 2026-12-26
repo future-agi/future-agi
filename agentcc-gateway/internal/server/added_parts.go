@@ -145,7 +145,7 @@ func (h *Handlers) tellsFirstForm(ctx context.Context, rc *models.RequestContext
 
 // sameParts reports whether two forms of one request have the same added parts.
 func sameParts(a, b *models.ChatCompletionRequest) bool {
-	return a == b || a.AsBefore == b.AsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
+	return a == b || a.AsBefore == b.AsBefore && a.SchemaAsBefore == b.SchemaAsBefore && models.SameFormat(a.ResponseFormat, b.ResponseFormat) &&
 		slices.EqualFunc(a.Messages, b.Messages, func(a, b models.Message) bool { return bytes.Equal(a.Content, b.Content) })
 }
 

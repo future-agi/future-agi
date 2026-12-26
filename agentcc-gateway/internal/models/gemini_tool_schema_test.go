@@ -74,3 +74,35 @@ func TestAGeminiToolSchemaDoesNotGrowWithoutEnd(t *testing.T) {
 		t.Errorf("sent %d bytes, missing %t, want %s", len(sent), missing, want)
 	}
 }
+
+// A definition that is used many times is longer on its way to Gemini than what the client
+// wrote, and a hold counts what is sent.
+func TestALongerToolSchemaIsHeld(t *testing.T) {
+	day := `{"$ref":"#/$defs/day"}`
+	raw := json.RawMessage(`{"type":"object","properties":{"a":` + day + `,"b":` + day + `,"c":` + day + `,"d":` + day + `},"$defs":{"day":{"type":"string","enum":["monday","tuesday","wednesday","thursday","friday"]}}}`)
+	sent, _ := GeminiToolSchema(raw, false)
+	if len(sent) <= len(raw) {
+		t.Fatalf("%d bytes are sent for %d", len(sent), len(raw))
+	}
+	short := json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)
+	for _, tc := range []struct {
+		provider, model string
+		asBefore        bool
+		want            json.RawMessage
+	}{
+		{"own", "gemini-3.5-flash", false, sent},
+		{"own", "gemini-3.5-flash", true, raw},
+		{"own", "gpt-4o", false, raw},
+		{"openrouter", "google/gemini-3.5-flash", false, raw},
+	} {
+		rc := &RequestContext{Request: &ChatCompletionRequest{Model: tc.model, SchemaAsBefore: tc.asBefore, Tools: []Tool{
+			{Type: "function", Function: ToolFunction{Name: "f", Parameters: short}}, {Type: "function", Function: ToolFunction{Name: "g", Parameters: raw}}}}}
+		tools := rc.FirstForm(tc.provider, tc.model).Tools
+		if string(tools[1].Function.Parameters) != string(tc.want) || string(tools[0].Function.Parameters) != string(short) {
+			t.Errorf("%s at %s: held with %s, want %s", tc.model, tc.provider, tools[1].Function.Parameters, tc.want)
+		}
+		if string(rc.Request.Tools[1].Function.Parameters) != string(raw) {
+			t.Errorf("%s: the request itself has changed", tc.model)
+		}
+	}
+}

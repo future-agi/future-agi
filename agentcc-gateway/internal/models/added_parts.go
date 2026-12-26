@@ -119,10 +119,17 @@ func (rc *RequestContext) SentRequest() *ChatCompletionRequest {
 // FirstForm is the request as it goes out first to a model of a provider, for a hold or
 // an estimate of what it costs: a part that is left out there at once is not paid.
 func (rc *RequestContext) FirstForm(providerID, model string) *ChatCompletionRequest {
-	if rc.FormAt == nil || rc.Request == nil {
-		return rc.Request
+	if rc.Request == nil {
+		return nil
 	}
-	return rc.FormAt(providerID, model)
+	form := rc.Request
+	if rc.FormAt != nil {
+		form = rc.FormAt(providerID, model)
+	}
+	if providerID != "openrouter" { // which gets the schemas as they are, and pays for most managed calls
+		form = withLongerToolSchemas(model, form)
+	}
+	return form
 }
 
 // Get is the latest form, or nil when nothing was sent.
