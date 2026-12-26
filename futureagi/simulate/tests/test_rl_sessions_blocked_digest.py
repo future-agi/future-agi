@@ -1,3 +1,4 @@
+# ruff: noqa: F811 -- imported pytest fixtures
 """Tests for blocked-digest refusal when opening RL sessions."""
 
 from __future__ import annotations

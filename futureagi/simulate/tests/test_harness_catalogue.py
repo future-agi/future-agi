@@ -1408,8 +1408,7 @@ class TestCatalogueHubMetadataAndParity:
                 published_at__isnull=True,
                 entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE,
                 entry__name__in=[
-                    expected["hub_name"]
-                    for expected in EXPECTED_READY_PARITY.values()
+                    expected["hub_name"] for expected in EXPECTED_READY_PARITY.values()
                 ],
             ).count()
             == 9
@@ -1494,9 +1493,7 @@ class TestCatalogueHubMetadataAndParity:
             license_notice="UNPUBLISHED_BANKING_NOTICE",
         )
 
-        harness_catalogue.list_catalogue(
-            organization, workspace, workspace.created_by
-        )
+        harness_catalogue.list_catalogue(organization, workspace, workspace.created_by)
         with CaptureQueriesContext(connection) as published_only_capture:
             published_only = harness_catalogue.list_catalogue(
                 organization, workspace, workspace.created_by
@@ -1815,7 +1812,9 @@ class TestCatalogueHubMetadataAndParity:
         assert claims_item["task_type"] == "claims_intake"
         assert claims_item["category"] == "insurance"
         assert claims_item["license_spdx"] == "MIT"
-        assert claims_item["license_notice"] == "Copyright Acme Labs. Licensed under MIT."
+        assert (
+            claims_item["license_notice"] == "Copyright Acme Labs. Licensed under MIT."
+        )
 
         freight_item = by_id[str(freight_env.id)]
         assert freight_item["agent_type"] == "chat"
@@ -1870,8 +1869,8 @@ class TestCatalogueHubMetadataAndParity:
         )
 
         # Unpublished community rows must stay strictly excluded for both system and org releases.
-        unpublished_community_sys_env, unpublished_community_sys_suite = _create_release(
-            "banking", scenario_count=5, include_catalogue=False
+        unpublished_community_sys_env, unpublished_community_sys_suite = (
+            _create_release("banking", scenario_count=5, include_catalogue=False)
         )
         _create_hub_version(
             publisher=community_pub,
@@ -1882,11 +1881,13 @@ class TestCatalogueHubMetadataAndParity:
             suite_release=unpublished_community_sys_suite,
             published=False,
         )
-        unpublished_community_org_env, unpublished_community_org_suite = _create_release(
-            "org_unpublished_community",
-            organization=organization,
-            scenario_count=5,
-            include_catalogue=False,
+        unpublished_community_org_env, unpublished_community_org_suite = (
+            _create_release(
+                "org_unpublished_community",
+                organization=organization,
+                scenario_count=5,
+                include_catalogue=False,
+            )
         )
         _create_hub_version(
             publisher=community_pub,
@@ -2243,10 +2244,14 @@ class TestCatalogueHubMetadataAndParity:
         assert nine_result["total"] == 9
 
         # Constant query count regardless of number of releases (zero N+1) and no fallback query.
-        assert len(nine_capture.captured_queries) == len(single_capture.captured_queries)
+        assert len(nine_capture.captured_queries) == len(
+            single_capture.captured_queries
+        )
         _assert_hub_queries_only_read_published_public_versions(
             nine_capture.captured_queries, expected_hub_query_count=1
         )
+
+
 @pytest.mark.django_db
 class TestCatalogueReleaseLockSplits:
     """Verify catalogue split counts and RL access fall back to HarnessReleaseLock."""

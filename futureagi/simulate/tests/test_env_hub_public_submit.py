@@ -188,7 +188,9 @@ def _create_public_version_row(
         name=name,
         defaults={
             "visibility": visibility,
-            "owner_org": owner_org if visibility == EnvHubVisibility.PRIVATE.value else None,
+            "owner_org": owner_org
+            if visibility == EnvHubVisibility.PRIVATE.value
+            else None,
             "owner_workspace": None,
             "title": name.replace("-", " ").title(),
             "summary": "Test hub entry.",
@@ -255,7 +257,10 @@ def test_public_submission_returns_404_when_public_flag_off(
     for client in clients:
         response = client.post(
             SUBMISSIONS_URL,
-            {"file": _upload_file(archive), "visibility": EnvHubVisibility.PUBLIC.value},
+            {
+                "file": _upload_file(archive),
+                "visibility": EnvHubVisibility.PUBLIC.value,
+            },
             format="multipart",
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -546,7 +551,10 @@ def test_anonymous_viewer_member_and_other_org_refused_on_public_submission(
         APIClient()
         .post(
             SUBMISSIONS_URL,
-            {"file": _upload_file(archive), "visibility": EnvHubVisibility.PUBLIC.value},
+            {
+                "file": _upload_file(archive),
+                "visibility": EnvHubVisibility.PUBLIC.value,
+            },
             format="multipart",
         )
         .status_code
@@ -556,7 +564,10 @@ def test_anonymous_viewer_member_and_other_org_refused_on_public_submission(
         _viewer_client(organization, workspace)
         .post(
             SUBMISSIONS_URL,
-            {"file": _upload_file(archive), "visibility": EnvHubVisibility.PUBLIC.value},
+            {
+                "file": _upload_file(archive),
+                "visibility": EnvHubVisibility.PUBLIC.value,
+            },
             format="multipart",
         )
         .status_code
@@ -566,7 +577,10 @@ def test_anonymous_viewer_member_and_other_org_refused_on_public_submission(
         _member_client(organization, workspace)
         .post(
             SUBMISSIONS_URL,
-            {"file": _upload_file(archive), "visibility": EnvHubVisibility.PUBLIC.value},
+            {
+                "file": _upload_file(archive),
+                "visibility": EnvHubVisibility.PUBLIC.value,
+            },
             format="multipart",
         )
         .status_code
@@ -582,7 +596,10 @@ def test_anonymous_viewer_member_and_other_org_refused_on_public_submission(
         _admin_client(other_org, other_ws)
         .post(
             SUBMISSIONS_URL,
-            {"file": _upload_file(archive), "visibility": EnvHubVisibility.PUBLIC.value},
+            {
+                "file": _upload_file(archive),
+                "visibility": EnvHubVisibility.PUBLIC.value,
+            },
             format="multipart",
         )
         .status_code
@@ -1518,7 +1535,7 @@ def test_verified_public_submission_sets_review_none_and_publishes_on_certificat
     tmp_path: Path,
 ) -> None:
     organization, workspace = org_and_workspace
-    publisher = _create_org_publisher(
+    _create_org_publisher(
         organization, handle="verified-co", tier=Publisher.Tier.VERIFIED
     )
     client = _admin_client(organization, workspace)

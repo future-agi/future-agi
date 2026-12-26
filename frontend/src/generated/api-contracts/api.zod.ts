@@ -8487,6 +8487,8 @@ export const AgentccEmailAlertsListResponse = zod.object({
       last_error: zod.string().min(1).optional(),
       last_error_at: zod.iso.datetime({ offset: true }).optional(),
       delivery_worker_available: zod.string().optional(),
+      certificate_unverified: zod.string().optional(),
+      delivery_unconfirmed: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -8622,6 +8624,8 @@ export const AgentccEmailAlertsReadResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8752,6 +8756,8 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8886,6 +8892,8 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -139151,6 +139159,97 @@ export const SimulateApiHubEnvironmentsPullCreateResponse = zod.object({
 });
 
 /**
+ * POST /simulate/api/hub/evidence/ — publish, preview, and withdraw Hub evidence.
+ */
+
+export const SimulateApiHubEvidenceCreateBody = zod.object({
+  action: zod.enum([
+    "publish_eval_card",
+    "withdraw_eval_card",
+    "preview_replay",
+    "publish_replay",
+    "withdraw_replay",
+  ]),
+  version_id: zod.guid().optional(),
+  evaluation_id: zod.guid().optional(),
+  model_label: zod.string().min(1).optional(),
+  baseline_card_id: zod.guid().optional(),
+  authors: zod.array(zod.string().min(1)).optional(),
+  links: zod.record(zod.string(), zod.url().min(1)).optional(),
+  card_id: zod.guid().optional(),
+  session_id: zod.guid().optional(),
+  media_artifact_id: zod.guid().optional(),
+  media_key: zod.string().min(1).optional(),
+  confirm: zod.boolean().optional(),
+  preview_digest: zod.string().min(1).optional(),
+  replay_id: zod.guid().optional(),
+});
+
+export const SimulateApiHubEvidenceCreateResponse = zod.object({
+  action: zod.enum([
+    "publish_eval_card",
+    "withdraw_eval_card",
+    "preview_replay",
+    "publish_replay",
+    "withdraw_replay",
+  ]),
+  eval_card: zod
+    .object({
+      id: zod.guid(),
+      model_label: zod.string().min(1),
+      mean: zod.number(),
+      ci95_low: zod.number(),
+      ci95_high: zod.number(),
+      delta: zod.number(),
+      delta_low: zod.number(),
+      delta_high: zod.number(),
+      graded: zod.number(),
+      planned: zod.number(),
+      published_at: zod.string().min(1),
+      document: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    })
+    .optional(),
+  card_id: zod.guid().optional(),
+  replay: zod
+    .object({
+      id: zod.guid(),
+      task_id: zod.string().min(1),
+      outcome: zod.string().min(1),
+      reward: zod.number(),
+      published_at: zod.string().min(1),
+      document: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    })
+    .optional(),
+  replay_id: zod.guid().optional(),
+  withdrawn_at: zod.string().min(1).optional(),
+  version_id: zod.guid().optional(),
+  session_id: zod.guid().optional(),
+  task_id: zod.string().min(1).optional(),
+  outcome: zod.string().optional(),
+  reward: zod.number().optional(),
+  preview: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  preview_digest: zod.string().min(1).optional(),
+  findings: zod
+    .array(
+      zod.object({
+        path: zod.string().min(1),
+        rule: zod.string().min(1),
+      }),
+    )
+    .optional(),
+  can_publish: zod.boolean().optional(),
+  has_media: zod.boolean().optional(),
+});
+
+/**
  * GET /simulate/api/hub/public/environments/
  */
 export const SimulateApiHubPublicEnvironmentsListQueryParams = zod.object({
@@ -139593,11 +139692,13 @@ export const SimulateApiHubPublishersCreateBody = zod.object({
 /**
  * POST /simulate/api/hub/submissions/ behind `ENV_HUB_PRIVATE_PUBLISH`.
  */
+export const simulateApiHubSubmissionsCreateBodyVisibilityDefault = `private`;
+
 export const SimulateApiHubSubmissionsCreateBody = zod.object({
   file: zod.instanceof(File),
   visibility: zod
-    .string()
-    .optional()
+    .enum(["public", "private"])
+    .default(simulateApiHubSubmissionsCreateBodyVisibilityDefault)
     .describe("Submission visibility ('private' or 'public')."),
   ref: zod
     .string()

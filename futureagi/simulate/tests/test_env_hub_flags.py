@@ -59,7 +59,10 @@ def _settings_reload_env(
 
 def _parse_compose_environment(entries) -> dict[str, str]:
     if isinstance(entries, dict):
-        return {str(key): "" if value is None else str(value) for key, value in entries.items()}
+        return {
+            str(key): "" if value is None else str(value)
+            for key, value in entries.items()
+        }
     parsed: dict[str, str] = {}
     for entry in entries or []:
         key, separator, value = str(entry).partition("=")
@@ -86,7 +89,7 @@ def test_settings_module_defaults_when_env_unset_or_blank(
             assert getattr(reloaded, flag_name) is False
         assert getattr(reloaded, TTL_NAME) == DEFAULT_CERTIFY_TTL_SECONDS
 
-    blank_overrides = {name: "   " for name in ALL_ENV_HUB_SETTINGS}
+    blank_overrides = dict.fromkeys(ALL_ENV_HUB_SETTINGS, "   ")
     with _settings_reload_env(monkeypatch, blank_overrides) as settings_module:
         reloaded = importlib.reload(settings_module)
         for flag_name in FLAG_NAMES:
@@ -151,7 +154,9 @@ def test_env_switch_rejects_unrecognized_tokens(
         _env_switch("ENV_HUB_PUBLIC_API", False)
 
 
-@pytest.mark.parametrize(("raw_value", "expected"), [("1", 1), ("900", 900), (" 3600 ", 3600)])
+@pytest.mark.parametrize(
+    ("raw_value", "expected"), [("1", 1), ("900", 900), (" 3600 ", 3600)]
+)
 def test_certify_ttl_accepts_positive_integer_overrides(
     monkeypatch: pytest.MonkeyPatch, raw_value: str, expected: int
 ) -> None:
@@ -162,11 +167,15 @@ def test_certify_ttl_accepts_positive_integer_overrides(
         assert ttl_value == expected
 
 
-@pytest.mark.parametrize("invalid_value", ["0", "-1", "-1800", "not-a-number", "1800.5"])
+@pytest.mark.parametrize(
+    "invalid_value", ["0", "-1", "-1800", "not-a-number", "1800.5"]
+)
 def test_certify_ttl_rejects_non_positive_or_non_integer_values(
     monkeypatch: pytest.MonkeyPatch, invalid_value: str
 ) -> None:
-    with _settings_reload_env(monkeypatch, {TTL_NAME: invalid_value}) as settings_module:
+    with _settings_reload_env(
+        monkeypatch, {TTL_NAME: invalid_value}
+    ) as settings_module:
         with pytest.raises(ImproperlyConfigured, match=TTL_NAME):
             importlib.reload(settings_module)
 
@@ -210,10 +219,14 @@ def test_env_reference_documents_env_hub_settings_and_validates() -> None:
         assert set(row["setups"]) == {"S", "D", "H"}
         assert str(row["text"]).strip()
 
-    env_reference_module = _load_script_module("env_reference_check", ENV_REFERENCE_SCRIPT)
+    env_reference_module = _load_script_module(
+        "env_reference_check", ENV_REFERENCE_SCRIPT
+    )
     assert env_reference_module.validate(reference_data) == []
 
-    update_safety_module = _load_script_module("update_safety_check", UPDATE_SAFETY_SCRIPT)
+    update_safety_module = _load_script_module(
+        "update_safety_check", UPDATE_SAFETY_SCRIPT
+    )
     parsed_rows = update_safety_module.env_rows(reference_text)
     for key in ALL_ENV_HUB_SETTINGS:
         assert key in parsed_rows

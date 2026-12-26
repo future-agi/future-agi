@@ -353,7 +353,11 @@ def _e2b_hosted_run_problems(problems: list[str]) -> None:
     )
     if authoring_timeout_seconds is None or authoring_timeout_seconds < 0:
         problems.append("ALK_HOSTED_AUTHORING_TIMEOUT must be a non-negative integer")
-    elif max_ttl_seconds is not None and max_ttl_seconds > 0 and max_ttl_seconds < authoring_timeout_seconds:
+    elif (
+        max_ttl_seconds is not None
+        and max_ttl_seconds > 0
+        and max_ttl_seconds < authoring_timeout_seconds
+    ):
         problems.append(
             f"ALK_E2B_MAX_TTL_SECONDS ({max_ttl_seconds}) must be at least "
             f"ALK_HOSTED_AUTHORING_TIMEOUT ({authoring_timeout_seconds})"
@@ -364,7 +368,11 @@ def _e2b_hosted_run_problems(problems: list[str]) -> None:
     )
     if sandbox_ttl_seconds is None or sandbox_ttl_seconds < 0:
         problems.append("ALK_HOSTED_SANDBOX_TTL_SECONDS must be a non-negative integer")
-    elif max_ttl_seconds is not None and max_ttl_seconds > 0 and max_ttl_seconds < sandbox_ttl_seconds:
+    elif (
+        max_ttl_seconds is not None
+        and max_ttl_seconds > 0
+        and max_ttl_seconds < sandbox_ttl_seconds
+    ):
         problems.append(
             f"ALK_E2B_MAX_TTL_SECONDS ({max_ttl_seconds}) must be at least "
             f"ALK_HOSTED_SANDBOX_TTL_SECONDS ({sandbox_ttl_seconds})"
@@ -422,9 +430,9 @@ def hosted_run_problems() -> list[str]:
     if not _setting_or_env("AGENTCC_HARNESS_API_KEY"):
         problems.append("AGENTCC_HARNESS_API_KEY is not set")
 
-    agentcc_base_url = _setting_or_env("ALK_HOSTED_AGENTCC_BASE_URL") or _setting_or_env(
-        "AGENTCC_BASE_URL"
-    )
+    agentcc_base_url = _setting_or_env(
+        "ALK_HOSTED_AGENTCC_BASE_URL"
+    ) or _setting_or_env("AGENTCC_BASE_URL")
     if not agentcc_base_url:
         problems.append("AGENTCC_BASE_URL is not set")
     elif not _http_url_valid(agentcc_base_url):

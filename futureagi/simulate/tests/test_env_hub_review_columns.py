@@ -117,9 +117,7 @@ def test_review_columns_choices_defaults_and_db_defaults(public_entry):
     assert status_default is not None
     assert status_default.split("::")[0] == "'none'"
 
-    note_default, note_nullable = _column_metadata(
-        table_name, review_note_field.column
-    )
+    note_default, note_nullable = _column_metadata(table_name, review_note_field.column)
     assert note_nullable == "NO"
     assert note_default is not None
     assert note_default.split("::")[0] == "''"
@@ -318,9 +316,7 @@ def test_reviewed_by_sets_null_when_reviewer_user_deleted(public_entry, organiza
 
 def test_review_migration_single_leaf_dependency_and_no_data_operations():
     loader = MigrationLoader(None, ignore_no_migrations=True)
-    assert loader.graph.leaf_nodes("simulate") == [
-        ("simulate", "0221_env_hub_review")
-    ]
+    assert loader.graph.leaf_nodes("simulate") == [("simulate", "0221_env_hub_review")]
 
     migration = loader.disk_migrations[("simulate", "0221_env_hub_review")]
     assert ("simulate", "0220_env_hub_evidence") in migration.dependencies

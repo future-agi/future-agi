@@ -6949,13 +6949,13 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
+    from simulate.services.env_hub.certification import env_hub_job_settled
     from simulate.services.harness_build_checkpoint import build_parked
     from simulate.services.harness_build_questions import build_parked_settled
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
     )
-    from simulate.services.env_hub.certification import env_hub_job_settled
     from simulate.services.public_benchmark_runtime.e2b_jobs import (
         benchmark_job_settled,
     )
@@ -7388,13 +7388,10 @@ def _settle_job(
         project_terminal_job_onto_run(job, now)
         return
     elif metadata.get("env_hub_job"):
-        if (
-            job.state == HostedHarnessJob.State.COMPLETED
-            or (
-                job.state != HostedHarnessJob.State.CANCELED
-                and not metadata.get("env_hub_job_result")
-                and not job.failure
-            )
+        if job.state == HostedHarnessJob.State.COMPLETED or (
+            job.state != HostedHarnessJob.State.CANCELED
+            and not metadata.get("env_hub_job_result")
+            and not job.failure
         ):
             job.state = HostedHarnessJob.State.FAILED
             job.current_stage = HostedHarnessJob.State.FAILED

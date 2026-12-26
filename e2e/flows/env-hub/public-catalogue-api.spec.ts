@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { request as pwRequest } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import type { StateProbe } from '../../lib/state-probe';
@@ -515,7 +515,7 @@ test(
       }),
     });
 
-    const anonClient = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+    const anonClient = await newBackendRequest({ baseURL: E2E.apiUrl });
     try {
       // 1. Anonymous catalog list + caching headers + 304 conditional GET.
       const listResponse = await anonClient.get(PUBLIC_ENVIRONMENTS_API);

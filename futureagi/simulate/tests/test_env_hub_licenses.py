@@ -140,21 +140,99 @@ def test_evaluate_licenses_matches_every_contract_vector(vector: dict):
 @pytest.mark.parametrize(
     ("spdx", "expected_class", "expected_hosting", "notice", "forks"),
     [
-        (KnownLicenseSpdx.APACHE_2_0, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
+        (
+            KnownLicenseSpdx.APACHE_2_0,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
         (KnownLicenseSpdx.MIT, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.BSD_2_CLAUSE, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.BSD_3_CLAUSE, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
+        (
+            KnownLicenseSpdx.BSD_2_CLAUSE,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.BSD_3_CLAUSE,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
         (KnownLicenseSpdx.ISC, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.CC0_1_0, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.CC_BY_4_0, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.CDLA_PERMISSIVE_2_0, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.ODC_BY_1_0, LicenseClass.OPEN, LicenseHosting.HOSTED, True, False),
-        (KnownLicenseSpdx.CC_BY_SA_4_0, LicenseClass.SHARE_ALIKE, LicenseHosting.HOSTED, True, True),
-        (KnownLicenseSpdx.ODBL_1_0, LicenseClass.SHARE_ALIKE, LicenseHosting.HOSTED, True, True),
-        (KnownLicenseSpdx.PROPRIETARY, LicenseClass.PROPRIETARY, LicenseHosting.PRIVATE, False, False),
-        (KnownLicenseSpdx.CC_BY_NC_4_0, LicenseClass.NON_COMMERCIAL, LicenseHosting.BYO_ONLY, True, False),
-        (KnownLicenseSpdx.CC_BY_NC_SA_4_0, LicenseClass.NON_COMMERCIAL, LicenseHosting.BYO_ONLY, True, False),
-        (KnownLicenseSpdx.CC_BY_ND_4_0, LicenseClass.NO_DERIVATIVES, LicenseHosting.REFUSED, False, False),
+        (
+            KnownLicenseSpdx.CC0_1_0,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CC_BY_4_0,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CDLA_PERMISSIVE_2_0,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.ODC_BY_1_0,
+            LicenseClass.OPEN,
+            LicenseHosting.HOSTED,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CC_BY_SA_4_0,
+            LicenseClass.SHARE_ALIKE,
+            LicenseHosting.HOSTED,
+            True,
+            True,
+        ),
+        (
+            KnownLicenseSpdx.ODBL_1_0,
+            LicenseClass.SHARE_ALIKE,
+            LicenseHosting.HOSTED,
+            True,
+            True,
+        ),
+        (
+            KnownLicenseSpdx.PROPRIETARY,
+            LicenseClass.PROPRIETARY,
+            LicenseHosting.PRIVATE,
+            False,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CC_BY_NC_4_0,
+            LicenseClass.NON_COMMERCIAL,
+            LicenseHosting.BYO_ONLY,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CC_BY_NC_SA_4_0,
+            LicenseClass.NON_COMMERCIAL,
+            LicenseHosting.BYO_ONLY,
+            True,
+            False,
+        ),
+        (
+            KnownLicenseSpdx.CC_BY_ND_4_0,
+            LicenseClass.NO_DERIVATIVES,
+            LicenseHosting.REFUSED,
+            False,
+            False,
+        ),
     ],
 )
 def test_classify_license_covers_every_closed_table_entry(
@@ -347,9 +425,7 @@ def test_every_known_license_row_against_db_constraints(
         return
 
     entry = (
-        private_entry
-        if decision.hosting is LicenseHosting.PRIVATE
-        else public_entry
+        private_entry if decision.hosting is LicenseHosting.PRIVATE else public_entry
     )
 
     if decision.byo_only:
@@ -490,9 +566,7 @@ def test_every_contract_vector_against_db_constraints(
         return
 
     entry = (
-        private_entry
-        if decision.hosting is LicenseHosting.PRIVATE
-        else public_entry
+        private_entry if decision.hosting is LicenseHosting.PRIVATE else public_entry
     )
 
     if decision.byo_only:

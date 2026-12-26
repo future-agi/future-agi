@@ -112,6 +112,18 @@ paths = [
 ]
 
 [[rules]]
+id = "github-pat"
+[[rules.allowlists]]
+description = "Made-up GitHub token in the env hub replay secret-scan test"
+condition = "AND"
+paths = [
+    '''^futureagi/simulate/tests/test_env_hub_evidence\.py$''',
+]
+regexes = [
+    '''^ghp_1234567890abcdefghij1234567890abcdef$''',
+]
+
+[[rules]]
 id = "aws-access-token"
 [[rules.allowlists]]
 description = "Synthetic AWS key fixtures in secret-redaction tests"

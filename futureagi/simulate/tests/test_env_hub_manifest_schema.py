@@ -175,8 +175,14 @@ def test_manifest_schema_enums_and_bounds_match_platform_models() -> None:
     assert defs["ForkOverride"]["enum"] == list(EXPECTED_FORK_OVERRIDES)
 
     properties = schema["properties"]
-    assert properties["title"]["maxLength"] == EnvHubEntry._meta.get_field("title").max_length
-    assert properties["summary"]["maxLength"] == EnvHubEntry._meta.get_field("summary").max_length
+    assert (
+        properties["title"]["maxLength"]
+        == EnvHubEntry._meta.get_field("title").max_length
+    )
+    assert (
+        properties["summary"]["maxLength"]
+        == EnvHubEntry._meta.get_field("summary").max_length
+    )
 
     license_spdx_max_length = EnvHubVersion._meta.get_field("license_spdx").max_length
     assert (

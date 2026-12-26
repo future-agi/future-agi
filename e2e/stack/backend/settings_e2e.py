@@ -7,7 +7,6 @@ import sys
 import types
 
 from django.apps import AppConfig
-from tfc.capabilities.registry import FEATURE_REGISTRY
 from tfc.settings import settings as production_settings
 from tfc.settings.settings import *
 
@@ -111,10 +110,9 @@ TOPICS_FAULT_SWITCH = os.environ.get("TOPICS_FAULT_SWITCH", "").strip() == "1"
 
 # Environment Hub manual-certify switch: off by default and unknown to
 # production settings; auto-dispatch stays fail-closed unless unlocked in E2E.
-ENV_HUB_E2E_MANUAL_CERTIFY = (
-    os.environ.get("ENV_HUB_E2E_MANUAL_CERTIFY", "").strip().lower()
-    in ("1", "true", "yes", "on")
-)
+ENV_HUB_E2E_MANUAL_CERTIFY = os.environ.get(
+    "ENV_HUB_E2E_MANUAL_CERTIFY", ""
+).strip().lower() in ("1", "true", "yes", "on")
 
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports
@@ -443,11 +441,11 @@ def _ensure_e2e_cloud_billing_hooks() -> None:
 
         _tiers = {
             "text_sim_tokens": [
-                PricingTier(up_to=_Decimal("100000"), price_per_unit=_Decimal("0")),
+                PricingTier(up_to=_Decimal(100000), price_per_unit=_Decimal(0)),
                 PricingTier(up_to=None, price_per_unit=_Decimal("0.000002")),
             ],
             "voice_sim_minutes": [
-                PricingTier(up_to=_Decimal("100"), price_per_unit=_Decimal("0")),
+                PricingTier(up_to=_Decimal(100), price_per_unit=_Decimal(0)),
                 PricingTier(up_to=None, price_per_unit=_Decimal("0.08")),
             ],
         }

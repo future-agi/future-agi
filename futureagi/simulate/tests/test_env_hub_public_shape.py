@@ -250,7 +250,9 @@ def _assert_no_db_writes(queries: list[dict[str, str]]) -> None:
     write_prefixes = ("INSERT", "UPDATE", "DELETE")
     for query in queries:
         sql = query["sql"].lstrip().upper()
-        assert not sql.startswith(write_prefixes), f"Unexpected write query: {query['sql']}"
+        assert not sql.startswith(write_prefixes), (
+            f"Unexpected write query: {query['sql']}"
+        )
 
 
 # --- 1. Schema file integrity ---------------------------------------------------------------
@@ -390,7 +392,9 @@ def test_public_versions_filters_every_visibility_status_publisher_and_publish_e
 
 
 def test_public_notice_entry_returns_only_public_quarantined_or_removed(organization):
-    publisher = _create_publisher(organization, handle="acme", tier=Publisher.Tier.COMMUNITY)
+    publisher = _create_publisher(
+        organization, handle="acme", tier=Publisher.Tier.COMMUNITY
+    )
     suspended_publisher = _create_publisher(
         organization,
         handle="acme-suspended",
@@ -398,10 +402,18 @@ def test_public_notice_entry_returns_only_public_quarantined_or_removed(organiza
         suspended_at=timezone.now(),
     )
 
-    listed_entry = _create_entry(publisher, name="live-env", status=EnvHubEntry.Status.LISTED)
-    unlisted_entry = _create_entry(publisher, name="unlisted-env", status=EnvHubEntry.Status.UNLISTED)
-    quarantined_entry = _create_entry(publisher, name="quar-env", status=EnvHubEntry.Status.QUARANTINED)
-    removed_entry = _create_entry(publisher, name="rem-env", status=EnvHubEntry.Status.REMOVED)
+    listed_entry = _create_entry(
+        publisher, name="live-env", status=EnvHubEntry.Status.LISTED
+    )
+    unlisted_entry = _create_entry(
+        publisher, name="unlisted-env", status=EnvHubEntry.Status.UNLISTED
+    )
+    quarantined_entry = _create_entry(
+        publisher, name="quar-env", status=EnvHubEntry.Status.QUARANTINED
+    )
+    removed_entry = _create_entry(
+        publisher, name="rem-env", status=EnvHubEntry.Status.REMOVED
+    )
     private_removed = _create_entry(
         publisher,
         name="priv-rem",
@@ -423,7 +435,9 @@ def test_public_notice_entry_returns_only_public_quarantined_or_removed(organiza
 
     found_quarantined = public_notice_entry("acme", quarantined_entry.name)
     found_removed = public_notice_entry("acme", removed_entry.name)
-    assert found_quarantined is not None and found_quarantined.pk == quarantined_entry.pk
+    assert (
+        found_quarantined is not None and found_quarantined.pk == quarantined_entry.pk
+    )
     assert found_removed is not None and found_removed.pk == removed_entry.pk
 
 
@@ -445,13 +459,17 @@ def test_validate_preview_accepts_valid_train_preview_and_boundary_sizes():
     assert validated_card == max_length_card
     assert validated_card is not max_length_card
 
-    hundred_cards = [_sample_task_card(id=f"train-{index:03d}") for index in range(MAX_PREVIEW_TASKS)]
+    hundred_cards = [
+        _sample_task_card(id=f"train-{index:03d}") for index in range(MAX_PREVIEW_TASKS)
+    ]
     validated_preview = validate_preview({"tasks": hundred_cards})
     assert len(validated_preview["tasks"]) == MAX_PREVIEW_TASKS
     assert preview_json_bytes(validated_preview) <= MAX_PREVIEW_BYTES
 
 
-@pytest.mark.parametrize("bad_split", ["test", "validation", "eval", "held_out", "", None, 1])
+@pytest.mark.parametrize(
+    "bad_split", ["test", "validation", "eval", "held_out", "", None, 1]
+)
 def test_validate_preview_rejects_non_train_split(bad_split):
     with pytest.raises(PreviewValidationError):
         validate_task_card(_sample_task_card(split=bad_split))
@@ -460,7 +478,10 @@ def test_validate_preview_rejects_non_train_split(bad_split):
 
 
 def test_validate_preview_rejects_more_than_100_tasks():
-    too_many = [_sample_task_card(id=f"train-{index:03d}") for index in range(MAX_PREVIEW_TASKS + 1)]
+    too_many = [
+        _sample_task_card(id=f"train-{index:03d}")
+        for index in range(MAX_PREVIEW_TASKS + 1)
+    ]
     with pytest.raises(PreviewValidationError, match="100"):
         validate_preview({"tasks": too_many})
 
@@ -481,7 +502,9 @@ def test_validate_preview_rejects_over_256_kib_ascii_and_multibyte_utf8():
         for index in range(9)
     ]
     assert len(multibyte_cards) <= MAX_PREVIEW_TASKS
-    assert all(len(card["instruction"]) <= MAX_INSTRUCTION_CHARS for card in multibyte_cards)
+    assert all(
+        len(card["instruction"]) <= MAX_INSTRUCTION_CHARS for card in multibyte_cards
+    )
     assert preview_json_bytes({"tasks": multibyte_cards}) > MAX_PREVIEW_BYTES
     with pytest.raises(PreviewValidationError, match="256 KiB|bytes"):
         validate_preview({"tasks": multibyte_cards})
@@ -489,7 +512,9 @@ def test_validate_preview_rejects_over_256_kib_ascii_and_multibyte_utf8():
 
 def test_validate_task_card_rejects_over_8000_char_instruction():
     with pytest.raises(PreviewValidationError, match="8000"):
-        validate_task_card(_sample_task_card(instruction="x" * (MAX_INSTRUCTION_CHARS + 1)))
+        validate_task_card(
+            _sample_task_card(instruction="x" * (MAX_INSTRUCTION_CHARS + 1))
+        )
 
 
 @pytest.mark.parametrize(
@@ -628,7 +653,9 @@ def test_build_preview_keeps_only_allowlisted_train_fields_within_limits():
             "solution": "DROP_ME",
         },
         {
-            **_sample_task_card(id="test-secret-001", split="test", title="Held out title"),
+            **_sample_task_card(
+                id="test-secret-001", split="test", title="Held out title"
+            ),
             "answer": "TEST_SECRET_ANSWER",
         },
         {
@@ -747,10 +774,30 @@ def test_serialize_official_runnable_entry_and_full_catalog_envelope(organizatio
 @pytest.mark.parametrize(
     ("manifest_field", "manifest_value", "expected_data_source", "expected_group"),
     [
-        ("data_source", "reference_tasks", CatalogDataSource.REFERENCE_TASKS.value, CatalogGroup.BENCHMARK_PREVIEW.value),
-        ("source_mode", SOURCE_MODE_BUNDLED_SUITE, CatalogDataSource.REFERENCE_TASKS.value, CatalogGroup.BENCHMARK_PREVIEW.value),
-        ("data_source", "upstream_pinned", CatalogDataSource.FULL.value, CatalogGroup.ENVIRONMENTS.value),
-        ("source_mode", SOURCE_MODE_PINNED_ARCHIVE, CatalogDataSource.FULL.value, CatalogGroup.ENVIRONMENTS.value),
+        (
+            "data_source",
+            "reference_tasks",
+            CatalogDataSource.REFERENCE_TASKS.value,
+            CatalogGroup.BENCHMARK_PREVIEW.value,
+        ),
+        (
+            "source_mode",
+            SOURCE_MODE_BUNDLED_SUITE,
+            CatalogDataSource.REFERENCE_TASKS.value,
+            CatalogGroup.BENCHMARK_PREVIEW.value,
+        ),
+        (
+            "data_source",
+            "upstream_pinned",
+            CatalogDataSource.FULL.value,
+            CatalogGroup.ENVIRONMENTS.value,
+        ),
+        (
+            "source_mode",
+            SOURCE_MODE_PINNED_ARCHIVE,
+            CatalogDataSource.FULL.value,
+            CatalogGroup.ENVIRONMENTS.value,
+        ),
     ],
 )
 def test_serialize_benchmark_preview_and_data_source_mapping(
@@ -889,7 +936,9 @@ def test_serialize_forked_byo_and_verified_tier_entries(organization):
         public_child_entry,
         parent_version=private_parent_version,
     )
-    child_serialized = serialize_catalog_entry(public_child_version, include_preview=False)
+    child_serialized = serialize_catalog_entry(
+        public_child_version, include_preview=False
+    )
     validate_catalog_entry(child_serialized)
     assert child_serialized["forked_from"] is None
     assert "secret-parent" not in json.dumps(child_serialized)
@@ -956,7 +1005,10 @@ def test_serialize_quarantined_and_removed_notice_entries_empty_content(
         "task_count": None,
         "upstream_task_count": None,
         "split_counts": {},
-        "certification": {"status": EnvHubVersion.Certification.NONE.value, "certified_at": None},
+        "certification": {
+            "status": EnvHubVersion.Certification.NONE.value,
+            "certified_at": None,
+        },
         "answer_exposure": EnvHubVersion.AnswerExposure.WITHHELD.value,
         "withheld": {"test_tasks": 0, "kinds": []},
         "digests": {"package_digest": "", "environment_digest": "", "suite_digest": ""},
@@ -1034,7 +1086,9 @@ def test_list_mode_defers_preview_and_certification_report_with_zero_extra_queri
     assert single["preview"] == {"tasks": []}
 
     # Detail mode includes the validated preview task cards.
-    detail_version = public_version_for_ref("futureagi", "support", include_preview=True)
+    detail_version = public_version_for_ref(
+        "futureagi", "support", include_preview=True
+    )
     assert detail_version is not None
     detail = serialize_catalog_entry(detail_version, include_preview=True)
     validate_catalog_entry(detail)
@@ -1205,7 +1259,9 @@ def test_test_only_entry_emits_null_ors_name(organization):
 # --- 5. Adversarial leak test ---------------------------------------------------------------
 
 
-def test_no_withheld_glob_held_out_id_title_answer_or_secret_leaks_anywhere(organization):
+def test_no_withheld_glob_held_out_id_title_answer_or_secret_leaks_anywhere(
+    organization,
+):
     planted_canaries = [
         "CANARY_WITHHELD_GLOB_SOLUTION_771",
         "CANARY_WITHHELD_GLOB_VERIFIER_882",
@@ -1254,7 +1310,9 @@ def test_no_withheld_glob_held_out_id_title_answer_or_secret_leaks_anywhere(orga
             {"id": "p1", "prompt": "CANARY_PERSONA_SECRET_PROMPT"},
         ],
     )
-    entry = _create_entry(publisher, name="leaky-world", title="Safe Title", summary="Safe summary")
+    entry = _create_entry(
+        publisher, name="leaky-world", title="Safe Title", summary="Safe summary"
+    )
     version = _create_version(
         entry,
         environment_release=env_release,
@@ -1402,8 +1460,7 @@ def test_derive_suite_data_source_and_serializer_fallbacks(organization):
         suite_manifest={"name": "env-bundled-bench_base"},
     )
     assert (
-        derive_suite_data_source(env_bundled_suite)
-        == CatalogDataSource.REFERENCE_TASKS
+        derive_suite_data_source(env_bundled_suite) == CatalogDataSource.REFERENCE_TASKS
     )
     assert manifest_sources_for_releases(env_bundled_suite, env_bundled_env) == (
         env_bundled_suite.manifest,
@@ -1526,9 +1583,7 @@ def test_derive_suite_data_source_and_serializer_fallbacks(organization):
         env_manifest={"name": "ready-world"},
         suite_manifest={"name": "ready-world_base"},
     )
-    assert (
-        derive_suite_data_source(sealed_suite, sealed_env) == CatalogDataSource.FULL
-    )
+    assert derive_suite_data_source(sealed_suite, sealed_env) == CatalogDataSource.FULL
     assert derive_suite_data_source(sealed_suite) == CatalogDataSource.FULL
     sealed_entry = _create_entry(publisher, name="ready-world")
     sealed_version = _create_version(
@@ -1858,7 +1913,9 @@ def test_serialize_catalog_list_with_mixed_forked_parents_executes_zero_queries(
         "version": "2.0.0",
         "package_digest": PARENT_PACKAGE_DIGEST,
     }
-    assert entries_by_name["fork-visible"]["data_source"] == CatalogDataSource.FULL.value
+    assert (
+        entries_by_name["fork-visible"]["data_source"] == CatalogDataSource.FULL.value
+    )
     assert (
         entries_by_name["fork-from-unlisted"]["data_source"]
         == CatalogDataSource.REFERENCE_TASKS.value

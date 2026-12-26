@@ -34,7 +34,8 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from omega_hub.models import Publisher
 from omega_hub.permissions import can_act_for_publisher
-from omega_hub.services import blocklist, refs as omega_refs
+from omega_hub.services import blocklist
+from omega_hub.services import refs as omega_refs
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
     EnvHubCertification,
@@ -261,9 +262,7 @@ def _compile_secret_path_regex(globs: Sequence[str]) -> re.Pattern[str]:
     parts: list[str] = []
     for glob in globs:
         body = glob.removeprefix("**/")
-        body_re = "".join(
-            "[^/]*" if char == "*" else re.escape(char) for char in body
-        )
+        body_re = "".join("[^/]*" if char == "*" else re.escape(char) for char in body)
         parts.append(f"(^|/){body_re}(/|$)")
     return re.compile("|".join(parts), re.IGNORECASE)
 
@@ -425,7 +424,10 @@ class ValidatedPackage:
 
 @functools.lru_cache(maxsize=1)
 def _load_manifest_schema() -> dict[str, Any]:
-    return json.loads(MANIFEST_SCHEMA_PATH.read_text(encoding="utf-8"))
+    schema: dict[str, Any] = json.loads(
+        MANIFEST_SCHEMA_PATH.read_text(encoding="utf-8")
+    )
+    return schema
 
 
 @functools.lru_cache(maxsize=1)
@@ -614,7 +616,12 @@ def _validate_manifest_document(
     try:
         toml_text = manifest_bytes.decode("utf-8")
         raw_manifest = tomllib.loads(toml_text)
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError, RecursionError) as exc:
+    except (
+        UnicodeDecodeError,
+        tomllib.TOMLDecodeError,
+        ValueError,
+        RecursionError,
+    ) as exc:
         raise PackageValidationError(
             PackageErrorCode.MANIFEST_INVALID,
             f"Invalid TOML in {MANIFEST_FILENAME}: {exc}",
@@ -797,7 +804,10 @@ def _verify_or_compute_package_digest(
             check_id=PackageCheckId.S3,
         )
     declared_digest = raw_lock["digest"]
-    if not isinstance(declared_digest, str) or _DIGEST_RE.fullmatch(declared_digest) is None:
+    if (
+        not isinstance(declared_digest, str)
+        or _DIGEST_RE.fullmatch(declared_digest) is None
+    ):
         raise PackageValidationError(
             PackageErrorCode.MANIFEST_INVALID,
             f"{LOCK_FILENAME} digest is malformed.",
@@ -959,9 +969,7 @@ def _check_withheld_globs(
     withheld_globs: Sequence[str],
     clean_files: Mapping[str, bytes],
 ) -> None:
-    candidate_paths = [
-        path for path in clean_files if path != LOCK_FILENAME
-    ]
+    candidate_paths = [path for path in clean_files if path != LOCK_FILENAME]
     for pattern in withheld_globs:
         _, compiled = _compile_withheld_glob(pattern)
         matched = [path for path in candidate_paths if compiled.match(path) is not None]
@@ -1059,10 +1067,7 @@ def _check_no_agent_code(
 
 
 def _is_native_mode_value(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and value.strip().lower() in _NATIVE_OBSERVATION_MODES
-    )
+    return isinstance(value, str) and value.strip().lower() in _NATIVE_OBSERVATION_MODES
 
 
 def _phase_entry_needs_native_observation(entry: object) -> bool:
@@ -1075,9 +1080,11 @@ def _phase_entry_needs_native_observation(entry: object) -> bool:
             return True
     if entry.get("native_observation") is True:
         return True
-    phase_kind = str(
-        entry.get("kind") or entry.get("type") or entry.get("phase") or ""
-    ).strip().lower()
+    phase_kind = (
+        str(entry.get("kind") or entry.get("type") or entry.get("phase") or "")
+        .strip()
+        .lower()
+    )
     return phase_kind == "observation" and (
         entry.get("native") is True
         or _is_native_mode_value(entry.get("mode"))
@@ -1110,8 +1117,7 @@ def _document_needs_native_observation(doc: Mapping[str, Any]) -> bool:
         ):
             return True
         if isinstance(raw_phases, Mapping) and any(
-            _phase_entry_needs_native_observation(item)
-            for item in raw_phases.values()
+            _phase_entry_needs_native_observation(item) for item in raw_phases.values()
         ):
             return True
 
@@ -1166,9 +1172,7 @@ def _check_no_native_observation_phases(
                 parsed = json.loads(data.decode("utf-8"))
             except (UnicodeDecodeError, ValueError, RecursionError):
                 parsed = None
-            if parsed is None or (
-                isinstance(parsed, (Mapping, list)) and bool(parsed)
-            ):
+            if parsed is None or (isinstance(parsed, (Mapping, list)) and bool(parsed)):
                 raise PackageValidationError(
                     PackageErrorCode.NATIVE_OBSERVATION_NOT_ALLOWED,
                     f"Public packages cannot require native observation phases ({path}).",
@@ -1403,7 +1407,9 @@ def _check_wheel_metadata_license(
                 f"Bundled wheel {wheel_path!r} has missing or unspecified licence metadata.",
                 check_id=PackageCheckId.S4,
             )
-        return f"Bundled wheel {wheel_path!r} has missing or unspecified licence metadata."
+        return (
+            f"Bundled wheel {wheel_path!r} has missing or unspecified licence metadata."
+        )
 
     for candidate in candidates:
         if candidate in LICENSE_TABLE:
@@ -1448,9 +1454,7 @@ def _validate_python_wheels(
                 check_id=PackageCheckId.S8,
             )
 
-    wheel_paths = sorted(
-        path for path in clean_files if path.lower().endswith(".whl")
-    )
+    wheel_paths = sorted(path for path in clean_files if path.lower().endswith(".whl"))
     if not wheel_paths:
         raise PackageValidationError(
             PackageErrorCode.WHEEL_NOT_SUPPORTED,
@@ -2012,13 +2016,19 @@ def _check_submission_hints(
                 f"Submission ref version {ref_version!r} does not match manifest version {validated.version!r}.",
             )
 
-    if expected_package_digest and expected_package_digest.strip() != validated.package_digest:
+    if (
+        expected_package_digest
+        and expected_package_digest.strip() != validated.package_digest
+    ):
         raise PackageValidationError(
             PackageErrorCode.DIGEST_MISMATCH,
             "Submitted package_digest does not match computed package digest.",
         )
 
-    if expected_archive_sha256 and expected_archive_sha256.strip() != validated.raw_archive_sha256:
+    if (
+        expected_archive_sha256
+        and expected_archive_sha256.strip() != validated.raw_archive_sha256
+    ):
         raise PackageValidationError(
             PackageErrorCode.DIGEST_MISMATCH,
             "Submitted archive_sha256 does not match uploaded archive bytes.",
@@ -2035,9 +2045,7 @@ def _authorize_publisher(
     hub_token_publisher_id: uuid.UUID | None = None,
 ) -> tuple[Publisher, Organization]:
     publisher = (
-        Publisher.objects.select_related("owner_org")
-        .filter(handle=handle)
-        .first()
+        Publisher.objects.select_related("owner_org").filter(handle=handle).first()
     )
     if publisher is None:
         raise PackageValidationError(
@@ -2356,10 +2364,7 @@ def submit_package(
     )
     effective_workspace = (
         None
-        if (
-            visibility is EnvHubVisibility.PUBLIC
-            or hub_token_publisher_id is not None
-        )
+        if (visibility is EnvHubVisibility.PUBLIC or hub_token_publisher_id is not None)
         else workspace
     )
     parent_version = _resolve_base_version(

@@ -40,23 +40,39 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
 )
 from simulate.models.harness_versioning import HashKind, TaskSplit
-from simulate.services import harness_releases, rl_evaluations, rl_sessions, rl_test_trials, rl_ui_runs
+from simulate.services import (
+    harness_releases,
+    rl_evaluations,
+    rl_sessions,
+    rl_test_trials,
+    rl_ui_runs,
+)
 from simulate.services.env_hub import publishing
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.tests.test_harness_locked_versions import _environment, _scenarios, _suite
 from simulate.tests.test_rl_evaluation_policy_only import (
     POLICY,
+)
+from simulate.tests.test_rl_evaluation_policy_only import (
     checkpoint as _checkpoint_fixture,
+)
+from simulate.tests.test_rl_evaluation_policy_only import (
     kicked as _kicked_fixture,
+)
+from simulate.tests.test_rl_evaluation_policy_only import (
     no_sleep as _no_sleep_fixture,
+)
+from simulate.tests.test_rl_evaluation_policy_only import (
     openai_tools as _openai_tools_fixture,
 )
 from simulate.tests.test_rl_front_door import (
     BASE,
     _Client,
     _key,
-    provider as _provider_fixture,
     trainer_client,
+)
+from simulate.tests.test_rl_front_door import (
+    provider as _provider_fixture,
 )
 from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -331,9 +347,7 @@ def _create_community_fork_bundle(
     idempotency_key: str | None = None,
 ) -> CommunityForkBundle:
     clear_workspace_context()
-    author_org = Organization.objects.create(
-        name=f"Author Org {uuid.uuid4().hex[:8]}"
-    )
+    author_org = Organization.objects.create(name=f"Author Org {uuid.uuid4().hex[:8]}")
     author_ws = Workspace.objects.create(
         name=f"Author WS {uuid.uuid4().hex[:8]}",
         organization=author_org,
@@ -364,7 +378,9 @@ def _create_community_fork_bundle(
     pub_suite_dir = build_root / "pub_suite"
 
     env_manifest = _build_env_release_dir(env_dir, env_name=env_release_name)
-    all_specs = _make_scenario_specs(scenario_count, prefix=entry_name.replace("-", "_"))
+    all_specs = _make_scenario_specs(
+        scenario_count, prefix=entry_name.replace("-", "_")
+    )
     full_manifest, full_personas = _build_suite_release_dir(
         full_suite_dir,
         environment_digest=env_manifest["digest"],
@@ -401,7 +417,9 @@ def _create_community_fork_bundle(
 
     roster = rl_sessions.release_roster(source_suite_release)
     test_keys = sorted(key for key, split in roster.items() if split == TaskSplit.TEST)
-    train_keys = sorted(key for key, split in roster.items() if split == TaskSplit.TRAIN)
+    train_keys = sorted(
+        key for key, split in roster.items() if split == TaskSplit.TRAIN
+    )
 
     train_specs = [spec for spec in all_specs if spec["key"] in set(train_keys)]
     if not train_specs:
@@ -695,7 +713,9 @@ def test_flag_on_evaluates_community_fork_against_source_sealed_suite_and_leaks_
     create_resp = _start_eval(client, bundle.env_name)
     assert create_resp.status_code == 202, create_resp.content
     create_body = create_resp.json()
-    _assert_no_canaries(create_body, bundle.held_out_canaries, context="create_response")
+    _assert_no_canaries(
+        create_body, bundle.held_out_canaries, context="create_response"
+    )
     assert create_body["state"] == RlEvaluation.State.RUNNING
     assert create_body["test_tasks"] == len(bundle.test_keys)
     assert create_body["total"] == len(bundle.test_keys)

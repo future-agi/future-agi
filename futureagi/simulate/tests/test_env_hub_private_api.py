@@ -119,9 +119,9 @@ def _sealed_manifest_archive(
         "files": file_records,
     }
     document["digest"] = harness_releases._release_digest(document)
-    archive_files[manifest_filename] = json.dumps(
-        document, sort_keys=True
-    ).encode("utf-8")
+    archive_files[manifest_filename] = json.dumps(document, sort_keys=True).encode(
+        "utf-8"
+    )
     return document, _tar_bytes(archive_files)
 
 
@@ -292,7 +292,9 @@ def _create_sealed_release_pair(
     return env_release, full_suite, public_suite
 
 
-def _create_org_and_workspaces(prefix: str) -> tuple[Organization, Workspace, Workspace]:
+def _create_org_and_workspaces(
+    prefix: str,
+) -> tuple[Organization, Workspace, Workspace]:
     org = Organization.objects.create(
         name=f"{prefix}-{uuid.uuid4().hex[:6]}",
         display_name=f"{prefix} Org",
@@ -496,7 +498,9 @@ def presign_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, timedelta]]:
 
     def _fake_presign(key: str, *, expires: timedelta = timedelta(seconds=600)) -> str:
         calls.append((key, expires))
-        return f"https://signed.storage.test/{key}?expires={int(expires.total_seconds())}"
+        return (
+            f"https://signed.storage.test/{key}?expires={int(expires.total_seconds())}"
+        )
 
     monkeypatch.setattr(harness_storage, "presigned_private_url", _fake_presign)
     return calls
@@ -531,7 +535,12 @@ def test_flag_off_returns_404_on_all_new_hub_endpoints_and_hides_private_catalog
     admin_client = _admin_client(org_a, ws_a)
 
     assert admin_client.get(_submission_url(version.id)).status_code == 404
-    assert admin_client.post(_pull_url("flagofforg", "flagoff-env"), {}, format="json").status_code == 404
+    assert (
+        admin_client.post(
+            _pull_url("flagofforg", "flagoff-env"), {}, format="json"
+        ).status_code
+        == 404
+    )
     assert (
         admin_client.post(
             _fork_url("flagofforg", "flagoff-env"),
@@ -626,7 +635,9 @@ def test_flow_b9_org_b_gets_identical_404_as_missing_on_every_endpoint(
     pull_quarantined = client_b.post(
         _pull_url("orgalpha", "alpha-quarantined"), {}, format="json"
     )
-    pull_missing = client_b.post(_pull_url("no-such-org", "no-such-env"), {}, format="json")
+    pull_missing = client_b.post(
+        _pull_url("no-such-org", "no-such-env"), {}, format="json"
+    )
     assert pull_cross.status_code == status.HTTP_404_NOT_FOUND
     assert pull_quarantined.status_code == status.HTTP_404_NOT_FOUND
     assert pull_missing.status_code == status.HTTP_404_NOT_FOUND
@@ -744,7 +755,8 @@ def test_private_reads_filter_owner_org_and_workspace_in_sql(
     private_hub_sql = [
         q["sql"].lower()
         for q in captured.captured_queries
-        if "simulate_env_hub_entry" in q["sql"].lower() and "'private'" in q["sql"].lower()
+        if "simulate_env_hub_entry" in q["sql"].lower()
+        and "'private'" in q["sql"].lower()
     ]
     assert len(private_hub_sql) == 1
     assert "owner_org_id" in private_hub_sql[0]
@@ -757,8 +769,12 @@ def test_private_reads_filter_owner_org_and_workspace_in_sql(
     assert secondary_refs == {"@wsorg/ws-secondary-env"}
 
     # Cross-workspace submission/pull/moderate return exact same 404 as missing
-    missing_pull = client_secondary.post(_pull_url("wsorg", "does-not-exist"), {}, format="json")
-    ws_pull = client_secondary.post(_pull_url("wsorg", "ws-default-env"), {}, format="json")
+    missing_pull = client_secondary.post(
+        _pull_url("wsorg", "does-not-exist"), {}, format="json"
+    )
+    ws_pull = client_secondary.post(
+        _pull_url("wsorg", "ws-default-env"), {}, format="json"
+    )
     assert ws_pull.status_code == 404
     assert ws_pull.json() == missing_pull.json()
 
@@ -767,7 +783,9 @@ def test_private_reads_filter_owner_org_and_workspace_in_sql(
     assert client_default.get(_submission_url(ver_null.id)).status_code == 200
     assert client_secondary.get(_submission_url(ver_null.id)).status_code == 404
     assert (
-        client_secondary.post(_pull_url("wsorg", "ws-secondary-env"), {}, format="json").status_code
+        client_secondary.post(
+            _pull_url("wsorg", "ws-secondary-env"), {}, format="json"
+        ).status_code
         == 200
     )
 
@@ -808,7 +826,9 @@ def test_submission_status_returns_structured_s1_s10_and_c1_c8_states() -> None:
     with CaptureQueriesContext(connection) as read_queries:
         pending_resp = admin_client.get(_submission_url(pending_ver.id))
     assert pending_resp.status_code == status.HTTP_200_OK, pending_resp.json()
-    assert not any(SQL_WRITE_PATTERN.search(q["sql"]) for q in read_queries.captured_queries)
+    assert not any(
+        SQL_WRITE_PATTERN.search(q["sql"]) for q in read_queries.captured_queries
+    )
 
     body = pending_resp.json()
     assert body["id"] == str(pending_ver.id)
@@ -820,7 +840,9 @@ def test_submission_status_returns_structured_s1_s10_and_c1_c8_states() -> None:
     assert body["stripped_files"] == ["proofs.json"]
     assert body["warnings"] == ["Wheel foo has unlisted license."]
     assert [c["id"] for c in body["static_checks"]] == [f"S{i}" for i in range(1, 11)]
-    assert [c["id"] for c in body["certification_checks"]] == [f"C{i}" for i in range(1, 9)]
+    assert [c["id"] for c in body["certification_checks"]] == [
+        f"C{i}" for i in range(1, 9)
+    ]
     s7 = next(c for c in body["static_checks"] if c["id"] == "S7")
     assert s7["status"] == "not_checked"
     for c_check in body["certification_checks"]:
@@ -899,7 +921,12 @@ def test_submission_status_returns_structured_s1_s10_and_c1_c8_states() -> None:
         certification_report={
             "static_checks": static_checks,
             "checks": [
-                {"id": f"C{idx}", "status": "passed", "code": "", "detail": f"C{idx} ok"}
+                {
+                    "id": f"C{idx}",
+                    "status": "passed",
+                    "code": "",
+                    "detail": f"C{idx} ok",
+                }
                 for idx in range(1, 9)
             ],
             "sample": {"checked": 200, "total": 500},
@@ -918,8 +945,14 @@ def test_submission_status_returns_structured_s1_s10_and_c1_c8_states() -> None:
 
     # D. Unauthenticated requests get 401 across all private endpoints when flag is ON
     anon = APIClient()
-    assert anon.get(_submission_url(cert_ver.id)).status_code == status.HTTP_401_UNAUTHORIZED
-    assert anon.post(_pull_url("suborg", "certified-env"), {}, format="json").status_code == status.HTTP_401_UNAUTHORIZED
+    assert (
+        anon.get(_submission_url(cert_ver.id)).status_code
+        == status.HTTP_401_UNAUTHORIZED
+    )
+    assert (
+        anon.post(_pull_url("suborg", "certified-env"), {}, format="json").status_code
+        == status.HTTP_401_UNAUTHORIZED
+    )
     assert (
         anon.post(
             _fork_url("suborg", "certified-env"),
@@ -1065,7 +1098,9 @@ def test_pull_evaluation_only_quarantined_blocked_and_yanked_pin(
         split_counts={"train": 0, "test": 2},
         task_count=2,
     )
-    eval_resp = admin_client.post(_pull_url("pulledge", "eval-only-env"), {}, format="json")
+    eval_resp = admin_client.post(
+        _pull_url("pulledge", "eval-only-env"), {}, format="json"
+    )
     assert eval_resp.status_code == status.HTTP_409_CONFLICT
     assert eval_resp.json()["code"] == "evaluation_only"
     assert presign_spy == []
@@ -1078,7 +1113,9 @@ def test_pull_evaluation_only_quarantined_blocked_and_yanked_pin(
         status_value=EnvHubEntryStatus.QUARANTINED,
         publish=False,
     )
-    q_resp = admin_client.post(_pull_url("pulledge", "quarantined-pub"), {}, format="json")
+    q_resp = admin_client.post(
+        _pull_url("pulledge", "quarantined-pub"), {}, format="json"
+    )
     assert q_resp.status_code == status.HTTP_410_GONE
     assert q_resp.json()["category"] == EnvHubEntryStatus.QUARANTINED.value
 
@@ -1113,7 +1150,9 @@ def test_pull_evaluation_only_quarantined_blocked_and_yanked_pin(
         category="security issue",
         note="SUPER_SECRET_INTERNAL_MOD_NOTE",
     )
-    blk_resp = admin_client.post(_pull_url("pulledge", "blocked-env"), {}, format="json")
+    blk_resp = admin_client.post(
+        _pull_url("pulledge", "blocked-env"), {}, format="json"
+    )
     assert blk_resp.status_code == status.HTTP_410_GONE
     assert blk_resp.json()["code"] == "package_blocked"
     assert "SUPER_SECRET_INTERNAL_MOD_NOTE" not in json.dumps(blk_resp.json())
@@ -1143,7 +1182,9 @@ def test_pull_evaluation_only_quarantined_blocked_and_yanked_pin(
     assert yank_mod.status_code == status.HTTP_200_OK
 
     # Unpinned pull fails (no non-yanked version left), pinned pull succeeds with warning
-    unpinned = admin_client.post(_pull_url("pulledge", "yanked-pull-env"), {}, format="json")
+    unpinned = admin_client.post(
+        _pull_url("pulledge", "yanked-pull-env"), {}, format="json"
+    )
     assert unpinned.status_code == status.HTTP_404_NOT_FOUND
 
     pinned = admin_client.post(
@@ -1206,7 +1247,9 @@ def test_fork_cross_org_registers_public_suite_only_with_idempotency_and_parent(
 
     # Missing Idempotency-Key header is refused with 400
     member_b = _member_client(org_b, ws_b)
-    no_key_resp = member_b.post(_fork_url("upstreamorg", "upstream-env"), {}, format="json")
+    no_key_resp = member_b.post(
+        _fork_url("upstreamorg", "upstream-env"), {}, format="json"
+    )
     assert no_key_resp.status_code == status.HTTP_400_BAD_REQUEST
     assert no_key_resp.json()["code"] == "idempotency_key_required"
 
@@ -1264,9 +1307,7 @@ def test_fork_cross_org_registers_public_suite_only_with_idempotency_and_parent(
     assert replay["created"] is False
     assert replay["entry_id"] == first["entry_id"]
     assert replay["version_id"] == first["version_id"]
-    assert (
-        EnvHubEntry.no_workspace_objects.filter(owner_org=org_b).count() == 1
-    )
+    assert EnvHubEntry.no_workspace_objects.filter(owner_org=org_b).count() == 1
     assert (
         EnvHubVersion.no_workspace_objects.filter(entry__owner_org=org_b).count() == 1
     )
@@ -1467,13 +1508,22 @@ def test_moderate_supports_yank_and_unlist_with_audit_and_forbids_make_public(
     admin_client = _admin_client(org_a, ws_a)
 
     # No "make_public" / "publish_public" / R3 actions exist -> 400
-    for forbidden_action in ("make_public", "publish_public", "publish", "remove", "quarantine"):
+    for forbidden_action in (
+        "make_public",
+        "publish_public",
+        "publish",
+        "remove",
+        "quarantine",
+    ):
         bad = admin_client.post(
             _moderate_url("modorg", "mod-env"),
             {"action": forbidden_action},
             format="json",
         )
-        assert bad.status_code == status.HTTP_400_BAD_REQUEST, (forbidden_action, bad.json())
+        assert bad.status_code == status.HTTP_400_BAD_REQUEST, (
+            forbidden_action,
+            bad.json(),
+        )
     entry.refresh_from_db()
     assert entry.visibility == EnvHubVisibility.PRIVATE.value
 
@@ -1500,7 +1550,9 @@ def test_moderate_supports_yank_and_unlist_with_audit_and_forbids_make_public(
     # Unlist -> status becomes UNLISTED, hidden from catalogue?source=organization, AuditEvent written
     assert any(
         item["hub_ref"] == "@modorg/mod-env"
-        for item in admin_client.get(CATALOGUE_URL, {"source": "organization"}).data["results"]
+        for item in admin_client.get(CATALOGUE_URL, {"source": "organization"}).data[
+            "results"
+        ]
     )
     unlist_resp = admin_client.post(
         _moderate_url("modorg", "mod-env"),
@@ -1517,7 +1569,9 @@ def test_moderate_supports_yank_and_unlist_with_audit_and_forbids_make_public(
     ).exists()
     assert not any(
         item["hub_ref"] == "@modorg/mod-env"
-        for item in admin_client.get(CATALOGUE_URL, {"source": "organization"}).data["results"]
+        for item in admin_client.get(CATALOGUE_URL, {"source": "organization"}).data[
+            "results"
+        ]
     )
 
     # Unlisted entry still resolves directly for owning org on pull, while Org B gets 404
@@ -1778,9 +1832,7 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
         "community_hub": True,
     }
     assert full_resp.data["total"] == 3
-    source_facet_sum = sum(
-        opt["count"] for opt in full_resp.data["facets"]["source"]
-    )
+    source_facet_sum = sum(opt["count"] for opt in full_resp.data["facets"]["source"])
     assert source_facet_sum == full_resp.data["total"]
 
     # Retail digest appears ONCE (official wins over community clone)
@@ -1914,9 +1966,9 @@ def test_catalogue_shows_same_org_fork_alongside_original_and_accepts_interest(
     assert same_org_fork.json()["digests"]["suite_digest"] == org_suite.digest
 
     after_same_org_fork = client_a.get(CATALOGUE_URL, {"source": "organization"})
-    assert (
-        after_same_org_fork.status_code == status.HTTP_200_OK
-    ), after_same_org_fork.data
+    assert after_same_org_fork.status_code == status.HTTP_200_OK, (
+        after_same_org_fork.data
+    )
     serializer = HarnessCatalogueListResponseSerializer(data=after_same_org_fork.data)
     assert serializer.is_valid(), serializer.errors
 
@@ -2230,7 +2282,11 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
             digest=org_dup_digest,
             name="shared_digest_copy",
             object_key=f"harness-releases/{org_a.id}/environment/{org_dup_digest.removeprefix('sha256:')}.tar.gz",
-            manifest={**sys_dup_env.manifest, "digest": org_dup_digest, "name": "shared_digest_copy"},
+            manifest={
+                **sys_dup_env.manifest,
+                "digest": org_dup_digest,
+                "name": "shared_digest_copy",
+            },
             tools=sys_dup_env.tools,
             policy=sys_dup_env.policy,
         )
@@ -2264,7 +2320,10 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
     assert matched_item["source_url"] is None
     assert matched_item["split_counts"] == {}
     assert matched_item["splits"] == []
-    assert matched_item["release_version"] == org_matched_env.digest.removeprefix("sha256:")[:12]
+    assert (
+        matched_item["release_version"]
+        == org_matched_env.digest.removeprefix("sha256:")[:12]
+    )
     assert matched_item["name"] == "Org Matched Env"
     assert matched_item["tagline"] == ""
     assert matched_item["hub_ref"] is None

@@ -231,7 +231,9 @@ def assert_no_sql_writes() -> Iterator[CaptureQueriesContext]:
         for query in captured.captured_queries
         if SQL_WRITE_PATTERN.search(query["sql"])
     ]
-    assert write_queries == [], f"export_env_catalog executed write SQL: {write_queries}"
+    assert write_queries == [], (
+        f"export_env_catalog executed write SQL: {write_queries}"
+    )
 
 
 def _digest(seed_text: str) -> str:
@@ -351,9 +353,7 @@ def _seed_official_sample_database(
                     "path": f"scenarios/{task_key}",
                     "origin": "base",
                     "split": (
-                        "test"
-                        if test_only or task_key == known_failure
-                        else "train"
+                        "test" if test_only or task_key == known_failure else "train"
                     ),
                 }
                 for task_key in benchmark["reference_tasks"]
@@ -610,8 +610,7 @@ def test_export_seeded_catalog_matches_committed_sample_byte_for_byte_and_public
     }
     assert len(retail["preview"]["tasks"]) == 2
     assert all(
-        task["split"] == PreviewSplit.TRAIN.value
-        for task in retail["preview"]["tasks"]
+        task["split"] == PreviewSplit.TRAIN.value for task in retail["preview"]["tasks"]
     )
     assert retail["withheld"] == {
         "test_tasks": 10,
@@ -890,14 +889,10 @@ def test_export_includes_eval_cards_replays_forks_and_excludes_non_public_and_se
 
     # Entries that MUST NOT appear in export:
     _create_version(
-        _create_entry(
-            zeta_pub, name="unlisted-env", status=EnvHubEntryStatus.UNLISTED
-        )
+        _create_entry(zeta_pub, name="unlisted-env", status=EnvHubEntryStatus.UNLISTED)
     )
     _create_version(
-        _create_entry(
-            zeta_pub, name="removed-env", status=EnvHubEntryStatus.REMOVED
-        )
+        _create_entry(zeta_pub, name="removed-env", status=EnvHubEntryStatus.REMOVED)
     )
     _create_version(
         _create_entry(

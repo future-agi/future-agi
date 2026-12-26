@@ -370,7 +370,11 @@ def _revert_failed_dispatch(
             locked_version.certification_status = EnvHubCertification.PENDING.value
             locked_version.certification_job = None
             locked_version.save(
-                update_fields=["certification_status", "certification_job", "updated_at"]
+                update_fields=[
+                    "certification_status",
+                    "certification_job",
+                    "updated_at",
+                ]
             )
     fail_unscheduled(job, reason)
 
@@ -395,7 +399,9 @@ def start_certification_job(
         else (
             public_base_url(error_status=500)
             if dispatch
-            else str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+            else str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "")
+            .strip()
+            .rstrip("/")
         )
     )
 
@@ -651,9 +657,7 @@ def env_hub_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
 
     version = _load_version_for_job(job, meta)
     publisher_id = (
-        version.entry.publisher_id
-        if version is not None
-        else meta.get("publisher_id")
+        version.entry.publisher_id if version is not None else meta.get("publisher_id")
     )
     if publisher_id and _active_publisher_certification_exists(
         publisher_id, exclude_job_id=job.id
@@ -722,7 +726,9 @@ def env_hub_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
                     )
                 )
             has_base = True
-    elif isinstance(meta.get("base_object_key"), str) and meta["base_object_key"].strip():
+    elif (
+        isinstance(meta.get("base_object_key"), str) and meta["base_object_key"].strip()
+    ):
         base_key = meta["base_object_key"].strip()
         uploads.append((ENV_HUB_BASE_ARCHIVE, download_release_archive(base_key)))
         prepare_parts.append(
@@ -1236,7 +1242,10 @@ def _validate_version_identity(
             "Certification report packaging kind does not match submitted version.",
             domain="platform_sync",
         )
-    if locked_version.package_digest and reported_digest != locked_version.package_digest:
+    if (
+        locked_version.package_digest
+        and reported_digest != locked_version.package_digest
+    ):
         return _failure_envelope(
             CertificationErrorCode.RESULT_IDENTITY_MISMATCH.value,
             "Certification report package digest does not match submitted version.",
@@ -2283,7 +2292,8 @@ def finish_env_hub_job(
             ):
                 output = Path(directory)
         job = complete_env_hub_job(attempt.job, output, exit_code=exit_code)
-    return gateway._end_adaptation(attempt, job)
+    settled: HostedHarnessJob = gateway._end_adaptation(attempt, job)
+    return settled
 
 
 __all__ = [

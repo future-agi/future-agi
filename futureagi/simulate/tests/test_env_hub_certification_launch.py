@@ -231,12 +231,12 @@ def _write_sealed_suite_release(
         }
     }
     files["proofs.json"] = json.dumps(proofs_doc, sort_keys=True).encode("utf-8")
-    files["provision.json"] = json.dumps(
-        {"personas": personas}, sort_keys=True
-    ).encode("utf-8")
-    files["splits.json"] = json.dumps(
-        {"splits": splits_map}, sort_keys=True
-    ).encode("utf-8")
+    files["provision.json"] = json.dumps({"personas": personas}, sort_keys=True).encode(
+        "utf-8"
+    )
+    files["splits.json"] = json.dumps({"splits": splits_map}, sort_keys=True).encode(
+        "utf-8"
+    )
 
     fields: dict[str, Any] = {
         "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
@@ -383,7 +383,9 @@ def _certificate_document(
     }
 
 
-def _result_tarball(document: Mapping[str, Any], filename: str = "certificate.json") -> bytes:
+def _result_tarball(
+    document: Mapping[str, Any], filename: str = "certificate.json"
+) -> bytes:
     encoded = json.dumps(document, sort_keys=True).encode("utf-8")
     return _archive_bytes({filename: encoded})
 
@@ -474,9 +476,12 @@ def _create_pending_version(
         else {"alk-env.toml": f'name = "@{publisher.handle}/{entry.name}"\n'.encode()}
     )
     archive_sha = "sha256:" + hashlib.sha256(archive).hexdigest()
-    package_digest = "sha256:" + hashlib.sha256(
-        f"{publisher.handle}/{entry.name}@{version_str}:{uuid.uuid4().hex}".encode()
-    ).hexdigest()
+    package_digest = (
+        "sha256:"
+        + hashlib.sha256(
+            f"{publisher.handle}/{entry.name}@{version_str}:{uuid.uuid4().hex}".encode()
+        ).hexdigest()
+    )
     object_key = (
         f"harness-releases/{organization.id}/env-hub-packages/"
         f"{package_digest.removeprefix('sha256:')}.tar.gz"
@@ -526,7 +531,9 @@ def _gateway_with_sandbox(
     gateway.client = client  # type: ignore[assignment]
     monkeypatch.setattr(
         "simulate.services.harness_capacity.configured_capacity",
-        lambda *_args, **_kwargs: SandboxCapacity(SANDBOX_TEMPLATE_NAME, 4, 8192, 20, 1),
+        lambda *_args, **_kwargs: SandboxCapacity(
+            SANDBOX_TEMPLATE_NAME, 4, 8192, 20, 1
+        ),
     )
     if exit_code is not None:
         monkeypatch.setattr(
@@ -587,7 +594,9 @@ def test_flag_off_refuses_start_launch_and_egress(
     gateway, client = _gateway_with_sandbox(monkeypatch)
     with pytest.raises(HostedHarnessError) as launch_exc:
         gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
-    assert launch_exc.value.code == CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value
+    assert (
+        launch_exc.value.code == CertificationErrorCode.PRIVATE_PUBLISH_DISABLED.value
+    )
     assert client.params is None
 
 
@@ -725,7 +734,9 @@ def test_env_hub_launch_for_with_seeded_release_pair_base_never_stages_held_out_
     held_suite_key = f"harness-releases/{organization.id}/suite/held.tar.gz"
     public_suite_key = f"harness-releases/{organization.id}/suite/public.tar.gz"
     release_archives[env_key] = _archive_bytes({"release.json": b"{}"})
-    release_archives[held_suite_key] = _archive_bytes({"secret-held.txt": b"TOP_SECRET"})
+    release_archives[held_suite_key] = _archive_bytes(
+        {"secret-held.txt": b"TOP_SECRET"}
+    )
     release_archives[public_suite_key] = _archive_bytes({"suite.json": b"{}"})
 
     env_release = HarnessEnvironmentRelease.no_workspace_objects.create(
@@ -894,21 +905,25 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
     monkeypatch.setattr(
         hosted_harness_gateway.PlatformSecretResolver,
         "resolve",
-        lambda _self, _job: secret_resolver_calls.append(_job)
-        or {"CUSTOMER_API_KEY": CUSTOMER_VAULT_SECRET},
+        lambda _self, _job: (
+            secret_resolver_calls.append(_job)
+            or {"CUSTOMER_API_KEY": CUSTOMER_VAULT_SECRET}
+        ),
     )
     simulator_material_calls: list[Any] = []
     monkeypatch.setattr(
         hosted_harness_gateway,
         "_platform_simulator_material",
-        lambda *args, **kwargs: simulator_material_calls.append((args, kwargs))
-        or {
-            "AGENTCC_BASE_URL": "https://gateway.example.test",
-            "AGENTCC_API_KEY": SHARED_GATEWAY_SECRET,
-            "ALK_CLAUDE_GATEWAY_API_KEY": SHARED_GATEWAY_SECRET,
-            "OPENAI_API_KEY": MODEL_PROVIDER_SECRET,
-            "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
-        },
+        lambda *args, **kwargs: (
+            simulator_material_calls.append((args, kwargs))
+            or {
+                "AGENTCC_BASE_URL": "https://gateway.example.test",
+                "AGENTCC_API_KEY": SHARED_GATEWAY_SECRET,
+                "ALK_CLAUDE_GATEWAY_API_KEY": SHARED_GATEWAY_SECRET,
+                "OPENAI_API_KEY": MODEL_PROVIDER_SECRET,
+                "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+            }
+        ),
     )
     authoring_key_calls: list[Any] = []
     monkeypatch.setattr(
@@ -919,20 +934,26 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
     monkeypatch.setattr(
         hosted_harness_gateway,
         "_require_scoped_model_sandbox_env",
-        lambda *args, **kwargs: ephemeral_calls.append((args, kwargs)) or ({}, None, None),
+        lambda *args, **kwargs: (
+            ephemeral_calls.append((args, kwargs)) or ({}, None, None)
+        ),
     )
     ephemeral_key_calls: list[Any] = []
     monkeypatch.setattr(
         hosted_harness_gateway,
         "_require_ephemeral_sandbox_key",
-        lambda *args, **kwargs: ephemeral_key_calls.append((args, kwargs)) or ({}, None),
+        lambda *args, **kwargs: (
+            ephemeral_key_calls.append((args, kwargs)) or ({}, None)
+        ),
     )
     export_plan_calls: list[Any] = []
     monkeypatch.setattr(
         hosted_harness_gateway,
         "_plan_observability_export",
-        lambda *args, **kwargs: export_plan_calls.append((args, kwargs))
-        or hosted_harness_gateway._ExportPlan(),
+        lambda *args, **kwargs: (
+            export_plan_calls.append((args, kwargs))
+            or hosted_harness_gateway._ExportPlan()
+        ),
     )
 
     assert not hasattr(env_hub_certification, "launch_env_hub_job")
@@ -1078,11 +1099,13 @@ def test_gateway_launch_with_fork_base_uses_shared_staged_uploads_and_prepare(
     attempt = gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
     assert attempt.state == HostedHarnessAttempt.State.RUNNING
-    assert client.sandbox.fs.uploads[ENV_HUB_PACKAGE_ARCHIVE] == (
-        release_archives[fork_version.object_key]
+    assert (
+        client.sandbox.fs.uploads[ENV_HUB_PACKAGE_ARCHIVE]
+        == (release_archives[fork_version.object_key])
     )
-    assert client.sandbox.fs.uploads[ENV_HUB_BASE_ARCHIVE] == (
-        release_archives[base_version.object_key]
+    assert (
+        client.sandbox.fs.uploads[ENV_HUB_BASE_ARCHIVE]
+        == (release_archives[base_version.object_key])
     )
     assert any(
         ENV_HUB_PACKAGE_DIR in command
@@ -1172,7 +1195,9 @@ def test_one_certification_at_a_time_per_publisher(
     with pytest.raises(HostedHarnessError) as launch_exc:
         env_hub_launch_for(manual_job_a2)
     assert launch_exc.value.status_code == 409
-    assert launch_exc.value.code == CertificationErrorCode.CERTIFICATION_IN_PROGRESS.value
+    assert (
+        launch_exc.value.code == CertificationErrorCode.CERTIFICATION_IN_PROGRESS.value
+    )
 
     # Different publisher may certify concurrently.
     job_b1 = start_certification_job(version_b1, dispatch=False)
@@ -1425,9 +1450,7 @@ def test_exit_1_with_contradictory_certified_report_fails_and_never_certifies(
         encoding="utf-8",
     )
 
-    settled = complete_env_hub_job(
-        job, tmp_path, exit_code=CertifierExitCode.REJECTED
-    )
+    settled = complete_env_hub_job(job, tmp_path, exit_code=CertifierExitCode.REJECTED)
 
     assert settled.state == HostedHarnessJob.State.FAILED
     assert settled.failure["code"] == CertificationErrorCode.EXIT_STATUS_MISMATCH.value
@@ -1466,7 +1489,9 @@ def test_exit_3_returns_to_pending_at_most_twice_then_stops_retrying(
         settled = gateway.reconcile_completed(attempt)
 
         assert settled.state == HostedHarnessJob.State.FAILED
-        assert settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+        assert (
+            settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+        )
         assert settled.failure["retryable"] is True
         job_result = env_hub_job_result_of(settled)
         assert job_result is not None
@@ -1491,8 +1516,7 @@ def test_exit_3_returns_to_pending_at_most_twice_then_stops_retrying(
 
     assert settled_final.state == HostedHarnessJob.State.FAILED
     assert (
-        settled_final.failure["code"]
-        == CertificationErrorCode.RETRIES_EXHAUSTED.value
+        settled_final.failure["code"] == CertificationErrorCode.RETRIES_EXHAUSTED.value
     )
     assert settled_final.failure["retryable"] is False
     final_result = env_hub_job_result_of(settled_final)
@@ -1572,9 +1596,7 @@ def test_sandbox_isolation_unavailable_returns_version_to_pending_within_retry_b
             SandboxIsolationUnavailable("isolation marker missing")
         ),
     )
-    monkeypatch.setattr(
-        gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._read_harness_spend",
         lambda *_args: None,
@@ -1708,9 +1730,7 @@ def test_complete_env_hub_job_schedules_sandbox_key_retirement(
     )
     _write_certified_output(tmp_path, version)
 
-    settled = complete_env_hub_job(
-        job, tmp_path, exit_code=CertifierExitCode.CERTIFIED
-    )
+    settled = complete_env_hub_job(job, tmp_path, exit_code=CertifierExitCode.CERTIFIED)
 
     assert settled.state == HostedHarnessJob.State.COMPLETED
     assert retired_job_ids == [job.id]
@@ -1751,7 +1771,9 @@ def test_exit_3_dispatches_retry_on_commit_at_most_twice(
             settled = gateway.reconcile_completed(attempt)
 
         assert settled.state == HostedHarnessJob.State.FAILED
-        assert settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+        assert (
+            settled.failure["code"] == CertificationErrorCode.CERTIFY_UNMEASURED.value
+        )
 
         version.refresh_from_db()
         assert version.certification_status == EnvHubCertification.CERTIFYING.value
@@ -1862,9 +1884,7 @@ def test_sandbox_isolation_unavailable_dispatches_retry_on_commit(
             SandboxIsolationUnavailable("isolation marker missing")
         ),
     )
-    monkeypatch.setattr(
-        gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._read_harness_spend",
         lambda *_args: None,
@@ -2293,7 +2313,9 @@ def test_complete_env_hub_job_exit_3_retries_same_version_then_dispatches_queued
         assert settled.state == HostedHarnessJob.State.FAILED
         first_version.refresh_from_db()
         queued_version.refresh_from_db()
-        assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        assert (
+            first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        )
         assert first_version.certification_job_id is not None
         assert first_version.certification_job_id not in seen_job_ids
         assert first_version.certification_report["retry_count"] == expected_retry
@@ -2625,7 +2647,9 @@ def test_reconcile_isolation_unavailable_retries_same_version_then_dispatches_qu
         _launch_with_isolation_unavailable(current_job)
         first_version.refresh_from_db()
         queued_version.refresh_from_db()
-        assert first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        assert (
+            first_version.certification_status == EnvHubCertification.CERTIFYING.value
+        )
         assert first_version.certification_job_id is not None
         assert first_version.certification_job_id not in seen_job_ids
         assert first_version.certification_report["retry_count"] == expected_retry
@@ -2765,8 +2789,7 @@ def test_dispatch_certification_on_commit_defers_when_e2e_manual_certify_enabled
     assert dispatch_spy == []
     assert HostedHarnessJob.no_workspace_objects.count() == 0
     assert any(
-        entry.get("event")
-        == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
+        entry.get("event") == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
         and entry.get("version_id") == str(version.id)
         for entry in version_logs
     )
@@ -2783,8 +2806,7 @@ def test_dispatch_certification_on_commit_defers_when_e2e_manual_certify_enabled
     assert dispatch_spy == []
     assert HostedHarnessJob.no_workspace_objects.count() == 0
     assert any(
-        entry.get("event")
-        == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
+        entry.get("event") == "env_hub_certification_auto_dispatch_deferred_e2e_manual"
         and entry.get("publisher_id") == str(publisher.id)
         for entry in publisher_logs
     )
@@ -2884,8 +2906,7 @@ def test_e2e_manual_certify_setting_defined_only_in_settings_e2e() -> None:
         for node in e2e_module.body
         if isinstance(node, ast.Assign)
         and any(
-            isinstance(target, ast.Name)
-            and target.id == "ENV_HUB_E2E_MANUAL_CERTIFY"
+            isinstance(target, ast.Name) and target.id == "ENV_HUB_E2E_MANUAL_CERTIFY"
             for target in node.targets
         )
     ]

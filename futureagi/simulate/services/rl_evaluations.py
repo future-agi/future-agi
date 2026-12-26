@@ -345,11 +345,7 @@ def _community_fork_policy_target(
         )
 
     source_playable = rl_sessions.Playable.of_release(source_suite)
-    test_keys = sorted(
-        key
-        for key, split in source_playable.roster.items()
-        if split == TaskSplit.TEST
-    )
+    test_keys = source_playable.test_tasks()
     if not test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",

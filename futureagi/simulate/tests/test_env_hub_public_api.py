@@ -458,9 +458,7 @@ def test_authorization_headers_and_org_api_keys_are_ignored(
         "HTTP_X_API_KEY": api_key.api_key,
         "HTTP_X_SECRET_KEY": api_key.secret_key,
     }
-    private_resp = anon_client.get(
-        f"{BASE_URL}acme-private/secret-env/", **org_headers
-    )
+    private_resp = anon_client.get(f"{BASE_URL}acme-private/secret-env/", **org_headers)
     unknown_resp = anon_client.get(f"{BASE_URL}nonexistent/missing-env/")
     assert private_resp.status_code == 404
     assert private_resp.content == unknown_resp.content
@@ -538,7 +536,10 @@ def test_list_filters_sorts_pagination_facets_and_defers_preview_and_cert_report
         certification_status=EnvHubCertification.CERTIFIED,
         certified_at=now - timedelta(days=2),
         published_at=now - timedelta(days=3),
-        certification_report={"checks": {"c1": "pass"}, "secret_report": "DO_NOT_SELECT"},
+        certification_report={
+            "checks": {"c1": "pass"},
+            "secret_report": "DO_NOT_SELECT",
+        },
     )
 
     audio_entry = _create_entry(
@@ -700,34 +701,42 @@ def test_list_filters_sorts_pagination_facets_and_defers_preview_and_cert_report
 
     # Filter: domain
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?domain=healthcare").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?domain=healthcare").json()["entries"]
     ] == ["clinic-voice"]
     assert anon_client.get(f"{BASE_URL}?domain=nonexistent").json()["total"] == 0
 
     # Filter: modality
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?modality=audio").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?modality=audio").json()["entries"]
     ] == ["clinic-voice"]
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?modality=tools").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?modality=tools").json()["entries"]
     ] == ["retail", "clinic-voice"]
 
     # Filter: source
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?source=official").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?source=official").json()["entries"]
     ] == ["retail"]
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?source=verified").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?source=verified").json()["entries"]
     ] == ["clinic-voice"]
     assert [
-        e["name"] for e in anon_client.get(f"{BASE_URL}?source=community").json()["entries"]
+        e["name"]
+        for e in anon_client.get(f"{BASE_URL}?source=community").json()["entries"]
     ] == ["nc-ocr-bench"]
     assert anon_client.get(f"{BASE_URL}?source=bogus").status_code == 400
 
     # Filter: license (buckets and exact SPDX)
     assert [
         e["name"]
-        for e in anon_client.get(f"{BASE_URL}?license=commercial_safe").json()["entries"]
+        for e in anon_client.get(f"{BASE_URL}?license=commercial_safe").json()[
+            "entries"
+        ]
     ] == ["retail", "clinic-voice"]
     assert [
         e["name"]
@@ -864,9 +873,7 @@ def test_detail_versions_fork_graph_and_eval_cards(
         status=EnvHubEntryStatus.UNLISTED,
     )
     _create_version(unlisted_fork_entry, parent_version=parent_v2)
-    unpublished_fork_entry = _create_entry(
-        community_pub, name="retail-draft-fork"
-    )
+    unpublished_fork_entry = _create_entry(community_pub, name="retail-draft-fork")
     _create_version(
         unpublished_fork_entry,
         parent_version=parent_v2,
@@ -933,7 +940,9 @@ def test_detail_versions_fork_graph_and_eval_cards(
     assert parent_v1.version == "1.0.0"
 
     # Unknown version returns 404
-    assert anon_client.get(f"{BASE_URL}futureagi/retail/?version=9.9.9").status_code == 404
+    assert (
+        anon_client.get(f"{BASE_URL}futureagi/retail/?version=9.9.9").status_code == 404
+    )
 
 
 @override_settings(ENV_HUB_PUBLIC_API=True)
@@ -1103,9 +1112,7 @@ def test_public_forks_hide_non_public_parents_in_list_and_detail_without_extra_q
         assert secret_digest not in raw_list, label
 
     with assert_no_sql_writes():
-        visible_detail_resp = anon_client.get(
-            f"{BASE_URL}fork-author/fork-of-visible/"
-        )
+        visible_detail_resp = anon_client.get(f"{BASE_URL}fork-author/fork-of-visible/")
     assert visible_detail_resp.status_code == 200
     visible_detail = visible_detail_resp.json()
     assert visible_detail["entry"]["forked_from"] == expected_visible_parent
@@ -1113,9 +1120,7 @@ def test_public_forks_hide_non_public_parents_in_list_and_detail_without_extra_q
 
     for label, secret_handle, secret_name, secret_digest in hidden_cases:
         with assert_no_sql_writes():
-            detail_resp = anon_client.get(
-                f"{BASE_URL}fork-author/fork-of-{label}/"
-            )
+            detail_resp = anon_client.get(f"{BASE_URL}fork-author/fork-of-{label}/")
         assert detail_resp.status_code == 200, label
         detail_body = detail_resp.json()
         validate_catalog_entry(detail_body["entry"])
@@ -1386,7 +1391,9 @@ def test_unknown_private_unlisted_inactive_and_unpublished_share_exact_404_body(
     anon_client: APIClient, org: Organization
 ):
     now = timezone.now()
-    active_pub = _create_publisher(org, handle="active-pub", tier=Publisher.Tier.COMMUNITY)
+    active_pub = _create_publisher(
+        org, handle="active-pub", tier=Publisher.Tier.COMMUNITY
+    )
     suspended_pub = _create_publisher(
         org, handle="suspended-pub", tier=Publisher.Tier.COMMUNITY, suspended_at=now
     )
@@ -1497,9 +1504,7 @@ def test_cache_control_etag_and_if_none_match_304_across_all_endpoints(
         assert etag.startswith('"') and etag.endswith('"')
 
         # Exact ETag -> 304 Not Modified even after clock advances (generated_at excluded from ETag)
-        monkeypatch.setattr(
-            timezone, "now", lambda: base_time + timedelta(seconds=45)
-        )
+        monkeypatch.setattr(timezone, "now", lambda: base_time + timedelta(seconds=45))
         with assert_no_sql_writes():
             not_modified = anon_client.get(url, HTTP_IF_NONE_MATCH=etag)
         assert not_modified.status_code == 304
@@ -1533,7 +1538,9 @@ def test_cache_control_etag_and_if_none_match_304_across_all_endpoints(
 def test_yanked_only_entry_hidden_from_list_and_latest_but_resolvable_by_explicit_version(
     anon_client: APIClient, org: Organization
 ):
-    publisher = _create_publisher(org, handle="acme-yank", tier=Publisher.Tier.COMMUNITY)
+    publisher = _create_publisher(
+        org, handle="acme-yank", tier=Publisher.Tier.COMMUNITY
+    )
     entry = _create_entry(publisher, name="legacy-env", title="Legacy Env")
     _create_version(
         entry,
@@ -1749,8 +1756,7 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_confirmed_sealed_entries(
     assert set(seed_result.published) == expected_published
     assert len(seed_result.published) == 5
     assert (
-        seed_result.unpublished["gsm8k"]
-        == UnpublishedReason.MISSING_SEALED_SUITE.value
+        seed_result.unpublished["gsm8k"] == UnpublishedReason.MISSING_SEALED_SUITE.value
     )
     for unconfirmed_name in XE21_UNCONFIRMED_NAMES:
         assert (
@@ -1834,8 +1840,7 @@ def test_flow_b6_flag_off_404_and_flag_on_lists_confirmed_sealed_entries(
                 == CatalogDataSource.FULL.value
             )
             assert (
-                entries_by_name[full_name]["group"]
-                == CatalogGroup.ENVIRONMENTS.value
+                entries_by_name[full_name]["group"] == CatalogGroup.ENVIRONMENTS.value
             )
 
         bfcl_entry = entries_by_name["bfcl-v3-simple"]
@@ -1914,8 +1919,6 @@ def test_flow_b6_shipped_manifest_publishes_zero_rows_and_public_list_returns_ze
             == 404
         )
         assert (
-            anon_client.get(
-                f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/gsm8k/"
-            ).status_code
+            anon_client.get(f"{BASE_URL}{OFFICIAL_PUBLISHER_HANDLE}/gsm8k/").status_code
             == 404
         )

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { request as pwRequest, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { type Locator, type Page, type TestInfo } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { provisionActor } from '../../lib/provisioning';
@@ -551,8 +552,8 @@ test(
     await page.emulateMedia({ colorScheme: 'light' });
 
     const runSuffix = `w${testInfo.workerIndex}${Date.now().toString(36)}`.slice(0, 10);
-    const authorRequestContext = await pwRequest.newContext({ baseURL: E2E.apiUrl });
-    const anonClient = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+    const authorRequestContext = await newBackendRequest({ baseURL: E2E.apiUrl });
+    const anonClient = await newBackendRequest({ baseURL: E2E.apiUrl });
     let maintainerGrant: { userId: string; permissionId: number } | null = null;
 
     try {

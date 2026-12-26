@@ -313,7 +313,9 @@ def test_http_environments_list_hides_env_hub_job(
     hidden_job = _create_job(
         organization,
         workspace,
-        payload={"metadata": {"name": "certify-env", "env_hub_job": SAMPLE_ENV_HUB_JOB}},
+        payload={
+            "metadata": {"name": "certify-env", "env_hub_job": SAMPLE_ENV_HUB_JOB}
+        },
     )
 
     client = APIClient()
@@ -472,9 +474,7 @@ def test_user_environment_runs_and_join_aggregate_exclude_env_hub_job(
         payload={"metadata": {"env_hub_job": SAMPLE_ENV_HUB_JOB}},
     )
 
-    child_ids = set(
-        user_environment_runs(environment).values_list("id", flat=True)
-    )
+    child_ids = set(user_environment_runs(environment).values_list("id", flat=True))
     assert child_ids == {normal_child_run.id}
     assert env_hub_child_run.id not in child_ids
 

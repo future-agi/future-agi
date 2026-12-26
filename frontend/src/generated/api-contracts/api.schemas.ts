@@ -5025,6 +5025,8 @@ export interface AgentccEmailAlertApi {
   readonly last_error?: string;
   readonly last_error_at?: string;
   readonly delivery_worker_available?: string;
+  readonly certificate_unverified?: string;
+  readonly delivery_unconfirmed?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -62573,6 +62575,120 @@ export interface EnvHubPullResponseApi {
   digests: EnvHubPullDigestsApi;
 }
 
+export type EnvHubEvidenceRequestApiAction =
+  (typeof EnvHubEvidenceRequestApiAction)[keyof typeof EnvHubEvidenceRequestApiAction];
+
+export const EnvHubEvidenceRequestApiAction = {
+  publish_eval_card: "publish_eval_card",
+  withdraw_eval_card: "withdraw_eval_card",
+  preview_replay: "preview_replay",
+  publish_replay: "publish_replay",
+  withdraw_replay: "withdraw_replay",
+} as const;
+
+export type EnvHubEvidenceRequestApiLinks = { [key: string]: string };
+
+export interface EnvHubEvidenceRequestApi {
+  action: EnvHubEvidenceRequestApiAction;
+  version_id?: string;
+  evaluation_id?: string;
+  /** @minLength 1 */
+  model_label?: string;
+  baseline_card_id?: string;
+  authors?: string[];
+  links?: EnvHubEvidenceRequestApiLinks;
+  card_id?: string;
+  session_id?: string;
+  media_artifact_id?: string;
+  /** @minLength 1 */
+  media_key?: string;
+  confirm?: boolean;
+  /** @minLength 1 */
+  preview_digest?: string;
+  replay_id?: string;
+}
+
+export type EnvHubEvidenceResponseApiAction =
+  (typeof EnvHubEvidenceResponseApiAction)[keyof typeof EnvHubEvidenceResponseApiAction];
+
+export const EnvHubEvidenceResponseApiAction = {
+  publish_eval_card: "publish_eval_card",
+  withdraw_eval_card: "withdraw_eval_card",
+  preview_replay: "preview_replay",
+  publish_replay: "publish_replay",
+  withdraw_replay: "withdraw_replay",
+} as const;
+
+export type EnvHubEvidenceResponseApiPreview = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type EnvHubPublicEvalCardApiDocument = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface EnvHubPublicEvalCardApi {
+  id: string;
+  /** @minLength 1 */
+  model_label: string;
+  mean: number;
+  ci95_low: number;
+  ci95_high: number;
+  delta: number;
+  delta_low: number;
+  delta_high: number;
+  graded: number;
+  planned: number;
+  /** @minLength 1 */
+  published_at: string;
+  document: EnvHubPublicEvalCardApiDocument;
+}
+
+export type EnvHubPublicReplayApiDocument = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface EnvHubPublicReplayApi {
+  id: string;
+  /** @minLength 1 */
+  task_id: string;
+  /** @minLength 1 */
+  outcome: string;
+  reward: number;
+  /** @minLength 1 */
+  published_at: string;
+  document: EnvHubPublicReplayApiDocument;
+}
+
+export interface EnvHubEvidenceFindingApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  rule: string;
+}
+
+export interface EnvHubEvidenceResponseApi {
+  action: EnvHubEvidenceResponseApiAction;
+  eval_card?: EnvHubPublicEvalCardApi;
+  card_id?: string;
+  replay?: EnvHubPublicReplayApi;
+  replay_id?: string;
+  /** @minLength 1 */
+  withdrawn_at?: string;
+  version_id?: string;
+  session_id?: string;
+  /** @minLength 1 */
+  task_id?: string;
+  outcome?: string;
+  reward?: number;
+  preview?: EnvHubEvidenceResponseApiPreview;
+  /** @minLength 1 */
+  preview_digest?: string;
+  findings?: EnvHubEvidenceFindingApi[];
+  can_publish?: boolean;
+  has_media?: boolean;
+}
+
 export type EnvHubCatalogEntryApiTier =
   (typeof EnvHubCatalogEntryApiTier)[keyof typeof EnvHubCatalogEntryApiTier];
 
@@ -62702,43 +62818,6 @@ export interface EnvHubPublicTaskCardApi {
 
 export interface EnvHubPublicPreviewApi {
   tasks: EnvHubPublicTaskCardApi[];
-}
-
-export type EnvHubPublicEvalCardApiDocument = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface EnvHubPublicEvalCardApi {
-  id: string;
-  /** @minLength 1 */
-  model_label: string;
-  mean: number;
-  ci95_low: number;
-  ci95_high: number;
-  delta: number;
-  delta_low: number;
-  delta_high: number;
-  graded: number;
-  planned: number;
-  /** @minLength 1 */
-  published_at: string;
-  document: EnvHubPublicEvalCardApiDocument;
-}
-
-export type EnvHubPublicReplayApiDocument = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface EnvHubPublicReplayApi {
-  id: string;
-  /** @minLength 1 */
-  task_id: string;
-  /** @minLength 1 */
-  outcome: string;
-  reward: number;
-  /** @minLength 1 */
-  published_at: string;
-  document: EnvHubPublicReplayApiDocument;
 }
 
 export interface EnvHubCatalogLinksApi {
@@ -106119,11 +106198,22 @@ export type SimulateApiHubPublicEnvironmentsTasksListParams = {
   version?: string;
 };
 
+/**
+ * Submission visibility ('private' or 'public').
+ */
+export type SimulateApiHubSubmissionsCreateBodyVisibility =
+  (typeof SimulateApiHubSubmissionsCreateBodyVisibility)[keyof typeof SimulateApiHubSubmissionsCreateBodyVisibility];
+
+export const SimulateApiHubSubmissionsCreateBodyVisibility = {
+  public: "public",
+  private: "private",
+} as const;
+
 export type SimulateApiHubSubmissionsCreateBody = {
   /** Environment Hub package tar.gz archive. */
   file: Blob;
   /** Submission visibility ('private' or 'public'). */
-  visibility?: string;
+  visibility?: SimulateApiHubSubmissionsCreateBodyVisibility;
   /** Optional expected package reference (@handle/name@version). */
   ref?: string;
   /** Optional expected sha256 package digest. */

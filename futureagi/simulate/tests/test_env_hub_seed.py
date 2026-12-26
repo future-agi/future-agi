@@ -83,7 +83,9 @@ READY_ENVIRONMENTS_PATH = (
     Path(__file__).resolve().parent.parent / "ready_environments.json"
 )
 PUBLIC_BENCHMARK_CATALOG_PATH = (
-    Path(__file__).resolve().parent.parent / "services" / "public_benchmark_catalog.json"
+    Path(__file__).resolve().parent.parent
+    / "services"
+    / "public_benchmark_catalog.json"
 )
 
 XE21_UNCONFIRMED_NAMES = frozenset(
@@ -483,9 +485,10 @@ def test_seed_official_with_shipped_manifest_publishes_zero_rows():
     assert publisher.tier == Publisher.Tier.OFFICIAL
     assert publisher.kind == Publisher.Kind.ORGANIZATION
     assert EnvHubEntry.no_workspace_objects.filter(publisher=publisher).count() == 31
-    assert EnvHubVersion.no_workspace_objects.filter(
-        entry__publisher=publisher
-    ).count() == 31
+    assert (
+        EnvHubVersion.no_workspace_objects.filter(entry__publisher=publisher).count()
+        == 31
+    )
     assert public_versions().count() == 0
     assert public_latest_versions().count() == 0
 
@@ -509,9 +512,10 @@ def test_seed_official_with_confirmed_fixture_publishes_27_sealed_and_leaves_4_x
 
     publisher = Publisher.objects.get(handle=OFFICIAL_PUBLISHER_HANDLE)
     assert EnvHubEntry.no_workspace_objects.filter(publisher=publisher).count() == 31
-    assert EnvHubVersion.no_workspace_objects.filter(
-        entry__publisher=publisher
-    ).count() == 31
+    assert (
+        EnvHubVersion.no_workspace_objects.filter(entry__publisher=publisher).count()
+        == 31
+    )
     assert public_versions().count() == 27
     assert public_latest_versions().count() == 27
 
@@ -700,7 +704,11 @@ def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_witho
         suite_manifest={
             "name": "hr_base",
             "scenarios": [
-                {"key": f"hr-{index}", "path": f"scenarios/hr-{index}", "origin": "base"}
+                {
+                    "key": f"hr-{index}",
+                    "path": f"scenarios/hr-{index}",
+                    "origin": "base",
+                }
                 for index in range(1, 13)
             ],
         },
@@ -726,11 +734,21 @@ def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_witho
             "benchmark_id": "tau-bench-retail",
             "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
             "scenarios": [
-                {"key": f"tau-train-{index}", "path": f"scenarios/t{index}", "origin": "base", "split": "train"}
+                {
+                    "key": f"tau-train-{index}",
+                    "path": f"scenarios/t{index}",
+                    "origin": "base",
+                    "split": "train",
+                }
                 for index in range(1, 11)
             ]
             + [
-                {"key": f"tau-test-{index}", "path": f"scenarios/e{index}", "origin": "base", "split": "test"}
+                {
+                    "key": f"tau-test-{index}",
+                    "path": f"scenarios/e{index}",
+                    "origin": "base",
+                    "split": "test",
+                }
                 for index in range(1, 6)
             ],
         },
@@ -752,7 +770,12 @@ def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_witho
             "benchmark_id": "bfcl-v3-simple",
             "source_mode": SOURCE_MODE_BUNDLED_SUITE,
             "scenarios": [
-                {"key": f"bfcl-{index}", "path": f"scenarios/b{index}", "origin": "base", "split": "test"}
+                {
+                    "key": f"bfcl-{index}",
+                    "path": f"scenarios/b{index}",
+                    "origin": "base",
+                    "split": "test",
+                }
                 for index in range(1, 6)
             ],
         },
@@ -1014,7 +1037,9 @@ def test_seed_official_preserves_removed_and_quarantined_entries(tmp_path):
     assert not public_versions().filter(entry=removed_entry).exists()
     assert not public_versions().filter(entry=quarantined_entry).exists()
     assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "retail") == removed_entry
-    assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "banking") == quarantined_entry
+    assert (
+        public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "banking") == quarantined_entry
+    )
     assert public_latest_versions().count() == 1
 
 
@@ -1197,9 +1222,7 @@ def test_non_seed_publish_paths_refuse_organization_none(organization, tmp_path)
     assert require_non_system_organization(organization) == organization
 
     with pytest.raises(EnvHubPublishError) as exc_info:
-        register_hub_release(
-            tmp_path / "env", tmp_path / "suite", organization=None
-        )
+        register_hub_release(tmp_path / "env", tmp_path / "suite", organization=None)
     assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
 
     # Non-seed publish_version refuses system releases (organization=None) for community,
@@ -1369,9 +1392,10 @@ def test_seed_ready_environments_wires_official_hub_seed(tmp_path, monkeypatch):
     confirmed_output = stdout_confirmed.getvalue()
     assert "0 registered, 2 already present, 0 locked, 0 failed" in confirmed_output
     assert "2 published, 29 unpublished, 0 removed" in confirmed_output
-    assert set(
-        public_latest_versions().values_list("entry__name", flat=True)
-    ) == {"banking", "hr-operations"}
+    assert set(public_latest_versions().values_list("entry__name", flat=True)) == {
+        "banking",
+        "hr-operations",
+    }
 
     seeded = ready.seed(pinned, fetch=fake_download)
     assert seeded.hub is not None
@@ -1388,7 +1412,9 @@ def test_seed_ready_environments_wires_official_hub_seed(tmp_path, monkeypatch):
     # hr was mapped to hr-operations in the Hub while keeping hr / hr_base on sealed releases.
     hr_version = EnvHubVersion.no_workspace_objects.select_related(
         "environment_release", "suite_release"
-    ).get(entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE, entry__name="hr-operations")
+    ).get(
+        entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE, entry__name="hr-operations"
+    )
     assert hr_version.published_at is not None
     assert hr_version.environment_release is not None
     assert hr_version.environment_release.name == "hr"
@@ -1479,7 +1505,9 @@ def test_seed_official_withdraws_previously_published_row_when_gate_fails_and_re
         env_name="retail", suite_name="retail_base"
     )
     client = APIClient()
-    detail_url = f"/simulate/api/hub/public/environments/{OFFICIAL_PUBLISHER_HANDLE}/retail/"
+    detail_url = (
+        f"/simulate/api/hub/public/environments/{OFFICIAL_PUBLISHER_HANDLE}/retail/"
+    )
 
     confirmed_manifest = _write_manifest(
         tmp_path, [_sample_official_row()], filename="confirmed.json"
@@ -1632,11 +1660,15 @@ def test_seed_official_withdraws_all_versions_on_legal_refusal_and_target_only_o
     )
 
     assert seed_official(
-        manifest_path=_write_manifest(tmp_path, [_sample_official_row(version="1.0.0")]),
+        manifest_path=_write_manifest(
+            tmp_path, [_sample_official_row(version="1.0.0")]
+        ),
         ready_environments_path=ready_v1,
     ).published == ["retail"]
     assert seed_official(
-        manifest_path=_write_manifest(tmp_path, [_sample_official_row(version="1.0.1")]),
+        manifest_path=_write_manifest(
+            tmp_path, [_sample_official_row(version="1.0.1")]
+        ),
         ready_environments_path=ready_v2,
     ).published == ["retail"]
     assert public_versions().filter(entry__name="retail").count() == 2
@@ -1752,9 +1784,7 @@ def test_seed_official_preserves_published_version_on_digest_change_and_publishe
         splits={"task-1": "test"},
     )
 
-    def write_ready_pins(
-        filename: str, env_digest: str, suite_digest: str
-    ) -> Path:
+    def write_ready_pins(filename: str, env_digest: str, suite_digest: str) -> Path:
         path = tmp_path / filename
         path.write_text(
             json.dumps(
@@ -1789,9 +1819,7 @@ def test_seed_official_preserves_published_version_on_digest_change_and_publishe
     entry = EnvHubEntry.no_workspace_objects.get(
         publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
     )
-    version_1_0_0 = EnvHubVersion.no_workspace_objects.get(
-        entry=entry, version="1.0.0"
-    )
+    version_1_0_0 = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
     original_published_at = version_1_0_0.published_at
     assert original_published_at is not None
     assert version_1_0_0.environment_digest == env_a.digest
@@ -1837,9 +1865,7 @@ def test_seed_official_preserves_published_version_on_digest_change_and_publishe
 
     entry.refresh_from_db()
     version_1_0_0.refresh_from_db()
-    version_1_0_1 = EnvHubVersion.no_workspace_objects.get(
-        entry=entry, version="1.0.1"
-    )
+    version_1_0_1 = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.1")
     assert entry.latest_version_id == version_1_0_1.id
     assert version_1_0_1.published_at is not None
     assert version_1_0_1.environment_digest == env_b.digest
@@ -1909,7 +1935,9 @@ def test_seed_official_allows_late_certification_for_published_version_with_same
     assert version.published_at == original_published_at
 
 
-def test_seed_ready_environments_command_reports_skipped_immutable_versions(monkeypatch):
+def test_seed_ready_environments_command_reports_skipped_immutable_versions(
+    monkeypatch,
+):
     def fake_seed(path, **kwargs):
         return ready.Seeded(
             present=["retail"],
@@ -1933,7 +1961,9 @@ def test_seed_ready_environments_command_reports_skipped_immutable_versions(monk
         stderr=stderr,
     )
 
-    assert "env hub official: 0 published, 0 unpublished, 0 removed" in stdout.getvalue()
+    assert (
+        "env hub official: 0 published, 0 unpublished, 0 removed" in stdout.getvalue()
+    )
     assert "retail" in stderr.getvalue()
     assert ImmutableVersionReason.VERSION_CONTENT_CHANGED.value in stderr.getvalue()
 
@@ -2185,7 +2215,9 @@ def test_seed_official_preserves_empty_digest_published_version(
         answer_exposure=EnvHubVersion.AnswerExposure.PUBLIC_UPSTREAM,
         environment_release=None if clear_environment_digest else environment_release,
         suite_release=None if clear_suite_digest else suite_release,
-        environment_digest="" if clear_environment_digest else environment_release.digest,
+        environment_digest=""
+        if clear_environment_digest
+        else environment_release.digest,
         suite_digest="" if clear_suite_digest else suite_release.digest,
         published_at=original_published_at,
     )
@@ -2218,9 +2250,7 @@ def test_seed_official_preserves_empty_digest_published_version(
     assert version.environment_digest == (
         "" if clear_environment_digest else environment_release.digest
     )
-    assert version.suite_digest == (
-        "" if clear_suite_digest else suite_release.digest
-    )
+    assert version.suite_digest == ("" if clear_suite_digest else suite_release.digest)
     assert version.environment_release_id == (
         None if clear_environment_digest else environment_release.id
     )
@@ -2245,9 +2275,7 @@ def test_seed_official_missing_sealed_suite_withdrawal_preserves_version_snapsho
         locked=True,
         digest_suffix="withdraw-missing-suite",
     )
-    manifest_path = _write_manifest(
-        tmp_path, [_sample_official_row(version="1.0.0")]
-    )
+    manifest_path = _write_manifest(tmp_path, [_sample_official_row(version="1.0.0")])
     assert seed_official(manifest_path=manifest_path).published == ["retail"]
     assert client.get(detail_url).status_code == 200
 
@@ -2446,9 +2474,7 @@ def test_seed_official_strict_ready_pins_withdraws_when_newer_pinned_release_sof
         ),
         encoding="utf-8",
     )
-    manifest_path = _write_manifest(
-        tmp_path, [_sample_official_row(version="1.0.0")]
-    )
+    manifest_path = _write_manifest(tmp_path, [_sample_official_row(version="1.0.0")])
 
     assert seed_official(
         manifest_path=manifest_path, ready_environments_path=ready_v2
@@ -2544,12 +2570,8 @@ def test_seed_official_strict_ready_pins_refuses_bumped_version_with_undownloade
     entry = EnvHubEntry.no_workspace_objects.get(
         publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
     )
-    version_1_0_0 = EnvHubVersion.no_workspace_objects.get(
-        entry=entry, version="1.0.0"
-    )
-    version_1_0_1 = EnvHubVersion.no_workspace_objects.get(
-        entry=entry, version="1.0.1"
-    )
+    version_1_0_0 = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+    version_1_0_1 = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.1")
     assert entry.latest_version_id == version_1_0_0.id
     assert version_1_0_0.published_at is not None
     assert version_1_0_0.environment_digest == env_v1.digest

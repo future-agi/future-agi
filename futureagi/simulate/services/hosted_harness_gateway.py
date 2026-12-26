@@ -8291,6 +8291,17 @@ class HostedHarnessGateway:
             assembly_error = bundle_cache.assembly_unavailable()
         certify = provided_bundle or (assembled is not None and not assembled.hit)
         authoring_archive = None if reviewed else _authoring_archive_for(job)
+        from simulate.services.env_hub.certification import (
+            HANDLER_ISOLATION_ENV_NAME,
+            HANDLER_ISOLATION_NAMESPACE,
+            PROCESS_ISOLATION_ENV_NAME,
+            PROCESS_ISOLATION_REQUIRED,
+            CertificationErrorCode,
+            env_hub_certify_ttl_seconds,
+            env_hub_egress_domains,
+            env_hub_job_of,
+            env_hub_launch_for,
+        )
         from simulate.services.harness_designs import (
             design_launch_for,
             with_design_attempt,
@@ -8302,17 +8313,6 @@ class HostedHarnessGateway:
             apply_frozen_simulator,
             customization_launch_for,
             release_launch_for,
-        )
-        from simulate.services.env_hub.certification import (
-            HANDLER_ISOLATION_ENV_NAME,
-            HANDLER_ISOLATION_NAMESPACE,
-            PROCESS_ISOLATION_ENV_NAME,
-            PROCESS_ISOLATION_REQUIRED,
-            CertificationErrorCode,
-            env_hub_certify_ttl_seconds,
-            env_hub_egress_domains,
-            env_hub_job_of,
-            env_hub_launch_for,
         )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_egress_domains,
@@ -14108,6 +14108,12 @@ class HostedHarnessGateway:
             _release_remote_browser_semaphore_best_effort(job)
             return job
 
+        from simulate.services.env_hub.certification import (
+            complete_env_hub_job,
+            env_hub_job_of,
+            env_hub_job_settled,
+            finish_env_hub_job,
+        )
         from simulate.services.harness_releases import (
             adaptation_of,
             adaptation_settled,
@@ -14115,12 +14121,6 @@ class HostedHarnessGateway:
             complete_customization,
             customization_of,
             customization_settled,
-        )
-        from simulate.services.env_hub.certification import (
-            complete_env_hub_job,
-            env_hub_job_of,
-            env_hub_job_settled,
-            finish_env_hub_job,
         )
         from simulate.services.public_benchmark_runtime.e2b_jobs import (
             benchmark_job_of,

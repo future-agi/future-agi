@@ -53,6 +53,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
 
+
 class CatalogueSourceKind(StrEnum):
     FUTUREAGI = "futureagi"
     PUBLIC_BENCHMARK = "public_benchmark"
@@ -299,8 +300,7 @@ class _PrivateHubLookup:
 
 def _community_hub_enabled(*, private_registry_enabled: bool) -> bool:
     return bool(
-        private_registry_enabled
-        and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+        private_registry_enabled and getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
     )
 
 
@@ -399,9 +399,7 @@ def _official_hub_name_or_none(raw_name: str) -> str | None:
 def _agent_type_from_modalities(modalities: object) -> str | None:
     if not isinstance(modalities, (list, tuple)):
         return None
-    normalized = {
-        item.strip().lower() for item in modalities if isinstance(item, str)
-    }
+    normalized = {item.strip().lower() for item in modalities if isinstance(item, str)}
     for modality_set, agent_type in _MODALITY_AGENT_TYPE_PRIORITY:
         if normalized & modality_set:
             return agent_type.value
@@ -470,9 +468,7 @@ def _hub_versions_for_releases(
         return _HubVersionLookup({}, {}, {}, {})
 
     release_ids = [item["id"] for item in releases if item.get("id")]
-    release_digests = [
-        str(item["digest"]) for item in releases if item.get("digest")
-    ]
+    release_digests = [str(item["digest"]) for item in releases if item.get("digest")]
     official_names = [
         hub_name
         for item in releases
@@ -529,9 +525,7 @@ def _hub_versions_for_releases(
     )
 
 
-def _community_hub_versions(
-    *, limit: int | None = None
-) -> tuple[EnvHubVersion, ...]:
+def _community_hub_versions(*, limit: int | None = None) -> tuple[EnvHubVersion, ...]:
     resolved_limit = MAX_COMMUNITY_CATALOGUE_ENTRIES if limit is None else limit
     return tuple(
         public_versions()
@@ -978,10 +972,14 @@ def _serialize_release_entry(
     raw_source_host = catalogue.get("source_host") or metadata.get("source_host")
     if raw_source_host:
         source_host = str(raw_source_host)
-    elif source_kind in (
-        CatalogueSourceKind.ORGANIZATION.value,
-        CatalogueSourceKind.COMMUNITY.value,
-    ) and hub_version is not None:
+    elif (
+        source_kind
+        in (
+            CatalogueSourceKind.ORGANIZATION.value,
+            CatalogueSourceKind.COMMUNITY.value,
+        )
+        and hub_version is not None
+    ):
         publisher = hub_version.entry.publisher
         source_host = publisher.display_name or f"@{publisher.handle}"
     elif source_kind == CatalogueSourceKind.PUBLIC_BENCHMARK.value:
@@ -1076,9 +1074,7 @@ def _serialize_release_entry(
         release_version = str(release["digest"]).removeprefix("sha256:")[:12]
 
     resolved_entry_key = entry_key or _release_entry_key(release, manifest)
-    interest_count, user_requested = interest_by_key.get(
-        resolved_entry_key, (0, False)
-    )
+    interest_count, user_requested = interest_by_key.get(resolved_entry_key, (0, False))
 
     is_private_org_entry = (
         private_registry_enabled
@@ -1105,11 +1101,7 @@ def _serialize_release_entry(
         title = hub_version.entry.title
     else:
         title = str(benchmark_name or _humanize_name(raw_name))
-    if (
-        is_private_org_entry
-        and hub_version is not None
-        and hub_version.entry.summary
-    ):
+    if is_private_org_entry and hub_version is not None and hub_version.entry.summary:
         summary = hub_version.entry.summary
     else:
         summary = str(catalogue.get("summary") or "")

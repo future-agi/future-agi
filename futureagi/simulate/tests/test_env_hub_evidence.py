@@ -56,7 +56,6 @@ from simulate.models.env_hub import (
     EnvHubCertification,
     EnvHubEntryStatus,
     EnvHubPackaging,
-    EnvHubReplayOutcome,
     EnvHubVisibility,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -98,7 +97,9 @@ OTHER_SUITE_DIGEST = "sha256:" + ("3" * 64)
 OTHER_ENV_DIGEST = "sha256:" + ("4" * 64)
 
 
-def _create_org_and_workspace(suffix: str | None = None) -> tuple[Organization, Workspace]:
+def _create_org_and_workspace(
+    suffix: str | None = None,
+) -> tuple[Organization, Workspace]:
     tag = suffix or uuid.uuid4().hex[:8]
     organization = Organization.objects.create(
         name=f"EvHubOrg-{tag}",
@@ -286,7 +287,9 @@ def _create_session(
         },
         {
             "tool": "say",
-            "arguments": {"message": "I found the duplicate charge and issued a refund."},
+            "arguments": {
+                "message": "I found the duplicate charge and issued a refund."
+            },
             "ok": True,
             "output": {"customer": "Thank you!"},
             "at": "2026-12-22T10:00:02Z",
@@ -603,7 +606,10 @@ def test_publish_eval_card_rejects_client_supplied_documents_and_metrics(
         format="json",
     )
     assert response.status_code == 400
-    assert response.json()["error"]["code"] == EvidenceErrorCode.CLIENT_CARD_FORBIDDEN.value
+    assert (
+        response.json()["error"]["code"]
+        == EvidenceErrorCode.CLIENT_CARD_FORBIDDEN.value
+    )
     assert EnvHubEvalCard.no_workspace_objects.filter(version=hub_version).count() == 0
 
 
@@ -634,7 +640,10 @@ def test_publish_eval_card_requires_completed_evaluation_and_matching_digests():
             format="json",
         )
         assert resp.status_code == 400
-        assert resp.json()["error"]["code"] == EvidenceErrorCode.EVALUATION_NOT_COMPLETED.value
+        assert (
+            resp.json()["error"]["code"]
+            == EvidenceErrorCode.EVALUATION_NOT_COMPLETED.value
+        )
 
     wrong_suite = _create_evaluation(
         organization, workspace, suite_digest=OTHER_SUITE_DIGEST, test_tasks=1, total=1
@@ -654,7 +663,11 @@ def test_publish_eval_card_requires_completed_evaluation_and_matching_digests():
     assert resp.json()["error"]["code"] == EvidenceErrorCode.DIGEST_MISMATCH.value
 
     wrong_env = _create_evaluation(
-        organization, workspace, environment_digest=OTHER_ENV_DIGEST, test_tasks=1, total=1
+        organization,
+        workspace,
+        environment_digest=OTHER_ENV_DIGEST,
+        test_tasks=1,
+        total=1,
     )
     _create_trial(wrong_env, task="t1", reward=1.0)
     resp = admin_client.post(
@@ -870,7 +883,9 @@ def test_publish_eval_card_ungraded_never_zero_and_zero_graded_yields_none():
         "ci95": None,
     }
     assert zero_card["document"]["coverage"]["complete"] is False
-    assert zero_card["document"]["coverage"]["status"] == CoverageStatus.INCOMPLETE.value
+    assert (
+        zero_card["document"]["coverage"]["status"] == CoverageStatus.INCOMPLETE.value
+    )
 
 
 def test_publish_eval_card_paired_baseline_positive_flat_negative_and_mismatch_guards():
@@ -937,7 +952,9 @@ def test_publish_eval_card_paired_baseline_positive_flat_negative_and_mismatch_g
     # 2. Flat delta (0.0) kept as-is
     flat_eval = _create_evaluation(organization, workspace, test_tasks=4, total=4)
     for task_id in ("t1", "t2", "t3", "t4"):
-        _create_trial(flat_eval, task=task_id, trial_index=1, reward=base_scores[task_id])
+        _create_trial(
+            flat_eval, task=task_id, trial_index=1, reward=base_scores[task_id]
+        )
     flat_resp = admin_client.post(
         EVIDENCE_URL,
         {
@@ -995,7 +1012,10 @@ def test_publish_eval_card_paired_baseline_positive_flat_negative_and_mismatch_g
         format="json",
     )
     assert disjoint_resp.status_code == 400
-    assert disjoint_resp.json()["error"]["code"] == EvidenceErrorCode.NO_PAIRED_TRIALS.value
+    assert (
+        disjoint_resp.json()["error"]["code"]
+        == EvidenceErrorCode.NO_PAIRED_TRIALS.value
+    )
 
     # 5. Incompatible weighted_reward_definition vs baseline -> 400 BASELINE_INCOMPATIBLE
     weighted_session = _create_session(
@@ -1024,7 +1044,10 @@ def test_publish_eval_card_paired_baseline_positive_flat_negative_and_mismatch_g
         format="json",
     )
     assert incompat_resp.status_code == 400
-    assert incompat_resp.json()["error"]["code"] == EvidenceErrorCode.BASELINE_INCOMPATIBLE.value
+    assert (
+        incompat_resp.json()["error"]["code"]
+        == EvidenceErrorCode.BASELINE_INCOMPATIBLE.value
+    )
 
 
 @override_settings(ENV_HUB_PUBLIC_API=True)
@@ -1052,7 +1075,10 @@ def test_weighted_reward_validation_separate_rankings_incomplete_exclusion_and_w
         format="json",
     )
     assert bad_resp.status_code == 400
-    assert bad_resp.json()["error"]["code"] == EvidenceErrorCode.UNKNOWN_WEIGHTED_REWARD.value
+    assert (
+        bad_resp.json()["error"]["code"]
+        == EvidenceErrorCode.UNKNOWN_WEIGHTED_REWARD.value
+    )
 
     # Group 1: (v2, "") — two complete cards (mean 0.70 and 0.90) + one incomplete (8/10, mean 1.0)
     def _publish_policy_eval(
@@ -1096,7 +1122,9 @@ def test_weighted_reward_validation_separate_rankings_incomplete_exclusion_and_w
 
     card_v2_low = _publish_policy_eval("v2-low", [1.0] * 7 + [0.0] * 3)
     card_v2_high = _publish_policy_eval("v2-high", [1.0] * 9 + [0.0] * 1)
-    card_v2_incomplete = _publish_policy_eval("v2-incomplete", [1.0] * 8, ungraded_count=2)
+    card_v2_incomplete = _publish_policy_eval(
+        "v2-incomplete", [1.0] * 8, ungraded_count=2
+    )
 
     # Group 2: (v2, WEIGHTED_REWARD_V1) via training_run session
     training_run = RlTrainingRun.no_workspace_objects.create(
@@ -1115,8 +1143,14 @@ def test_weighted_reward_validation_separate_rankings_incomplete_exclusion_and_w
         "v2-weighted", [1.0] * 10, training_run=training_run
     )
     weighted_row = EnvHubEvalCard.no_workspace_objects.get(id=card_v2_weighted)
-    assert weighted_row.document["provenance"]["reward_definition"] == rl_sessions.REWARD_VERSION
-    assert weighted_row.document["provenance"]["weighted_reward_definition"] == WEIGHTED_REWARD_V1
+    assert (
+        weighted_row.document["provenance"]["reward_definition"]
+        == rl_sessions.REWARD_VERSION
+    )
+    assert (
+        weighted_row.document["provenance"]["weighted_reward_definition"]
+        == WEIGHTED_REWARD_V1
+    )
 
     # Check public detail API: entry stays valid against catalog schema; rankings are grouped & exclude incomplete!
     detail_resp = anon_client.get(
@@ -1128,7 +1162,9 @@ def test_weighted_reward_validation_separate_rankings_incomplete_exclusion_and_w
 
     rankings = detail["eval_card_rankings"]
     by_group = {
-        (group["reward_definition"], group["weighted_reward_definition"]): group["entries"]
+        (group["reward_definition"], group["weighted_reward_definition"]): group[
+            "entries"
+        ]
         for group in rankings
     }
     assert set(by_group.keys()) == {
@@ -1140,9 +1176,7 @@ def test_weighted_reward_validation_separate_rankings_incomplete_exclusion_and_w
     assert [row["card_id"] for row in plain_group] == [card_v2_high, card_v2_low]
     assert [row["rank"] for row in plain_group] == [1, 2]
     # Incomplete card (< 0.90) MUST NOT be in any ranking group
-    all_ranked_ids = {
-        row["card_id"] for group in rankings for row in group["entries"]
-    }
+    all_ranked_ids = {row["card_id"] for group in rankings for row in group["entries"]}
     assert card_v2_incomplete not in all_ranked_ids
     assert card_v2_weighted in {
         row["card_id"]
@@ -1291,7 +1325,10 @@ def test_replay_allowlist_projection_drops_unknown_keys_and_enforces_256kib_cap(
         format="json",
     )
     assert oversized_resp.status_code == 400
-    assert oversized_resp.json()["error"]["code"] == EvidenceErrorCode.REPLAY_TOO_LARGE.value
+    assert (
+        oversized_resp.json()["error"]["code"]
+        == EvidenceErrorCode.REPLAY_TOO_LARGE.value
+    )
 
 
 @pytest.mark.parametrize(
@@ -1304,7 +1341,8 @@ def test_replay_allowlist_projection_drops_unknown_keys_and_enforces_256kib_cap(
             "pem_key",
             "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234567890\n-----END RSA PRIVATE KEY-----",
         ),
-        ("hub_token", f"token={new_token()}"),
+        # A random value in a test ID breaks pytest-xdist collection.
+        pytest.param("hub_token", f"token={new_token()}", id="hub_token"),
         ("bearer_token", "Authorization: Bearer supersecretbearertoken123456"),
     ],
 )
@@ -1368,7 +1406,10 @@ def test_replay_secret_scan_blocks_publish_and_never_echoes_raw_secret(
         format="json",
     )
     assert publish_resp.status_code == 400
-    assert publish_resp.json()["error"]["code"] == EvidenceErrorCode.REPLAY_SECRETS_FOUND.value
+    assert (
+        publish_resp.json()["error"]["code"]
+        == EvidenceErrorCode.REPLAY_SECRETS_FOUND.value
+    )
     assert secret_payload not in publish_resp.content.decode("utf-8")
     assert EnvHubReplay.no_workspace_objects.filter(version=hub_version).count() == 0
 
@@ -1386,7 +1427,9 @@ def test_replay_two_step_preview_confirm_video_copy_signed_url_and_withdrawal(
     session = _create_session(organization, workspace, task="train-001")
     job = _create_hosted_job(organization, workspace, split=TaskSplit.TRAIN)
     video_bytes = b"\x00\x00\x00\x18ftypmp42replay-video-payload"
-    artifact = _create_video_artifact(job, video_bytes=video_bytes, scenario_key="train-001")
+    artifact = _create_video_artifact(
+        job, video_bytes=video_bytes, scenario_key="train-001"
+    )
     expected_sha = hashlib.sha256(video_bytes).hexdigest()
 
     # Monkeypatch presigner so we can inspect exact expiry, bucketed request_date, and key
@@ -1483,9 +1526,7 @@ def test_replay_two_step_preview_confirm_video_copy_signed_url_and_withdrawal(
     published_replay = publish_resp.json()["replay"]
     replay_row = EnvHubReplay.no_workspace_objects.get(id=published_replay["id"])
 
-    expected_dest_key = (
-        f"harness-releases/env-hub/replays/{hub_version.id}/{replay_row.id}/{expected_sha}.mp4"
-    )
+    expected_dest_key = f"harness-releases/env-hub/replays/{hub_version.id}/{replay_row.id}/{expected_sha}.mp4"
     assert replay_row.media_key == expected_dest_key
     assert not replay_row.media_key.startswith(harness_storage.TRIAL_MEDIA_PREFIX)
     assert storage.objects[expected_dest_key] == video_bytes
@@ -1584,7 +1625,10 @@ def test_replay_media_ownership_prefix_and_cua_replica_restrictions(storage):
         format="json",
     )
     assert bad_prefix_resp.status_code == 400
-    assert bad_prefix_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+    assert (
+        bad_prefix_resp.json()["error"]["code"]
+        == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+    )
 
     # 2. CUA with live site -> REFUSED
     live_env_release = HarnessEnvironmentRelease.no_workspace_objects.create(
@@ -1998,7 +2042,9 @@ def test_publish_refuses_inactive_publishers_removed_quarantined_yanked_and_cros
     ):
         resp = client_a.post(EVIDENCE_URL, action_payload, format="json")
         assert resp.status_code == 403
-        assert resp.json()["error"]["code"] == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+        assert (
+            resp.json()["error"]["code"] == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+        )
 
     # Withdrawal MUST still succeed on a suspended publisher / yanked version
     withdraw_resp = client_a.post(
@@ -2033,7 +2079,10 @@ def test_publish_refuses_inactive_publishers_removed_quarantined_yanked_and_cros
         format="json",
     )
     assert erased_resp.status_code == 403
-    assert erased_resp.json()["error"]["code"] == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+    assert (
+        erased_resp.json()["error"]["code"]
+        == EvidenceErrorCode.PUBLISHER_INACTIVE.value
+    )
 
     # 3. Removed & Quarantined entries -> 403 ENTRY_NOT_PUBLISHABLE
     active_pub = _create_publisher(org_a, handle="active-state-pub")
@@ -2145,7 +2194,8 @@ def test_replay_media_fails_closed_on_unsplit_verify_of_deleted_job_and_unbound_
     )
     assert unsplit_resp.status_code == 400
     assert (
-        unsplit_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+        unsplit_resp.json()["error"]["code"]
+        == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
     )
 
     # 2. verify_of job (even if split=TRAIN!) -> refused 400 MEDIA_NOT_ALLOWED
@@ -2184,7 +2234,8 @@ def test_replay_media_fails_closed_on_unsplit_verify_of_deleted_job_and_unbound_
     )
     assert unbound_resp.status_code == 400
     assert (
-        unbound_resp.json()["error"]["code"] == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
+        unbound_resp.json()["error"]["code"]
+        == EvidenceErrorCode.MEDIA_NOT_ALLOWED.value
     )
 
     # 4. soft-deleted job -> refused 404 MEDIA_NOT_FOUND

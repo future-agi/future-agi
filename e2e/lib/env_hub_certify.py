@@ -23,7 +23,6 @@ django.setup()
 from django.conf import settings
 from django.db import close_old_connections
 from django.test import override_settings
-
 from omega_hub.services import refs as omega_refs
 from simulate.models import EnvHubVersion, HostedHarnessJob
 from simulate.models.env_hub import EnvHubCertification
@@ -202,8 +201,7 @@ def _build_suite_release_dir(
         splits_map[scenario_key] = split_name
 
     fixture_digest = (
-        "sha256:"
-        + hashlib.sha256(f"env-hub-fixture-{run_suffix}".encode("utf-8")).hexdigest()
+        "sha256:" + hashlib.sha256(f"env-hub-fixture-{run_suffix}".encode()).hexdigest()
     )
     files["proofs.json"] = json.dumps(
         {
@@ -216,9 +214,9 @@ def _build_suite_release_dir(
         },
         sort_keys=True,
     ).encode("utf-8")
-    files["provision.json"] = json.dumps(
-        {"personas": personas}, sort_keys=True
-    ).encode("utf-8")
+    files["provision.json"] = json.dumps({"personas": personas}, sort_keys=True).encode(
+        "utf-8"
+    )
     files["splits.json"] = json.dumps({"splits": splits_map}, sort_keys=True).encode(
         "utf-8"
     )

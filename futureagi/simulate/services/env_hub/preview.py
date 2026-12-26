@@ -88,9 +88,7 @@ def _require_exact_keys(
 
 
 def _validate_string_list(value: object, *, field_name: str) -> list[str]:
-    if not isinstance(value, list) or not all(
-        isinstance(item, str) for item in value
-    ):
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise PreviewValidationError(f"{field_name} must be a list of strings")
     return list(value)
 
@@ -177,8 +175,14 @@ def validate_withheld_summary(raw_summary: Mapping[str, object]) -> WithheldSumm
     _require_exact_keys(raw_summary, WITHHELD_SUMMARY_KEYS, label="withheld summary")
 
     test_tasks = raw_summary["test_tasks"]
-    if isinstance(test_tasks, bool) or not isinstance(test_tasks, int) or test_tasks < 0:
-        raise PreviewValidationError("withheld test_tasks must be a non-negative integer")
+    if (
+        isinstance(test_tasks, bool)
+        or not isinstance(test_tasks, int)
+        or test_tasks < 0
+    ):
+        raise PreviewValidationError(
+            "withheld test_tasks must be a non-negative integer"
+        )
 
     raw_kinds = raw_summary["kinds"]
     if not isinstance(raw_kinds, list) or not all(
@@ -226,9 +230,7 @@ def build_preview(raw_tasks: Iterable[Mapping[str, object]]) -> EnvPreview:
             continue
         if len(cards) >= MAX_PREVIEW_TASKS:
             break
-        projected = {
-            key: raw_task[key] for key in TASK_CARD_KEYS if key in raw_task
-        }
+        projected = {key: raw_task[key] for key in TASK_CARD_KEYS if key in raw_task}
         card = validate_task_card(projected)
         candidate = EnvPreview(tasks=[*cards, card])
         if preview_json_bytes(candidate) > MAX_PREVIEW_BYTES:

@@ -210,9 +210,7 @@ def _build_suite_release_dir(
         proofs_doc = {
             "runtime": {
                 "engine": harness_releases.ENV_PACKAGE_PROOF_ENGINE,
-                "scenarios": {
-                    key: {"holds": parity_matched} for key, _ in scenarios
-                },
+                "scenarios": {key: {"holds": parity_matched} for key, _ in scenarios},
             }
         }
     elif proof_kind == "postgres":
@@ -235,12 +233,12 @@ def _build_suite_release_dir(
         raise ValueError(f"Unsupported proof_kind: {proof_kind}")
 
     files["proofs.json"] = json.dumps(proofs_doc, sort_keys=True).encode("utf-8")
-    files["provision.json"] = json.dumps(
-        {"personas": personas}, sort_keys=True
-    ).encode("utf-8")
-    files["splits.json"] = json.dumps(
-        {"splits": splits_map}, sort_keys=True
-    ).encode("utf-8")
+    files["provision.json"] = json.dumps({"personas": personas}, sort_keys=True).encode(
+        "utf-8"
+    )
+    files["splits.json"] = json.dumps({"splits": splits_map}, sort_keys=True).encode(
+        "utf-8"
+    )
 
     fields: dict[str, Any] = {
         "schema_version": harness_releases.SUITE_RELEASE_SCHEMA,
@@ -318,9 +316,7 @@ def _certificate_document(
                 else str(version.packaging_kind)
             ),
             "digest": (
-                package_digest
-                if package_digest is not None
-                else version.package_digest
+                package_digest if package_digest is not None else version.package_digest
             ),
         },
         "status": status,
@@ -421,9 +417,7 @@ def _build_complete_output(
     resolved_preview = (
         dict(preview_doc)
         if preview_doc is not None
-        else _valid_preview(
-            tuple(key for key, split in scenarios if split == "train")
-        )
+        else _valid_preview(tuple(key for key, split in scenarios if split == "train"))
     )
     if write_preview_file:
         (output_dir / "preview.json").write_text(
@@ -515,9 +509,12 @@ def _create_pending_version(
         {"alk-env.toml": f'name = "@{publisher.handle}/{entry.name}"\n'.encode()}
     )
     archive_sha = "sha256:" + hashlib.sha256(archive).hexdigest()
-    package_digest = "sha256:" + hashlib.sha256(
-        f"{publisher.handle}/{entry.name}@{version_str}:{uuid.uuid4().hex}".encode()
-    ).hexdigest()
+    package_digest = (
+        "sha256:"
+        + hashlib.sha256(
+            f"{publisher.handle}/{entry.name}@{version_str}:{uuid.uuid4().hex}".encode()
+        ).hexdigest()
+    )
     object_key = (
         f"harness-releases/{organization.id}/env-hub-packages/"
         f"{package_digest.removeprefix('sha256:')}.tar.gz"
@@ -552,18 +549,27 @@ def _create_pending_version(
     )
 
 
-def _create_system_ready_suite(release_archives: dict[str, bytes]) -> HarnessSuiteRelease:
+def _create_system_ready_suite(
+    release_archives: dict[str, bytes],
+) -> HarnessSuiteRelease:
     """Create one genuine system ready suite (organization=None) so ready_suites() is non-empty."""
-    env_digest = "sha256:" + hashlib.sha256(
-        f"ready-env-{uuid.uuid4().hex}".encode()
-    ).hexdigest()
-    suite_digest = "sha256:" + hashlib.sha256(
-        f"ready-suite-{uuid.uuid4().hex}".encode()
-    ).hexdigest()
+    env_digest = (
+        "sha256:" + hashlib.sha256(f"ready-env-{uuid.uuid4().hex}".encode()).hexdigest()
+    )
+    suite_digest = (
+        "sha256:"
+        + hashlib.sha256(f"ready-suite-{uuid.uuid4().hex}".encode()).hexdigest()
+    )
     env_key = f"harness-releases/system/environment/{env_digest.removeprefix('sha256:')}.tar.gz"
-    suite_key = f"harness-releases/system/suite/{suite_digest.removeprefix('sha256:')}.tar.gz"
+    suite_key = (
+        f"harness-releases/system/suite/{suite_digest.removeprefix('sha256:')}.tar.gz"
+    )
     scenarios = [
-        {"key": f"t{index:02d}", "origin": "authored", "path": f"scenarios/t{index:02d}"}
+        {
+            "key": f"t{index:02d}",
+            "origin": "authored",
+            "path": f"scenarios/t{index:02d}",
+        }
         for index in range(20)
     ]
     release_archives[env_key] = _archive_bytes({"release.json": b"{}"})
@@ -957,7 +963,10 @@ def test_missing_release_bytes_refused_even_when_certificate_lists_digests(
     )
 
     assert settled.state == HostedHarnessJob.State.FAILED
-    assert settled.failure["code"] == CertificationErrorCode.RELEASE_ARTIFACTS_MISSING.value
+    assert (
+        settled.failure["code"]
+        == CertificationErrorCode.RELEASE_ARTIFACTS_MISSING.value
+    )
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.REJECTED.value
     assert version.certified_at is None
@@ -972,7 +981,16 @@ def test_missing_release_bytes_refused_even_when_certificate_lists_digests(
     ALK_E2B_TEMPLATE_REFERENCE=TEMPLATE_REFERENCE,
     ALK_E2B_TEMPLATE_BUILD_ID=TEMPLATE_BUILD_ID,
 )
-@pytest.mark.parametrize("tamper_target", ["environment_digest", "suite_digest", "public_suite_digest", "env_file_bytes", "suite_file_bytes"])
+@pytest.mark.parametrize(
+    "tamper_target",
+    [
+        "environment_digest",
+        "suite_digest",
+        "public_suite_digest",
+        "env_file_bytes",
+        "suite_file_bytes",
+    ],
+)
 def test_tampered_digest_or_release_bytes_refused(
     org_and_workspace,
     release_archives,
@@ -1019,7 +1037,9 @@ def test_tampered_digest_or_release_bytes_refused(
     )
 
     assert settled.state == HostedHarnessJob.State.FAILED
-    assert settled.failure["code"] == CertificationErrorCode.RELEASE_DIGEST_MISMATCH.value
+    assert (
+        settled.failure["code"] == CertificationErrorCode.RELEASE_DIGEST_MISMATCH.value
+    )
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.REJECTED.value
     assert version.certified_at is None
@@ -1065,7 +1085,10 @@ def test_public_suite_wrong_derived_from_or_parent_set_is_refused(
         job_a, output_a, exit_code=CertifierExitCode.CERTIFIED
     )
     assert settled_a.state == HostedHarnessJob.State.FAILED
-    assert settled_a.failure["code"] == CertificationErrorCode.RELEASE_LINEAGE_INVALID.value
+    assert (
+        settled_a.failure["code"]
+        == CertificationErrorCode.RELEASE_LINEAGE_INVALID.value
+    )
     assert not HarnessEnvironmentRelease.no_workspace_objects.filter(
         digest=env_a["digest"]
     ).exists()
@@ -1093,7 +1116,10 @@ def test_public_suite_wrong_derived_from_or_parent_set_is_refused(
         job_b, output_b, exit_code=CertifierExitCode.CERTIFIED
     )
     assert settled_b.state == HostedHarnessJob.State.FAILED
-    assert settled_b.failure["code"] == CertificationErrorCode.RELEASE_LINEAGE_INVALID.value
+    assert (
+        settled_b.failure["code"]
+        == CertificationErrorCode.RELEASE_LINEAGE_INVALID.value
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1199,7 +1225,9 @@ def test_missing_expected_template_fails_closed(
     )
 
     assert settled.state == HostedHarnessJob.State.FAILED
-    assert settled.failure["code"] == CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value
+    assert (
+        settled.failure["code"] == CertificationErrorCode.RESULT_TEMPLATE_MISMATCH.value
+    )
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.REJECTED.value
 
@@ -1280,7 +1308,10 @@ def test_invalid_or_leaking_preview_refused(
                 for index in range(40)
             ]
         }
-        assert preview_service.preview_json_bytes(preview_doc) > preview_service.MAX_PREVIEW_BYTES
+        assert (
+            preview_service.preview_json_bytes(preview_doc)
+            > preview_service.MAX_PREVIEW_BYTES
+        )
     elif bad_preview_case == "held_out_task_id_masquerading_as_train":
         preview_doc["tasks"][0]["id"] = "test-000"
 
@@ -1322,12 +1353,27 @@ def test_invalid_or_leaking_preview_refused(
 @pytest.mark.parametrize(
     "env_source,suite_source,public_suite_source,proof_kind",
     [
-        ("public_benchmark", "env_package", "env_package", "env_package_contrast_parity"),
+        (
+            "public_benchmark",
+            "env_package",
+            "env_package",
+            "env_package_contrast_parity",
+        ),
         ("env_package", "public_benchmark", "env_package", "benchmark_grader"),
-        ("public_benchmark", "public_benchmark", "public_benchmark", "benchmark_grader"),
+        (
+            "public_benchmark",
+            "public_benchmark",
+            "public_benchmark",
+            "benchmark_grader",
+        ),
         (None, "env_package", "env_package", "postgres"),
         ("env_package", "custom_source", "env_package", "postgres"),
-        ("env_package", "env_package", "public_benchmark", "env_package_contrast_parity"),
+        (
+            "env_package",
+            "env_package",
+            "public_benchmark",
+            "env_package_contrast_parity",
+        ),
     ],
 )
 def test_non_env_package_source_refused(
@@ -1364,7 +1410,9 @@ def test_non_env_package_source_refused(
     )
 
     assert settled.state == HostedHarnessJob.State.FAILED
-    assert settled.failure["code"] == CertificationErrorCode.RELEASE_SOURCE_INVALID.value
+    assert (
+        settled.failure["code"] == CertificationErrorCode.RELEASE_SOURCE_INVALID.value
+    )
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.REJECTED.value
     assert version.certified_at is None
@@ -1676,9 +1724,7 @@ def test_repeating_completion_is_idempotent_and_changes_nothing(
     output_dir = tmp_path / "idempotent"
     _build_complete_output(output_dir, version)
 
-    first = complete_env_hub_job(
-        job, output_dir, exit_code=CertifierExitCode.CERTIFIED
-    )
+    first = complete_env_hub_job(job, output_dir, exit_code=CertifierExitCode.CERTIFIED)
     version.refresh_from_db()
     first_snapshot = (
         first.state,
@@ -1796,7 +1842,9 @@ def test_flag_off_and_blocked_release_digest_refuse_certification(
         job_blocked, output_blocked, exit_code=CertifierExitCode.CERTIFIED
     )
     assert settled_blocked.state == HostedHarnessJob.State.FAILED
-    assert settled_blocked.failure["code"] == CertificationErrorCode.RELEASE_BLOCKED.value
+    assert (
+        settled_blocked.failure["code"] == CertificationErrorCode.RELEASE_BLOCKED.value
+    )
     assert not HarnessEnvironmentRelease.no_workspace_objects.filter(
         digest=env_blocked["digest"]
     ).exists()

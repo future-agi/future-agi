@@ -588,16 +588,10 @@ def _split_counts_from_suite(
     manifest = (
         suite_release.manifest if isinstance(suite_release.manifest, Mapping) else {}
     )
-    metadata = (
-        manifest.get("metadata")
-        if isinstance(manifest.get("metadata"), Mapping)
-        else {}
-    )
-    catalogue = (
-        metadata.get("catalogue")
-        if isinstance(metadata.get("catalogue"), Mapping)
-        else {}
-    )
+    raw_metadata = manifest.get("metadata")
+    metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
+    raw_catalogue = metadata.get("catalogue")
+    catalogue = raw_catalogue if isinstance(raw_catalogue, Mapping) else {}
     for candidate in (
         manifest.get("split_counts"),
         metadata.get("split_counts"),
@@ -1473,7 +1467,11 @@ def _has_zero_train_tasks(version: EnvHubVersion) -> bool:
     if not isinstance(splits, Mapping) or "train" not in splits:
         return False
     raw_train = splits.get("train")
-    return not isinstance(raw_train, bool) and isinstance(raw_train, int) and raw_train == 0
+    return (
+        not isinstance(raw_train, bool)
+        and isinstance(raw_train, int)
+        and raw_train == 0
+    )
 
 
 def pull_version(
@@ -1609,9 +1607,7 @@ def _safe_extract_tar_gz(archive_bytes: bytes, destination: Path) -> None:
             target.write_bytes(extracted.read())
 
 
-def _org_release_object_key(
-    organization: Organization, kind: str, digest: str
-) -> str:
+def _org_release_object_key(organization: Organization, kind: str, digest: str) -> str:
     if not _SHA256_DIGEST_RE.fullmatch(digest):
         raise EnvHubPublishError(
             PublishErrorCode.RELEASE_UNAVAILABLE,
@@ -1628,7 +1624,9 @@ def _verify_archive_manifest(
     directory: Path, manifest_filename: str, expected_digest: str
 ) -> dict[str, Any]:
     try:
-        manifest = json.loads((directory / manifest_filename).read_text(encoding="utf-8"))
+        manifest = json.loads(
+            (directory / manifest_filename).read_text(encoding="utf-8")
+        )
     except (OSError, ValueError) as exc:
         raise EnvHubPublishError(
             PublishErrorCode.RELEASE_UNAVAILABLE,
@@ -1945,7 +1943,9 @@ def _register_fork_release_pair(
                 status_code=422,
             )
         if env_was_deleted:
-            harness_releases.upload_release_archive(registered_env.object_key, env_bytes)
+            harness_releases.upload_release_archive(
+                registered_env.object_key, env_bytes
+            )
         if suite_was_deleted:
             if registered_suite.environment_id != registered_env.id:
                 registered_suite.environment = registered_env
@@ -2034,7 +2034,9 @@ def _public_suite_train_count(
     public_suite: HarnessSuiteRelease,
     source_version: EnvHubVersion,
 ) -> int:
-    manifest = public_suite.manifest if isinstance(public_suite.manifest, Mapping) else {}
+    manifest = (
+        public_suite.manifest if isinstance(public_suite.manifest, Mapping) else {}
+    )
     scenarios = manifest.get("scenarios")
     if isinstance(scenarios, list):
         return len(scenarios)
@@ -2127,7 +2129,8 @@ def fork_version(
             if isinstance(existing_fork.certification_report, Mapping)
             else {}
         )
-        fork_meta = report.get("fork") if isinstance(report.get("fork"), Mapping) else {}
+        raw_fork = report.get("fork")
+        fork_meta = raw_fork if isinstance(raw_fork, Mapping) else {}
         if fork_meta.get("request_fingerprint") != fingerprint:
             raise EnvHubPublishError(
                 PublishErrorCode.IDEMPOTENCY_CONFLICT,
@@ -2233,7 +2236,11 @@ def fork_version(
     )
     assert fork_suite_release is not None
 
-    resolved_title = (title.strip() if isinstance(title, str) and title.strip() else source_entry.title)[:120]
+    resolved_title = (
+        title.strip()
+        if isinstance(title, str) and title.strip()
+        else source_entry.title
+    )[:120]
     existing_entry = (
         EnvHubEntry.all_objects.select_for_update(of=("self",))
         .filter(publisher=target_publisher, name=resolved_name)
@@ -2400,7 +2407,9 @@ def yank_hub_version(
             status_code=410,
         )
 
-    version_qs = EnvHubVersion.no_workspace_objects.select_for_update(of=("self",)).filter(
+    version_qs = EnvHubVersion.no_workspace_objects.select_for_update(
+        of=("self",)
+    ).filter(
         entry=locked_entry,
         deleted=False,
     )
@@ -2534,9 +2543,7 @@ def _block_version_digests(
         else None
     )
 
-    need_pkg = bool(
-        package_digest and not blocklist.is_blocked(digest=package_digest)
-    )
+    need_pkg = bool(package_digest and not blocklist.is_blocked(digest=package_digest))
     need_archive = bool(
         archive_hex and not blocklist.is_blocked(bundle_sha256=archive_hex)
     )

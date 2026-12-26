@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 from django.utils import timezone
@@ -67,9 +67,7 @@ CATALOG_SCHEMA_PATH = (
 )
 DEFAULT_APP_BASE_URL = "https://app.futureagi.com"
 
-_NOTICE_STATUSES = frozenset(
-    {EnvHubEntryStatus.QUARANTINED, EnvHubEntryStatus.REMOVED}
-)
+_NOTICE_STATUSES = frozenset({EnvHubEntryStatus.QUARANTINED, EnvHubEntryStatus.REMOVED})
 _RFC3339_DATETIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
 )
@@ -79,7 +77,7 @@ _SOLUTION_GLOB_TOKENS = frozenset(
     {"solution", "solutions", "reference", "references", "answer", "answers"}
 )
 _HELD_OUT_GLOB_TOKENS = frozenset({"held", "heldout", "test", "tests", "eval"})
-_SPLIT_COUNT_KEYS = ("train", "test")
+_SPLIT_COUNT_KEYS: tuple[Literal["train", "test"], ...] = ("train", "test")
 _DEFAULT_NOTICE_VERSION = "0.0.0"
 
 
@@ -226,7 +224,8 @@ def _build_format_checker() -> FormatChecker:
 @functools.lru_cache(maxsize=1)
 def load_catalog_schema() -> dict[str, Any]:
     """Load the in-repo copy of `env-catalog.v1.schema.json`."""
-    return json.loads(CATALOG_SCHEMA_PATH.read_text(encoding="utf-8"))
+    schema: dict[str, Any] = json.loads(CATALOG_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return schema
 
 
 @functools.lru_cache(maxsize=1)
@@ -251,7 +250,9 @@ def _entry_validator() -> Draft202012Validator:
     )
 
 
-def _format_validation_error(validator: Draft202012Validator, instance: object) -> str | None:
+def _format_validation_error(
+    validator: Draft202012Validator, instance: object
+) -> str | None:
     errors = sorted(validator.iter_errors(instance), key=lambda err: list(err.path))
     if not errors:
         return None
@@ -302,7 +303,9 @@ def _safe_https_url(raw_url: object) -> str | None:
     cleaned = raw_url.strip()
     if not cleaned or len(cleaned) > 1024:
         return None
-    if "\\" in cleaned or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in cleaned):
+    if "\\" in cleaned or any(
+        ord(char) <= 0x20 or ord(char) == 0x7F for char in cleaned
+    ):
         return None
     parsed = urlsplit(cleaned)
     if (
@@ -509,7 +512,9 @@ def _derive_licenses(
     package_entry: CatalogLicense | None = None
     data_entries: list[CatalogLicense] = []
 
-    raw_licenses = version.data_licenses if isinstance(version.data_licenses, list) else []
+    raw_licenses = (
+        version.data_licenses if isinstance(version.data_licenses, list) else []
+    )
     for item in raw_licenses:
         if not isinstance(item, Mapping):
             continue
@@ -581,9 +586,7 @@ def _derive_withheld(
             for kind in raw_kinds:
                 if isinstance(kind, str) and kind in ALLOWED_WITHHELD_KINDS:
                     kinds.add(kind)
-    ordered_kinds = [
-        kind for kind in CANONICAL_WITHHELD_KIND_ORDER if kind in kinds
-    ]
+    ordered_kinds = [kind for kind in CANONICAL_WITHHELD_KIND_ORDER if kind in kinds]
     return CatalogWithheld(test_tasks=test_tasks, kinds=ordered_kinds)
 
 
@@ -847,12 +850,8 @@ def serialize_catalog_entry(
     publisher = entry.publisher
     ref = f"@{publisher.handle}/{entry.name}"
     suite_release, environment_release = _version_releases(version)
-    manifest_sources = manifest_sources_for_releases(
-        suite_release, environment_release
-    )
-    derived_data_source = derive_suite_data_source(
-        suite_release, environment_release
-    )
+    manifest_sources = manifest_sources_for_releases(suite_release, environment_release)
+    derived_data_source = derive_suite_data_source(suite_release, environment_release)
     data_source = (
         derived_data_source
         if derived_data_source is not None
@@ -865,9 +864,7 @@ def serialize_catalog_entry(
     )
     split_counts = _derive_split_counts(version.split_counts)
     licenses = _derive_licenses(version, publisher, manifest_sources)
-    hosting = (
-        CatalogHosting.BYO_ONLY if version.byo_only else CatalogHosting.HOSTED
-    )
+    hosting = CatalogHosting.BYO_ONLY if version.byo_only else CatalogHosting.HOSTED
     ors_name = _derive_ors_name(
         version,
         data_source=data_source,
@@ -1187,9 +1184,7 @@ def _build_structured_checks(
                 else (detail or f"Check {check_id} failed.")
             )
             raw_fix = (
-                (raw.get("fix") or raw.get("fix_hint"))
-                if raw is not None
-                else None
+                (raw.get("fix") or raw.get("fix_hint")) if raw is not None else None
             )
             fix: str | None = _resolve_fix_hint(
                 check_id=check_id,
@@ -1244,9 +1239,10 @@ def serialize_submission_status(
         if isinstance(raw_item, Mapping) and isinstance(raw_item.get("id"), str):
             cert_recorded[raw_item["id"].upper()] = raw_item
 
-    raw_sample = report.get("sample") if isinstance(report.get("sample"), Mapping) else {}
-    top_checked = _optional_non_negative_int(raw_sample.get("checked"))
-    top_total = _optional_non_negative_int(raw_sample.get("total"))
+    raw_sample = report.get("sample")
+    sample = raw_sample if isinstance(raw_sample, Mapping) else {}
+    top_checked = _optional_non_negative_int(sample.get("checked"))
+    top_total = _optional_non_negative_int(sample.get("total"))
 
     cert_state = EnvHubCertification(version.certification_status)
     in_flight = cert_state in (
@@ -1254,10 +1250,14 @@ def serialize_submission_status(
         EnvHubCertification.CERTIFYING,
     )
     default_static = (
-        SubmissionCheckStatus.WAITING if in_flight else SubmissionCheckStatus.NOT_CHECKED
+        SubmissionCheckStatus.WAITING
+        if in_flight
+        else SubmissionCheckStatus.NOT_CHECKED
     )
     default_cert = (
-        SubmissionCheckStatus.WAITING if in_flight else SubmissionCheckStatus.NOT_CHECKED
+        SubmissionCheckStatus.WAITING
+        if in_flight
+        else SubmissionCheckStatus.NOT_CHECKED
     )
 
     static_checks = _build_structured_checks(
@@ -1277,7 +1277,9 @@ def serialize_submission_status(
         top_total=top_total,
     )
 
-    raw_failure = report.get("failure") if isinstance(report.get("failure"), Mapping) else None
+    raw_failure = (
+        report.get("failure") if isinstance(report.get("failure"), Mapping) else None
+    )
     first_failed = next(
         (
             item
@@ -1287,12 +1289,20 @@ def serialize_submission_status(
         None,
     )
     failure_payload: dict[str, Any] | None = None
-    if raw_failure is not None or first_failed is not None or cert_state is EnvHubCertification.REJECTED:
+    if (
+        raw_failure is not None
+        or first_failed is not None
+        or cert_state is EnvHubCertification.REJECTED
+    ):
         failure_code = (
             str(raw_failure.get("code") or "").strip()
             if raw_failure is not None
             else ""
-        ) or (str(first_failed["code"]) if first_failed is not None else "certification_rejected")
+        ) or (
+            str(first_failed["code"])
+            if first_failed is not None
+            else "certification_rejected"
+        )
         failure_reason = (
             str(raw_failure.get("message") or raw_failure.get("reason") or "").strip()
             if raw_failure is not None
@@ -1318,7 +1328,10 @@ def serialize_submission_status(
         }
 
     public_suite_digest = ""
-    if version.public_suite_release_id is not None and version.public_suite_release is not None:
+    if (
+        version.public_suite_release_id is not None
+        and version.public_suite_release is not None
+    ):
         if not version.public_suite_release.deleted:
             public_suite_digest = version.public_suite_release.digest or ""
 
@@ -1630,9 +1643,7 @@ def serialize_moderation_result(
             if version is not None and version.yanked_at is not None
             else None
         ),
-        "yanked_reason": (
-            version.yanked_reason or "" if version is not None else ""
-        ),
+        "yanked_reason": (version.yanked_reason or "" if version is not None else ""),
         "latest_version": (
             latest_version.version if latest_version is not None else None
         ),
@@ -1702,9 +1713,7 @@ class EnvHubForbiddenErrorSerializer(ViewerReadOnlyErrorSerializer):
     code = serializers.CharField(  # type: ignore[assignment]
         required=False, allow_blank=True, allow_null=True
     )
-    detail = serializers.CharField(  # type: ignore[assignment]
-        required=False, allow_blank=True, allow_null=True
-    )
+    detail = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
 class EnvHubSubmissionCheckSerializer(serializers.Serializer):
@@ -1712,7 +1721,7 @@ class EnvHubSubmissionCheckSerializer(serializers.Serializer):
     group = serializers.ChoiceField(
         choices=tuple(group.value for group in SubmissionCheckGroup)
     )
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]
     status = serializers.ChoiceField(
         choices=tuple(item.value for item in SubmissionCheckStatus)
     )
@@ -2008,7 +2017,9 @@ class EnvHubCatalogEntrySerializer(serializers.Serializer):
 class EnvHubPublicCatalogFacetsSerializer(serializers.Serializer):
     domain = serializers.DictField(child=serializers.IntegerField())
     modality = serializers.DictField(child=serializers.IntegerField())
-    source = serializers.DictField(child=serializers.IntegerField())
+    source = serializers.DictField(  # type: ignore[assignment]
+        child=serializers.IntegerField()
+    )
     license = serializers.DictField(child=serializers.IntegerField())
     certified = serializers.DictField(child=serializers.IntegerField())
 
@@ -2113,9 +2124,7 @@ def serialize_submission(
         else list(report.get("stripped_files") or [])
     )
     resolved_warnings = (
-        list(warnings)
-        if warnings is not None
-        else list(report.get("warnings") or [])
+        list(warnings) if warnings is not None else list(report.get("warnings") or [])
     )
     payload = {
         "id": version.id,

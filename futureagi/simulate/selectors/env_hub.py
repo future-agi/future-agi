@@ -47,6 +47,7 @@ class EnvHubAuditTarget(StrEnum):
     VERSION = "env_hub_version"
     ENTRY = "env_hub_entry"
 
+
 DEFERRED_LIST_FIELDS: tuple[str, ...] = (
     "preview",
     "certification_report",

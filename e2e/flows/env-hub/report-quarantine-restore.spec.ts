@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  request as pwRequest,
   type BrowserContext,
   type Locator,
   type Page,
@@ -11,6 +10,7 @@ import {
   type Video,
 } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
+import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { provisionActor } from '../../lib/provisioning';
@@ -443,8 +443,8 @@ test(
     const reporterVideoDir = recordVideo ? testInfo.outputPath(REPORTER_VIDEO_DIR) : null;
     const maintainerVideoDir = recordVideo ? testInfo.outputPath(MAINTAINER_VIDEO_DIR) : null;
     const runSuffix = `w${testInfo.workerIndex}${Date.now().toString(36)}`.slice(0, 10);
-    const auxApiContext = await pwRequest.newContext({ baseURL: E2E.apiUrl });
-    const anonClient = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+    const auxApiContext = await newBackendRequest({ baseURL: E2E.apiUrl });
+    const anonClient = await newBackendRequest({ baseURL: E2E.apiUrl });
     let reporterContext: BrowserContext | null = null;
     let reporterVideo: Video | null = null;
     let reporterVideoPath: string | null = null;

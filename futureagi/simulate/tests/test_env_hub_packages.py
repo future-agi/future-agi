@@ -52,6 +52,8 @@ from simulate.models.env_hub import (
 from simulate.services import harness_releases
 from simulate.services.env_hub import (
     certification as env_hub_certification,
+)
+from simulate.services.env_hub import (
     packages as env_hub_packages,
 )
 from simulate.services.env_hub.certification import (
@@ -401,7 +403,9 @@ def _pack_with_lock(files: Mapping[str, bytes]) -> bytes:
     return archives.pack_archive(full_files)
 
 
-def _upload_file(archive_bytes: bytes, filename: str = "package.tar.gz") -> SimpleUploadedFile:
+def _upload_file(
+    archive_bytes: bytes, filename: str = "package.tar.gz"
+) -> SimpleUploadedFile:
     return SimpleUploadedFile(filename, archive_bytes, content_type="application/gzip")
 
 
@@ -641,7 +645,8 @@ def test_s1_refuses_python_wheel_unpacked_over_64_mib(
         files={
             "parcel_desk/__init__.py": b"",
             "parcel_desk/world.py": b"class ParcelDesk:\n    pass\n",
-            "parcel_desk/big_zeros.bin": b"\x00" * (MAX_PYTHON_WHEEL_UNPACKED_BYTES + 1024),
+            "parcel_desk/big_zeros.bin": b"\x00"
+            * (MAX_PYTHON_WHEEL_UNPACKED_BYTES + 1024),
         }
     )
     archive = archives.pack_archive(_python_wheel_files(wheel_bytes=oversized_wheel))
@@ -662,7 +667,15 @@ def test_s1_refuses_python_wheel_unpacked_over_64_mib(
 
 @pytest.mark.parametrize(
     "member_kind",
-    ["symlink", "hardlink", "char_device", "fifo", "dotdot", "absolute", "corrupt_gzip"],
+    [
+        "symlink",
+        "hardlink",
+        "char_device",
+        "fifo",
+        "dotdot",
+        "absolute",
+        "corrupt_gzip",
+    ],
 )
 def test_s2_refuses_unsafe_tar_members_and_corrupt_archives(member_kind: str) -> None:
     if member_kind == "corrupt_gzip":
@@ -839,12 +852,42 @@ def test_s3_accepts_canonical_alk_lock_and_computes_identical_digest() -> None:
 @pytest.mark.parametrize(
     ("package_license", "data_licenses", "visibility", "expected_code"),
     [
-        ("UNVERIFIED", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_UNVERIFIED),
-        ("NOASSERTION", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_UNVERIFIED),
-        ("GPL-3.0-only", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_UNVERIFIED),
-        ("CC-BY-ND-4.0", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_UNVERIFIED),
-        ("CC-BY-NC-4.0", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_BYO_ONLY),
-        ("CC-BY-NC-SA-4.0", [], EnvHubVisibility.PRIVATE, PackageErrorCode.LICENSE_BYO_ONLY),
+        (
+            "UNVERIFIED",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_UNVERIFIED,
+        ),
+        (
+            "NOASSERTION",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_UNVERIFIED,
+        ),
+        (
+            "GPL-3.0-only",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_UNVERIFIED,
+        ),
+        (
+            "CC-BY-ND-4.0",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_UNVERIFIED,
+        ),
+        (
+            "CC-BY-NC-4.0",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_BYO_ONLY,
+        ),
+        (
+            "CC-BY-NC-SA-4.0",
+            [],
+            EnvHubVisibility.PRIVATE,
+            PackageErrorCode.LICENSE_BYO_ONLY,
+        ),
         (
             "Apache-2.0",
             [
@@ -910,7 +953,9 @@ def test_s4_wheel_metadata_licence_warns_private_and_refuses_public() -> None:
         visibility=EnvHubVisibility.PRIVATE,
         check_blocklist=False,
     )
-    assert any("Custom-Unlisted-1.0" in warning for warning in private_validated.warnings)
+    assert any(
+        "Custom-Unlisted-1.0" in warning for warning in private_validated.warnings
+    )
 
     with pytest.raises(PackageValidationError) as exc_info:
         validate_package(
@@ -1010,7 +1055,9 @@ def test_s6_refuses_unmatched_or_environment_withheld_globs(
 # --- 8. S7: package_contains_agent (public only; private allows bundle_v2) --------------------
 
 
-def test_s7_public_refuses_bundle_v2_source_and_customer_source_while_private_allows() -> None:
+def test_s7_public_refuses_bundle_v2_source_and_customer_source_while_private_allows() -> (
+    None
+):
     bundle_archive = archives.pack_archive(_bundle_v2_files())
     private_result = validate_package(
         bundle_archive,
@@ -1092,7 +1139,7 @@ def test_s8_accepts_pure_python_wheel_with_hash_pinned_bundled_dependencies() ->
     dep_sha = hashlib.sha256(dep_wheel).hexdigest()
     requirements_lock = (
         f"# Pinned dependencies\nhelper-lib==2.3.1 \\\n    --hash=sha256:{dep_sha}\n"
-    ).encode("utf-8")
+    ).encode()
 
     files = _python_wheel_files(
         extra_files={
@@ -1224,7 +1271,11 @@ def test_s8_refuses_unsupported_wheels_and_lock_mismatches(failure_case: str) ->
     ("secret_path", "secret_content", "secret_value"),
     [
         (".env", b"API_KEY=plain_value\n", "plain_value"),
-        ("config/service-account.json", b'{"type":"service_account"}\n', "service_account"),
+        (
+            "config/service-account.json",
+            b'{"type":"service_account"}\n',
+            "service_account",
+        ),
         (
             "src/parcel_desk/config.py",
             b'OPENAI_KEY = "sk-proj-SuperSecretTokenValue1234567890"\n',
@@ -1278,7 +1329,7 @@ def test_s9_scans_inside_bundled_wheel_without_leaking_value() -> None:
     wheel_with_secret = _build_wheel_bytes(
         files={
             "parcel_desk/__init__.py": b"",
-            "parcel_desk/world.py": f'TOKEN = "{secret_value}"\n'.encode("utf-8"),
+            "parcel_desk/world.py": f'TOKEN = "{secret_value}"\n'.encode(),
         }
     )
     with pytest.raises(PackageValidationError) as exc_info:
@@ -1296,7 +1347,9 @@ def test_s9_scans_inside_bundled_wheel_without_leaking_value() -> None:
 
 @pytest.mark.django_db
 @override_settings(ENV_HUB_PRIVATE_PUBLISH=True)
-@pytest.mark.parametrize("block_target", ["package_digest", "archive_sha256", "release_digest"])
+@pytest.mark.parametrize(
+    "block_target", ["package_digest", "archive_sha256", "release_digest"]
+)
 def test_s10_refuses_blocked_digests_and_stores_nothing(
     org_and_workspace: tuple[Organization, Workspace],
     mock_release_storage: dict[str, bytes],
@@ -1381,7 +1434,7 @@ def test_submission_never_imports_builds_or_executes_package_code(
         "from pathlib import Path\n"
         f"Path({str(marker_file)!r}).write_text('EXECUTED', encoding='utf-8')\n"
         "raise RuntimeError('Package code must never execute during submission')\n"
-    ).encode("utf-8")
+    ).encode()
 
     wheel_bytes = _build_wheel_bytes(
         dist_name=unique_pkg,
@@ -1414,7 +1467,9 @@ def test_submission_never_imports_builds_or_executes_package_code(
     archive = archives.pack_archive(files)
 
     def _forbid_exec(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("Subprocess or shell execution is forbidden during submission")
+        raise AssertionError(
+            "Subprocess or shell execution is forbidden during submission"
+        )
 
     monkeypatch.setattr(subprocess, "run", _forbid_exec)
     monkeypatch.setattr(subprocess, "Popen", _forbid_exec)
@@ -1464,7 +1519,9 @@ def test_org_api_key_and_session_submit_and_store_under_harness_releases(
     assert v1.entry.owner_org_id == organization.id
     assert v1.entry.owner_workspace_id == workspace.id
 
-    api_key_client = _create_org_api_key_client(organization, workspace, key_type="user")
+    api_key_client = _create_org_api_key_client(
+        organization, workspace, key_type="user"
+    )
     key_archive = _pack_with_lock(_python_wheel_files(version="1.1.0"))
     key_resp = api_key_client.post(
         SUBMISSIONS_URL,
@@ -1917,8 +1974,10 @@ def test_base_fork_sets_parent_version_and_hides_other_tenants(
         format="multipart",
     )
     assert cross_resp.status_code == missing_resp.status_code == 422
-    assert cross_resp.json()["code"] == missing_resp.json()["code"] == (
-        PackageErrorCode.BASE_VERSION_NOT_FOUND.value
+    assert (
+        cross_resp.json()["code"]
+        == missing_resp.json()["code"]
+        == (PackageErrorCode.BASE_VERSION_NOT_FOUND.value)
     )
     assert cross_resp.json()["message"] == missing_resp.json()["message"]
 

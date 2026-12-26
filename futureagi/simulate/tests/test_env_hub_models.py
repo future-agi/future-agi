@@ -451,7 +451,9 @@ def test_release_fks_set_null_while_keeping_digests(
 
 
 def test_publisher_protect_and_version_set_null_relations(public_entry, publisher):
-    parent = EnvHubVersion.objects.create(**_version_kwargs(public_entry, version="1.0.0"))
+    parent = EnvHubVersion.objects.create(
+        **_version_kwargs(public_entry, version="1.0.0")
+    )
     fork = EnvHubVersion.objects.create(
         **_version_kwargs(public_entry, version="1.1.0", parent_version=parent)
     )
@@ -766,9 +768,7 @@ def test_replay_set_null_on_session_and_published_by_and_cascade_on_version(
 
 def test_evidence_migration_has_no_runpython_and_single_leaf():
     loader = MigrationLoader(None, ignore_no_migrations=True)
-    assert loader.graph.leaf_nodes("simulate") == [
-        ("simulate", "0221_env_hub_review")
-    ]
+    assert loader.graph.leaf_nodes("simulate") == [("simulate", "0221_env_hub_review")]
 
     migration = loader.disk_migrations[("simulate", "0220_env_hub_evidence")]
     assert ("simulate", "0219_env_hub_registry") in migration.dependencies

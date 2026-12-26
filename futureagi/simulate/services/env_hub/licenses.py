@@ -72,9 +72,7 @@ class LicenseDecision:
     def allows_visibility(self, visibility: EnvHubVisibility) -> bool:
         if visibility == EnvHubVisibility.PUBLIC:
             return self.allowed_public
-        if visibility == EnvHubVisibility.PRIVATE:
-            return self.allowed_private
-        return False
+        return visibility == EnvHubVisibility.PRIVATE and self.allowed_private
 
     def error_for_visibility(
         self, visibility: EnvHubVisibility
@@ -158,7 +156,9 @@ LICENSE_TABLE: Mapping[str, LicenseRule] = MappingProxyType(
         KnownLicenseSpdx.ODBL_1_0.value: _CLASS_RULES[LicenseClass.SHARE_ALIKE],
         KnownLicenseSpdx.PROPRIETARY.value: _CLASS_RULES[LicenseClass.PROPRIETARY],
         KnownLicenseSpdx.CC_BY_NC_4_0.value: _CLASS_RULES[LicenseClass.NON_COMMERCIAL],
-        KnownLicenseSpdx.CC_BY_NC_SA_4_0.value: _CLASS_RULES[LicenseClass.NON_COMMERCIAL],
+        KnownLicenseSpdx.CC_BY_NC_SA_4_0.value: _CLASS_RULES[
+            LicenseClass.NON_COMMERCIAL
+        ],
         KnownLicenseSpdx.CC_BY_ND_4_0.value: _CLASS_RULES[LicenseClass.NO_DERIVATIVES],
     }
 )
@@ -166,7 +166,7 @@ LICENSE_TABLE: Mapping[str, LicenseRule] = MappingProxyType(
 _DATA_SPDX_KEY = "spdx"
 
 
-def classify_license(spdx: str) -> LicenseRule:
+def classify_license(spdx: object) -> LicenseRule:
     """Return the closed-table rule for an exact SPDX identifier, failing closed."""
     if not isinstance(spdx, str):
         return _UNKNOWN_RULE
@@ -174,7 +174,7 @@ def classify_license(spdx: str) -> LicenseRule:
 
 
 def extract_data_license_spdx(
-    data_licenses: Iterable[str | Mapping[str, object]],
+    data_licenses: Iterable[object],
 ) -> tuple[str, ...]:
     """Normalize string or dict data-licence entries into SPDX identifiers."""
     if isinstance(data_licenses, (str, bytes)):

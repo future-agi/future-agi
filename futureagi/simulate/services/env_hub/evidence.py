@@ -666,9 +666,7 @@ def _extract_evaluation_trials(evaluation: RlEvaluation) -> EvaluationTrialSumma
     outcomes: list[TrialOutcome] = []
     ungraded_counts: dict[str, int] = {}
     harnesses = [
-        str(item).strip()
-        for item in (evaluation.harnesses or [])
-        if str(item).strip()
+        str(item).strip() for item in (evaluation.harnesses or []) if str(item).strip()
     ]
     per_task_trials = (
         int(evaluation.trials or 0) * max(1, len(harnesses))
@@ -764,7 +762,7 @@ def _extract_evaluation_trials(evaluation: RlEvaluation) -> EvaluationTrialSumma
                 continue
 
             call_metadata = getattr(execution.call_execution, "call_metadata", None)
-            reward_value, code = rl_runs.receipt_reward(
+            reward_value, reward_code = rl_runs.receipt_reward(
                 receipt,
                 run=run,
                 call_metadata=call_metadata,
@@ -779,7 +777,7 @@ def _extract_evaluation_trials(evaluation: RlEvaluation) -> EvaluationTrialSumma
                     )
                 )
             else:
-                resolved_code = (code or "").strip() or "not_graded"
+                resolved_code = (reward_code or "").strip() or "not_graded"
                 outcomes.append(
                     TrialOutcome(
                         task=task_key,
@@ -873,10 +871,7 @@ def scan_for_secrets(payload: Any) -> list[dict[str, str]]:
     _, top_marks = call_evidence._masked(payload)
     if top_marks and not findings:
         findings.add(("<root>", SecretFindingRule.MASKED_SECRET.value))
-    return [
-        {"path": path or "<root>", "rule": rule}
-        for path, rule in sorted(findings)
-    ]
+    return [{"path": path or "<root>", "rule": rule} for path, rule in sorted(findings)]
 
 
 def _redact_secrets_deep(value: Any) -> Any:
@@ -967,7 +962,9 @@ def _validate_eval_card_metadata(
                 )
             links[key.strip()] = safe_url
 
-    if scan_for_secrets({"model_label": model_label, "authors": authors, "links": links}):
+    if scan_for_secrets(
+        {"model_label": model_label, "authors": authors, "links": links}
+    ):
         raise EvidenceError(
             EvidenceErrorCode.INVALID_REQUEST,
             "Card metadata must not contain credentials or tokens.",
@@ -1127,9 +1124,7 @@ def build_eval_card_document(
     publisher = version.entry.publisher
     entry = version.entry
     harnesses = [
-        str(item).strip()
-        for item in (evaluation.harnesses or [])
-        if str(item).strip()
+        str(item).strip() for item in (evaluation.harnesses or []) if str(item).strip()
     ]
     harness_text = ", ".join(harnesses)
     grading_text = (
@@ -1150,8 +1145,8 @@ def build_eval_card_document(
         if version.answer_exposure == EnvHubAnswerExposure.PUBLIC_UPSTREAM
         else PublicExposure.HELD_OUT_PRIVATE.value
     )
-    card_date = (evaluation.ended_at or timezone.now()).astimezone(UTC).strftime(
-        "%Y-%m-%d"
+    card_date = (
+        (evaluation.ended_at or timezone.now()).astimezone(UTC).strftime("%Y-%m-%d")
     )
 
     model_row = {
@@ -1220,7 +1215,9 @@ def publish_eval_card(
         forbidden_client_keys=_FORBIDDEN_EVAL_CARD_CLIENT_KEYS,
     )
     version_id = _parse_uuid(payload.get("version_id"), field_name="version_id")
-    evaluation_id = _parse_uuid(payload.get("evaluation_id"), field_name="evaluation_id")
+    evaluation_id = _parse_uuid(
+        payload.get("evaluation_id"), field_name="evaluation_id"
+    )
     baseline_card_id = (
         _parse_uuid(payload.get("baseline_card_id"), field_name="baseline_card_id")
         if payload.get("baseline_card_id") is not None
@@ -1403,7 +1400,9 @@ def rank_eval_cards(eval_cards: Sequence[EnvHubEvalCard]) -> list[dict[str, Any]
             continue
         if card.mean is None or not math.isfinite(card.mean):
             continue
-        if not _is_complete_coverage(graded=int(card.graded), planned=int(card.planned)):
+        if not _is_complete_coverage(
+            graded=int(card.graded), planned=int(card.planned)
+        ):
             continue
         doc = card.document if isinstance(card.document, Mapping) else {}
         coverage = doc.get("coverage")
@@ -1548,7 +1547,9 @@ def project_replay_document(session: RlSession) -> dict[str, Any]:
                     "index": len(steps),
                     "role": "tool",
                     "tool": tool_name,
-                    "arguments": dict(arguments) if isinstance(arguments, Mapping) else {},
+                    "arguments": dict(arguments)
+                    if isinstance(arguments, Mapping)
+                    else {},
                     "ok": bool(raw_move.get("ok")),
                     "output": output,
                     "at": str(raw_move.get("at") or ""),
@@ -1632,7 +1633,9 @@ def _surface_metadata_sources(
     return sources, is_cua
 
 
-def _has_replica_surface_metadata(source: Mapping[str, Any], *, is_payload: bool) -> bool:
+def _has_replica_surface_metadata(
+    source: Mapping[str, Any], *, is_payload: bool
+) -> bool:
     meta = (
         browser_surface.effective_surface_metadata(source)
         if is_payload

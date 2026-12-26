@@ -33,7 +33,7 @@ from accounts.authentication import (
 from accounts.services.api_key_user import MINTER_ACTS_KEY_TYPES
 from omega_hub.auth import HubTokenAuthentication
 from omega_hub.errors import HubError
-from omega_hub.models import Publisher
+from omega_hub.models import HubToken, Publisher
 from omega_hub.permissions import (
     can_act_for_publisher,
     is_hub_token,
@@ -100,11 +100,14 @@ from simulate.serializers.env_hub import (
     serialize_moderation_result,
     serialize_notice_entry,
     serialize_pull_result,
-    serialize_replay,
     serialize_review_result,
     serialize_submission,
     serialize_submission_status,
     withheld_summary_for_version,
+)
+from simulate.serializers.env_hub_evidence import (
+    EnvHubEvidenceRequestSerializer,
+    EnvHubEvidenceResponseSerializer,
 )
 from simulate.services.env_hub.evidence import (
     EvidenceError,
@@ -407,9 +410,7 @@ def _apply_list_filters(
                 certification_status=EnvHubCertification.CERTIFIED.value
             )
         else:
-            raise ValidationError(
-                {"certified": "certified must be 'true' or 'false'."}
-            )
+            raise ValidationError({"certified": "certified must be 'true' or 'false'."})
 
     return filtered
 
@@ -708,9 +709,7 @@ class EnvHubPublicEnvironmentListView(EnvHubPublicAPIView):
 
         offset = (page - 1) * page_size
         page_versions = (
-            list(sorted_queryset[offset : offset + page_size])
-            if offset < total
-            else []
+            list(sorted_queryset[offset : offset + page_size]) if offset < total else []
         )
         entries = [
             serialize_catalog_entry(version, include_preview=False)
@@ -894,9 +893,7 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
                 replay_uuid = uuid.UUID(replay_id_param)
             except ValueError as exc:
                 raise NotFound(detail=_NOT_FOUND_DETAIL) from exc
-            replay = (
-                public_replays_for_version(version).filter(id=replay_uuid).first()
-            )
+            replay = public_replays_for_version(version).filter(id=replay_uuid).first()
             if replay is None:
                 raise NotFound(detail=_NOT_FOUND_DETAIL)
             payload: dict[str, Any] = {
@@ -912,9 +909,7 @@ class EnvHubPublicEnvironmentReplaysView(EnvHubPublicAPIView):
             "schema": CATALOG_SCHEMA_ID,
             "ref": ref,
             "version": version.version,
-            "replays": [
-                serialize_public_replay(replay, now=now) for replay in replays
-            ],
+            "replays": [serialize_public_replay(replay, now=now) for replay in replays],
         }
         return _cached_json_response(request, payload)
 
@@ -1085,7 +1080,7 @@ class EnvHubSubmissionView(APIView):
                 )
             )
 
-        if is_hub_token(request):
+        if isinstance(request.auth, HubToken):
             hub_token_publisher_id = request.auth.publisher_id
             organization = None
             workspace = None
@@ -1205,7 +1200,7 @@ def _private_notice_gone_response(notice_entry: EnvHubEntry) -> Response:
 
 
 def _can_act_for_entry_publisher(request: Request, publisher: Publisher) -> bool:
-    if is_hub_token(request):
+    if isinstance(request.auth, HubToken):
         return bool(request.auth.publisher_id == publisher.pk)
     if uses_org_api_key(request) and not _is_person_bound_org_api_key(request):
         return False
@@ -1294,14 +1289,18 @@ class EnvHubSubmissionDetailView(EnvHubPrivateAPIView):
         },
     )
     def get(self, request: Request, submission_id: uuid.UUID) -> Response:
-        if is_hub_token(request):
+        if isinstance(request.auth, HubToken):
             organization = request.auth.publisher.owner_org
             workspace = None
         else:
             organization, workspace = request_scope(request)
 
-        public_publish_enabled = bool(getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False))
-        caller_is_maintainer = public_publish_enabled and _is_session_maintainer(request)
+        public_publish_enabled = bool(
+            getattr(settings, "ENV_HUB_PUBLIC_PUBLISH", False)
+        )
+        caller_is_maintainer = public_publish_enabled and _is_session_maintainer(
+            request
+        )
         bound_org_id = scoped_org_id(request)
 
         version = submission_for_organization(submission_id, organization, workspace)
@@ -1982,6 +1981,15 @@ class EnvHubEvidenceView(APIView):
             )
         return super().handle_exception(exc)
 
+    # Not strict: the evidence service refuses bad input with its own error codes.
+    @validated_request(
+        request_serializer=EnvHubEvidenceRequestSerializer,
+        responses={
+            200: EnvHubEvidenceResponseSerializer,
+            201: EnvHubEvidenceResponseSerializer,
+        },
+        strict_request_validation=False,
+    )
     def post(self, request: Request) -> Response:
         if uses_org_api_key(request):
             return Response(
@@ -1996,7 +2004,7 @@ class EnvHubEvidenceView(APIView):
             )
 
         hub_token_publisher_id = (
-            request.auth.publisher_id if is_hub_token(request) else None
+            request.auth.publisher_id if isinstance(request.auth, HubToken) else None
         )
         try:
             response_body, status_code = dispatch_evidence_action(

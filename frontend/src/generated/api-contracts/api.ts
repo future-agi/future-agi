@@ -811,6 +811,8 @@ import type {
   EndpointCreateRequestApi,
   EndpointUpdateRequestApi,
   EnterpriseHeartbeatResponseApi,
+  EnvHubEvidenceRequestApi,
+  EnvHubEvidenceResponseApi,
   EnvHubForbiddenErrorApi,
   EnvHubForkRequestApi,
   EnvHubForkResponseApi,
@@ -132846,6 +132848,58 @@ export const simulateApiHubEnvironmentsPullCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(envHubPullRequestApi),
+    },
+  );
+};
+
+export type simulateApiHubEvidenceCreateResponse200 = {
+  data: EnvHubEvidenceResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEvidenceCreateResponse201 = {
+  data: EnvHubEvidenceResponseApi;
+  status: 201;
+};
+
+export type simulateApiHubEvidenceCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 201>;
+};
+
+export type simulateApiHubEvidenceCreateResponseSuccess = (
+  | simulateApiHubEvidenceCreateResponse200
+  | simulateApiHubEvidenceCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiHubEvidenceCreateResponseError =
+  simulateApiHubEvidenceCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHubEvidenceCreateResponse =
+  | simulateApiHubEvidenceCreateResponseSuccess
+  | simulateApiHubEvidenceCreateResponseError;
+
+export const getSimulateApiHubEvidenceCreateUrl = () => {
+  return `/simulate/api/hub/evidence/`;
+};
+
+/**
+ * POST /simulate/api/hub/evidence/ — publish, preview, and withdraw Hub evidence.
+ */
+export const simulateApiHubEvidenceCreate = async (
+  envHubEvidenceRequestApi: EnvHubEvidenceRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHubEvidenceCreateResponse> => {
+  return apiMutator<simulateApiHubEvidenceCreateResponse>(
+    getSimulateApiHubEvidenceCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(envHubEvidenceRequestApi),
     },
   );
 };

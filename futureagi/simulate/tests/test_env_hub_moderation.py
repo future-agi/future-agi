@@ -168,7 +168,9 @@ def presign_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, timedelta]]:
 
     def _fake_presign(key: str, *, expires: timedelta = timedelta(seconds=600)) -> str:
         calls.append((key, expires))
-        return f"https://signed.storage.test/{key}?expires={int(expires.total_seconds())}"
+        return (
+            f"https://signed.storage.test/{key}?expires={int(expires.total_seconds())}"
+        )
 
     monkeypatch.setattr(harness_storage, "presigned_private_url", _fake_presign)
     return calls
@@ -279,12 +281,18 @@ def _create_community_version(
     env_digest = (
         environment_release.digest
         if environment_release is not None
-        else (_digest(f"env:{publisher.handle}:{name}:{version}") if is_certified else "")
+        else (
+            _digest(f"env:{publisher.handle}:{name}:{version}") if is_certified else ""
+        )
     )
     suite_digest = (
         suite_release.digest
         if suite_release is not None
-        else (_digest(f"suite:{publisher.handle}:{name}:{version}") if is_certified else "")
+        else (
+            _digest(f"suite:{publisher.handle}:{name}:{version}")
+            if is_certified
+            else ""
+        )
     )
     ver = EnvHubVersion.no_workspace_objects.create(
         entry=entry,
@@ -616,9 +624,7 @@ def test_review_auth_approve_reject_and_maintainer_submission_status(
         )
 
         # Maintainer session bound to a different org (SAML org scope) -> 403
-        with patch(
-            "simulate.views.env_hub.scoped_org_id", return_value=other_org.id
-        ):
+        with patch("simulate.views.env_hub.scoped_org_id", return_value=other_org.id):
             assert (
                 maint_client.post(
                     _review_url(ver_approve.id),
@@ -816,9 +822,18 @@ def test_quarantine_and_restore_lifecycle_and_no_private_note_leak(
             ws_level=Level.WORKSPACE_ADMIN,
             prefix="quar-nonmaint",
         )
-        assert entry_for_maintainer_moderation("quarauthor", "quar-env", regular_user) is None
-        assert entry_for_maintainer_moderation("quarauthor", "quar-private", maint_user) is None
-        assert entry_for_maintainer_moderation("quarauthor", "quar-env", maint_user) == entry
+        assert (
+            entry_for_maintainer_moderation("quarauthor", "quar-env", regular_user)
+            is None
+        )
+        assert (
+            entry_for_maintainer_moderation("quarauthor", "quar-private", maint_user)
+            is None
+        )
+        assert (
+            entry_for_maintainer_moderation("quarauthor", "quar-env", maint_user)
+            == entry
+        )
 
         # Non-maintainer, org API key, Hub token all get 403; invalid category gets 400
         assert (
@@ -993,9 +1008,9 @@ def test_quarantine_and_restore_lifecycle_and_no_private_note_leak(
         )
         assert [
             item["hub_ref"]
-            for item in caller_client.get(
-                CATALOGUE_URL, {"source": "community"}
-            ).data["results"]
+            for item in caller_client.get(CATALOGUE_URL, {"source": "community"}).data[
+                "results"
+            ]
         ] == ["@quarauthor/quar-env"]
         assert AuditEvent.objects.filter(
             action=EnvHubAuditAction.ENTRY_RESTORED.value,
@@ -1011,8 +1026,7 @@ def test_quarantine_and_restore_lifecycle_and_no_private_note_leak(
         )
         assert already_listed.status_code == status.HTTP_409_CONFLICT
         assert (
-            already_listed.json()["code"]
-            == PublishErrorCode.ENTRY_ALREADY_LISTED.value
+            already_listed.json()["code"] == PublishErrorCode.ENTRY_ALREADY_LISTED.value
         )
 
 
@@ -1027,7 +1041,7 @@ def test_flow_b13_remove_blocks_all_digests_returns_410_and_refuses_reupload(
     maint_org, maint_ws = _create_org_and_workspace("RemMaint")
     author_org, author_ws = _create_org_and_workspace("RemAuthor")
     caller_org, caller_ws = _create_org_and_workspace("RemCaller")
-    author_pub = _create_publisher(author_org, handle="remauthor")
+    _create_publisher(author_org, handle="remauthor")
     _create_publisher(caller_org, handle="remcaller")
 
     with override_settings(
@@ -1098,9 +1112,7 @@ def test_flow_b13_remove_blocks_all_digests_returns_410_and_refuses_reupload(
         )
         assert approve_resp.status_code == status.HTTP_200_OK
         assert (
-            anon_client.get(
-                f"{PUBLIC_BASE_URL}remauthor/takedown-world/"
-            ).status_code
+            anon_client.get(f"{PUBLIC_BASE_URL}remauthor/takedown-world/").status_code
             == status.HTTP_200_OK
         )
 
