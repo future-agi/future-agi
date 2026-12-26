@@ -124,15 +124,23 @@ def short_title(value) -> str:
     return " ".join(words) if 0 < len(words) <= SHORT_TITLE_WORDS else ""
 
 
+# Where a sentence of an action written as plain text ends and the next starts:
+# not after "e.g.", "i.e.", "vs." or an initial ("U.S.").
+_NEXT_FIX = re.compile(
+    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\b[A-Z]\.)\s+(?=[A-Z])"
+)
+
+
 def action_text(action, said: str) -> str:
-    """A finding's action in words: its fixes, each a sentence that ends with
-    the examples that call for it ("Check sources (#2, #5)."), so that the check
-    of the examples can tell whose fix goes with one that falls
-    (``statements``). Only examples the finding itself cites in what is
-    ``said`` count, when it cites any: each one more is a conversation to
-    check. An action written as plain text stays as it is."""
+    """A finding's action in words: its fixes, each on a line of its own that
+    ends with the examples that call for it ("Check sources (#2, #5)."), so
+    that the check of the examples can tell whose fix goes with one that falls
+    (``statements``, which joins them). Only examples the finding itself cites
+    in what is ``said`` count, when it cites any: each one more is a
+    conversation to check. Of an action written as plain text each sentence is
+    taken for a fix."""
     if not isinstance(action, list):
-        return " ".join(str(action or "").split())
+        return _NEXT_FIX.sub("\n", " ".join(str(action or "").split()))
     cited = re.findall(r"#(\d+)", said)
     sentences = []
     for entry in action:
@@ -146,7 +154,7 @@ def action_text(action, said: str) -> str:
         called_for = f" ({', '.join(numbers)})" if numbers else ""
         if fix:
             sentences.append(f"{fix[0].upper()}{fix[1:]}{called_for}.")
-    return " ".join(sentences)
+    return "\n".join(sentences)
 
 
 def _notable_text(note: dict) -> str:

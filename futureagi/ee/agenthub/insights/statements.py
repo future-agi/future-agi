@@ -71,8 +71,6 @@ HIGHLIGHT = "highlight"
 _NOUNS = {"traces": "request", "sessions": "conversation", "users": "user"}
 _REF = re.compile(r"#(\d+)")
 _CITED_IN_BRACKETS = re.compile(r"\s*\([^()]*#\d[^()]*\)")
-# Where one fix of a finding's action ends and the next starts.
-_NEXT_FIX = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 
 
 @dataclass
@@ -293,17 +291,17 @@ def _own_sentence(example: Example, statement: Statement, numbers: set[str]) -> 
 
 def _still_advised(action: str, cited: set[int]) -> str:
     """The action of a finding that lost an example: only its fixes that answer
-    an example still ``cited``, which stands in brackets after each
-    (``summary.action_text``). One that names none, or several fixes run
+    an example still ``cited``, which stands in brackets after each, on its
+    line (``summary.action_text``). One that names none, or several fixes run
     together before one bracket, may be what the lost example called for."""
     kept = []
-    for fix in _NEXT_FIX.split(action):
+    for fix in action.split("\n"):
         brackets = "".join(_CITED_IN_BRACKETS.findall(fix))
         answers = {int(n) for n in _REF.findall(brackets)}
         words = _CITED_IN_BRACKETS.sub("", fix)
         if answers & cited and ";" not in words and not _REF.search(words):
             kept.append(fix)
-    return " ".join(kept)
+    return "\n".join(kept)
 
 
 def _written_again(
@@ -454,9 +452,11 @@ def check_front(
     findings, given_up, findings_open = _settled_findings(
         summary, result, examples, numbers
     )
-    # Which examples each fix of an action answers was asked for this check.
+    # Which examples each fix of an action answers was asked for this check, as
+    # was a line for each.
     findings = [
-        {**f, "action": _CITED_IN_BRACKETS.sub("", f["action"])} for f in findings
+        {**f, "action": _CITED_IN_BRACKETS.sub("", f["action"]).replace("\n", " ")}
+        for f in findings
     ]
     answers = [
         {

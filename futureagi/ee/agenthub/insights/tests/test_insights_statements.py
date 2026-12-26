@@ -248,6 +248,31 @@ def test_a_finding_keeps_its_own_words_where_they_hold(checker, detail, left, ci
             "Stop saying it prompts. Date it.",
         ),
         (["Check sources"], "", "Check sources."),
+        # A capital after a full stop starts no fix: of "Read notes, e.g. OpenAI
+        # model pages" only "OpenAI model pages" was left.
+        (
+            [
+                {"fix": "Read notes, e.g. OpenAI model pages", "answers": [2]},
+                {"fix": "Set it vs. Google", "answers": [1]},
+            ],
+            "Read notes, e.g. OpenAI model pages.",
+            "Read notes, e.g. OpenAI model pages. Set it vs. Google.",
+        ),
+        (
+            [
+                {"fix": "Set it vs. Google. Ask the U.S. Treasury", "answers": [2]},
+                {"fix": "Read notes, e.g. OpenAI model pages", "answers": [1]},
+            ],
+            "Set it vs. Google. Ask the U.S. Treasury.",
+            "Set it vs. Google. Ask the U.S. Treasury. Read notes, e.g. OpenAI "
+            "model pages.",
+        ),
+        # Nor does it in plain text, whose sentences are taken for its fixes.
+        (
+            "Set it vs. Google (#1). Ask the U.S. Treasury, e.g. Bills (#2). Date it.",
+            "Ask the U.S. Treasury, e.g. Bills.",
+            "Set it vs. Google. Ask the U.S. Treasury, e.g. Bills. Date it.",
+        ),
         # Plain text: which fix answers which example can't be told.
         (
             "Check sources; stop saying it prompts (#1, #2)",
