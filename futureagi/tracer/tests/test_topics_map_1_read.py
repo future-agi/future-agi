@@ -1085,6 +1085,42 @@ def test_failed_quietly_counts_the_sessions_that_did(live_project):
 
 
 @pytest.mark.django_db
+def test_the_quiet_failures_are_counted_beside_the_maps_other_counts(
+    live_project, monkeypatch
+):
+    """A pass over the week's sessions: after the others, it made the map of
+    What the AI did wait for it alone."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    layout(live_project, "did")
+    group(live_project, "did", wrote, 9, prefix="w", silent_failure=True)
+    inside, counted = [], []
+    prefetch, short_counts = analytics.prefetch, map_read._short_counts
+
+    def at_once(calls, **kwargs):
+        inside.append(len(calls))
+        try:
+            return prefetch(calls, **kwargs)
+        finally:
+            inside.pop()
+
+    def short(project, window):
+        counted.append(list(inside))
+        return short_counts(project, window)
+
+    monkeypatch.setattr(analytics, "prefetch", at_once)
+    monkeypatch.setattr(map_read, "_short_counts", short)
+
+    told = model_for(live_project, "did")["meta"]["answer"]
+
+    assert told["text"].startswith("Failed quietly · 9 sessions")
+    # Once, as one of three reads at once.
+    assert counted == [[3]]
+
+
+@pytest.mark.django_db
 def test_a_group_named_for_failing_quietly_counts_all_that_fell_short(live_project):
     """Its name says how its sessions failed, so each that did counts, also
     one merged into it; the ones that went well do not."""

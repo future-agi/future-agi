@@ -744,25 +744,13 @@ def _felt(topic: str, feeling: str) -> Q:
     return Q(**{f"{topic}__isnull": False}) | Q(**{f"{feeling}__in": FELT})
 
 
-def _quiet_failures(project, clusters, window, resolve) -> dict | None:
-    """``{"n", "name", "share"}``: the units of ``window`` that failed with no
-    error logged (a fact's ``silent_failure``) in the groups whose region says
-    so, and the request most of them came with (``LINK_LENS``) with its share
-    of them; no name where most came with none of the topics. None without
-    such a group. A group gets that region from a part of its units, so its
-    size counts the ones that went well too. One given it when it was named
-    ("Said done while it said pending") is of that failure: every unit in it
-    that fell short counts."""
+def _short_counts(project, window) -> list[tuple]:
+    """The units of ``window`` that fell short, by what the AI did and what
+    was asked for (``LINK_LENS``): ``(did topic id, asked topic id, units, of
+    them with no error logged)``, for ``_quiet_failures``."""
     from django.db.models import FilteredRelation
 
-    from tracer.models.topics import Topic
     from tracer.services.topics import store
-
-    groups = {
-        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
-    }
-    if not groups:
-        return None
 
     def sorted_in(lens: str) -> FilteredRelation:
         return FilteredRelation(
@@ -776,12 +764,6 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
             ),
         )
 
-    named_so = {
-        resolve(str(pk))
-        for pk in Topic.no_workspace_objects.filter(
-            project=project, lens="did", origin_ref__region=QUIET
-        ).values_list("pk", flat=True)
-    }
     fell_short = Q(silent_failure=True) | Q(failure_present=True)
     rows = (
         store.facts(project, window=window)
@@ -792,6 +774,32 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
         .values_list("did__topic_id", "asked__topic_id")
         .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
     )
+    return list(rows)
+
+
+def _quiet_failures(project, clusters, rows, resolve) -> dict | None:
+    """``{"n", "name", "share"}``: the week's units that failed with no error
+    logged (a fact's ``silent_failure``, counted in ``rows``:
+    ``_short_counts``) in the groups whose region says so, and the request
+    most of them came with (``LINK_LENS``) with its share of them; no name
+    where most came with none of the topics. None without such a group. A
+    group gets that region from a part of its units, so its size counts the
+    ones that went well too. One given it when it was named ("Said done while
+    it said pending") is of that failure: every unit in it that fell short
+    counts."""
+    from tracer.models.topics import Topic
+
+    groups = {
+        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
+    }
+    if not groups:
+        return None
+    named_so = {
+        resolve(str(pk))
+        for pk in Topic.no_workspace_objects.filter(
+            project=project, lens="did", origin_ref__region=QUIET
+        ).values_list("pk", flat=True)
+    }
     asked: Counter = Counter()
     for did_topic, asked_topic, short, silent in rows:
         group = resolve(str(did_topic))
@@ -2514,9 +2522,16 @@ def _build(
         # From the hour counts, as the Topics list: a few hundred rows.
         got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
 
+    def read_quiet() -> None:
+        # Beside the counts, though which groups failed quietly is known only
+        # from their dots: read after those, it was most of the time added.
+        got["quiet"] = _short_counts(project, (this_start, end))
+
     reads = {"counts": read_counts, "pairs": read_pairs}
     if lens == "short":
         reads["fell_short"] = read_fell_short
+    elif lens == "did":
+        reads["quiet"] = read_quiet
     analytics.prefetch(list(reads.values()))
     for part, read_part in reads.items():
         if part not in got:
@@ -2762,7 +2777,7 @@ def _build(
         else None
     )
     quiet = (
-        _quiet_failures(project, clusters, (this_start, end), resolve)
+        _quiet_failures(project, clusters, got["quiet"], resolve)
         if lens == "did"
         else None
     )
