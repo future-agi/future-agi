@@ -2,13 +2,19 @@
 recording; a stereo copy needs no ffmpeg."""
 
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from minio.error import S3Error
 
 from tfc.utils.media_tools import MediaToolUnavailable
 
 pytestmark = pytest.mark.unit
+
+
+def _storage_error(code):
+    return S3Error(None, code, f"error: {code}", "key", "req-1", "host-1")
 
 
 @pytest.fixture
@@ -46,10 +52,111 @@ def test_stereo_copy_needs_no_ffmpeg(no_ffmpeg):
     ):
         client.return_value.get_object.return_value = {"Body": body}
         url = recording.stream_egress_to_s3(
-            MagicMock(), "egress/call.ogg", "calls/c.ogg"
+            MagicMock(egress_in_app_storage=False), "egress/call.ogg", "calls/c.ogg"
         )
     assert url == "s3://calls/c.ogg"
     upload.assert_called_once_with(body, "calls/c.ogg")
+
+
+# ---------------------------------------------------------------------------
+# LIVEKIT_EGRESS_BUCKET: raw recordings on the app's own object storage.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def app_storage(monkeypatch):
+    """The settings of a deployment whose raw recordings are on its own storage,
+    with AWS refused: any use of the boto3 client fails the test."""
+    from ee.voice.services.livekit import recording
+    from ee.voice.services.livekit.config import LiveKitConfig
+
+    monkeypatch.setenv("AWS_BUCKET_NAME", "on-aws")
+    monkeypatch.setenv("LIVEKIT_EGRESS_BUCKET", " raw-recordings ")
+    monkeypatch.setattr(
+        recording, "_create_s3_client", MagicMock(side_effect=AssertionError("AWS"))
+    )
+    client = MagicMock()
+    monkeypatch.setattr(recording, "get_storage_client", lambda: client)
+    return SimpleNamespace(client=client, config=LiveKitConfig.from_env())
+
+
+def test_the_egress_bucket_stays_on_aws_unless_one_is_named(monkeypatch):
+    from ee.voice.services.livekit.config import LiveKitConfig
+
+    monkeypatch.setenv("AWS_BUCKET_NAME", "on-aws")
+    monkeypatch.delenv("LIVEKIT_EGRESS_BUCKET", raising=False)
+    config = LiveKitConfig.from_env()
+    assert (config.egress_bucket, config.egress_in_app_storage) == ("on-aws", False)
+
+    monkeypatch.setenv("LIVEKIT_EGRESS_BUCKET", "raw-recordings")
+    config = LiveKitConfig.from_env()
+    assert (config.egress_bucket, config.egress_in_app_storage) == (
+        "raw-recordings",
+        True,
+    )
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("upload failed")])
+def test_a_stereo_copy_from_app_storage_closes_the_download(app_storage, error):
+    from ee.voice.services.livekit import recording
+
+    stored = app_storage.client.get_object.return_value
+    with patch.object(
+        recording, "upload_stream_to_s3", return_value="url", side_effect=error
+    ) as upload:
+        if error:
+            with pytest.raises(RuntimeError):
+                recording.stream_egress_to_s3(app_storage.config, "room/a.mp3", "c.mp3")
+        else:
+            recording.stream_egress_to_s3(app_storage.config, "room/a.mp3", "c.mp3")
+
+    app_storage.client.get_object.assert_called_once_with(
+        "raw-recordings", "room/a.mp3"
+    )
+    upload.assert_called_once_with(stored, "c.mp3")
+    stored.close.assert_called_once_with()
+    stored.release_conn.assert_called_once_with()
+
+
+def test_a_channel_split_reads_app_storage_in_chunks_and_closes_it(app_storage):
+    from ee.voice.services.livekit import recording
+
+    stored = app_storage.client.get_object.return_value
+    stored.stream.return_value = iter([b"one", b"two"])
+
+    chunks = recording._s3_stream_iter(app_storage.config, "room/a.mp3")
+    assert list(chunks) == [b"one", b"two"]
+    stored.close.assert_called_once_with()
+    stored.release_conn.assert_called_once_with()
+
+
+def test_a_recording_that_cannot_be_opened_fails_before_it_is_read(app_storage):
+    from ee.voice.services.livekit import recording
+
+    app_storage.client.get_object.side_effect = _storage_error("AccessDenied")
+    with pytest.raises(S3Error):
+        recording._s3_stream_iter(app_storage.config, "room/a.mp3")
+
+
+def test_deleting_a_raw_recording_twice_is_a_finished_delete(app_storage):
+    from ee.voice.services.livekit import recording
+
+    recording.delete_egress_recording(app_storage.config, "room/a.mp3")
+    app_storage.client.remove_object.assert_called_once_with(
+        "raw-recordings", "room/a.mp3"
+    )
+
+    app_storage.client.remove_object.side_effect = _storage_error("NoSuchKey")
+    recording.delete_egress_recording(app_storage.config, "room/a.mp3")
+
+
+@pytest.mark.parametrize("code", ["AccessDenied", "NoSuchBucket"])
+def test_a_raw_recording_that_was_kept_is_not_reported_as_deleted(app_storage, code):
+    from ee.voice.services.livekit import recording
+
+    app_storage.client.remove_object.side_effect = _storage_error(code)
+    with pytest.raises(S3Error):
+        recording.delete_egress_recording(app_storage.config, "room/a.mp3")
 
 
 # ---------------------------------------------------------------------------

@@ -1236,6 +1236,13 @@ Distributed's `backend` read them too.
     text = "Optional secondary LiveKit API key and secret accepted alongside `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` when verifying inbound LiveKit webhooks during key rotation."
 
     [[part.section.row]]
+    keys = ["LIVEKIT_EGRESS_BUCKET"]
+    default = "empty: raw recordings are read from `AWS_BUCKET_NAME` on AWS"
+    setups = ["S", "D", "H"]
+    audience = "internal"
+    text = "Bucket of the app's own object storage (`STORAGE_BACKEND`) that the LiveKit agent worker uploads raw call recordings to. The app reads each one from there, saves its tracks and deletes it. Set it together with the worker's own upload settings. While uploads are on two stores, name it in `STORAGE_LEGACY_BUCKETS` too, with the same name on both."
+
+    [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
