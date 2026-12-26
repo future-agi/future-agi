@@ -527,6 +527,9 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	if tenantCfg.APIPathPrefix != nil {
 		orgCfg.APIPathPrefix = tenantCfg.APIPathPrefix
 	}
+	if tenantCfg.PassUnknownOptions != nil {
+		orgCfg.PassUnknownOptions = *tenantCfg.PassUnknownOptions
+	}
 	if len(tenantCfg.Models) > 0 {
 		orgCfg.Models = tenantCfg.Models
 	}

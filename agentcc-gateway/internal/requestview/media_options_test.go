@@ -57,6 +57,7 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"voice_sample":"` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`:                       {lines},
 		`"voice_sample":"data:audio/wav;base64,` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`: {"data:audio/wav;base64," + lines},
 		`"voice_sample":"` + sample[:1500] + `\r\n` + sample[1500:] + `"`:                          {sample[:1500] + "\r\n" + sample[1500:]},
+		`"voice_sample":"` + sample[:1500] + `\n` + sample[1500:2500] + `\n` + sample[2500:] + `"`: {sample[:1500] + "\n" + sample[1500:2500] + "\n" + sample[2500:]},
 		`"voice_sample":"` + twoCodecs + `"`:                                                       {twoCodecs},
 		`"voice_sample":"` + strings.Join(persons, `\n`) + `"`:                                     {list},
 		`"voice_sample":"data:audio/wav;base64,` + strings.Join(persons, `\n`) + `"`:               {"data:audio/wav;base64," + list},

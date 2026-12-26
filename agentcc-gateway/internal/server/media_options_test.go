@@ -247,6 +247,12 @@ func TestAPictureThatCostsMoreIsNotAskedFor(t *testing.T) {
 		if want := map[string]string{"background": `"opaque"`}; len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], want) || w.Header().Get("x-agentcc-translation-drops") != left {
 			t.Errorf("%d, the provider got %v, left out %q, want %q", w.Code, vendor.calls, w.Header().Get("x-agentcc-translation-drops"), left)
 		}
+		// Who asks for every field gets these too.
+		vendor = &mediaVendor{}
+		w = sendMedia(t, mediaAtOwnHost(t, vendor), "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry"}, more))
+		if len(vendor.calls) != 1 || len(vendor.calls[0]) != len(more) || w.Header().Get("x-agentcc-translation-drops") != "" {
+			t.Errorf("every field: %d, the provider got %v, left out %q", w.Code, vendor.calls, w.Header().Get("x-agentcc-translation-drops"))
+		}
 	}
 }
 
