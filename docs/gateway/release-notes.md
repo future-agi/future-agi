@@ -3855,6 +3855,23 @@ Proof: `agentcc/tests/test_api_key_gateway_errors.py`.
 **Who notices:** a script that creates keys right after a deploy and reads the
 status. **What to do:** try again on a 503.
 
+### A stream that broke off ends with an error
+
+- When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
+  answer: with Cohere for all clients, with Gemini and Vertex for clients of
+  `/v1/messages`. They get an error now, as with OpenAI and Azure.
+- An answer that Cohere itself marks as failed (`ERROR`, `TIMEOUT`) was a 200 with half
+  a text. It is a 502 now, and nothing is recorded or charged for it.
+- One such stream costs what it did, or nothing when it failed before any text and Cohere
+  told no use. If you have set a retry or a fallback, such a call is now sent again, and
+  each attempt costs what it used.
+
+Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`,
+`TestABrokenStreamCostsWhatItDid`, `TestUsagePresenceGeminiInterimFrames`.
+
+**Who notices:** callers who took a half answer for a whole one. **What to do:**
+nothing, or send the request again on this error.
+
 ### A stream is not cut while the model is still writing
 
 - The gateway's timeouts no longer bound a whole streamed answer. The request's
