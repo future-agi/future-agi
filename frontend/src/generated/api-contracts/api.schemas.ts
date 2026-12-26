@@ -5392,6 +5392,12 @@ export interface GatewayConfigResponseApi {
   result: GatewayConfigResultApi;
 }
 
+export interface GatewayBatchCountsApi {
+  completed: number;
+  failed: number;
+  cancelled: number;
+}
+
 export interface GatewayBatchSummaryApi {
   total_cost: number;
   total_input_tokens: number;
@@ -5411,6 +5417,7 @@ export interface GatewayBatchDetailResultApi {
   total: number;
   max_concurrency: number;
   created_at: string;
+  counts?: GatewayBatchCountsApi;
   completed_at?: string;
   expires_at?: string;
   /** @minLength 1 */

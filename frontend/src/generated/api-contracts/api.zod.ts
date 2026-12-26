@@ -9354,6 +9354,13 @@ export const AgentccGatewaysGetBatchResponse = zod.object({
     total: zod.number(),
     max_concurrency: zod.number(),
     created_at: zod.iso.datetime({ offset: true }),
+    counts: zod
+      .object({
+        completed: zod.number(),
+        failed: zod.number(),
+        cancelled: zod.number(),
+      })
+      .optional(),
     completed_at: zod.iso.datetime({ offset: true }).optional(),
     expires_at: zod.iso.datetime({ offset: true }).optional(),
     error_code: zod.string().min(1).optional(),

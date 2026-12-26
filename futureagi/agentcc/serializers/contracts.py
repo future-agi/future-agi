@@ -266,7 +266,14 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
     cancelled = serializers.IntegerField()
 
 
+class GatewayBatchCountsSerializer(serializers.Serializer):
+    completed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    cancelled = serializers.IntegerField()
+
+
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
+    counts = GatewayBatchCountsSerializer(required=False)
     completed_at = serializers.DateTimeField(required=False)
     expires_at = serializers.DateTimeField(required=False)
     error_code = serializers.CharField(required=False)

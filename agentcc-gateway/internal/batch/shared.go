@@ -223,7 +223,7 @@ func (b *Batch) write(owner string, ttl time.Duration, more bool) (Write, error)
 	if rec.Status != "processing" && rec.ExpiresAt == nil {
 		rec.ExpiresAt = &ends // ended, and its last items still stop
 	}
-	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
+	rec.Counts = b.Counts()
 	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, Total: b.Total, TTL: ttl}
 	var err error
 	if w.Record, err = json.Marshal(rec); err != nil {

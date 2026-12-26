@@ -190524,6 +190524,28 @@
                 }
             }
         },
+        "GatewayBatchCounts": {
+            "required": [
+                "completed",
+                "failed",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
+                }
+            }
+        },
         "GatewayBatchSummary": {
             "required": [
                 "total_cost",
@@ -190593,6 +190615,9 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "counts": {
+                    "$ref": "#/definitions/GatewayBatchCounts"
                 },
                 "completed_at": {
                     "title": "Completed at",
