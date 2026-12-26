@@ -42,7 +42,7 @@ func (c *CapabilityFlags) ValidateRequest(req *models.ChatCompletionRequest) (st
 	}
 
 	// Check structured output / JSON schema.
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" && !c.ResponseSchema && !c.ResponseSchemaUnstated {
+	if format := req.RequiredFormat(); format != nil && format.Type == "json_schema" && !c.ResponseSchema && !c.ResponseSchemaUnstated {
 		return "model does not support structured output (json_schema response format)", false
 	}
 

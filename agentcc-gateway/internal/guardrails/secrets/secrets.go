@@ -320,8 +320,11 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 	if len(req.Stop) > 0 {
 		appendTextOrJSONStrings(parts, string(req.Stop))
 	}
-	if req.ResponseFormat != nil && len(req.ResponseFormat.JSONSchema) > 0 {
-		appendTextOrJSONStrings(parts, string(req.ResponseFormat.JSONSchema))
+	// FormatBefore can go out too, when the provider refuses the other one.
+	for _, format := range []*models.ResponseFormat{req.ResponseFormat, req.FormatBefore} {
+		if format != nil && len(format.JSONSchema) > 0 {
+			appendTextOrJSONStrings(parts, string(format.JSONSchema))
+		}
 	}
 	if len(req.Extra) > 0 {
 		keys := make([]string, 0, len(req.Extra))

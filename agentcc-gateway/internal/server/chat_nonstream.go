@@ -75,7 +75,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		h.planHedge(rc, orgCfg)
 		var resp *models.ChatCompletionResponse
 		activeProvider := provider
-		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
+		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
 				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
@@ -161,7 +161,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					return inspErr
 				}
 				var fbResp *models.ChatCompletionResponse
-				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
+				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
 						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
@@ -297,7 +297,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if known != nil {
 		err = known
 	} else {
-		resp, err = dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
+		resp, err = h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
 	}
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
