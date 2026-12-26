@@ -204879,6 +204879,12 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
 });
 
 export const TracerTraceGetTraceExportDataResponse = zod.string();
@@ -205605,6 +205611,12 @@ export const TracerTraceListVoiceCallsQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
   page: zod
     .number()
     .min(1)
@@ -205620,12 +205632,6 @@ export const TracerTraceListVoiceCallsQueryParams = zod.object({
   remove_simulation_calls: zod
     .boolean()
     .default(tracerTraceListVoiceCallsQueryRemoveSimulationCallsDefault),
-  simulation_filter: zod
-    .enum(["exclude", "include", "only"])
-    .optional()
-    .describe(
-      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
-    ),
   cursor: zod
     .string()
     .min(1)
@@ -205785,6 +205791,12 @@ export const TracerTraceListVoiceCallsCreateBody = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  simulation_filter: zod
+    .enum(["exclude", "include", "only"])
+    .optional()
+    .describe(
+      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+    ),
   page: zod
     .number()
     .min(1)
@@ -205800,12 +205812,6 @@ export const TracerTraceListVoiceCallsCreateBody = zod.object({
   remove_simulation_calls: zod
     .boolean()
     .default(tracerTraceListVoiceCallsCreateBodyRemoveSimulationCallsDefault),
-  simulation_filter: zod
-    .enum(["exclude", "include", "only"])
-    .optional()
-    .describe(
-      "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
-    ),
   cursor: zod
     .string()
     .min(1)

@@ -467,6 +467,9 @@ const ObserveHeader = ({
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
     }
+    if (!isSessionsExport && excludeSimulationCalls) {
+      params.simulation_filter = "exclude";
+    }
 
     setIsExportingCsv(true);
     try {
@@ -514,6 +517,7 @@ const ObserveHeader = ({
     }
   }, [
     currentProject?.label,
+    excludeSimulationCalls,
     filterSession,
     filterSpan,
     filterTrace,

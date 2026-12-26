@@ -157228,6 +157228,18 @@
                         "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ]
                     }
                 ],
                 "responses": {
@@ -157920,6 +157932,18 @@
                         "type": "string"
                     },
                     {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ]
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "description": "One-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page, use the additive continuation cursor, or narrow the time range.",
@@ -157943,18 +157967,6 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
-                    },
-                    {
-                        "name": "simulation_filter",
-                        "in": "query",
-                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
-                        "required": false,
-                        "type": "string",
-                        "enum": [
-                            "exclude",
-                            "include",
-                            "only"
-                        ]
                     },
                     {
                         "name": "cursor",
@@ -406410,6 +406422,16 @@
                     "description": "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
                     "type": "string"
                 },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ]
+                },
                 "page": {
                     "title": "Page",
                     "description": "One-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page, use the additive continuation cursor, or narrow the time range.",
@@ -406428,16 +406450,6 @@
                     "title": "Remove simulation calls",
                     "type": "boolean",
                     "default": false
-                },
-                "simulation_filter": {
-                    "title": "Simulation filter",
-                    "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
-                    "type": "string",
-                    "enum": [
-                        "exclude",
-                        "include",
-                        "only"
-                    ]
                 },
                 "cursor": {
                     "title": "Cursor",

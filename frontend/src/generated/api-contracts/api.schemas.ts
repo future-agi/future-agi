@@ -90203,6 +90203,8 @@ export interface TraceVoiceCallListTopicQueryApi {
   filters?: string;
   /** JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported. */
   attribute_keys?: string;
+  /** Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls. */
+  simulation_filter?: TraceVoiceCallListTopicQueryApiSimulationFilter;
   /**
    * One-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page, use the additive continuation cursor, or narrow the time range.
    * @minimum 1
@@ -90214,8 +90216,6 @@ export interface TraceVoiceCallListTopicQueryApi {
    */
   page_size?: number;
   remove_simulation_calls?: boolean;
-  /** Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls. */
-  simulation_filter?: TraceVoiceCallListTopicQueryApiSimulationFilter;
   /**
    * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
    * @minLength 1
@@ -109097,7 +109097,20 @@ export type TracerTraceGetTraceExportDataParams = {
    * JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.
    */
   attribute_keys?: string;
+  /**
+   * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
+   */
+  simulation_filter?: TracerTraceGetTraceExportDataSimulationFilter;
 };
+
+export type TracerTraceGetTraceExportDataSimulationFilter =
+  (typeof TracerTraceGetTraceExportDataSimulationFilter)[keyof typeof TracerTraceGetTraceExportDataSimulationFilter];
+
+export const TracerTraceGetTraceExportDataSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
 
 export type TracerTraceGetTraceIdByIndexParams = {
   /**
@@ -109247,6 +109260,10 @@ export type TracerTraceListVoiceCallsParams = {
    */
   attribute_keys?: string;
   /**
+   * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
+   */
+  simulation_filter?: TracerTraceListVoiceCallsSimulationFilter;
+  /**
    * One-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page, use the additive continuation cursor, or narrow the time range.
    * @minimum 1
    */
@@ -109257,10 +109274,6 @@ export type TracerTraceListVoiceCallsParams = {
    */
   page_size?: number;
   remove_simulation_calls?: boolean;
-  /**
-   * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
-   */
-  simulation_filter?: TracerTraceListVoiceCallsSimulationFilter;
   /**
    * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
    * @minLength 1

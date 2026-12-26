@@ -678,6 +678,14 @@ class TraceExportQuerySerializer(StrictInputSerializer):
             "columns. Comma-separated simple keys remain supported."
         ),
     )
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated calls ('exclude', 'include', or "
+            "'only'). When set, takes precedence over remove_simulation_calls."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
