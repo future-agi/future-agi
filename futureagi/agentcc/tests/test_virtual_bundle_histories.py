@@ -437,6 +437,36 @@ def test_a_list_uses_the_short_form_of_a_long_name(
         assert decide(saved, {"aa": True}, member, tool) == result
 
 
+def test_a_save_names_what_one_short_form_allowed_and_the_other_closes():
+    short, flat = seen_by_a_client(f"aa__{LONG}"), seen_by_a_client(LONG)
+    stored = bundle(access={"rules": [{"match": {}, "allow": [short]}]})
+    own = {"naming": "flat", "access": {"rules": [{"match": {}, "deny": [flat]}]}}
+    assert decide(stored, {"aa": True}, "aa", LONG) == RUNS
+    saved = save(stored, {"aa": own})
+    assert decide(saved, {"aa": True}, "aa", LONG) == REFUSED
+    assert len(effect(stored, saved, {"aa": own}).closed) == 1
+
+
+@pytest.mark.parametrize("kind", ["allow", "deny"])
+def test_a_name_that_is_longer_than_a_client_can_see_does_nothing(kind):
+    own = {"access": {"rules": [{"match": {}, kind: [f"*__{LONG}", "aa/read"]}]}}
+    before = decide({"members": ["aa"], **own}, {"aa": True}, "aa", LONG)
+    assert before == (REFUSED if kind == "allow" else RUNS)
+    saved = save(None, {"aa": own}, asked=False)
+    assert decide(saved, {"aa": True}, "aa", LONG) == before
+
+
+@pytest.mark.parametrize("empty", [{}, {"deny": []}, {"allow": None}, {"allow": []}])
+@pytest.mark.parametrize("match", [{}, {"key_ids": ["key-2"]}])
+@pytest.mark.parametrize("whole", ["aa/*", "*"])
+def test_a_connector_comes_in_beside_a_rule_without_lists(empty, match, whole):
+    stored = bundle("aa", "bb", access={"rules": [{"match": match, **empty}]})
+    own = {"aa": {"access": {"rules": [{"match": match, "allow": [whole]}]}}}
+    saved = save(stored, own, ["aa", "bb", "cc"])
+    assert saved["members"] == ["aa", "bb", "cc"]
+    assert saved["access"] == stored["access"]
+
+
 @pytest.mark.parametrize("naming", ["prefixed", "flat"])
 def test_a_renamed_tool_is_named_once(naming):
     own = {
@@ -544,6 +574,33 @@ def many(count, name):
                     ]
                 }
             },
+        ),
+        # Rules for everybody beside thousands for one person each.
+        *(
+            (
+                {"access": {"rules": [{"match": {}, "deny": many(50, "aa/no_{}")}]}},
+                {
+                    "access": {
+                        "rules": [
+                            *for_all,
+                            *(
+                                {"match": {"key_ids": [key]}, "allow": ["aa/*", key]}
+                                for key in many(persons, "aa/get_{}")
+                            ),
+                        ]
+                    }
+                },
+            )
+            for persons, for_all in (
+                (
+                    8000,
+                    [
+                        {"match": {}, "allow": ["aa/*", name]}
+                        for name in many(100, "aa/x_{}")
+                    ],
+                ),
+                (2000, [{"match": {}, "allow": ["aa/*", *many(2000, "aa/x_{}")]}]),
+            )
         ),
         # Thousands of rules for the same people, of the kind that a save writes.
         *(
@@ -815,9 +872,16 @@ class Settings:
                     {"user_ids": ["group:ws-1"]},
                 ]
             )
-            kinds = self.chance.choice([("deny",), ("allow",), ("allow", "deny")])
+            kinds = self.chance.choice(
+                [("deny",), ("deny",), ("allow",), ("allow",), ("allow", "deny"), ()]
+            )
+            empty = {} if kinds else self.chance.choice([{}, {"allow": None}])
             rules.append(
-                {"match": match, **{kind: self.names(servers) for kind in kinds}}
+                {
+                    "match": match,
+                    **empty,
+                    **{kind: self.names(servers) for kind in kinds},
+                }
             )
         return {"rules": rules}
 

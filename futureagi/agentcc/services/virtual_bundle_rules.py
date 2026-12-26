@@ -44,7 +44,7 @@ _NOT_IN_A_NAME = re.compile("[^A-Za-z0-9_.*-]")
 _LONGEST_NAME = 64
 # As many of them stay of a longer one. A checksum of eight signs follows.
 _KEPT_OF_A_NAME = _LONGEST_NAME - 9
-_SHORTENED = re.compile("[A-Za-z0-9_.-]{%d}_[0-9a-f]{8}" % _KEPT_OF_A_NAME)
+_SHORTENED = re.compile(f"[A-Za-z0-9_.-]{{{_KEPT_OF_A_NAME}}}_[0-9a-f]{{8}}")
 # How many names with a star, or lists, of one kind are compared with each other name
 # to say what a save closed. Of more, the answer can name a tool that was closed
 # before, and leaves none out.
@@ -262,7 +262,7 @@ def _walls(
     for fewer."""
     renamed = _Renamed(virtual_server)
     flat = virtual_server.get("naming") == "flat"
-    members = [one for one in _items(virtual_server.get("members"))]
+    members = _items(virtual_server.get("members"))
     begins = tuple(_exposed(one) for one in members if isinstance(one, str))
 
     def refs(names: Iterable[Any]) -> list[_Tool]:
@@ -374,20 +374,25 @@ def _own_names(
 
 def _closed(was: _Walls, now: _Walls) -> Iterable[_Tool]:
     """The tools that are refused to somebody now and were not before."""
+    # What holds for everybody is prepared once, not for each person.
     to_all = was.only.get(None, [])
     known_to_all = set(map(tuple, to_all))
+    to_all = to_all[:_MOST_COMPARED]
+    shown_to_all = [_Tools(tools, was, now) for tools in to_all]
     refused_to_all = _Tools(was.refused.get(None, ()), was, now)
     for whom in dict.fromkeys([*now.refused, *now.only]):
         to_them = was.only.get(whom, []) if whom is not None else []
-        known = known_to_all.union(map(tuple, to_them)) if to_them else known_to_all
-        lists = (to_them[:_MOST_COMPARED] + to_all)[:_MOST_COMPARED]
-        shown = [_Tools(tools, was, now) for tools in lists]
+        known_to_them = set(map(tuple, to_them))
+        to_them = to_them[:_MOST_COMPARED]
+        lists = (to_them + to_all)[:_MOST_COMPARED]
+        shown = [_Tools(tools, was, now) for tools in to_them]
+        shown = (shown + shown_to_all)[:_MOST_COMPARED]
         refused = [refused_to_all]
         if whom is not None:
             refused.append(_Tools(was.refused.get(whom, ()), was, now))
         closed = list(now.refused.get(whom, ()))
         for allowed in dict.fromkeys(map(tuple, now.only.get(whom, ()))):
-            if allowed not in known:
+            if allowed not in known_to_all and allowed not in known_to_them:
                 left = _Tools(allowed, now, was)
                 # What each list of before opened and this one leaves out.
                 out = [
@@ -412,7 +417,7 @@ class _Names:
         stars = [name for name in self.names if "*" in name]
         self.stars = stars[:_MOST_COMPARED]
         self.left_out = len(stars) > _MOST_COMPARED
-        self.asked = 0
+        self.overlaps: dict[str, bool] = {}
 
     def fit(self, name: str) -> bool:
         """Whether one of them fits all that ``name`` stands for."""
@@ -422,10 +427,11 @@ class _Names:
         """Whether something can have a name that one of them fits, and ``name`` too."""
         if "*" not in name:
             return self.fit(name) or self.left_out
-        self.asked += 1
-        return self.asked > _MOST_COMPARED or any(
-            _overlap(one, name) for one in self.names
-        )
+        if name not in self.overlaps:
+            if len(self.overlaps) >= _MOST_COMPARED:
+                return True
+            self.overlaps[name] = any(_overlap(one, name) for one in self.names)
+        return self.overlaps[name]
 
 
 class _Tools:
@@ -442,6 +448,9 @@ class _Tools:
             seen for name in own for seen in _seen_rests(asked.begin, name)
         )
         self.seen = _Names(tool.name for tool in tools if tool.seen)
+        self.short = _Names(
+            begins for tool in tools if (begins := _beginning(self.begin, tool))
+        )
 
     def _ask(self, tool: _Tool) -> Iterable[tuple[_Names, str]]:
         if tool.seen:
@@ -458,11 +467,21 @@ class _Tools:
     def overlap(self, tool: _Tool) -> bool:
         if any(names.overlap(name) for names, name in self._ask(tool)):
             return True
-        # Of a long name in its short form nothing but the beginning says something.
-        name = f"{self.asked}{tool.name}"
-        if not tool.seen or not _SHORTENED.fullmatch(name):
-            return False
-        return self.own_as_seen.overlap(f"{name[len(self.asked) : _KEPT_OF_A_NAME]}*")
+        begins = _beginning(self.asked, tool)
+        if begins is None:
+            return "*" in tool.name and self.short.overlap(_plain(tool.name))
+        return any(
+            names.overlap(begins) for names in (self.own_as_seen, self.seen, self.short)
+        )
+
+
+def _beginning(begin: str, tool: _Tool) -> str | None:
+    """Of a long name in its short form nothing but the beginning says something."""
+    for before in (begin, "") if tool.seen else ():
+        name = f"{before}{tool.name}"
+        if _SHORTENED.fullmatch(name):
+            return f"{name[len(before) : _KEPT_OF_A_NAME]}*"
+    return None
 
 
 class _Renamed:
@@ -513,7 +532,7 @@ def _tools(
     seen: list[str] = []
     if renamed is not None:
         if _can_be_seen(name):
-            seen = _after(_exposed(member), name)
+            seen = _after_seen(_exposed(member), name)
         if not seen:
             own += _after(f"{server}_", name)
         if flat and _can_be_seen(name):
@@ -731,7 +750,7 @@ def _bring_allowed_tools(save: _Save) -> None:
                 names = set(allow + beside)
                 alike = made.get(_kind({"match": match, "allow": allow}), [])
                 for rule in alike[:_MOST_COMPARED]:
-                    if names.issubset(filter(_is_text, rule["allow"])):
+                    if names.issubset(filter(_is_text, _items(rule.get("allow")))):
                         more = (f"{new}/*" for new in save.coming)
                         rule["allow"] = _with(rule["allow"], more)
     if rules != before:
@@ -864,7 +883,7 @@ def _written(member: str, name: str, *, exposed: bool) -> list[str]:
     server = _server(member)
     if name.startswith((f"{server}/", f"{server}@")):
         return [name]
-    shown = _after(f"{server}__", name) if exposed and _can_be_seen(name) else []
+    shown = _after_seen(f"{server}__", name) if exposed and _can_be_seen(name) else []
     rests = _after(f"{server}/", name) + shown
     if exposed and not shown:
         rests += _after(f"{server}_", name)
@@ -972,6 +991,15 @@ def _for_those(members: list[str], names: list[str]) -> Iterable[str]:
                 yield from (f"{member}/{rest}" for rest in _after(f"{member}/", name))
         else:
             yield name
+
+
+def _after_seen(prefix: str, name: str) -> list[str]:
+    """The same for the names that a client sees. No name is longer than those."""
+    return [
+        rest
+        for rest in _after(prefix, name)
+        if "*" in rest or len(prefix) + len(rest) <= _LONGEST_NAME
+    ]
 
 
 def _after(prefix: str, name: str) -> list[str]:
