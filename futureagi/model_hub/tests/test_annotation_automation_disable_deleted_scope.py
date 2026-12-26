@@ -65,14 +65,17 @@ def _seed_queue_and_project():
         created_by=manager,
         status=AnnotationQueueStatusChoices.ACTIVE.value,
     )
-    AnnotationQueueAnnotator.objects.create(
+    AnnotationQueueAnnotator.objects.update_or_create(
         queue=queue,
         user=manager,
-        roles=[
-            AnnotatorRole.ANNOTATOR.value,
-            AnnotatorRole.REVIEWER.value,
-            AnnotatorRole.MANAGER.value,
-        ],
+        defaults={
+            "role": AnnotatorRole.MANAGER.value,
+            "roles": [
+                AnnotatorRole.ANNOTATOR.value,
+                AnnotatorRole.REVIEWER.value,
+                AnnotatorRole.MANAGER.value,
+            ],
+        },
     )
     client = jwt_workspace_client(manager, org, workspace)
     return org, workspace, project, queue, client
