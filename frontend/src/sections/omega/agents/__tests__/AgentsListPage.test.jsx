@@ -342,7 +342,7 @@ describe("Agents list page", () => {
       expect(within(panel).getByText("No agents yet.")).toBeInTheDocument();
       expect(
         within(panel).getByText(
-          "Agents appear here when you deploy a project or run one with Omega.",
+          "Agents appear here when you deploy a project.",
         ),
       ).toBeInTheDocument();
       await user.click(

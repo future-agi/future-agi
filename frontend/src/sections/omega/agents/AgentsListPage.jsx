@@ -126,7 +126,7 @@ export default function AgentsListPage() {
         <StatePanel
           testId="agents-empty"
           title="No agents yet."
-          description="Agents appear here when you deploy a project or run one with Omega."
+          description="Agents appear here when you deploy a project."
           action={
             <Button
               size="small"
