@@ -53,6 +53,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import AnnotationTypeChoices
+from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -2862,7 +2863,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             score_label_ids = (
                 {
                     str(label.id)
-                    for label in get_session_annotation_labels_for_project(project_id)
+                    for label in get_session_annotation_labels_for_project(
+                        project_id, label_model=AnnotationsLabels
+                    )
                 }
                 if remaining_filters
                 else set()
@@ -3000,7 +3003,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
             # Fetch scores for paginated sessions
             annotation_labels = list(
-                get_session_annotation_labels_for_project(project_id)
+                get_session_annotation_labels_for_project(
+                    project_id, label_model=AnnotationsLabels
+                )
             )
             if annotation_labels and paginated_session_ids:
                 try:
@@ -4388,7 +4393,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
         _pid = project_id or (project.id if project else None)
         annotation_labels = (
-            list(get_session_annotation_labels_for_project(_pid)) if _pid else []
+            list(
+                get_session_annotation_labels_for_project(
+                    _pid, label_model=AnnotationsLabels
+                )
+            )
+            if _pid
+            else []
         )
         if annotation_labels:
             score_configs = self._build_score_column_config(

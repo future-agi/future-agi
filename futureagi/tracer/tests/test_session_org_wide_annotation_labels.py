@@ -31,12 +31,14 @@ def _make_org_and_projects():
         name=f"ProjP {uuid.uuid4().hex[:6]}",
         organization=org,
         workspace=ws,
+        trace_type="observe",
         model_type="GenerativeLLM",
     )
     proj_q = Project.objects.create(
         name=f"ProjQ {uuid.uuid4().hex[:6]}",
         organization=org,
         workspace=ws,
+        trace_type="observe",
         model_type="GenerativeLLM",
     )
     return org, ws, proj_p, proj_q
