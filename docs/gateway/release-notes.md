@@ -1420,6 +1420,56 @@ Bedrock. **What to do:** nothing.
 Proof: `TestEveryFamilyButClaudeUsesConverse`,
 `TestModelsOfOtherFamiliesAreAskedInConversesForm`.
 
+### Pictures in tool results, and tools that failed
+
+- A Messages client whose model is not reached natively, or that has fallbacks,
+  got a 400 when a tool result had a picture in it, such as a screenshot. The
+  picture is now sent. Claude, Bedrock and Gemini 3 and later models get it
+  inside the tool result. For OpenAI and the providers that speak its chat API,
+  Cohere and older Gemini models, which take text only there, it goes into the
+  user message after the results, under the id of its call.
+- The same holds for a Gemini client's `functionResponse.parts` and for a chat
+  client's tool message to Claude, Bedrock, Gemini and Cohere. Both lost the
+  picture without a word. A chat client's request to an OpenAI-compatible
+  provider goes on as it was sent.
+- What the gateway adds to a request is not the reason that it fails. When a
+  provider refuses a request with a picture or a mark that was lost before, the same
+  attempt is made once more without them, as the gateway sent it before, and the
+  answer names them. This is one attempt in the log, with one hold and one charge.
+- After a 429, 503 or 529 the next try goes out without them too: the organization's own
+  retry, or one more call when no retry follows.
+- One case is left. When such a request finds no answer within its time limit, it ends
+  in the same 504 as before. For the next hour the requests of this organization to
+  that provider and model that have no more time go out without these pictures and marks,
+  and the answers name them.
+- To save refused calls, a picture that was lost before is left out and named at once
+  (`image_unsupported` or `image`) where the provider's pages say that it is not
+  taken: for a model that the model catalogue does not know to take pictures and
+  that the organization did not mark with Vision in its Model Database, in another
+  format than PNG, JPEG, WebP or GIF (GIF not to Gemini), over 5 MB in base64, with
+  a side over 8,000 pixels, or behind an address. With more than 20 pictures in a
+  request, Claude takes sides up to 3,000 pixels, and Bedrock's Converse API and
+  Cohere take none of them.
+- The gateway's own checks do not count the pictures in a Gemini client's
+  `functionResponse.parts`: the Vision switch and the input limit of a model, limits
+  of tokens per minute, and the choice of a model by `auto` or by complexity. An
+  estimate of the cost counts them, because the provider charges for them: a budget that
+  is nearly used up can refuse a request for its pictures.
+- With `admission_estimate` on, a budget counts the pictures that are sent, not those that
+  are left out.
+- `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
+  providers that have a field for it: Claude, Claude and Nova on Bedrock, and
+  Gemini. For the others the answer names `is_error` in
+  `x-agentcc-translation-drops`. An `error` counts when it says something and nothing
+  else in the response does.
+- A picture behind an address that the gateway cannot load for Bedrock, or that
+  Bedrock's Converse API has no place for, is named in the answer.
+- Sound in a chat client's tool message to Gemini is sent. It was lost before.
+- Cohere's models with vision get the pictures of a user message. They were sent
+  only the text before. For Cohere's other models the answer names the loss.
+- A document, audio or video in a Messages client's tool result is refused as before.
+- A picture counts as input, also in the hold for a managed price.
+
 ### Calls to Bedrock with many tool results in a row are prepared faster
 
 - The gateway puts the tool results that follow each other into one message for

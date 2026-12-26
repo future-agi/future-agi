@@ -5,7 +5,6 @@ package main
 // in plain words, and never names the Redis address, password or URL.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -26,10 +25,11 @@ const (
 	syntheticRedisPassword = "synthetic-redis-password"
 )
 
-// captureStartLog runs fn with the default logger writing to a buffer.
+// captureStartLog runs fn with the default logger writing to a buffer. Work that an
+// earlier test started can still write to it while it is read.
 func captureStartLog(t *testing.T, fn func()) string {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf seedLateLogBuffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
