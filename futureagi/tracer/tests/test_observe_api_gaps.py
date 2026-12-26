@@ -670,3 +670,169 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
     assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()
+
+
+@pytest.fixture
+def queue_add_setup(monkeypatch):
+    """A member's key, a queue of an observe project, one finished trace and
+    one running trace. Sources are faked at the resolver; the add itself runs."""
+    from model_hub.models.annotation_queues import AnnotationQueue
+    from model_hub.views import annotation_queues as app_queues
+
+    org, ws, user, project = _make_tenant("qadd", role=OrganizationRoles.MEMBER)
+    # No created_by: saving a queue with one makes its creator a manager, and
+    # each test sets the manager role itself.
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="qadd-queue",
+        organization=org,
+        workspace=ws,
+        project=project,
+    )
+    finished, running = str(uuid.uuid4()), str(uuid.uuid4())
+    statuses = {finished: "OK", running: "RUNNING"}
+
+    def resolve(items_data, *, project_id, **_kwargs):
+        return {
+            (item["source_type"], item["source_id"]): SimpleNamespace(
+                id=item["source_id"],
+                project_id=project_id,
+                root_span=SimpleNamespace(status=statuses[item["source_id"]]),
+            )
+            for item in items_data
+            if item["source_id"] in statuses
+        }
+
+    monkeypatch.setattr(app_queues, "resolve_source_objects_bulk", resolve)
+    monkeypatch.setattr(app_queues, "preview_payload_for_source", lambda *_a: None)
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+    return SimpleNamespace(
+        client=client,
+        user=user,
+        queue=queue,
+        url=(
+            f"/tracer/public/v1/projects/{project.id}"
+            f"/annotation-queues/{queue.id}/items/"
+        ),
+        finished=finished,
+        running=running,
+    )
+
+
+def _make_queue_manager(queue, user):
+    from model_hub.models.annotation_queues import (
+        FULL_ACCESS_QUEUE_ROLES,
+        AnnotationQueueAnnotator,
+    )
+    from model_hub.models.choices import AnnotatorRole
+
+    AnnotationQueueAnnotator.objects.create(
+        queue=queue,
+        user=user,
+        role=AnnotatorRole.MANAGER.value,
+        roles=FULL_ACCESS_QUEUE_ROLES,
+    )
+
+
+def _add(setup, *ids):
+    return setup.client.post(
+        setup.url,
+        {"items": [{"object_type": "trace", "object_id": i} for i in ids]},
+        format="json",
+    )
+
+
+def _queued_trace_ids(queue):
+    from model_hub.models.annotation_queues import QueueItem
+
+    return sorted(
+        str(t)
+        for t in QueueItem.no_workspace_objects.filter(
+            queue=queue, deleted=False
+        ).values_list("trace_id", flat=True)
+    )
+
+
+def test_public_queue_add_reports_unknown_ids_next_to_added_ones(queue_add_setup):
+    s = queue_add_setup
+    _make_queue_manager(s.queue, s.user)
+    unknown = str(uuid.uuid4())
+
+    first = _add(s, s.finished, unknown)
+    assert first.status_code == status.HTTP_200_OK, first.content
+    assert first.json() == {
+        "added": 1,
+        "unchanged": 0,
+        "not_found": [{"object_type": "trace", "object_id": unknown}],
+        "unavailable": [],
+    }
+
+    retry = _add(s, s.finished, unknown)
+    assert retry.status_code == status.HTTP_200_OK, retry.content
+    assert retry.json() == {
+        "added": 0,
+        "unchanged": 1,
+        "not_found": [{"object_type": "trace", "object_id": unknown}],
+        "unavailable": [],
+    }
+    assert _queued_trace_ids(s.queue) == [s.finished]
+
+
+def test_public_queue_add_of_only_unknown_ids_answers_200(queue_add_setup):
+    s = queue_add_setup
+    _make_queue_manager(s.queue, s.user)
+    unknown_a, unknown_b = str(uuid.uuid4()), str(uuid.uuid4())
+
+    resp = _add(s, unknown_a, unknown_b)
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    assert resp.json() == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": [
+            {"object_type": "trace", "object_id": unknown_a},
+            {"object_type": "trace", "object_id": unknown_b},
+        ],
+        "unavailable": [],
+    }
+    assert _queued_trace_ids(s.queue) == []
+
+
+def test_public_queue_add_lists_running_traces_as_unavailable(queue_add_setup):
+    from model_hub.utils.annotation_queue_helpers import TRACE_IN_PROGRESS_ADD_ERROR
+
+    s = queue_add_setup
+    _make_queue_manager(s.queue, s.user)
+    running_ref = {
+        "object_type": "trace",
+        "object_id": s.running,
+        "reason": TRACE_IN_PROGRESS_ADD_ERROR,
+    }
+
+    mixed = _add(s, s.finished, s.running)
+    assert mixed.status_code == status.HTTP_200_OK, mixed.content
+    assert mixed.json() == {
+        "added": 1,
+        "unchanged": 0,
+        "not_found": [],
+        "unavailable": [running_ref],
+    }
+
+    only_running = _add(s, s.running)
+    assert only_running.status_code == status.HTTP_200_OK, only_running.content
+    assert only_running.json() == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": [],
+        "unavailable": [running_ref],
+    }
+    assert _queued_trace_ids(s.queue) == [s.finished]
+
+
+def test_public_queue_add_by_a_non_manager_keeps_the_app_403(queue_add_setup):
+    s = queue_add_setup
+
+    resp = _add(s, s.finished, str(uuid.uuid4()))
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+    assert "Only queue managers" in resp.content.decode()
+    assert _queued_trace_ids(s.queue) == []
