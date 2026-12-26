@@ -449,6 +449,55 @@ func TestABatchIsReadUpToItsOwnLimit(t *testing.T) {
 	}
 }
 
+// Token-count routes and GenAI countTokens/embedContent routes count list entries in
+// the in-flight body budget before decoding, while ordinary requests still succeed.
+func TestTokenCountAndGenAIListRoutesCountEntries(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   string
+	}{
+		{http.MethodPost, "/v1/count_tokens", "/v1/chat/completions"},
+		{http.MethodPost, "/v1/messages/count_tokens", "/v1/messages"},
+		{http.MethodPost, "/v1beta/models/gemini-2.5-flash:countTokens", middleware.GenAIRoot},
+		{http.MethodPost, "/v1beta/models/gemini-2.5-flash:embedContent", middleware.GenAIRoot},
+		{http.MethodPost, "/v1beta/models/gemini-2.5-flash:generateContent", middleware.GenAIRoot},
+		{http.MethodGet, "/v1/count_tokens", ""},
+	} {
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
+		if got := listsOf(r); got != tc.want {
+			t.Errorf("listsOf(%s %s) = %q, want %q", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) {
+		cfg.Server.MaxInFlightBodyBytes = 8 << 20
+	})
+	many := strings.Repeat("{},", 250_000) + "{}"
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/v1/count_tokens", `{"model":"gpt-5.5","messages":[` + many + `]}`},
+		{"/v1/messages/count_tokens", `{"model":"claude-held","messages":[` + many + `]}`},
+		{"/v1beta/models/gemini-2.5-flash:countTokens", `{"contents":[{"parts":[` + many + `]}]}`},
+		{"/v1beta/models/gemini-2.5-flash:embedContent", `{"content":{"parts":[` + many + `]}}`},
+	} {
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, heldBodyRequest(tc.path, heldBodyKey, strings.NewReader(tc.body)))
+		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "too many list entries") {
+			t.Errorf("%s: got %d %.200s, want 413 with too many list entries", tc.path, w.Code, w.Body)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	small := `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello"}]}`
+	srv.httpServer.Handler.ServeHTTP(w, heldBodyRequest("/v1/count_tokens", heldBodyKey, strings.NewReader(small)))
+	if w.Code != http.StatusOK {
+		t.Errorf("/v1/count_tokens small request = %d %.200s, want 200", w.Code, w.Body)
+	}
+}
+
 // The room for list entries follows what the guardrails of the caller's organization do.
 func TestChecksOfTheCallersOrganization(t *testing.T) {
 	tenants := tenant.NewStore()

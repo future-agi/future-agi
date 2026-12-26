@@ -36,18 +36,29 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 }
 
 // listsOf names the API whose lists the body of r has, see middleware.RoomForEntries.
-// It is "" for a call that is no model call and no batch of them.
+// It is "" for a call that is no model call, token-count call, or batch of them.
 func listsOf(r *http.Request) string {
 	switch path := r.URL.Path; {
 	case r.Method != http.MethodPost || r.Body == nil:
 		return ""
 	case isModelCallPath(path), path == "/v1/batches":
 		return path
-	case strings.HasPrefix(path, middleware.GenAIRoot+"/") && strings.HasSuffix(strings.ToLower(path), "generatecontent"):
+	case path == "/v1/count_tokens":
+		return "/v1/chat/completions"
+	case path == "/v1/messages/count_tokens":
+		return "/v1/messages"
+	case strings.HasPrefix(path, middleware.GenAIRoot+"/") && isGenAIListAction(path):
 		return middleware.GenAIRoot
 	default:
 		return ""
 	}
+}
+
+func isGenAIListAction(path string) bool {
+	lower := strings.ToLower(path)
+	return strings.HasSuffix(lower, "generatecontent") ||
+		strings.HasSuffix(lower, ":counttokens") ||
+		strings.HasSuffix(lower, ":embedcontent")
 }
 
 // waitToDecode reads the body of a model call, gets the room that its list entries
