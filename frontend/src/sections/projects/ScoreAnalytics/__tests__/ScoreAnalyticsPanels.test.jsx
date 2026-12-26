@@ -928,6 +928,119 @@ describe("one score", () => {
     );
   });
 
+  // Enough answers to be sorted by what their traces carry.
+  const many = (rest) =>
+    thumbsReport({
+      distribution: {
+        n: 519,
+        categories: [
+          { value: "up", count: 338 },
+          { value: "down", count: 181 },
+        ],
+      },
+      details: { headline: { value: 0.65, category: "up" } },
+      ...rest,
+    });
+  const period = (n, value) => ({ n, value });
+  const group = (value, now, rest) => ({
+    value,
+    now,
+    before: period(111, 0.66),
+    rest: period(342, 0.74),
+    rest_before: period(332, 0.68),
+    differs: false,
+    moved: false,
+    items: { traces: now.n, of_spans: 0 },
+    ...rest,
+  });
+  const sorted = (rest) => ({
+    status: "ok",
+    tried: 14,
+    top: { key: "topic", value: "Delivery" },
+    keys: [
+      {
+        key: "topic",
+        values: [
+          group("Delivery", period(177, 0.47), { differs: true }),
+          group("Refunds", period(80, 0.7)),
+        ],
+      },
+      {
+        key: "plan",
+        values: [group("free", period(90, 0.6)), group("pro", period(60, 0.7))],
+      },
+      { key: "region", values: [group("eu", period(300, 0.65))] },
+    ],
+    ...rest,
+  });
+
+  it("says where the score is low, and opens those traces", async () => {
+    get.mockResolvedValue({ data: { result: sorted() } });
+    one(many(), { source: "human" });
+    const lead = await screen.findByTestId("score-stands-out");
+    expect(lead).toHaveTextContent(
+      "Traces with topic “Delivery” stand out: 47% thumbs up, all others 74%.",
+    );
+    const [url, { params }] = get.mock.lastCall;
+    expect(url).toMatch(/score-analytics\/where\/$/);
+    expect(params).toEqual({
+      project_id: "p1",
+      label_id: "t",
+      start_date: "2026-11-01T00:00:00Z",
+      end_date: "2026-12-01T00:00:00Z",
+      score_source: "human",
+    });
+    const [delivery] = screen.getAllByTestId("score-group");
+    expect(delivery).toHaveAccessibleName(
+      "Delivery: thumbs up 47%, 177 answers. 66% in the 30 days before. 27 points below the rest. Opens 177 traces",
+    );
+    const filters = JSON.parse(
+      new URL(delivery.getAttribute("href"), "http://app").searchParams.get(
+        "observeLinkFilter",
+      ),
+    );
+    expect(filters.map((filter) => filter.column_id)).toEqual(["t", "topic"]);
+    expect(filters[1].filter_config).toEqual({
+      col_type: "SPAN_ATTRIBUTE",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "Delivery",
+    });
+    // Another attribute to sort by.
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Sorted by/ }));
+    expect(screen.queryByRole("option", { name: "region" })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "plan" }));
+    expect(screen.getAllByTestId("score-group")[0]).toHaveTextContent("free");
+  });
+
+  it("says nothing in front where nothing stands out, or why it cannot", async () => {
+    get.mockResolvedValue({ data: { result: sorted({ top: null }) } });
+    const { unmount } = one(many());
+    expect(await screen.findAllByTestId("score-group")).toHaveLength(2);
+    expect(screen.queryByTestId("score-stands-out")).toBeNull();
+    unmount();
+    get.mockResolvedValue({
+      data: { result: { status: "too_many", tried: 0, top: null, keys: [] } },
+    });
+    one(many());
+    expect(
+      await screen.findByText(/too many scored traces to sort/),
+    ).toBeInTheDocument();
+  });
+
+  it("does not ask of few answers, of words, or of sessions alone", () => {
+    for (const report of [
+      thumbsReport(),
+      many({ details: { items: items(0, 0, 90) } }),
+      thumbsReport({ distribution: { label: label("w"), kind: "text", n: 90 } }),
+    ]) {
+      const { unmount } = one(report);
+      expect(screen.queryByRole("region", { name: "Where" })).toBeNull();
+      unmount();
+    }
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("lists where two people differ, side by side, five and then all", async () => {
     one(thumbsReport({ details: { reviewers: reviewers() } }));
     expect(screen.getByText(/They agree on 33/)).toHaveTextContent(

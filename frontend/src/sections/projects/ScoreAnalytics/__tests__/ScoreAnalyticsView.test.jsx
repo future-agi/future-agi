@@ -41,7 +41,10 @@ const hook = vi.hoisted(() => ({
 vi.mock("src/api/project/score-analytics", () => ({
   scoreAnalyticsKeys: { all: ["score-analytics"] },
   fetchNewestTraceId: () => hook.newest(),
+  useNewestTraceId: () => "newest-1",
+  fetchScoreWritten: vi.fn(),
   useScoreWritten: () => ({}),
+  useScoreWhere: () => ({}),
   useScoreAnalytics: (projectId, params, options) => {
     if (!options.enabled) return {};
     hook.one.push({ projectId, params });

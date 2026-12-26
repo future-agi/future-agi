@@ -104,6 +104,18 @@ export function scoreFilterItem(label, kind, given, count) {
   };
 }
 
+/** The traces that have one value of an attribute on any of their spans. */
+const attributeFilterItem = ({ key, value }) => ({
+  column_id: key,
+  display_name: key,
+  filter_config: {
+    col_type: "SPAN_ATTRIBUTE",
+    filter_type: "text",
+    filter_op: "equals",
+    filter_value: value,
+  },
+});
+
 const PLACES = {
   traces: {
     path: "llm-tracing",
@@ -122,7 +134,8 @@ const PLACES = {
   },
 };
 
-/** `given.itemsFrom` is when the first of the scored traces began. */
+/** `given.itemsFrom` is when the first of the scored traces began;
+ * `given.attribute` keeps those with one value of an attribute. */
 export function itemsHref(
   projectId,
   label,
@@ -137,7 +150,10 @@ export function itemsHref(
   params.set(place.date, listDates(to, given.itemsFrom, given.from));
   params.set(
     OBSERVE_LINK_FILTER_PARAM,
-    JSON.stringify([scoreFilterItem(label, kind, given, count)]),
+    JSON.stringify([
+      scoreFilterItem(label, kind, given, count),
+      ...(given.attribute ? [attributeFilterItem(given.attribute)] : []),
+    ]),
   );
   return `/dashboard/observe/${projectId}/${place.path}?${params.toString()}`;
 }
@@ -151,6 +167,25 @@ export function openLinks(projectId, label, counts, given, now) {
     text: countText(counts[kind.key], kind),
     href: itemsHref(projectId, label, kind, given, now, counts[kind.key]),
   }));
+}
+
+/** The Trace list behind a group of traces with one value of an attribute:
+ * those that were scored themselves, and those of which a span was. The
+ * attribute often stands on another span than the scored one, so a scored
+ * span opens as its trace. */
+export function groupLinks(projectId, label, counts, given, now) {
+  const [traces] = ITEM_KINDS;
+  return [
+    [counts.traces, traces, ""],
+    [counts.of_spans, { ...traces, source: "observation_span" }, " by a span"],
+  ]
+    .filter(([count]) => count > 0)
+    .map(([count, kind, how]) => ({
+      key: kind.source,
+      count,
+      text: `${countText(count, kind)}${how}`,
+      href: itemsHref(projectId, label, kind, given, now, count),
+    }));
 }
 
 /** One trace, span or session of a list, as a page of its own. A session has

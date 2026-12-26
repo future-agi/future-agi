@@ -12,6 +12,7 @@ import axios, { endpoints, readQuery } from "src/utils/axios";
 export const scoreAnalyticsKeys = {
   all: ["score-analytics"],
   report: (projectId, params) => ["score-analytics", projectId, params],
+  where: (projectId, params) => ["score-analytics", projectId, "where", params],
   written: (projectId, params) => [
     "score-analytics",
     projectId,
@@ -72,6 +73,34 @@ export async function fetchNewestTraceId(projectId, now = Date.now()) {
     },
   );
   return response?.data?.result?.table?.[0]?.trace_id ?? null;
+}
+
+/** The same, for the example on a page without scores. */
+export const useNewestTraceId = (projectId) =>
+  useQuery({
+    queryKey: ["score-example-trace", projectId],
+    queryFn: () => fetchNewestTraceId(projectId),
+    enabled: Boolean(projectId),
+    // Without it the example says what goes there.
+    meta: { errorHandled: true },
+  }).data;
+
+/** GET /tracer/score-analytics/where/ → the result of a score by the
+ * attributes of the scored traces. Read beside the report, which does not wait
+ * for it. */
+export function useScoreWhere(projectId, params, options = {}) {
+  return useQuery({
+    queryKey: scoreAnalyticsKeys.where(projectId, params),
+    queryFn: () =>
+      axios.get(endpoints.project.scoreWhere(), {
+        params: { project_id: projectId, ...params },
+      }),
+    select: (res) => res?.data?.result ?? null,
+    placeholderData: keepPreviousData,
+    meta: { errorHandled: true },
+    ...options,
+    enabled: Boolean(projectId) && options.enabled !== false,
+  });
 }
 
 /** GET /tracer/score-analytics/written/ → one page of the written answers or

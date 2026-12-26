@@ -22,6 +22,10 @@ import {
   number,
   percent,
   sortRows,
+  whereMissing,
+  whereNote,
+  whereSentence,
+  whereShown,
   worstAnswer,
 } from "../scoreText";
 import {
@@ -618,6 +622,90 @@ describe("who is apart from the others", () => {
     expect(apartText(null, stars, scale)).toBe("");
     // Too little to show in a number.
     expect(apartText({ n: 900, delta: 0.01 }, stars, scale)).toBe("");
+  });
+});
+
+describe("where a score differs", () => {
+  const period = (n, value) => ({ n, value });
+  const delivery = (rest) => ({
+    value: "Delivery",
+    now: period(177, 0.47),
+    before: period(111, 0.66),
+    rest: period(342, 0.74),
+    rest_before: period(332, 0.68),
+    differs: true,
+    moved: false,
+    ...rest,
+  });
+  const where = (one, top = { key: "topic", value: "Delivery" }) => ({
+    status: "ok",
+    top,
+    keys: [{ key: "topic", values: [one] }],
+  });
+  const sentence = (one, report = thumbsReport()) => {
+    const { before, name, after } = whereSentence(where(one), report);
+    return `${before}${name}${after}`;
+  };
+
+  it("names the group that stands out, and only what is no chance", () => {
+    expect(sentence(delivery())).toBe(
+      "Traces with topic “Delivery” stand out: 47% thumbs up, all others 74%.",
+    );
+    expect(sentence(delivery({ moved: true }))).toBe(
+      "Traces with topic “Delivery” fell from 66% to 47% while all others rose from 68% to 74%.",
+    );
+    expect(
+      sentence(delivery({ moved: true, rest_before: period(332, 0.741) })),
+    ).toMatch(/while all others stayed at 74%\.$/);
+    expect(
+      sentence(
+        delivery({ now: period(99, 2.74), rest: period(162, 3.49) }),
+        starReport([1, 1, 1, 1, 1]),
+      ),
+    ).toBe(
+      "Traces with topic “Delivery” stand out: 2.7 stars, all others 3.5.",
+    );
+    expect(whereSentence(where(delivery(), null), thumbsReport())).toBeNull();
+  });
+
+  it("says beside a group what sets it apart, and whether that is bad", () => {
+    const thumbs = { label: label("t"), kind: "categorical" };
+    const number = { label: label("a"), kind: "numeric" };
+    expect(whereNote(delivery(), thumbs)).toEqual({
+      text: "27 points below the rest",
+      isWorse: true,
+    });
+    expect(whereNote(delivery({ moved: true }), thumbs).text).toBe(
+      "27 points below the rest; 19 points down, unlike the rest",
+    );
+    expect(whereNote(delivery({ differs: false }), thumbs)).toEqual({
+      text: "",
+      isWorse: false,
+    });
+    // Lower may be better: a number does not say.
+    expect(whereNote(delivery(), number, { min: 0, max: 1 })).toEqual({
+      text: "0.27 below the rest",
+      isWorse: false,
+    });
+  });
+
+  it("says why there are no groups", () => {
+    const missing = (status) => whereMissing({ status, keys: [] });
+    expect(missing("ok")).toMatch(/^No attribute sorts the scored traces/);
+    expect(missing("too_many")).toMatch(/A shorter one can be\.$/);
+    expect(missing("too_few")).toMatch(/^Too few/);
+    expect(missing("unavailable")).toMatch(/could not be read just now/);
+    expect(whereMissing(where(delivery()))).toBe("");
+  });
+
+  it("does not compare one group with nothing", () => {
+    const alone = where(delivery({ differs: false }), null);
+    expect(whereShown(alone.keys)).toEqual([]);
+    expect(whereMissing(alone)).toBe(
+      "Only topic “Delivery” has 20 answers and more, and it is not clearly apart from the rest.",
+    );
+    const { keys } = where(delivery());
+    expect(whereShown(keys)).toEqual(keys);
   });
 });
 

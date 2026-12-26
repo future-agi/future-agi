@@ -8,6 +8,7 @@ import CompareScores from "./CompareScores";
 import Givers from "./Givers";
 import OpenedItem from "./OpenedItem";
 import ScoreTrend from "./ScoreTrend";
+import Where, { WhereLead, groupLinksOf, useWhere } from "./Where";
 import Written from "./Written";
 import { itemKey } from "./ownAnswer";
 import { MIN_TREND_SLOTS, trendSlots } from "./scoreBars";
@@ -178,6 +179,8 @@ export default function OneScore({
       openLinks(projectId, label, items, { ...range, ...narrowed }, now),
     [projectId, label, range, now],
   );
+  const linksOfGroup = groupLinksOf(projectId, label, range, now);
+  const found = useWhere(projectId, report, given);
   const { opened, open, move, readOn, close } = useOpened();
   const trend = trendSlots(report.trend, {
     step: report.trend_step,
@@ -205,6 +208,7 @@ export default function OneScore({
   return (
     <OpenItemContext.Provider value={open}>
       <Lead report={report} linksOf={linksOf}>
+        <WhereLead found={found} report={report} linksOfGroup={linksOfGroup} />
       </Lead>
       {/* The lines between the parts are the gaps. */}
       <Box
@@ -275,6 +279,7 @@ export default function OneScore({
             </Part>
           )}
         </Box>
+        <Where found={found} report={report} linksOfGroup={linksOfGroup} />
         {details.reviewers && canDiffer && (
           <Agreement projectId={projectId} report={report} />
         )}

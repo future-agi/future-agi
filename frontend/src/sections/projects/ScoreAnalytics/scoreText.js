@@ -389,6 +389,92 @@ export function worstAnswer({ distribution }) {
   return null;
 }
 
+/** What the score is about, in a phrase after a number: "thumbs up", "stars",
+ * "“Correct”", "on average". */
+const unitText = ({ label, kind }, category) => {
+  if (label.type === "thumbs_up_down") return "thumbs up";
+  if (label.type === "star") return "stars";
+  return kind === "categorical" ? `“${category}”` : "on average";
+};
+
+/** The group of traces that stands out most, as a sentence in three parts so
+ * that its name can be a link: { before, name, after }. Null where none does. */
+export function whereSentence(where, { distribution, details }) {
+  const { top } = where;
+  if (!top) return null;
+  const one = where.keys
+    .find((entry) => entry.key === top.key)
+    ?.values.find((entry) => entry.value === top.value);
+  if (!one) return null;
+  const { scale, headline: head } = details;
+  const say = (period) => measureValue(distribution, period.value, scale);
+  const name = `${top.key} “${top.value}”`;
+  if (!one.moved || !one.before || !one.rest_before)
+    return {
+      before: "Traces with ",
+      name,
+      after: ` stand out: ${say(one.now)} ${unitText(
+        distribution,
+        head.category,
+      )}, all others ${say(one.rest)}.`,
+    };
+  const path = (from, to) => {
+    if (say(from) === say(to)) return `stayed at ${say(to)}`;
+    return `${to.value > from.value ? "rose" : "fell"} from ${say(from)} to ${say(to)}`;
+  };
+  return {
+    before: "Traces with ",
+    name,
+    after: ` ${path(one.before, one.now)} while all others ${path(
+      one.rest_before,
+      one.rest,
+    )}.`,
+  };
+}
+
+/** What sets one group apart, beside it: { text, isWorse }. `text` is ""
+ * where chance explains it. */
+export function whereNote(one, { label, kind }, scale) {
+  const row = { label, kind, scale };
+  const betterIsHigh = label.type === "thumbs_up_down" || label.type === "star";
+  const gap = one.now.value - one.rest.value;
+  const change = one.before && one.now.value - one.before.value;
+  const parts = [];
+  let isWorse = false;
+  const far = one.differs && distance(row, gap);
+  if (far) {
+    parts.push(`${far} ${gap > 0 ? "above" : "below"} the rest`);
+    isWorse = betterIsHigh && gap < 0;
+  }
+  const moved = one.moved && distance(row, change);
+  if (moved) {
+    parts.push(`${moved} ${change > 0 ? "up" : "down"}, unlike the rest`);
+    isWorse ||= betterIsHigh && change < 0;
+  }
+  return { text: parts.join("; "), isWorse };
+}
+
+/** The attributes that say something: one with a single group does only where
+ * that group stands out. */
+export const whereShown = (keys) =>
+  keys.filter(
+    ({ values }) =>
+      values.length > 1 || values.some((one) => one.differs || one.moved),
+  );
+
+/** Why there are no groups to show; "" where there are. */
+export function whereMissing({ status, keys }) {
+  if (status === "too_many")
+    return "This range holds too many scored traces to sort by what they are about. A shorter one can be.";
+  if (status === "unavailable")
+    return "What the scored traces are about could not be read just now.";
+  if (status !== "ok") return "Too few scored traces to sort into groups.";
+  if (whereShown(keys).length) return "";
+  if (keys.length)
+    return `Only ${keys[0].key} “${keys[0].values[0].value}” has 20 answers and more, and it is not clearly apart from the rest.`;
+  return "No attribute sorts the scored traces into groups of 20 answers and more. Send one with each trace, such as its topic or the customer's plan, and this shows where the score is high and where it is low.";
+}
+
 /** How far one person is from the others on the same things: "0.8 stars below
  * the others on the 34 they share". "" for the rest. */
 export function apartText(apart, { label, kind }, scale) {

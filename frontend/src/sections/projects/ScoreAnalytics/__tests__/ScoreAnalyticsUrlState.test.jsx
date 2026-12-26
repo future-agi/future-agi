@@ -21,7 +21,10 @@ vi.mock("src/api/project/score-analytics", () => {
   return {
     scoreAnalyticsKeys: { all: ["score-analytics"] },
     fetchNewestTraceId: vi.fn(),
+    useNewestTraceId: vi.fn(),
+    fetchScoreWritten: vi.fn(),
     useScoreWritten: () => ({}),
+    useScoreWhere: () => ({}),
     useScoreAnalytics: answer("report"),
     useScoreOverview: answer("list"),
   };
