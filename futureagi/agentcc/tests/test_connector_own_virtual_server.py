@@ -596,7 +596,7 @@ def test_removing_a_connector_drops_it_from_camel_case_virtual_servers(
                 "tavily": {
                     "url": "https://tavily.example.test/mcp",
                     "transport": "http",
-                    "catalog_ref": {"app": "tavily"},
+                    "catalog_ref": "tavily/tavily@1.0.0",
                 },
             },
             "virtualServers": {
