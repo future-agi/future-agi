@@ -167,6 +167,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
 )
+from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
@@ -4260,6 +4261,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
             if on_saved is not None:
                 on_saved(new_config)

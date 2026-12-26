@@ -14,11 +14,11 @@ import (
 
 // DefaultBatchMaxCallBytes caps the payload bytes sent in any single Redis
 // call by BatchStore (Create record, Save record+lost pair, or a single Save
-// results chunk).
+// results chunk). An item result over it goes in a call of its own.
 const DefaultBatchMaxCallBytes = 1 << 20
 
-// ErrBatchPayloadTooLarge is returned when a batch record or a single item
-// result exceeds the store's per-call payload limit. Nothing is sent to Redis.
+// ErrBatchPayloadTooLarge is returned when a batch record exceeds the store's
+// per-call payload limit. Nothing is sent to Redis.
 var ErrBatchPayloadTooLarge = errors.New("batch payload exceeds the maximum single-call size")
 
 // BatchStore keeps batches in Redis, so every replica of a cluster gets,
@@ -153,8 +153,9 @@ return 1
 
 // Save writes w fenced by the owner's lease (batch.SharedStore.Save). Large
 // result maps are split into bounded Redis calls before the final record
-// script runs; any record pair or individual item result over maxCallBytes is
-// refused before touching Redis.
+// script runs. An item result over maxCallBytes goes in a call of its own: the
+// item has run and is paid for, and without it the batch would never end. A
+// record pair over maxCallBytes is refused before touching Redis.
 func (s *BatchStore) Save(ctx context.Context, w batch.Write) (bool, error) {
 	recordBytes := len(w.Record) + len(w.Lost)
 	if s.maxCallBytes > 0 && recordBytes > s.maxCallBytes {
@@ -164,12 +165,8 @@ func (s *BatchStore) Save(ctx context.Context, w batch.Write) (bool, error) {
 	indices := make([]int, 0, len(w.Results))
 	totalResultsBytes := 0
 	for index, result := range w.Results {
-		entryBytes := len(strconv.Itoa(index)) + len(result)
-		if s.maxCallBytes > 0 && entryBytes > s.maxCallBytes {
-			return false, ErrBatchPayloadTooLarge
-		}
 		indices = append(indices, index)
-		totalResultsBytes += entryBytes
+		totalResultsBytes += len(strconv.Itoa(index)) + len(result)
 	}
 	sort.Ints(indices)
 

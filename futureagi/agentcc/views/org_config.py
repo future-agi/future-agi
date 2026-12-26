@@ -57,6 +57,10 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.cap_ledger_status import (
+    caps_enabled,
+    require_cap_ledger_for_activation,
+)
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -101,7 +105,11 @@ from agentcc.services.org_config_secrets import (
     restore_mcp_secrets,
     restore_org_config_secrets,
 )
-from agentcc.services.org_config_writer import is_gateway_synced, lock_org
+from agentcc.services.org_config_writer import (
+    is_gateway_synced,
+    lock_org,
+    restored_with_caps_off,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
@@ -645,8 +653,10 @@ class AgentccOrgConfigViewSet(
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
-                # Some pages post the whole version to change something else, so
-                # the same number as before is no save of the days.
+                require_cap_ledger_for_activation(active, config)
+                # A program, or a page that was open during the update, posts the
+                # whole version to change something else, so the same number as
+                # before is no save of the days.
                 save_entered_retention(
                     org,
                     data.get("privacy"),
@@ -783,6 +793,10 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                if caps_enabled(instance) and not caps_enabled(active):
+                    # Daily caps can't be turned on in this release. The version
+                    # is restored all the same, as a copy with daily caps off.
+                    instance = restored_with_caps_off(instance, request.user)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -804,7 +818,10 @@ class AgentccOrgConfigViewSet(
 
                 # Activate the selected version
                 instance.is_active = True
-                instance.save(update_fields=["is_active", "updated_at"])
+                if instance._state.adding:
+                    instance.save()
+                else:
+                    instance.save(update_fields=["is_active", "updated_at"])
                 # Days that the restored version does not have are forgotten.
                 save_entered_retention(org, None, instance.privacy, request.user)
                 record_activation(org, request.user, before=active, after=instance)

@@ -19,16 +19,16 @@ from agentcc.models import (
     AgentccWebhook,
 )
 from agentcc.services.key_metadata import (
+    KEY_LIMITS,
+    KEY_LIMITS_ENFORCED,
     PLATFORM_ALLOWED_IPS,
+    held_limits,
     key_allowed_ips,
     reserved_key_metadata_names,
 )
 
 REFUSED_CODE = "key_cannot_be_replaced"
 CHANGED_CODE = "key_changed_meanwhile"
-
-# Fields of the create request that a key holds in its metadata.
-_FIELDS_IN_METADATA = ("log_content", "rate_limit_rpm", "rate_limit_tpm")
 
 # Rows that make a key what it is to another part of the product.
 _LINKED_ROWS = {
@@ -59,6 +59,10 @@ def settings_of(key: AgentccAPIKey) -> dict[str, Any]:
         # The plain copy is from the key's creation. Without an applied list it
         # is only a note, and the new key gets that note too.
         metadata.pop("allowed_ips", None)
+    # Limits that the old key is not held to stay notes on the new one.
+    limits = dict.fromkeys(KEY_LIMITS) | held_limits(metadata)
+    for name in (*held_limits(metadata), KEY_LIMITS_ENFORCED):
+        metadata.pop(name, None)
     return {
         "owner": key.owner,
         "allowed_models": list(key.allowed_models or []),
@@ -66,7 +70,8 @@ def settings_of(key: AgentccAPIKey) -> dict[str, Any]:
         "allowed_ips": allowed_ips,
         "metadata_enforcement": key.metadata_enforcement or "off",
         "expires_at": key.expires_at,
-        **{name: metadata.pop(name, None) for name in _FIELDS_IN_METADATA},
+        "log_content": metadata.pop("log_content", None),
+        **limits,
         "metadata": metadata,
     }
 
@@ -81,6 +86,11 @@ def changed_limits(key: AgentccAPIKey, asked: dict[str, Any]) -> set[str]:
     }
     if asked["metadata_enforcement"] != had["metadata_enforcement"]:
         changed.add("metadata_enforcement")
+    changed |= {
+        name
+        for name in KEY_LIMITS
+        if had[name] and str(asked.get(name) or "") != had[name]
+    }
     if had["expires_at"] is not None and (
         asked["expires_at"] is None or asked["expires_at"] > had["expires_at"]
     ):

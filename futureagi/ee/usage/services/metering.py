@@ -21,6 +21,8 @@ from types import SimpleNamespace
 from typing import Any, Protocol
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 from redis.exceptions import NoScriptError, RedisError
 
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
@@ -185,6 +187,36 @@ def _get_cached_billing_status(org_id: str) -> str:
         except RedisError:
             logger.warning("billing_status_cache_write_failed", org_id=org_id)
     return status
+
+
+def _pays_by_contract(org_id: str) -> bool:
+    """Whether an active contract stands behind the org. It owes the contract's
+    invoices then, not those of a subscription it had before."""
+    from ee.usage.models.custom_billing import (
+        ContractStatusChoices,
+        OrganizationBillingContract,
+    )
+
+    today = datetime.now(UTC).date()
+    try:
+        return (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id, status=ContractStatusChoices.ACTIVE
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .exists()
+        )
+    except ValidationError:  # not the id of an organization
+        return False
+
+
+def _is_blocked_by_an_invoice(org_id: str) -> bool:
+    """Stripe exhausted its retry window (grace period) without payment.
+    past_due stays soft: the grace period itself never blocks."""
+    from ee.usage.models.usage import OrganizationStatusChoices
+
+    unpaid = _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID
+    return unpaid and not _pays_by_contract(org_id)
 
 
 _V2_VOICE_ADMISSION_DIMENSION = "rl_environment_model_usd"
@@ -490,17 +522,13 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         if refusal is not None:
             return refusal
 
-    # Stripe exhausted its retry window (grace period) without payment.
-    # past_due stays soft — the grace period itself never blocks.
-    from ee.usage.models.usage import OrganizationStatusChoices
-
-    if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+    if _is_blocked_by_an_invoice(org_id):
         return CheckResult(
             allowed=False,
             error_code="PAYMENT_REQUIRED",
             reason=(
                 "Your subscription has unpaid invoices. "
-                "Update your payment method to restore access."
+                "Pay them on the Billing page to restore access."
             ),
             dimension=dimension,
         )
@@ -621,10 +649,8 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     plan_config = config.get_plan(plan)
     included = _included_on_cloud_plans()
     if included and plan_config.usage_caps == "hard":
-        from ee.usage.models.usage import OrganizationStatusChoices
-
         # Nothing is included while an invoice is unpaid, as in check_usage.
-        if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+        if _is_blocked_by_an_invoice(org_id):
             included = frozenset()
 
     for dim_key, dim_config in config.get_all_dimensions().items():
