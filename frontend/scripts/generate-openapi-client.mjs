@@ -2009,6 +2009,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         "sampling_policy",
         "last_run",
         "run_type",
+        "weekly_spend_limit_usd",
       ],
       SamplingWindowApi: ["end"],
       EvalTaskDetailsEvalApi: [
@@ -3301,6 +3302,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "last_run",
       "spans_limit",
       "sampling_rate",
+      "weekly_spend_limit_usd",
     ]) {
       zod = assertReplaceRegexInNamedBlock(
         zod,

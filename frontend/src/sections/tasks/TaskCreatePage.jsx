@@ -25,6 +25,7 @@ import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
+import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
   EVAL_TASK_DATASET_SOURCE_URL,
   parseDatasetSourceParams,
@@ -305,6 +306,8 @@ const TaskCreatePage = () => {
     } = data;
     const payload = {
       ...restData,
+      // The resolver output drops fields the shared schema does not declare.
+      ...executionPayload(getValues()),
       run_type: runType,
       row_type: rowType,
       ...(runType !== "continuous" && spansLimit

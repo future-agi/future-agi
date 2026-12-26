@@ -20,6 +20,7 @@ import Iconify from "src/components/iconify";
 import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
+import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
   isResumableTaskStatus,
   shouldPollTaskStatus,
@@ -415,6 +416,7 @@ const TaskDetailPage = () => {
           ? { sampling_policy: data.samplingPolicy ?? null }
           : {}),
         spans_limit: data.spansLimit ? Number(data.spansLimit) : undefined,
+        ...executionPayload(data),
         edit_type: editType,
       };
       updateTask({ payload: transformedData, mode: confirmMode });

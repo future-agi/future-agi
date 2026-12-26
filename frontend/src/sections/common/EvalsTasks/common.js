@@ -305,6 +305,10 @@ export const getDefaultTaskValues = (data, observeId) => {
       evalsDetails: data?.evals_applied,
       runType: data?.run_type,
       rowType: data?.row_type ?? "spans",
+      weekly_spend_limit_usd:
+        data?.weekly_spend_limit_usd == null
+          ? null
+          : Number(data.weekly_spend_limit_usd),
       startDate: formatDate(
         sub(new Date(), {
           months: 6,
