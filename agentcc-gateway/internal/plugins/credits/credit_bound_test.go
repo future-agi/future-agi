@@ -368,7 +368,7 @@ func TestHopsRunAsBesideEstimates(t *testing.T) {
 							if err != nil {
 								t.Fatal(err)
 							}
-							ran = ok
+							ran, rc.Billing.LastAddPending = ok, false // it is sent
 						}
 						if ran != (want >= 0) || (ran && rc.Billing.OutputLimit != want) {
 							t.Fatalf("balance %d, attempt %d: ran %v with limit %d, before %d", balance, hop, ran, rc.Billing.OutputLimit, want)
@@ -421,6 +421,7 @@ func TestExcessOfADearAttemptServesTheNextOnes(t *testing.T) {
 				if ok, err := g.plugin.ReserveAdd(rc, rc.Provider, rc.Request.Model); !ok || err != nil {
 					t.Fatal(ok, err)
 				}
+				rc.Billing.LastAddPending = false // it is sent
 				cheap += todaysHold(g, rc, 0)
 			}
 			a, err := rig.ledger.Account(context.Background(), testOrg)
@@ -433,7 +434,8 @@ func TestExcessOfADearAttemptServesTheNextOnes(t *testing.T) {
 
 // While an attempt runs, the hold is the charge of every ended attempt and the
 // most of the running one. An ended attempt that reported usage can be charged
-// more than its estimate, so it keeps its whole hold.
+// more than its estimate, so it keeps its whole hold. A hop that was held and not
+// sent leaves no hold.
 func TestAttemptWithUsageKeepsItsWholeHold(t *testing.T) {
 	for _, rig := range orgLedgerRigs(t) {
 		t.Run(rig.name, func(t *testing.T) {
@@ -465,8 +467,8 @@ func TestAttemptWithUsageKeepsItsWholeHold(t *testing.T) {
 			if !ran || rc.Billing.HoldMicros != 2*most {
 				t.Errorf("ran %v, held %d, want two times %d", ran, rc.Billing.HoldMicros, most)
 			}
-			if ran, err := g.plugin.ReserveAdd(rc, rc.Provider, rc.Request.Model); !ran || err != nil || rc.Billing.HoldMicros != 2*most+estimate {
-				t.Errorf("after an attempt that was held and not sent: ran %v, %v, held %d, want %d", ran, err, rc.Billing.HoldMicros, 2*most+estimate)
+			if ran, err := g.plugin.ReserveAdd(rc, rc.Provider, rc.Request.Model); !ran || err != nil || rc.Billing.HoldMicros != 2*most {
+				t.Errorf("after an attempt that was held and not sent: ran %v, %v, held %d, want %d", ran, err, rc.Billing.HoldMicros, 2*most)
 			}
 			if rc, _, _, ran := run("none", 100_000_000, false); !ran || rc.Billing.HoldMicros != most+estimate {
 				t.Errorf("without usage: ran %v, held %d, want %d", ran, rc.Billing.HoldMicros, most+estimate)
@@ -496,6 +498,71 @@ func TestAttemptWithUsageKeepsItsWholeHold(t *testing.T) {
 				t.Errorf("account %+v, %v; want %d spent and nothing below zero", a, err, usage)
 			}
 		})
+	}
+}
+
+// A hop that was held and not sent leaves the next hop's hold as it is without that
+// hop: nothing of it stays, and nothing of an earlier attempt's hold is used for it.
+func TestSkippedHopLeavesTheNextHold(t *testing.T) {
+	for _, rig := range orgLedgerRigs(t) {
+		for _, usage := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/usage=%v", rig.name, usage), func(t *testing.T) {
+				g := newManagedGateway(t, 0)
+				g.plugin.SetOrgLedger(rig.ledger, true)
+				// run is a call whose first attempt failed, then its hops: skip ends
+				// each one but the last.
+				run := func(name string, hops int, skip func(*models.RequestContext)) (held, first int64) {
+					org := fmt.Sprintf("%s-%s-%v", testOrg, name, usage)
+					rc := managedRequest("req-"+name, 1_000)
+					t.Cleanup(rc.Release)
+					rc.Metadata["org_id"] = org
+					rig.ledger.SetMicros(org, 100_000_000)
+					rc.Request.Messages[0].Content = json.RawMessage(aFile)
+					g.admit(t, rc)
+					first = rc.Billing.HoldMicros
+					a := models.Attempt{Kind: models.AttemptPrimary, Provider: rc.Provider, Model: rc.Request.Model,
+						CredentialType: models.CredentialManaged, Outcome: models.OutcomeError}
+					if usage {
+						prompt, answer := 220_000, 900
+						a.PromptTokens, a.CompletionTokens, a.Usage = prompt, answer, models.NewUsage(&prompt, &answer)
+					}
+					rc.AddAttempt(a)
+					for i := range hops {
+						if i > 0 {
+							skip(rc)
+						}
+						if ran, err := g.plugin.ReserveAdd(rc, rc.Provider, rc.Request.Model); !ran || err != nil {
+							t.Fatalf("%s, hop %d: ran %v, %v", name, i, ran, err)
+						}
+					}
+					acct, err := rig.ledger.Account(context.Background(), org)
+					if err != nil || acct.HeldMicros != rc.Billing.HoldMicros {
+						t.Errorf("%s: the ledger holds %d, the request %d, %v", name, acct.HeldMicros, rc.Billing.HoldMicros, err)
+					}
+					return rc.Billing.HoldMicros, first
+				}
+				want, first := run("one", 1, nil)
+				if usage && want != 2*first {
+					t.Fatalf("held %d with one hop, want two times %d", want, first)
+				}
+				for name, skip := range map[string]func(*models.RequestContext){
+					"given-back": g.plugin.ReleaseLastAdd,
+					"left":       func(*models.RequestContext) {},
+					"own-key": func(rc *models.RequestContext) {
+						rc.Metadata["billing_mode"] = models.BillingModeBYOK
+						ran, err := g.plugin.ReserveAdd(rc, "operator", "gpt-4o")
+						if !ran || err != nil || rc.Billing.HoldMicros != first {
+							t.Errorf("own-key hop: ran %v, %v, held %d, want %d", ran, err, rc.Billing.HoldMicros, first)
+						}
+						rc.Metadata["billing_mode"] = models.BillingModeManaged
+					},
+				} {
+					if got, _ := run(name, 3, skip); got != want {
+						t.Errorf("%s: held %d after two skipped hops, want %d as without them", name, got, want)
+					}
+				}
+			})
+		}
 	}
 }
 
