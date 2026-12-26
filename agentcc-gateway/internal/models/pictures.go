@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -48,17 +49,11 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	return messages
 }
 
-// AddsParts reports whether req goes out on route with a picture, a file or a mark
-// that the gateway used to leave out.
+// AddsParts reports whether req goes out on route with anything in its messages that
+// the gateway used to leave out.
 func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
-	before := *req
-	before.AsBefore = true
-	for _, kind := range []string{"image_url", "file"} {
-		if partsLeft(route, req, kind) < partsLeft(route, &before, kind) {
-			return true
-		}
-	}
-	return takesErrorMark(route, req) && slices.ContainsFunc(req.Messages, func(m Message) bool { return m.IsError })
+	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
+	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, WithoutAddedParts(req)), same)
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini
@@ -114,7 +109,7 @@ func (r *mediaRule) count(req *ChatCompletionRequest, kind string) (n int) {
 	}
 	for _, m := range req.Messages {
 		if r.concerns(m) && HasMedia(m) {
-			for _, part := range m.media() {
+			for _, part := range m.media().media {
 				if part.kind == kind && !r.takes(part) {
 					n++
 				}
@@ -182,7 +177,15 @@ func addedMedia(route ChatRoute, req *ChatCompletionRequest) *mediaRule {
 	default: // the server asks whether the model takes pictures
 		takes = true
 	}
-	rule.takes = func(part mediaPart) bool { return part.kind != "image_url" || takes && limit.fits(part) }
+	rule.takes = func(part mediaPart) bool {
+		switch part.kind {
+		case "input_audio": // Claude has no place for a sound
+			return !toClaude && !converse
+		case "file":
+			return !converse
+		}
+		return takes && limit.fits(part)
+	}
 	return rule
 }
 
@@ -229,23 +232,27 @@ func withoutParts(req *ChatCompletionRequest, rule *mediaRule) []Message {
 		if !rule.concerns(m) || !HasMedia(m) {
 			continue
 		}
-		media := m.media()
-		var parts, kept []json.RawMessage
-		if json.Unmarshal(m.Content, &parts) != nil || len(parts) != len(media) {
+		parsed := m.media()
+		leaves := func(part mediaPart) bool { return part.kind != "" && !rule.takes(part) }
+		if !slices.ContainsFunc(parsed.media, leaves) {
 			continue
 		}
-		for j, part := range parts {
-			if media[j].kind == "" || rule.takes(media[j]) {
-				kept = append(kept, part)
+		var kept []json.RawMessage
+		if !slices.ContainsFunc(parsed.media, func(part mediaPart) bool { return part.kind != "" && rule.takes(part) }) {
+			_ = json.Unmarshal(parsed.others, &kept)
+		} else {
+			var parts []json.RawMessage
+			_ = json.Unmarshal(m.Content, &parts)
+			for j, part := range parts {
+				if !leaves(parsed.media[j]) {
+					kept = append(kept, part)
+				}
 			}
-		}
-		if len(kept) == len(parts) {
-			continue
 		}
 		if messages == nil {
 			messages = slices.Clone(req.Messages)
 		}
-		messages[i].Content = joinedParts(kept, req.TranslatedFrom != "")
+		messages[i].Content = joinedParts(kept, req.TranslatedFrom != "", isResult(m))
 	}
 	if messages == nil {
 		return req.Messages
@@ -254,11 +261,18 @@ func withoutParts(req *ChatCompletionRequest, rule *mediaRule) []Message {
 }
 
 // joinedParts is the content of a message with parts. A translated one was plain
-// text before it had pictures, and is again without them.
-func joinedParts(parts []json.RawMessage, translated bool) json.RawMessage {
-	var text struct{ Type, Text string }
-	if translated && len(parts) == 1 && json.Unmarshal(parts[0], &text) == nil && text.Type == "text" {
-		content, _ := json.Marshal(text.Text)
+// text before it had pictures, and is again without them. The texts of a tool result
+// that a picture stood between are joined as the guardrails read them (ContentText).
+func joinedParts(parts []json.RawMessage, translated, result bool) json.RawMessage {
+	var texts []string
+	for _, raw := range parts {
+		var part struct{ Type, Text string }
+		if json.Unmarshal(raw, &part) == nil && part.Type == "text" {
+			texts = append(texts, part.Text)
+		}
+	}
+	if translated && len(texts) == len(parts) && (len(parts) == 1 || result && len(parts) > 1) {
+		content, _ := json.Marshal(strings.Join(texts, " "))
 		return content
 	}
 	content, _ := json.Marshal(slices.Concat([]json.RawMessage{}, parts)) // [] and not null
@@ -274,18 +288,27 @@ type mediaPart struct {
 	size, width, height int
 }
 
-// media is one entry for each part of m, read once for each content.
-func (m Message) media() []mediaPart {
+// media is m's content with its media read, one entry for each part, once for each
+// content.
+func (m Message) media() *ParsedMessageContent {
 	parsed := m.ParsedContent()
-	parsed.mediaOnce.Do(func() { parsed.media = readMedia(m.Content) })
-	return parsed.media
+	parsed.mediaOnce.Do(func() {
+		var parts, others []json.RawMessage
+		if json.Unmarshal(m.Content, &parts) != nil {
+			return
+		}
+		parsed.media = readMedia(parts)
+		for i, part := range parts {
+			if parsed.media[i].kind == "" {
+				others = append(others, part)
+			}
+		}
+		parsed.others, _ = json.Marshal(others)
+	})
+	return parsed
 }
 
-func readMedia(content json.RawMessage) []mediaPart {
-	var parts []json.RawMessage
-	if json.Unmarshal(content, &parts) != nil {
-		return nil
-	}
+func readMedia(parts []json.RawMessage) []mediaPart {
 	media := make([]mediaPart, len(parts))
 	for i, raw := range parts {
 		var part struct {

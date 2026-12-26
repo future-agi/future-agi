@@ -2,6 +2,8 @@ package models
 
 import (
 	"bytes"
+	"context"
+	"slices"
 	"sync/atomic"
 )
 
@@ -53,6 +55,16 @@ func (r *ChatCompletionRequest) RequiredFormat() *ResponseFormat {
 	return r.ResponseFormat
 }
 
+// RequiredMessages is the messages that a model must be able to take, and that the
+// gateway's own limits count. The pictures in a Gemini client's function responses are
+// sent where they can be, and nobody is refused, or gets another model, for them.
+func (r *ChatCompletionRequest) RequiredMessages() []Message {
+	if r.TranslatedFrom == "google" {
+		return WithoutResultPictures(r).Messages
+	}
+	return r.Messages
+}
+
 // AnswerSchemaPart names the schema of a translated request that was left out, as
 // the translators name a field that has no place.
 const AnswerSchemaPart = "response_schema_unsupported"
@@ -69,6 +81,26 @@ type SentForm struct {
 type SentForms struct{ latest atomic.Pointer[SentForm] }
 
 func (s *SentForms) Set(form SentForm) { s.latest.Store(&form) }
+
+type sentFormsKey struct{}
+
+// WithSentForms returns ctx for an attempt that writes its forms to sent.
+func WithSentForms(ctx context.Context, sent *SentForms) context.Context {
+	return context.WithValue(ctx, sentFormsKey{}, sent)
+}
+
+// LeaveOut is called by an adapter that could not send parts of req after all, such as
+// a picture behind an address that does not answer. The answer names them.
+func LeaveOut(ctx context.Context, req *ChatCompletionRequest, parts ...string) {
+	sent, _ := ctx.Value(sentFormsKey{}).(*SentForms)
+	form := sent.Get()
+	if form == nil || len(parts) == 0 {
+		return
+	}
+	without := *form
+	without.LeftOut = append(slices.Clone(form.LeftOut), RouteNotes(req, slices.Clone(parts))...)
+	sent.Set(without)
+}
 
 // SentRequest is the request as the latest call sent it, which can lack a part that
 // was left out, for an estimate of what the provider read.

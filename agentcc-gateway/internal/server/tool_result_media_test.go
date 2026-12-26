@@ -1,14 +1,19 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/validation"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/azure"
@@ -16,6 +21,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	openaiprov "github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const pixel = "iVBORw0KGgo="
@@ -43,6 +49,8 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		imageURL = `{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pixel + `"}}`
 		source   = `"source":{"type":"base64","media_type":"image/png","data":"` + pixel + `"}`
 	)
+	behindAddress := strings.Replace(messages, `{"type":"base64","media_type":"image/png","data":"`+pixel+`"}`, `{"type":"url","url":"http://127.0.0.1/example.invalid.png"}`, 1)
+	around := strings.Replace(messages, `"data":"`+pixel+`"}}`, `"data":"`+pixel+`"}},{"type":"text","text":"with it"}`, 1)
 	type provider struct {
 		answer string
 		new    func(config.ProviderConfig) (providers.Provider, error)
@@ -101,6 +109,16 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		{"chat to Claude, a picture type that it has not", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/tiff", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
 		{"chat to Claude, a picture behind an address", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "data:image/png;base64,"+pixel, "https://example.invalid/a.png", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
 		{"chat to Gemini, a picture type that it has not", "gemini-2.5-flash", google, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/gif", 1), []string{`"response":{"result":"done"}}}]`}, "image_unsupported"},
+		// Bedrock takes no address: the gateway loads what is behind one, if it can.
+		{"Messages to Bedrock, a picture that cannot be loaded", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/messages", behindAddress, []string{
+			`{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"text","text":"done"}]}`, `"is_error":true`}, "image"},
+		{"Messages to Bedrock Converse, a picture behind an address", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/messages", behindAddress, []string{
+			`{"toolResult":{"toolUseId":"call_1","content":[{"text":"done"}]}}`}, "image"},
+		// What stands around a picture goes out as the guardrails read it.
+		{"text around a picture, to OpenAI", "other-model", openai, "/v1/messages", around, []string{`{"role":"tool","content":"done with it","tool_call_id":"call_1"}`}, "is_error"},
+		{"text around a picture, to Gemini 2.5", "gemini-2.5-flash", google, "/v1/messages", around, []string{`"response":{"result":"done with it"}`}, ""},
+		{"text around a picture, to Gemini 3", "gemini-3.8-flash", google, "/v1/messages", around, []string{`"response":{"result":"done with it"},"parts":[{"inlineData"`}, ""},
+		{"text around a picture, to a Cohere model for text", "command-r-test", command, "/v1/messages", around, []string{`"content":"done with it"`}, "is_error,image"},
 		{"chat to OpenAI is sent as it is", "other-model", openai, "/v1/chat/completions", chat, []string{
 			`{"role":"tool","content":[{"type":"text","text":"done"},` + imageURL + `],"tool_call_id":"call_1"}]`}, ""},
 	} {
@@ -177,6 +195,9 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 			{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}},{"id":"call_2","type":"function","function":{"name":"read","arguments":"{}"}}]},
 			{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pixel + `"}}]},
 			{"role":"tool","tool_call_id":"call_2","is_error":true,"content":"no such file"}]}`
+		sound = `{"model":"MODEL","stream":STREAM,"messages":[{"role":"user","content":"listen"},
+			{"role":"assistant","tool_calls":[{"id":"call_1::sig::c2ln","type":"function","function":{"name":"record","arguments":"{}"}}]},
+			{"role":"tool","tool_call_id":"call_1::sig::c2ln","content":[{"type":"text","text":"done"},{"type":"input_audio","input_audio":{"data":"` + pixel + `","format":"wav"}}]}]}`
 		user = `{"model":"MODEL","stream":STREAM,"messages":[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pixel + `"}}]}]}`
 		// A Messages client's picture was refused by the gateway itself. Its mark was lost.
 		messages = `{"model":"MODEL","stream":STREAM,"max_tokens":20,"messages":[{"role":"user","content":"look"},
@@ -205,6 +226,8 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 		{"chat to Claude on Bedrock", "anthropic.claude-haiku-4-5-20251001-v1:0", amazon, messagesAnswer, "", completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
 		{"chat to Claude under a name of its own", "prod.claude-haiku-4-5", amazon, messagesAnswer, "", completions, chat, claudeBefore, "is_error_unsupported,image_unsupported"},
 		{"chat to Gemini", "gemini-2.5-flash", google, geminiAnswer, geminiStream, completions, chat, `"response":{"result":"no such file"}`, "is_error_unsupported,image_unsupported"},
+		{"a sound to Gemini 3", "gemini-3.5-flash", google, geminiAnswer, geminiStream, completions, sound, `"response":{"result":"done"}}}]`, "input_audio_unsupported"},
+		{"a sound to Gemini 2.5", "gemini-2.5-flash", google, geminiAnswer, geminiStream, completions, sound, `"response":{"result":"done"}}}]`, "input_audio_unsupported"},
 		{"chat to Cohere", "command-a-vision-07-2025", command, cohereAnswer, "", completions, user, `"content":"look"`, "image_unsupported"},
 		{"GenAI to OpenAI", "gpt-4o", openai, chatAnswer, chatStream, whole, contents, `{"role":"tool","content":"{\"output\":\"done\"}","name":"shot","tool_call_id"`, "image_unsupported,is_error"},
 		{"GenAI to Claude", "claude-haiku-4-5", claude, messagesAnswer, claudeStream, whole, contents, `"content":[{"type":"text","text":"{\"error\":\"no such file\"}"}]}`, "image_unsupported,is_error"},
@@ -243,6 +266,135 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 					hit := postCachedBridge(t, srv, path, body)
 					if hit.Header().Get("x-agentcc-cache") != "hit_exact" || hit.Header().Get("x-agentcc-translation-drops") != tc.drops {
 						t.Errorf("the cached answer names %q, the first one %q", hit.Header().Get("x-agentcc-translation-drops"), tc.drops)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The gateway's own checks look at what a request must have. A picture that a Gemini
+// client's tool returned was never sent before: nobody is refused for it.
+func TestAddedPicturesAreNoReasonToRefuse(t *testing.T) {
+	const picture = `{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}`
+	contents := `{"contents":[{"role":"user","parts":[{"text":"look"}]},{"role":"model","parts":[{"functionCall":{"name":"shot","args":{}}}]},
+		{"role":"user","parts":[{"functionResponse":{"name":"shot","response":{"output":"done"},"parts":[` + strings.Repeat(picture+",", 2) + picture + `]}}]}]}`
+	for _, tc := range []struct {
+		name, model, org string
+		sent             bool
+	}{
+		{"a model for text", "llama-3.3-70b-versatile", `{}`, false},
+		{"pictures switched off by the organization", "gpt-4o", `{"capabilities":{"vision":false}}`, false},
+		{"the organization's own limit for the input", "gpt-4o", `{"max_input_tokens":300}`, true},
+	} {
+		for _, action := range []string{"generateContent", "streamGenerateContent?alt=sse"} {
+			t.Run(tc.name+", "+action, func(t *testing.T) {
+				upstream := newRefusing(t, chatAnswer, chatStream, func(string) bool { return false })
+				p, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: upstream.server.URL, APIKey: "test-key"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				db := testModelDBPtr()
+				srv, _ := newCachedResponsesBridgeServer(t, validation.New(true, func() *modeldb.ModelDB { return db.Load() }))
+				srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
+				var own tenant.ModelDatabaseOrgConfig
+				if err := json.Unmarshal([]byte(`{"overrides":{"`+tc.model+`":`+tc.org+`}}`), &own); err != nil {
+					t.Fatal(err)
+				}
+				srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{ModelDatabase: &own})
+				w := askBridge(srv, "/v1beta/models/"+tc.model+":"+action, contents)
+				sent := upstream.sent()
+				if w.Code != http.StatusOK || len(sent) != 1 || strings.Contains(sent[0], pixel) != tc.sent {
+					t.Fatalf("status %d after %d calls, want the pictures sent = %t: %s\n%s", w.Code, len(sent), tc.sent, w.Body, sent)
+				}
+				if named := w.Header().Get("x-agentcc-translation-drops"); (named == "image_unsupported") == tc.sent {
+					t.Errorf("named %q", named)
+				}
+			})
+		}
+	}
+	// A chat client's own picture is still refused there.
+	db := testModelDBPtr()
+	srv, _ := newCachedResponsesBridgeServer(t, validation.New(true, func() *modeldb.ModelDB { return db.Load() }))
+	srv.registry.RegisterProvider("own", mustOpenAI(t), []string{"llama-3.3-70b-versatile"})
+	if w := askBridge(srv, "/v1/chat/completions", `{"model":"llama-3.3-70b-versatile","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,`+pixel+`"}}]}]}`); w.Code != http.StatusBadRequest {
+		t.Errorf("status %d for a picture of the client's own", w.Code)
+	}
+}
+
+func mustOpenAI(t *testing.T) providers.Provider {
+	t.Helper()
+	p, err := openaiprov.New("own", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A model that does not get done in time with a picture or a mark is asked without
+// them for a while. They stay in the conversation, and each of its requests would run
+// out of time.
+func TestAPictureThatTakesAllTheTimeIsTriedOnce(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	const turn = `{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}}]}`
+	pictures := `{"model":"MODEL","stream":STREAM,"messages":[{"role":"user","content":"look"},` + turn + `,
+		{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pixel + `"}}]}]}`
+	marks := `{"model":"MODEL","stream":STREAM,"messages":[{"role":"user","content":"look"},` + turn + `,{"role":"tool","tool_call_id":"call_1","is_error":true,"content":"no such file"}]}`
+	contents := `{"contents":[{"role":"user","parts":[{"text":"look"}]},{"role":"model","parts":[{"functionCall":{"name":"shot","args":{}}}]},
+		{"role":"user","parts":[{"functionResponse":{"name":"shot","response":{"output":"done"},"parts":[{"inlineData":{"mimeType":"image/png","data":"` + pixel + `"}}]}}]}]}`
+	for _, tc := range []struct{ name, model, path, body, drops string }{
+		{"a picture to Claude", "claude-haiku-4-5", "/v1/chat/completions", pictures, "image_unsupported"},
+		{"a mark to Claude", "claude-haiku-4-5", "/v1/chat/completions", marks, "is_error_unsupported"},
+		{"a Gemini client's picture", "gpt-4o", "/v1beta/models/MODEL:generateContent", contents, "image_unsupported"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(tc.name+", stream "+strconv.FormatBool(stream), func(t *testing.T) {
+				var calls atomic.Int32
+				answer, events := chatAnswer, chatStream
+				if tc.model != "gpt-4o" {
+					answer, events = messagesAnswer, claudeStream
+				}
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					body, _ := io.ReadAll(r.Body)
+					if sent := string(body); strings.Contains(sent, pixel) || strings.Contains(sent, `"is_error"`) {
+						time.Sleep(2 * limit)
+					}
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = io.WriteString(w, events)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, answer)
+				}))
+				t.Cleanup(upstream.Close)
+				var p providers.Provider
+				var err error
+				if c := (config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"}); tc.model == "gpt-4o" {
+					p, err = openaiprov.New("openai", c)
+				} else {
+					p, err = anthropic.New("anthropic", c)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv, _ := newCachedResponsesBridgeServer(t)
+				srv.registry.RegisterProvider(p.ID(), p, []string{tc.model})
+				srv.handlers.tenantStore.Set("org-cache", &tenant.OrgConfig{Routing: &tenant.RoutingConfig{ModelTimeouts: map[string]string{tc.model: limit.String()}}})
+				path := strings.Replace(tc.path, "MODEL", tc.model, 1)
+				if stream {
+					path = strings.Replace(path, ":generateContent", ":streamGenerateContent?alt=sse", 1)
+				}
+				body := strings.NewReplacer("MODEL", tc.model, "STREAM", strconv.FormatBool(stream)).Replace(tc.body)
+				if w := askBridge(srv, path, body); w.Code != http.StatusGatewayTimeout {
+					t.Fatalf("status %d for the first request: %s", w.Code, w.Body)
+				}
+				for range 2 {
+					calls.Store(0)
+					w := askBridge(srv, path, body)
+					if got := w.Header().Get("x-agentcc-translation-drops"); w.Code != http.StatusOK || calls.Load() != 1 || got != tc.drops {
+						t.Errorf("status %d after %d calls, named %q, want %q: %s", w.Code, calls.Load(), got, tc.drops, w.Body)
 					}
 				}
 			})

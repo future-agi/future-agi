@@ -143,8 +143,8 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 			left = left && !takesErrorMark(route, req)
 		case "image":
 			left = left && partsLeft(route, req, "image_url") > 0
-		case "file":
-			left = left || partsLeft(route, req, "file") > 0
+		case "file", "input_audio":
+			left = left || partsLeft(route, req, param.name) > 0
 		}
 		if left {
 			params = append(params, param.name)

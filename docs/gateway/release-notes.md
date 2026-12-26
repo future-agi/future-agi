@@ -875,7 +875,12 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   provider refuses a request with a picture or a mark that was lost before, the same
   attempt is made once more without them, as the gateway sent it before, and the
   answer names them. This is one attempt in the log, with one hold and one charge.
-- To save such calls, a picture that was lost before is left out and named at once
+- One case is left. When such a request finds no answer within its time limit, it ends
+  in the same 504 as before. For the next hour the requests of this organization to
+  that provider and model go out without these pictures and marks, and the answers name
+  them. A Gemini client has no retries, and gets a 429, 503 or 529 as the provider
+  gave it.
+- To save refused calls, a picture that was lost before is left out and named at once
   (`image_unsupported` or `image`) where the provider's pages say that it is not
   taken: for a model that the model catalogue does not know to take pictures and
   that the organization did not mark with Vision in its Model Database, in another
@@ -883,13 +888,21 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   a side over 8,000 pixels, or behind an address. With more than 20 pictures in a
   request, Claude takes sides up to 3,000 pixels, and Bedrock's Converse API and
   Cohere take none of them.
+- The gateway's own checks do not count the pictures in a Gemini client's
+  `functionResponse.parts`: the Vision switch and the input limit of a model, limits
+  of tokens per minute, and the choice of a model by `auto` or by complexity. An
+  estimate of the cost counts them.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
-  `x-agentcc-translation-drops`.
+  `x-agentcc-translation-drops`. An `error` counts when it says something and nothing
+  else in the response does.
+- A picture behind an address that the gateway cannot load for Bedrock, or that
+  Bedrock's Converse API has no place for, is named in the answer.
+- Sound in a chat client's tool message to Gemini is sent. It was lost before.
 - Cohere's models with vision get the pictures of a user message. They were sent
   only the text before. For Cohere's other models the answer names the loss.
-- A document, audio or video in a tool result is refused as before.
+- A document, audio or video in a Messages client's tool result is refused as before.
 - A picture counts as input, also in the hold for a managed price.
 
 ### Calls to Bedrock with many tool results in a row are prepared faster
