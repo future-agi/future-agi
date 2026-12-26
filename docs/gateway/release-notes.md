@@ -1440,31 +1440,31 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
 - A `json_schema` with `additionalProperties`, `$ref`, `const` or a list of types
   was refused by Gemini. The gateway now sends such a schema in
   `responseJsonSchema`. A schema that worked before is sent as before.
-- **The worst that can happen to a request is that it goes out as it did before, a
-  little later.** A request with such a schema has two forms: the one with the schema,
-  and the one that the gateway sent before, byte for byte. The second goes out in the
-  same attempt
-  - when the provider refuses the first one, fails on it (also with a 500) or breaks
-    off before any output. A wrong key, a limit and an overload (401, 402, 403, 408,
-    429, 503, 504, 529) stay with your retries and fallbacks, and the last retry goes
-    out as before;
-  - when the provider has not begun to answer after half of the time that the request
-    has, or after 20 seconds for a stream. The second form then has the whole time, so
-    such a request can take that much longer, except when it sets its own limit
-    (`x-agentcc-timeout`).
-- The client gets the answer or the error of that second call, and the answer names
-  `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
-  missing in it. The two calls are one attempt in the log, with one hold and one
-  charge. For an hour (5 minutes after a 500) the same schema is then not tried again
-  with that model for your organization.
-- To save such calls, the schema of a Messages client, and `responseJsonSchema` of a
-  Gemini client, are left out and named at once where the provider's pages say that
-  they are not taken: for a model that the model database does not know to take one,
-  for one where the organization switched Response Schema off, for a schema that is
-  not an object at the top (except to Gemini), beside tools where a provider takes one
-  or the other, and for one with something that Claude refuses, such as `minimum`. For
-  a model of your own that takes schemas, switch Response Schema on in the Model
-  Database. The `responseSchema` of a Gemini client went out before and always does.
+- **For whom it works:** OpenAI, Azure OpenAI (from api-version `2024-08-01-preview`),
+  Claude, Gemini and Vertex AI, Amazon Bedrock, Cohere, Mistral, Groq, Cerebras, xAI,
+  OpenRouter, Together and Fireworks, each at its own address, because their pages say
+  that they take a schema there. Any other server, such as one of your own, gets the
+  request as before, byte for byte.
+- **When a provider refuses the schema, the request goes out once more as before.** That
+  happens in the same attempt and before any output reached the client, after any error
+  but a wrong key, no money, a limit, an overload or the end of the time (401, 402, 403,
+  408, 429, 503, 504, 529). Where you have retries for those, the last retry goes out as
+  before too. The client gets the answer or the error of that second call, and the answer
+  names `response_schema_unsupported` in `x-agentcc-translation-drops` when the schema is
+  missing in it. The two calls are one attempt in the log, with one hold and one charge.
+- For an hour (5 minutes after a 500) the same schema is then not tried again with that
+  model for your organization.
+- **One request can fail that did not before:** when a provider needs more time to prepare
+  a new schema than the request has, the answer is the usual 504. The next request with
+  this schema goes out as before for an hour. Amazon says that a new schema can take up to
+  90 seconds on Bedrock; the usual limit is 60 seconds. Raise the model's timeout there.
+- The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
+  out and named at once where the provider's pages say that they are not taken: for a
+  model that the model database does not know to take one, for one where the organization
+  switched Response Schema off, for a schema that is not an object at the top (except to
+  Gemini), beside tools where a provider takes one or the other, and for one with
+  something that Claude refuses, such as `minimum`. The `responseSchema` of a Gemini
+  client went out before and always does.
 - A fallback model gets the schema when it takes one, also when the first model did
   not, and the other way round.
 - Claude wants every object closed. The gateway adds `additionalProperties: false`
