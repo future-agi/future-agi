@@ -159,6 +159,8 @@ describe("SourceBadge", () => {
     ["observation_span", "Span"],
     ["prototype_run", "Prototype"],
     ["call_execution", "Simulation"],
+    ["trace_session", "Session"],
+    ["pairwise", "Pairwise"],
   ])("renders %s source as '%s'", (type, label) => {
     render(<SourceBadge sourceType={type} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -258,6 +260,63 @@ describe("QueueItemsTable", () => {
       "data-actions-column-resizable",
       "false",
     );
+  });
+
+  it("renders session names, session_id fallbacks, and pairwise previews", () => {
+    const items = [
+      {
+        id: "item-session-named",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "s-1",
+          name: "Checkout session",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-03T00:00:00Z",
+      },
+      {
+        id: "item-session-unnamed",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "s-fallback-2",
+          name: "",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-04T00:00:00Z",
+      },
+      {
+        id: "item-pairwise",
+        source_type: "pairwise",
+        source_preview: {
+          type: "pairwise",
+          source_a: { type: "trace", name: "A" },
+          source_b: { type: "trace", name: "B" },
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-05T00:00:00Z",
+      },
+    ];
+    render(<QueueItemsTable {...tableProps} data={items} totalCount={3} />);
+
+    expect(screen.getAllByText("Session")).toHaveLength(2);
+    expect(screen.getByText("Checkout session")).toBeInTheDocument();
+    expect(screen.getByText("s-fallback-2")).toBeInTheDocument();
+    expect(screen.queryByText("trace_session")).not.toBeInTheDocument();
+
+    expect(screen.getByText("Pairwise")).toBeInTheDocument();
+    expect(screen.getByText("A vs B")).toBeInTheDocument();
+    expect(screen.queryByText("pairwise")).not.toBeInTheDocument();
   });
 
   it("renders table headers", () => {

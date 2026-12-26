@@ -85,6 +85,10 @@ function getPreviewText(preview) {
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "trace_session":
+      return preview.name || preview.session_id || "Session";
+    case "pairwise":
+      return `${getPreviewText(preview.source_a)} vs ${getPreviewText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }
