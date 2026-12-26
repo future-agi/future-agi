@@ -2518,9 +2518,10 @@ def _get_trace_costs_batch(
     if not trace_ids:
         return {}
     with get_reader() as reader:
-        return reader.cost_by_trace_ids(
+        costs: dict[str, float | None] = reader.cost_by_trace_ids(
             [str(t) for t in trace_ids], [project_id] if project_id else None
         )
+        return costs
 
 
 _SPAN_EVAL_SCORE_Q = Q(target_type=EvalTargetType.SPAN)
