@@ -55,7 +55,7 @@ func TestWaitingCallIsCountedByAnotherGateway(t *testing.T) {
 			t.Fatalf("gateway %d lets a call pass the budget: %v", i, res.Error)
 		}
 	}
-	if err := replicas[1].Book(context.Background(), booking, 200_000); err != nil {
+	if err := replicas[1].Book(context.Background(), "late", false, booking, 200_000); err != nil {
 		t.Fatal(err)
 	}
 	if spent := sharedSpend(t, replicas[0]); spent != 0.2 {
@@ -102,7 +102,7 @@ func TestWaitingCallCountsAtTheSameLevels(t *testing.T) {
 			}
 			want := counted(func(p *Plugin, rc *models.RequestContext) { settle(p, rc, "0.25") })
 			got := counted(func(p *Plugin, rc *models.RequestContext) {
-				if err := p.Book(context.Background(), waiting(t, p, rc), 250_000); err != nil {
+				if err := p.Book(context.Background(), "late", false, waiting(t, p, rc), 250_000); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -148,7 +148,7 @@ func TestWaitingCallIsCountedInThePeriodOfItsCost(t *testing.T) {
 			}
 			tc.endDay()
 			admit(t, p, holdRulesRC("gpt-4o")).RunFinalizers() // the old hold holds nothing in the new day
-			if err := p.Book(context.Background(), booking, 200_000); err != nil {
+			if err := p.Book(context.Background(), "late", false, booking, 200_000); err != nil {
 				t.Fatal(err)
 			}
 			if spent, _ := p.LevelSpend(holdRulesOrg, "key", holdRulesKey, "daily"); spent != 0.2 {
@@ -161,7 +161,7 @@ func TestWaitingCallIsCountedInThePeriodOfItsCost(t *testing.T) {
 
 func TestDamagedBookingIsNotCounted(t *testing.T) {
 	p, _ := sharedHoldPlugin(&tenant.BudgetLevelConfig{Limit: 5})
-	if p.Keep(context.Background(), []byte("{"), time.Hour) == nil || p.Book(context.Background(), []byte("{"), 5) == nil {
+	if p.Keep(context.Background(), []byte("{"), time.Hour) == nil || p.Book(context.Background(), "late", false, []byte("{"), 5) == nil {
 		t.Error("no error for a booking that cannot be read")
 	}
 }

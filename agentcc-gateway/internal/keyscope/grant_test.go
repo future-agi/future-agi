@@ -136,3 +136,8 @@ func TestGrantRefusalOnAnUnreadableStoreSaysSo(t *testing.T) {
 		t.Fatalf("refusal on an unreadable store: %q", msg)
 	}
 }
+
+func (r *recordingShared) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := r.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
+}
