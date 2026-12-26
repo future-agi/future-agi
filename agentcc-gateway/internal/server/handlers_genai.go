@@ -101,7 +101,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	applyCacheHeaders(rc, r)
 
 	// Read request body.
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		genaifmt.WriteAPIError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
@@ -202,6 +202,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	h.noteEndedModel(rc, orgCfg, rc.Provider, upstreamModel)
 	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, upstreamModel, provider); apiErr != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -252,7 +253,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		// the request read it (rc.PassThrough, as on generateContent), and
 		// the provider gets it with any rewrite of theirs.
 		passThrough := requestview.GeminiCountTokens(body, model)
-		call := func(ctx context.Context) ([]byte, int, error) {
+		call := func(ctx context.Context) ([]byte, int, http.Header, error) {
 			return gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
 		}
 		if action == "countTokens" {
@@ -263,7 +264,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			// its title), and the provider gets it with any rewrite of theirs.
 			embed := requestview.GeminiEmbedContent(body)
 			rc.PassThrough = embed
-			call = func(ctx context.Context) ([]byte, int, error) {
+			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
 				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
 			}
 		}
@@ -372,6 +373,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	prepareTextInspection(ctx, rc, "genai.generate_content")
 	var respBody []byte
 	var statusCode int
+	var respHeaders http.Header
 
 	err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		var callErr error
@@ -387,7 +389,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			h.recordProviderRateLimitRejection(rc, rlErr)
 			return rlErr
 		}
-		respBody, statusCode, callErr = gp.GenerateContent(models.WithRemovedErrorSecretsSink(callCtx, rc), model, body, headers)
+		respBody, statusCode, respHeaders, callErr = gp.GenerateContent(models.WithRemovedErrorSecretsSink(callCtx, rc), model, body, headers)
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -433,7 +435,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		return
 	}
 
-	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
 		waitForAccount(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
@@ -850,11 +852,11 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 // error status gets the provider's failure for it (withheldNativeFailure),
 // with the fixed message in place of an error body that quotes a credential;
 // so does any other status outside 2xx whose body quotes one.
-func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
+func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, http.Header, error)) {
 	h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, nil), call)
 }
 
-func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, orgOwned bool, call func(context.Context) ([]byte, int, error)) {
+func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, orgOwned bool, call func(context.Context) ([]byte, int, http.Header, error)) {
 	op := "genai.embed_content"
 	reason := "embeddings return numeric vectors, not text output"
 	if rc.EndpointType == "genai_count_tokens" {
@@ -864,6 +866,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	prepareInputOnlyInspection(ctx, rc, op, reason)
 	var respBody []byte
 	var statusCode int
+	var respHeaders http.Header
 	if err := h.engine.Process(ctx, rc, func(ctx context.Context, rc *models.RequestContext) error {
 		hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, orgOwned)
 		if rlErr != nil {
@@ -871,7 +874,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 			return rlErr
 		}
 		var callErr error
-		respBody, statusCode, callErr = call(models.WithRemovedErrorSecretsSink(ctx, rc))
+		respBody, statusCode, respHeaders, callErr = call(models.WithRemovedErrorSecretsSink(ctx, rc))
 		if callErr != nil {
 			hold.Rollback()
 			return callErr
@@ -894,7 +897,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 		writeGenAIErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
-	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody, respHeaders); failure != nil {
 		h.recordAccountPoolOutcome(ctx, rc, failure)
 		waitForAccount(rc, failure)
 		h.setAgentccErrorHeaders(w, rc)
@@ -1110,7 +1113,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
 			}
 		}
-		stampProvider(startErr, rc.Provider)
+		stampProvider(rc, startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
 			// Usage reported before the failure still belongs to this call.
 			if first.Model != "" {
@@ -1154,8 +1157,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
+	var failure *models.APIError // the provider's, which can tell what the call used
 	finalize := func(detach bool) {
 		applyCanonicalStreamUsage(rc, usageCh)
+		if failure != nil {
+			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
+		}
 		// After the usage: the tee has finished writing the capture.
 		giveChecksTheStreamedAnswer(rc, capture)
 		held.beforeChecks(rc, capture.complete())
@@ -1291,6 +1298,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				// and its code is provider text too: the log records it
 				// through rc.LoggedError, redacting request credentials.
 				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(providerErr))
+				errors.As(providerErr, &failure)
 				fail(genaiStreamEndError(ctx, ctx, rc, providerErr), ctx.Err() != nil)
 				return
 			}

@@ -57,6 +57,10 @@ from agentcc.serializers.org_config import (
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
+from agentcc.services.cap_ledger_status import (
+    caps_enabled,
+    require_cap_ledger_for_activation,
+)
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
@@ -101,12 +105,17 @@ from agentcc.services.org_config_secrets import (
     restore_mcp_secrets,
     restore_org_config_secrets,
 )
-from agentcc.services.org_config_writer import is_gateway_synced, lock_org
+from agentcc.services.org_config_writer import (
+    is_gateway_synced,
+    lock_org,
+    restored_with_caps_off,
+)
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
     guardrail_settings_error,
 )
+from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -617,7 +626,9 @@ class AgentccOrgConfigViewSet(
                     ),
                     ip_acl=data.get("ip_acl", {}),
                     alerting=data.get("alerting", {}),
-                    privacy=data.get("privacy", {}),
+                    privacy=without_cleared_days(
+                        data.get("privacy"), data.get("privacy", {})
+                    ),
                     tool_policy=data.get("tool_policy", {}),
                     mcp=mcp,
                     a2a=data.get("a2a", {}),
@@ -641,6 +652,17 @@ class AgentccOrgConfigViewSet(
                     active,
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
+                )
+                require_cap_ledger_for_activation(active, config)
+                # A program, or a page that was open during the update, posts the
+                # whole version to change something else, so the same number as
+                # before is no save of the days.
+                save_entered_retention(
+                    org,
+                    data.get("privacy"),
+                    config.privacy,
+                    request.user,
+                    before=active.privacy if active else None,
                 )
 
             try:
@@ -771,6 +793,10 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                if caps_enabled(instance) and not caps_enabled(active):
+                    # Daily caps can't be turned on in this release. The version
+                    # is restored all the same, as a copy with daily caps off.
+                    instance = restored_with_caps_off(instance, request.user)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -792,7 +818,12 @@ class AgentccOrgConfigViewSet(
 
                 # Activate the selected version
                 instance.is_active = True
-                instance.save(update_fields=["is_active", "updated_at"])
+                if instance._state.adding:
+                    instance.save()
+                else:
+                    instance.save(update_fields=["is_active", "updated_at"])
+                # Days that the restored version does not have are forgotten.
+                save_entered_retention(org, None, instance.privacy, request.user)
                 record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway

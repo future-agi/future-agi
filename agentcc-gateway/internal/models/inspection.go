@@ -228,6 +228,29 @@ func (s *InspectionState) Decide(stage InspectionStage, payload any) {
 	s.receipts[stage].decided = s.bound && s.complete(stage, payload)
 }
 
+// Amend runs change, by which the gateway puts something of its own into the
+// inspected payload: an output limit, or what a call on its own account carries.
+// A payload that was still the inspected one is the inspected one afterwards, with
+// its decision. A change that anything else made before stays one.
+func (s *InspectionState) Amend(stage InspectionStage, change func()) {
+	if s == nil || stage > InspectionOutput {
+		change()
+		return
+	}
+	s.mu.Lock()
+	r := &s.receipts[stage]
+	payload := r.payload
+	unchanged := r.required && s.complete(stage, payload)
+	s.mu.Unlock()
+	change()
+	if !unchanged {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.digest, r.complete = s.fingerprint(stage, payload)
+}
+
 func (s *InspectionState) Require(stage InspectionStage) {
 	if s == nil || stage > InspectionOutput {
 		return
@@ -258,23 +281,56 @@ func (s *InspectionState) ReleaseError() *APIError {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for stage := InspectionInput; stage <= InspectionOutput; stage++ {
-		r := &s.receipts[stage]
-		if !r.required {
-			continue
+		if err := s.releaseError(stage); err != nil {
+			return err
 		}
-		if s.bound && s.support(stage) == InspectionNotApplicable && s.contract.Reason != "" {
-			continue
-		}
-		if s.bound && r.decided && s.complete(stage, r.payload) {
-			continue
-		}
-		code := "input_guardrail_unsupported"
-		if stage == InspectionOutput {
-			code = "output_guardrail_unsupported"
-		}
-		return ErrGuardrailBlocked(code, code+": complete selected-policy inspection decision required")
 	}
 	return nil
+}
+
+// InputReleaseError is ReleaseError for the request alone. It is known as soon as
+// the provider has answered, before the answer is charged.
+func (s *InspectionState) InputReleaseError() *APIError {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.releaseError(InspectionInput)
+}
+
+func (s *InspectionState) releaseError(stage InspectionStage) *APIError {
+	r := &s.receipts[stage]
+	switch {
+	case !r.required,
+		s.bound && s.support(stage) == InspectionNotApplicable && s.contract.Reason != "",
+		s.bound && r.decided && s.complete(stage, r.payload):
+		return nil
+	case stage == InspectionOutput:
+		return InspectionRefusal("output_guardrail_unsupported", "the key's guardrail policy did not check the whole answer, so it is held back")
+	case r.decided:
+		return InspectionRefusal("input_guardrail_unsupported", "the request changed after the key's guardrail policy had checked it, so its answer is held back")
+	default:
+		return InspectionRefusal("input_guardrail_unsupported", "the key's guardrail policy did not check the whole request, so its answer is held back")
+	}
+}
+
+// InspectionRefusal refuses a request that a selected blocking policy did not check
+// as it is sent. reason is a fixed text of the gateway that holds nothing of the
+// request or the answer, so a release boundary shows it (InspectedRefusal).
+func InspectionRefusal(code, reason string) *APIError {
+	err := ErrGuardrailBlocked(code, code+": "+reason)
+	err.inspectionRefusal = true
+	return err
+}
+
+// InspectedRefusal is e as a release boundary may show it when InspectionRefusal
+// made it, and nil otherwise.
+func (e *APIError) InspectedRefusal() *APIError {
+	if e == nil || !e.inspectionRefusal {
+		return nil
+	}
+	return ErrGuardrailBlocked(e.Code, e.Message)
 }
 
 // GuardrailSnapshot returns the guardrail snapshot pinned to this request's

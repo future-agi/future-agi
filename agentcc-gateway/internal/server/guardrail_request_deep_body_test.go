@@ -78,8 +78,12 @@ func deepToolResults(n int, text string) string {
 // log's record of the block and of why.
 func assertDeepBodyRefused(t *testing.T, g *rf17Gateway, sf deepBodySurface, code int, resp string, elapsed time.Duration) {
 	t.Helper()
-	if elapsed >= 2*time.Second {
-		t.Errorf("answered after %v, want within the check's timeout (2s)", elapsed)
+	limit := 2 * time.Second
+	if raceEnabled {
+		limit = 10 * time.Second
+	}
+	if elapsed >= limit {
+		t.Errorf("answered after %v, want within %v", elapsed, limit)
 	}
 	if code != http.StatusForbidden || g.providerCalls() != 0 {
 		t.Fatalf("status %d, provider calls %d; want 403 and 0; body %.300s", code, g.providerCalls(), resp)

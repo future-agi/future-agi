@@ -132,6 +132,7 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 	if req == nil || omitted == nil {
 		return nil
 	}
+	req = asRead(route, req)
 	var params []string
 	for _, param := range chatParams {
 		if sent := someSent[route][param.name]; sent != nil && sent(req) {

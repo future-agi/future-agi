@@ -189,9 +189,6 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 		}
 	}
 	if r.protocol == models.NativeResponses {
-		if !s.nameOffered() {
-			return errNative
-		}
 		r.nameChosen(s)
 	}
 	if r.protocol == models.NativeMessages {
@@ -210,11 +207,12 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 					return errNative
 				}
 				seenServers[name] = true
-				s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: "mcp:" + name, kind: Builtin})
+				s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: "mcp:" + name, group: "mcp", kind: Builtin})
 				s.declarations = append(s.declarations, srv)
 			}
 		}
 	}
+	s.nameOffered()
 	return nil
 }
 

@@ -96,7 +96,8 @@ server:
 #                   remote, 10 local.
 #   queue_timeout   the longest a call waits for a free slot. Unset:
 #                   provider_defaults.queue_timeout below, else 5s.
-# A value a provider sets always wins. A call still without a slot after
+# A value a provider sets always wins. A slot that comes free goes to the
+# organization with the fewest calls at the entry. A call still without a slot after
 # queue_timeout is answered 503 with error code provider_busy and
 # Retry-After: 1. It was never sent upstream, so it is not charged, and it
 # moves to a fallback only in the same billing mode (BYOK or managed). The
@@ -617,10 +618,12 @@ managed:
 #   claude-sonnet-4-20250514: anthropic
 
 # Virtual API key authentication.
-# When enabled, all requests must include Authorization: Bearer sk-agentcc-xxx
-# Setting AGENTCC_INTERNAL_API_KEY in the environment turns this on automatically
-# and registers that key. Running with no key and no auth block leaves the
-# gateway open — only do that on a trusted, non-public network.
+# Enabled by default when auth.enabled is omitted: requests must include
+# Authorization: Bearer sk-agentcc-xxx. Setting AGENTCC_INTERNAL_API_KEY in
+# the environment also registers that key.
+# Upgrade note: existing installs that relied on unauthenticated access must
+# either configure auth.keys / control_plane or explicitly set
+# auth.enabled: false (or AGENTCC_AUTH_ENABLED=false) on a trusted network.
 # auth:
 #   enabled: true
 #   keys:

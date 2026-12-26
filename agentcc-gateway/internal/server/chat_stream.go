@@ -274,7 +274,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	refuseHeld := func(apiErr *models.APIError) {
 		held.discard()
 		hold.drain(nil)
-		sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
+		sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	// checkHeldTail runs the streaming checker's final check on a held
 	// stream that the checker holds and that ends before the provider's
@@ -296,11 +296,10 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		return nil
 	}
 	// failStream ends the stream with apiErr's error event and no [DONE]
-	// (an upstream error, the deadline). A held finish chunk goes out
-	// first, where it went before, with the billed usage, so the
-	// post-plugins then run before the error event; with nothing held the
-	// error event goes out first, as before. A held stream is checked
-	// first, the streaming checker's final check and then its post-plugins:
+	// (an upstream error, the deadline). The post-plugins run first: the
+	// error event says whether the call was charged (brokenStream). A held
+	// finish chunk goes out before it, where it went before, with the billed
+	// usage. A held stream is checked first, the streaming checker's final check and then its post-plugins:
 	// what it holds goes out before the error event, or, when the checks
 	// refuse it, only their error event.
 	failStream := func(apiErr *models.APIError) {
@@ -326,17 +325,12 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			held.release()
 			writeHeld(usage)
-			sseWriter.WriteError(event)
-			return
-		}
-		if !hold.pending() {
-			sseWriter.WriteError(event)
-			finalizeStream(detach)
+			sseWriter.WriteError(brokenStream(rc, event))
 			return
 		}
 		_, usage := finalizeStream(detach)
 		writeHeld(usage)
-		sseWriter.WriteError(event)
+		sseWriter.WriteError(brokenStream(rc, event))
 	}
 	// stopStream ends the stream the streaming checker stopped mid-stream,
 	// with its error event (markStreamBlocked) and no [DONE]: as failStream
@@ -484,7 +478,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					if res := streamChecker.Finish(checkerCtx); res.Blocked {
 						blockErr = markStreamBlocked(rc, res)
 						if held == nil && !hold.pending() {
-							sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
+							sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))
 							blockErr = nil
 						}
 						answered = true
@@ -528,7 +522,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				}
 				writeHeld(usage)
 				if blockErr != nil {
-					sseWriter.WriteError(rc.RedactAPIErrorForCaller(blockErr))
+					sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(blockErr)))
 				}
 				if !answered {
 					// The output checks the post-plugins ran on the assembled
@@ -537,7 +531,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					// stream was not held, so no check that refuses it was
 					// expected to block.
 					if apiErr := withheldAnswerError(rc); apiErr != nil {
-						sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
+						sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 					}
 				}
 				if metadataChunk != nil {
@@ -679,7 +673,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			}
 			writeHeld(usage)
 			if cutErr != nil {
-				sseWriter.WriteError(rc.RedactAPIErrorForCaller(cutErr))
+				sseWriter.WriteError(brokenStream(rc, rc.RedactAPIErrorForCaller(cutErr)))
 			}
 			return
 		}

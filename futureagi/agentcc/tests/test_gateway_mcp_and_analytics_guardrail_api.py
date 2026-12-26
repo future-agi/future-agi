@@ -271,6 +271,171 @@ class TestGatewayMCPTools:
         assert "secret-detail" not in response.content.decode()
 
 
+def _org_with_servers(organization, *servers, enabled=True):
+    return AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        mcp={
+            "enabled": enabled,
+            "servers": {
+                name: {"url": f"https://{name}.example/mcp"} for name in servers
+            },
+        },
+    )
+
+
+LISTS = {
+    "resources": [
+        {"uri": "file:///guide", "ref": "mcp://docs/file:///guide", "name": "Guide"},
+        {"uri": "file:///guide", "ref": "mcp://wiki/file:///guide", "name": "Guide"},
+    ],
+    "prompts": [
+        {"name": "greet", "ref": "docs__greet"},
+        {"name": "greet", "ref": "wiki__greet", "arguments": [{"name": "who"}]},
+    ],
+}
+
+
+FIELD = {"resources": "uri", "prompts": "name"}
+
+
+def _open(client, gateway_id, kind, wanted):
+    path = {"resources": "mcp-resources/read", "prompts": "mcp-prompts/get"}[kind]
+    response = client.post(
+        f"/agentcc/gateways/{gateway_id}/{path}/", {FIELD[kind]: wanted}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    return response.json()["result"]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("kind", ["resources", "prompts"])
+class TestGatewayMCPResourcesAndPrompts:
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_each_organization_gets_what_its_own_servers_list(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        """Two organizations with servers of the same name: the gateway is asked for
+        one of them, and an item of a server it does not have is left out."""
+        peer = Organization.objects.create(name="Peer organization")
+        _org_with_servers(peer, "docs", "peer-only")
+        _org_with_servers(user.organization, "docs", "wiki")
+        docs, wiki = LISTS[kind]
+        answers = {
+            str(user.organization_id): [
+                {**docs, "server_id": "docs"},
+                {**wiki, "server_id": "wiki"},
+                {**docs, "server_id": "peer-only"},
+            ],
+            str(peer.pk): [{**docs, "server_id": "docs", "description": "Private"}],
+        }
+        gateway_request.side_effect = lambda method, path, params: {
+            kind: answers[params["org_id"]]
+        }
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 200, response.content
+        assert response.json()["result"] == answers[str(user.organization_id)][:2]
+        gateway_request.assert_called_once_with(
+            "GET", f"/-/mcp/{kind}", params={"org_id": str(user.organization_id)}
+        )
+
+    @pytest.mark.parametrize("servers", [(), ("docs",)], ids=["no servers", "MCP off"])
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_nothing_is_asked_without_a_server_or_with_mcp_off(
+        self, mock_client, auth_client, gateway_id, user, kind, servers
+    ):
+        _org_with_servers(user.organization, *servers, enabled=not servers)
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 200
+        assert response.json()["result"] == []
+        mock_client.assert_not_called()
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_a_gateway_that_does_not_answer_is_no_empty_list(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        _org_with_servers(user.organization, "docs")
+        gateway_request.side_effect = GatewayClientError("at http://gateway:8080: x")
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-{kind}/")
+        assert response.status_code == 503
+        assert f"MCP {kind} are currently unavailable" in response.json()["message"]
+        assert "gateway:8080" not in response.content.decode()
+
+    @pytest.mark.parametrize(
+        ("rule", "code", "says"),
+        [
+            ("access.default", "mcp_access_default_deny", "MCP access default"),
+            ("access.rules[0]", "mcp_access_denied", "(access.rules[0])"),
+            ("virtual_server.members", "mcp_item_not_served", "doesn't have this"),
+            ("virtual_server.naming", "mcp_item_not_served", "already in use"),
+            ("", None, "Resource not found"),
+        ],
+    )
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_a_refused_one_names_the_setting(
+        self, gateway_request, auth_client, gateway_id, kind, rule, code, says
+    ):
+        answer = {"error": "Resource not found", "code": "not_found", "rule": rule}
+        gateway_request.return_value = answer
+        result = _open(auth_client, gateway_id, kind, LISTS[kind][0]["ref"])
+        assert says in result["error"]
+        assert result["code"] == (code or "not_found")
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_an_item_of_a_connector_goes_through_its_own_virtual_server(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        """As Try a tool does. Any other item names no virtual server."""
+        own = {"id": "vs_01M5FQ2V9W0KXH6ZJ3E4R7T8NA", "members": ["shelf"]}
+        config = _org_with_servers(user.organization, "docs", "shelf")
+        config.mcp["servers"]["shelf"]["catalog_ref"] = "shelf/shelf-mcp@1.0.0"
+        config.mcp["virtual_servers"] = {"shelf": own}
+        config.save(update_fields=["mcp"])
+        field = FIELD[kind]
+        docs, shelf = (
+            {field: name, "ref": f"{server}/{name}", "server_id": server}
+            for server, name in (("docs", "guide"), ("shelf", "leads"))
+        )
+        opened = []
+
+        def answer(method, path, params=None, json_body=None):
+            if method == "GET":
+                assert params == {"org_id": str(user.organization_id)}
+                return {kind: [docs, shelf]}
+            opened.append(json_body)
+            return {"contents": []}
+
+        gateway_request.side_effect = answer
+        for wanted, vs in (
+            (shelf["ref"], own["id"]),
+            (shelf[field], own["id"]),
+            (docs["ref"], None),
+            ("elsewhere", None),
+        ):
+            assert "error" not in _open(auth_client, gateway_id, kind, wanted)
+            sent = opened.pop()
+            assert (sent[field], sent.get("vs")) == (wanted, vs)
+
+        # Without it the connector's rules would not apply.
+        config.mcp["virtual_servers"] = {}
+        config.save(update_fields=["mcp"])
+        refused = _open(auth_client, gateway_id, kind, shelf["ref"])
+        assert refused["code"] == "mcp_connector_rules_missing"
+        assert "add it again" in refused["error"] and not opened
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_the_list_is_not_asked_for_without_a_connector(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        _org_with_servers(user.organization, "docs")
+        gateway_request.return_value = {"contents": []}
+        _open(auth_client, gateway_id, kind, LISTS[kind][0]["ref"])
+        gateway_request.assert_called_once()
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestGatewayMCPUpdates:

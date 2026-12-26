@@ -167,6 +167,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     budget_limits_error,
 )
+from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.config_licence import require_licence_to_turn_on
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
@@ -210,6 +211,7 @@ from agentcc.services.gateway_runtime import (
     hosted_profile_from_env,
     probe_gateway_runtime_capabilities,
 )
+from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     lock_active_org_config,
@@ -268,6 +270,11 @@ from agentcc.services.provider_key_hint import (
     with_key_hint,
 )
 from agentcc.services.provider_label import MANAGED
+from agentcc.services.retention import (
+    log_retention_state,
+    save_entered_retention,
+    without_cleared_days,
+)
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     GATEWAY_SILENT,
@@ -729,6 +736,19 @@ def _require_supported_remediation(entry, name):
         return
     if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
         raise SettingsRefused(reason)
+
+
+def _refuse_new_check_error(section, org):
+    """Raise SettingsRefused if the check, as it is saved, could never match a request
+    for a rule or a pattern that is new."""
+    if reason := new_check_error(section, org, "config"):
+        raise SettingsRefused(reason)
+
+
+def _guardrail_notes_of(config):
+    """What a save answers about saved checks with a mistake; nothing without one."""
+    notes = guardrail_notes(config.guardrails)
+    return {"guardrail_notes": notes} if notes else {}
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
@@ -1505,6 +1525,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
             result["logging"] = logging_info
+            if org is not None:
+                result["log_retention"] = log_retention_state(
+                    org, org_config.privacy if org_config is not None else None
+                )
             if gateway_node_batch is not None:
                 result["batch"] = gateway_node_batch
             gateway_info: dict[str, Any] = {"status": gateway_status}
@@ -1752,6 +1776,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             reason = guardrails_remediation_error(value)
                         if not reason:
                             reason = guardrails_empty_pattern_error(submitted)
+                        if not reason:
+                            # The merged checks: what a part leaves out counts.
+                            reason = new_check_error(value, org)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1827,6 +1854,16 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             submitted, organization=org, lookups=lookups
                         )
                     setattr(cfg, field, value)
+                if "privacy" in config_patch:
+                    cfg.privacy = without_cleared_days(
+                        config_patch["privacy"], cfg.privacy
+                    )
+
+            def _saved(cfg: AgentccOrgConfig) -> None:
+                if "privacy" in config_patch:
+                    save_entered_retention(
+                        org, config_patch["privacy"], cfg.privacy, request.user
+                    )
 
             updater = _validate_guardrail_edit(
                 _updater,
@@ -1842,8 +1879,11 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 expected_version=expected_version,
                 expected_sections=tuple(config_patch),
                 lock_credentials=bool(mcp_servers),
+                on_saved=_saved,
             )
             data = {"version": new_config.version, "gateway_synced": synced}
+            if "guardrails" in config_patch:
+                data |= _guardrail_notes_of(new_config)
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
@@ -2511,6 +2551,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "enabled": enabled,
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -2617,9 +2658,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 check_name=guardrail_name,
                 lookups=lookups,
             )
-            reason = reason or guardrails_empty_pattern_error(
-                {"checks": {guardrail_name: guardrail_config}}, "config"
-            )
+            section = {"checks": {guardrail_name: guardrail_config}}
+            reason = reason or guardrails_empty_pattern_error(section, "config")
             if reason:
                 return self._gm.bad_request(reason)
             if contains_plaintext_guardrail_secret(guardrail_config):
@@ -2655,6 +2695,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
                     _require_supported_remediation(checks[key], key)
+                    _refuse_new_check_error({"checks": {key: checks[key]}}, org)
                     cfg.guardrails = guardrails
                     target_field = "checks"
                     return
@@ -2687,6 +2728,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     ):
                         raise SettingsRefused(reason)
                 _require_supported_remediation(updated, guardrail_name)
+                _refuse_new_check_error({"rules": [updated]}, org)
                 if index < len(rules):
                     rules[index] = updated
                 else:
@@ -2718,6 +2760,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "action": "updated",
                 "version": new_config.version,
                 "gateway_synced": synced,
+                **_guardrail_notes_of(new_config),
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -3690,6 +3733,50 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
+        vs = (request.query_params.get("vs") or "").strip() or None
+        return self._mcp_list(
+            request, "tools", lambda client, org_id: client.mcp_tools(org_id, vs=vs)
+        )
+
+    def _mcp_gateway_failed(self, e, org, kind):
+        """The answer when the gateway did not serve the organization's ``kind``. The
+        error's own text can hold the gateway's internal address, so it stays out."""
+        if e.status_code == 404:
+            if e.error_code == "org_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "The gateway serves no MCP server of this organization.",
+                    code="org_not_found",
+                )
+            if e.error_code == "virtual_server_not_found":
+                return self._gm.custom_error_response(
+                    404,
+                    "Virtual server not found.",
+                    code="virtual_server_not_found",
+                )
+            return self._gm.custom_error_response(
+                404,
+                "Gateway MCP is disabled.",
+                code="gateway_mcp_disabled",
+            )
+        logger.warning(
+            "mcp_gateway_unavailable",
+            kind=kind,
+            org_id=str(org.id),
+            status_code=e.status_code,
+            error_code=e.error_code,
+        )
+        status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
+        return self._gm.custom_error_response(
+            status_code,
+            f"Gateway MCP {kind} are currently unavailable.",
+            code=e.error_code,
+        )
+
+    def _mcp_list(self, request, kind, fetch):
+        """What the organization's own MCP servers list: ``kind`` is tools,
+        resources or prompts. ``fetch`` asks the gateway for one organization,
+        and an item of a server that is not in its config is left out here."""
         org = self._current_org(request)
         if not org:
             return self._gm.success_response([])
@@ -3706,51 +3793,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ):
             return self._gm.success_response([])
 
-        vs = (request.query_params.get("vs") or "").strip() or None
         try:
-            payload = get_gateway_client().mcp_tools(org_id=str(org.id), vs=vs)
+            payload = fetch(get_gateway_client(), str(org.id))
         except GatewayClientError as e:
-            if e.status_code == 404:
-                if e.error_code == "org_not_found":
-                    return self._gm.success_response([])
-                if e.error_code == "virtual_server_not_found":
-                    return self._gm.custom_error_response(
-                        404,
-                        "Virtual server not found.",
-                        code="virtual_server_not_found",
-                    )
-                return self._gm.custom_error_response(
-                    404,
-                    "Gateway MCP is disabled.",
-                    code="gateway_mcp_disabled",
-                )
-            logger.warning(
-                "mcp_tools_gateway_unavailable",
-                org_id=str(org.id),
-                status_code=e.status_code,
-                error_code=e.error_code,
-            )
-            status_code = 503 if e.status_code is None or e.status_code >= 500 else 502
-            return self._gm.custom_error_response(
-                status_code,
-                "Gateway MCP tools are currently unavailable.",
-                code=e.error_code,
-            )
+            if e.status_code == 404 and e.error_code == "org_not_found":
+                return self._gm.success_response([])
+            return self._mcp_gateway_failed(e, org, kind)
 
         if isinstance(payload, dict):
-            raw_tools = payload.get("tools") or []
+            items = payload.get(kind) or []
         elif isinstance(payload, list):
-            raw_tools = payload
+            items = payload
         else:
-            raw_tools = []
-
-        tools = [
-            tool
-            for tool in raw_tools
-            if isinstance(tool, dict)
-            and (tool.get("server_id") or tool.get("server")) in servers
-        ]
-        return self._gm.success_response(tools)
+            items = []
+        return self._gm.success_response(
+            [
+                item
+                for item in items
+                if isinstance(item, dict)
+                and (item.get("server_id") or item.get("server")) in servers
+            ]
+        )
 
     @validated_request(
         query_serializer=GatewayMCPServedToolsQuerySerializer,
@@ -4052,7 +4115,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-resources")
     def mcp_resources(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "resources", lambda client, org_id: client.mcp_resources(org_id)
+        )
 
     @swagger_auto_schema(
         responses={
@@ -4061,7 +4126,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
-        return self._gm.success_response([])
+        return self._mcp_list(
+            request, "prompts", lambda client, org_id: client.mcp_prompts(org_id)
+        )
 
     @validated_request(
         request_serializer=GatewayMCPResourceReadRequestSerializer,
@@ -4086,12 +4153,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return self._gm.bad_request("Resource URI is required.")
         try:
             client = get_gateway_client()
-            result = client.mcp_read_resource(org.id, uri)
-            return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to read MCP resource from gateway."
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_resources, "uri", uri
             )
+            result = client.mcp_read_resource(org.id, uri, vs)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
+        except GatewayClientError as e:
+            return self._mcp_gateway_failed(e, org, "resources")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("read_mcp_resource_error", e)
 
@@ -4119,12 +4189,15 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         arguments = request.validated_data.get("arguments") or {}
         try:
             client = get_gateway_client()
-            result = client.mcp_get_prompt(org.id, name, arguments)
-            return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(
-                str(e) or "Failed to render MCP prompt from gateway."
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_prompts, "name", name
             )
+            result = client.mcp_get_prompt(org.id, name, arguments, vs)
+            return self._gm.success_response(mcp_admin.with_access_refusal(result))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
+        except GatewayClientError as e:
+            return self._mcp_gateway_failed(e, org, "prompts")
         except Exception as e:  # noqa: BLE001 - action boundary
             return self._failed("get_mcp_prompt_error", e)
 
@@ -4145,6 +4218,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         expected_version=None,
         expected_sections=(),
         lock_credentials=False,
+        on_saved: Callable[[AgentccOrgConfig], None] | None = None,
     ):
         with collect_sync_warnings() as warnings, transaction.atomic():
             if lock_credentials:
@@ -4219,7 +4293,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             # become active. Raising here rolls the whole save back.
             validate_org_config(new_config)
             require_licence_to_turn_on(active_config, new_config)
+            require_cap_ledger_for_activation(active_config, new_config)
             new_config.save()
+            if on_saved is not None:
+                on_saved(new_config)
 
         # After the commit: the removal of a replaced token has run then.
         synced = self._push_current_config(org, new_config)

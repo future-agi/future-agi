@@ -1249,9 +1249,13 @@ export default function DashboardDetailView() {
         width: w.width || 12,
       }));
 
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      reorderWidgets.mutate({
+        dashboardId,
+        order: newOrder,
+        expectedUpdatedAt: dashboard?.updated_at,
+      });
     },
-    [dashboardId, widgets, rows, reorderWidgets],
+    [dashboardId, dashboard?.updated_at, widgets, rows, reorderWidgets],
   );
 
   const handleWidgetMenuOpen = useCallback((e, widget) => {
@@ -1342,15 +1346,24 @@ export default function DashboardDetailView() {
 
   const handleWidthResize = useCallback(
     (leftId, leftWidth, rightId, rightWidth) => {
-      // Update both widgets' widths via reorder (preserves positions)
-      const newOrder = widgets.map((w) => {
-        if (w.id === leftId) return { id: w.id, width: leftWidth };
-        if (w.id === rightId) return { id: w.id, width: rightWidth };
-        return { id: w.id, width: w.width || 12 };
-      });
-      reorderWidgets.mutate({ dashboardId, order: newOrder });
+      // Patch only the two resized widgets so concurrent edits to other
+      // widgets are not overwritten from this tab's cached layout.
+      if (leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: leftId,
+          data: { width: leftWidth },
+        });
+      }
+      if (rightId && rightId !== leftId) {
+        updateWidget.mutate({
+          dashboardId,
+          widgetId: rightId,
+          data: { width: rightWidth },
+        });
+      }
     },
-    [dashboardId, widgets, reorderWidgets],
+    [dashboardId, updateWidget],
   );
 
   const addingToRowRef = useRef(false);

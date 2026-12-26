@@ -505,17 +505,18 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	model := resolveModelName(req.Model)
 
-	// Map each tool_call id -> its function name from the assistant turns. A
-	// tool-result message may omit `name` (the OpenAI spec only requires
-	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
-	// originating functionCall.Name. Hence the established id->name fallback.
-	toolCallNames := make(map[string]string)
 	messages := models.MessagesFor(models.RouteGemini, req)
 	if !takesResultMedia(model) {
 		messages = common.PicturesAfterToolResults(messages, func(part json.RawMessage) bool {
 			return len(resultMedia(slices.Concat([]byte("["), part, []byte("]")))) > 0
 		})
 	}
+
+	// Map each tool_call id -> its function name from the assistant turns. A
+	// tool-result message may omit `name` (the OpenAI spec only requires
+	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
+	// originating functionCall.Name. Hence the established id->name fallback.
+	toolCallNames := make(map[string]string)
 	for _, msg := range messages {
 		for _, tc := range msg.ToolCalls {
 			if tc.ID != "" {

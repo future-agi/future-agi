@@ -643,6 +643,7 @@ export default function NewReport({
         scope = fixedScope(
           seed?.label ||
             `${formatCount(fixedPopulation.length)} ${unitWord(draft.unit, fixedPopulation.length)}${seed?.source ? ` from ${seed.source}` : ""}`,
+          seed?.sourceWindow,
         );
         rows = fixedPopulation;
         if (!rows.length) {
