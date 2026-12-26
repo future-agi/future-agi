@@ -100,7 +100,7 @@ const ANALYTICS_DATA = {
   by_api_key: [
     {
       api_key_id: "key-1",
-      api_key_name: "Primary Key",
+      name: "Primary Key",
       requests: 9,
       top_account_pool_id: "acct-b",
     },
