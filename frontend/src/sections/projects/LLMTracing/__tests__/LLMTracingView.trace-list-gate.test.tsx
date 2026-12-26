@@ -942,6 +942,7 @@ describe("LLMTracingView in-place project switch", () => {
     remember({ "project-1": "observe", "project-2": "observe" });
     seedStoredFilters("project-1", {
       tabType: "trace",
+      showCompare: true,
       extra_filters: [],
       compare_extra_filters: [makeTierFilter("gold")],
     });
