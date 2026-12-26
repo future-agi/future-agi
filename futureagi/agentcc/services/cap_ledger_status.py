@@ -12,9 +12,11 @@ from agentcc.services.gateway_client import get_gateway_client
 
 LEDGER_READ_TTL = 60
 LEDGER_STATUSES = ("ready", "absent", "unavailable", "unknown")
-# A save that switches daily caps on requires a fresh "ready" spend-ledger
-# signal from the gateway; without one it is refused with this. A restore
-# never is (org_config_writer).
+# Daily caps are not released: a save that switches them on is refused with
+# this, whatever the gateway reports of its ledger. A "ready" ledger is not
+# enough: caps that are on refuse requests of keys without a cap too, until
+# the other settings they need are there. Caps that are on stay on, and a
+# restore is never refused (org_config_writer).
 LEDGER_REQUIRED_MESSAGE = (
     "Daily caps can't be turned on in this release. "
     "Budgets in Gateway > Budgets still limit spend."
@@ -99,10 +101,9 @@ def preflight_cap_ledger_for_activation(active, candidate):
 
 
 def require_cap_ledger_for_activation(active, candidate, *, ledger_status="unknown"):
-    """Under the org lock, use only the preflight; never start network I/O here."""
+    """Refuses a save that switches daily caps on. Every route that saves
+    settings asks here, under the org lock: never start network I/O. The
+    refusal names what the preflight saw of the ledger."""
     if not caps_enabled(candidate) or caps_enabled(active):
         return
-    # A transition discovered only after locking has no fresh observation and
-    # must refuse unknown rather than probing while it holds the org lock.
-    if ledger_status != "ready":
-        raise AdmissionCapLedgerUnavailable(ledger_status)
+    raise AdmissionCapLedgerUnavailable(ledger_status)

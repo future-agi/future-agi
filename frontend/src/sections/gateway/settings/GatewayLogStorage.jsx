@@ -12,14 +12,20 @@ import axiosInstance from "src/utils/axios";
 import {
   DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
   getBillingV2Endpoint,
+  leavesLogModeForGood,
   normalizeLogStorageMode,
+  offeredLogStorageOptions,
 } from "src/sections/settings/BillingV2/retentionConstants";
 import { getErrorMessage } from "../../settings/integrations/utils";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   gatewayConfigRefreshFailed,
   refreshGatewayConfig,
 } from "../providers/hooks/useGatewayConfig";
+
+const labelOf = (mode) =>
+  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.find(({ key }) => key === mode)?.label;
 
 const SAVES_NOW =
   "Saves now, separately from Save and activate. Applies to new requests.";
@@ -46,6 +52,9 @@ export default function GatewayLogStorage({
   // The mode being saved, until the config is read again.
   const [savingMode, setSavingMode] = useState(null);
   const saving = useRef(false);
+  // The mode somebody chose instead of one that cannot be chosen again.
+  const [leavingFor, setLeavingFor] = useState(null);
+  const [asksToLeave, setAsksToLeave] = useState(false);
 
   const [openedAt] = useState(() => Date.now());
 
@@ -65,7 +74,8 @@ export default function GatewayLogStorage({
 
   const applied = answered ? config?.gateway_log_storage_mode : undefined;
   const unread = answered && (isError || !applied);
-  const mode = savingMode ?? (applied ? normalizeLogStorageMode(applied) : "");
+  const appliedMode = applied ? normalizeLogStorageMode(applied) : "";
+  const mode = savingMode ?? appliedMode;
   // Only what was read after the last save can say so.
   const storesNothing =
     answered &&
@@ -144,13 +154,24 @@ export default function GatewayLogStorage({
           size="small"
           label="Log storage mode"
           value={mode}
-          onChange={(event) => save(event.target.value)}
+          onChange={(event) => {
+            const nextMode = event.target.value;
+            if (leavesLogModeForGood(appliedMode, nextMode)) {
+              setLeavingFor(nextMode);
+              setAsksToLeave(true);
+            } else {
+              save(nextMode);
+            }
+          }}
           disabled={!canEdit || !answered || savingMode !== null}
           inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
           helperText={helperText}
           sx={{ minWidth: 320 }}
         >
-          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
+          {offeredLogStorageOptions(
+            DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
+            appliedMode,
+          ).map((option) => (
             <MenuItem
               key={option.key}
               value={option.key}
@@ -165,6 +186,18 @@ export default function GatewayLogStorage({
           ))}
         </TextField>
       )}
+      <ConfirmDialog
+        open={asksToLeave}
+        title={`Change to ${labelOf(leavingFor)}?`}
+        message={`You cannot choose ${labelOf(appliedMode)} again for now. It stores the same as Raw gateway logs at the moment.`}
+        confirmLabel="Change mode"
+        onClose={() => setAsksToLeave(false)}
+        onExited={() => setLeavingFor(null)}
+        onConfirm={() => {
+          setAsksToLeave(false);
+          save(leavingFor);
+        }}
+      />
     </Box>
   );
 }

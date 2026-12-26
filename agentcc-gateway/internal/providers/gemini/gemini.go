@@ -727,17 +727,17 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // --- GenAINativeProvider implementation (native Google GenAI pass-through) ---
 
 // GenerateContent sends a raw Google GenAI generateContent request.
-func (p *Provider) GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "generateContent", reqBody, headers)
 }
 
 // GenAICountTokens sends a raw Google GenAI countTokens request.
-func (p *Provider) GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "countTokens", reqBody, headers)
 }
 
 // EmbedContent sends a raw Google GenAI embedContent request.
-func (p *Provider) EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "embedContent", reqBody, headers)
 }
 
@@ -780,7 +780,9 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 				return nil, resp.StatusCode, withheld
 			}
 		}
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+		return nil, resp.StatusCode, refusal
 	}
 
 	body := resp.Body
@@ -791,10 +793,11 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	return &semaphoreReadCloser{ReadCloser: body, release: p.releaseSemaphore}, resp.StatusCode, nil
 }
 
-// doGenAIRequest is a shared helper for non-streaming native GenAI requests.
-func (p *Provider) doGenAIRequest(ctx context.Context, model string, action string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+// doGenAIRequest is a shared helper for non-streaming native GenAI requests. The
+// headers are the answer's: Retry-After goes back to the caller of a refused call.
+func (p *Provider) doGenAIRequest(ctx context.Context, model string, action string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer p.releaseSemaphore()
 
@@ -802,7 +805,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal("gemini: native request could not be built")
+		return nil, 0, nil, models.ErrInternal("gemini: native request could not be built")
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
@@ -811,15 +814,15 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
-			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
+			return nil, 0, nil, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, "gemini: native request failed: "+common.NativeRelayFailure(err))
+		return nil, 502, nil, models.ErrUpstreamProvider(0, "gemini: native request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
@@ -827,7 +830,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		}
 		if strings.TrimSpace(sentSecret) != "" {
 			if withheld := p.parseError(resp.StatusCode, respBody, sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
-				return nil, resp.StatusCode, nil
+				return nil, resp.StatusCode, resp.Header, nil
 			}
 		}
 		// The adapter's own keys go first, exactly: the shared patterns do not
@@ -837,7 +840,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 
-	return respBody, resp.StatusCode, nil
+	return respBody, resp.StatusCode, resp.Header, nil
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests. The
