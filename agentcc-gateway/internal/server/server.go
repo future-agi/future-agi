@@ -2726,14 +2726,33 @@ func logMCPConnectError(serverID string, err error, secrets ...string) {
 	)
 }
 
-// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
-// (the otel plugin), or nil when the engine has none.
+// gateRefusalObserver is the pipeline plugins that see key-gate refusals:
+// the otel plugin, which traces each, and the prometheus plugin, which
+// counts each. It is nil when the engine has neither.
 func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
 	if engine == nil {
 		return nil
 	}
-	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
-		return observer
+	var observers gateRefusalObservers
+	for _, name := range []string{"otel", "prometheus"} {
+		if observer, ok := engine.Plugin(name).(middleware.GateRefusalObserver); ok {
+			observers = append(observers, observer)
+		}
 	}
-	return nil
+	switch len(observers) {
+	case 0:
+		return nil
+	case 1:
+		return observers[0]
+	}
+	return observers
+}
+
+// gateRefusalObservers tells each of its observers about a refusal.
+type gateRefusalObservers []middleware.GateRefusalObserver
+
+func (o gateRefusalObservers) ObserveGateRefusal(r *http.Request, traceID string, err *models.APIError) {
+	for _, observer := range o {
+		observer.ObserveGateRefusal(r, traceID, err)
+	}
 }

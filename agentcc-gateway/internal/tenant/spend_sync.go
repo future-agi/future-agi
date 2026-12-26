@@ -406,8 +406,8 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 		loaded.orgs.Store(true)
 		loaded.keys.Store(true)
 	}
-	orgs := periodicFailures{loaded: &loaded.orgs}
-	keys := periodicFailures{loaded: &loaded.keys}
+	orgs := periodicFailures{kind: syncKindOrgs, loaded: &loaded.orgs}
+	keys := periodicFailures{kind: syncKindKeys, loaded: &loaded.keys}
 
 	clock := periodicClock
 	ticks, stopTicker := clock.NewTicker(interval)
@@ -498,6 +498,7 @@ type syncLoaded struct {
 // periodicFailures tracks one half of the periodic sync: whether it has
 // loaded, and how many times in a row it has failed.
 type periodicFailures struct {
+	kind   string // syncKindOrgs or syncKindKeys, for the sync metrics
 	loaded *atomic.Bool
 	inARow int
 }
@@ -508,6 +509,7 @@ func (f *periodicFailures) failed(ctx context.Context, msg string, err error) {
 		return
 	}
 	f.inARow++
+	recordSyncFailure(f.kind)
 	level := slog.LevelInfo
 	if f.loaded.Load() && f.inARow >= 2 {
 		level = slog.LevelWarn
@@ -516,6 +518,7 @@ func (f *periodicFailures) failed(ctx context.Context, msg string, err error) {
 }
 
 func (f *periodicFailures) succeeded() {
+	recordSyncSuccess(f.kind)
 	f.loaded.Store(true)
 	f.inARow = 0
 }
