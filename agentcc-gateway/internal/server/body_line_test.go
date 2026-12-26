@@ -155,7 +155,9 @@ func TestBodyLineWhoWaits(t *testing.T) {
 		return rr
 	}
 	large := `{"messages":["` + lineText + `"]}`
-	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent")
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent", "/v1/models/gemini-held:streamGenerateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent",
+		"/v1/threads", "/v1/vector_stores/v/search")
 	for _, path := range paths {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			rr := send(path, heldBodyKey, contentType, large)
@@ -209,6 +211,7 @@ func TestBodyLineOff(t *testing.T) {
 // without it. Without that limit, every number of entries reaches the handler.
 func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 	entries := strings.Repeat(`{},`, 99_999) + `{}`
+	texts := strings.Repeat(`"",`, 199_999) + `""`
 	bodies := map[string]string{
 		"/v1/chat/completions": `{"messages":[` + entries + `]}`,
 		"/v1/completions":      `{"prompt":[` + entries + `]}`,
@@ -217,6 +220,15 @@ func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 		"/v1/messages":         `{"messages":[` + entries + `]}`,
 		"/v1/batches":          `{"requests":[{"messages":[` + entries + `]}]}`,
 		"/v1beta/models/gemini-held:generateContent": `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:countTokens":     `{"contents":[` + entries + `]}`,
+		"/v1beta/models/gemini-held:embedContent":    `{"content":{"parts":[` + entries + `]}}`,
+		"/v1/count_tokens":                           `{"messages":[` + entries + `]}`,
+		"/v1/messages/count_tokens":                  `{"messages":[` + entries + `]}`,
+		"/v1/rerank":                                 `{"documents":[` + texts + `]}`,
+		"/v1/search":                                 `{"query":[` + texts + `]}`,
+		"/v1/threads":                                `{"messages":[` + entries + `,` + entries + `]}`,
+		"/v1/threads/t/runs":                         `{"additional_messages":[` + entries + `,` + entries + `]}`,
+		"/v1/vector_stores/v/search":                 `{"query":[` + texts + `]}`,
 	}
 	for name, tc := range map[string]struct {
 		limit   int64
@@ -243,7 +255,8 @@ func TestEntriesNeedRoomOnEveryRoute(t *testing.T) {
 // A body that is no JSON gets the 400 of its handler on every route.
 func TestABodyThatIsNoJSONGetsA400(t *testing.T) {
 	srv := newHeldBodyServer(t, "http://127.0.0.1:1", func(cfg *config.Config) { cfg.Server.MaxInFlightBodyBytes = 1 << 20 })
-	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent")
+	paths := append(slices.Collect(maps.Keys(lineRoutes)), "/v1/batches", "/v1beta/models/gemini-held:generateContent",
+		"/v1/count_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/search", "/v1beta/models/gemini-held:countTokens", "/v1beta/models/gemini-held:embedContent")
 	for _, path := range paths {
 		for _, body := range []string{`:`, `"a":1`, `[1]:2`, `}:`} {
 			w := httptest.NewRecorder()

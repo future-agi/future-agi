@@ -51,6 +51,7 @@ import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
 import PendingCancelNotice from "./PendingCancelNotice";
 import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
+import { useInvoiceHistory } from "./useInvoiceHistory";
 import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
 
 // Status badge colors
@@ -546,6 +547,11 @@ function InvoiceRow({ inv }) {
                   {fCurrency(inv.amount_refunded)} was given back.
                 </Typography>
               )}
+              {inv.payment_id && (
+                <Typography variant="caption" display="block" mb={1}>
+                  Payment ID {inv.payment_id}
+                </Typography>
+              )}
               {isFetching ? (
                 <Skeleton variant="rounded" height={60} />
               ) : detail?.line_items?.length > 0 ? (
@@ -649,6 +655,7 @@ InvoiceRow.propTypes = {
     stripe_pdf_url: PropTypes.string,
     kind: PropTypes.string,
     receipt_url: PropTypes.string,
+    payment_id: PropTypes.string,
     amount_refunded: PropTypes.number,
     disputed: PropTypes.bool,
   }).isRequired,
@@ -660,12 +667,7 @@ function InvoiceHistory() {
     isLoading,
     refetch,
     isRefetching,
-  } = useQuery({
-    queryKey: ["v2-invoices"],
-    queryFn: () => axios.get(endpoints.settings.v2.invoices),
-    select: (res) => res.data?.result ?? {},
-    meta: { errorHandled: true },
-  });
+  } = useInvoiceHistory();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;

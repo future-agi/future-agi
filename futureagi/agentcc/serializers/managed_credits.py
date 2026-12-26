@@ -94,6 +94,8 @@ ENTRY_CSV_COLUMNS = (
     "markup_bps",
     "cost_source",
     "stripe_ref",
+    # Added at the end, so that a reader by position keeps its columns.
+    "payment_id",
 )
 STATEMENT_CSV_COLUMNS = (
     "line",
@@ -544,6 +546,7 @@ def entry_values(entry) -> dict:
         "markup_bps": entry.markup_bps,
         "cost_source": entry.cost_source,
         "stripe_ref": entry.stripe_ref,
+        "payment_id": entry.stripe_payment_intent_id,
     }
 
 
@@ -583,6 +586,13 @@ class ManagedCreditEntrySerializer(serializers.Serializer):
     )
     cost_source = serializers.CharField(allow_blank=True)
     stripe_ref = serializers.CharField(allow_blank=True)
+    payment_id = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "The card payment behind a top-up, its refund or its dispute, as the "
+            "invoice list names it; empty for every other entry."
+        ),
+    )
 
     def to_representation(self, instance):
         return super().to_representation(entry_values(instance))
