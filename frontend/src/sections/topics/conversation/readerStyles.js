@@ -66,12 +66,11 @@ const frame = {
   },
   "& ol, & ul": { listStyle: "none" },
   "& i": { fontStyle: "normal" },
-  "& button": {
+  // A bare button; the product's own keep their letters.
+  "& .press": {
     font: "inherit",
     letterSpacing: "inherit",
     textAlign: "inherit",
-  },
-  "& .press": {
     color: "inherit",
     background: "none",
     border: 0,
@@ -350,6 +349,7 @@ const claim = {
     flexWrap: "wrap",
     alignItems: "center",
     gap: 0.75,
+    "& .quietly:not(.Mui-disabled)": { color: "text.secondary" },
   },
   "& .moved": {
     my: -0.5,
@@ -865,6 +865,7 @@ const states = {
     color: "text.tertiary",
     "& .claimed": { display: "grid", gap: 1.75 },
     "& .MuiButton-root": { maxWidth: "100%" },
+    "& > .MuiButton-root": { height: 32 },
     "& .nx": { ...cut, minWidth: 0 },
   },
   "& .gone": {
@@ -878,6 +879,7 @@ const states = {
     "& .lead": {
       typography: "reading",
       fontWeight: 600,
+      letterSpacing: 0,
       color: "text.primary",
     },
     "& + .end": { mt: "28px" },
@@ -1027,7 +1029,7 @@ const twoColumns = {
         `linear-gradient(transparent, ${theme.palette.background.paper})`,
       pointerEvents: "none",
     },
-    "& .ways .quietly": { ml: "auto", mr: -1 },
+    "& .ways .quietly": { ml: "auto", mr: -1, px: 1 },
     "& .talk": {
       overflow: "auto",
       overscrollBehavior: "contain",
