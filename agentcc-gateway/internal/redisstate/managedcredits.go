@@ -178,8 +178,8 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 		clamp = 1
 	}
 	marker := "1"
-	if rec.Late {
-		marker = settledLate
+	if rec.LateID != "" {
+		marker = settledLate + ":" + rec.LateID
 	}
 	args = append(args, holdID, max(spend, 0), int64(billing.SettledMarkerTTL/time.Second), clamp, marker)
 	for _, f := range fields {
@@ -428,8 +428,9 @@ end
 return 1
 `)
 
-// settledLate is the settled marker of a Settlement.Late; every other one is 1. A
-// gateway that does not know it only asks whether there is a marker.
+// settledLate begins the settled marker of a settlement with a LateID, which follows it;
+// every other marker is 1. A gateway that does not know it only asks whether there is a
+// marker.
 const settledLate = "late"
 
 // settleScript is SETTLE and VOID, once per hold id: release hold ARGV[1], give back
@@ -444,11 +445,18 @@ const settledLate = "late"
 // platform_loss_micros. A lost account hash is not recreated: the
 // record is still written and the drain's re-push restores the counters.
 //
+// A late settlement that go-redis sends again finds its own marker. It changes nothing
+// and gets its first answer, so that its caller counts the call. Only a tool spend is
+// clamped, and that is never late.
+//
 // KEYS: acct, holds, holdexp, settled marker, outbox.
 var settleScript = redis.NewScript(luaState + `
 if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership changed; retry owned settlement') end
 local settled = redis.call('GET', KEYS[4])
-if settled == '` + settledLate + `' then return state('duplicate_late') end
+if settled and string.find(settled, '^` + settledLate + `') then
+  if settled ~= ARGV[5] then return state('duplicate_late') end
+  return state(redis.call('EXISTS', KEYS[1]) == 1 and 'ok' or 'ok_missing')
+end
 if settled then return state('duplicate') end
 release(ARGV[1])
 local place = redis.call('HMGET', KEYS[1], 'uncovered', 'waiting', 'waiting_next')

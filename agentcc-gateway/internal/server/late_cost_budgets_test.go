@@ -25,7 +25,10 @@ import (
 func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 	const holdMicros = 50_000
 	for _, surface := range managedSurfaces {
-		for name, told := range map[string]float64{"its cost": 0.002, "no cost": 0} {
+		for name, tc := range map[string]struct {
+			told  float64
+			twice bool // the settlement is sent twice
+		}{"its cost": {0.002, false}, "no cost": {0, false}, "its cost, sent twice": {0.002, true}} {
 			t.Run(surface+" "+name, func(t *testing.T) {
 				prefix := fmt.Sprintf("test:latebudget:%d:", time.Now().UnixNano())
 				client := r7AgentRedis(t, prefix)
@@ -47,7 +50,10 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{extraPlugins: []pipeline.Plugin{budget, run, guard}})
 				l := waitForCosts(t, g, "redis", []finalcost.Booker{budget, run, guard}...)
 				g.ledger.SetMicros("org-m", auth.USDToMicros(5))
-				l.told["gen-1"] = told
+				l.told["gen-1"] = tc.told
+				if tc.twice {
+					l.sendSettlementTwice()
+				}
 
 				sum := func(pattern string) (total int64) {
 					rdb := client.Redis()
@@ -94,7 +100,7 @@ func TestStoppedStreamCountsOnEveryBudget(t *testing.T) {
 					l.after(20 * time.Second)
 				}
 				charged := int64(2_100)
-				if told == 0 {
+				if tc.told == 0 {
 					charged = holdAt(4_096)
 				}
 				l.expect(t, "at the end", charged, false)

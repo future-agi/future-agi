@@ -116,7 +116,7 @@ type ReserveResult struct {
 type SettleResult struct {
 	Applied        bool
 	AccountMissing bool
-	// Late: not applied, because a settlement with Settlement.Late had ended the hold.
+	// Late: not applied, because another settlement with a Settlement.LateID had ended the hold.
 	Late bool
 	// Clamped: the ledger cut a managed tool spend to the account's room; the
 	// cut is on the record's platform_loss_micros.

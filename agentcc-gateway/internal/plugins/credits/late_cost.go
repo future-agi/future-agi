@@ -2,6 +2,7 @@ package credits
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -150,7 +151,7 @@ func withoutCost(rc *models.RequestContext) {
 // one. A call that its request settled is in the log already.
 func (p *Plugin) settleLate(ctx context.Context, rec finalcost.Record) error {
 	s := *rec.Decided
-	s.Late = true
+	s.LateID = rand.Text()
 	settle := p.orgLedger.Settle
 	if s.BilledMicros <= 0 {
 		settle = p.orgLedger.Void

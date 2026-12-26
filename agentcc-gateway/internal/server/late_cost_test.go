@@ -180,6 +180,45 @@ func TestStoppedStreamIsChargedItsFinalCost(t *testing.T) {
 	})
 }
 
+// sendSettlementTwice sends the next settlement twice and keeps the second answer, as
+// go-redis does when the first one is lost.
+func (l *lateCosts) sendSettlementTwice() {
+	l.ledger = creditsplugin.NewOrgLedger(&twiceLedger{Ledger: l.ledger.Ledger()})
+	l.credits.SetOrgLedger(l.ledger, true)
+}
+
+type twiceLedger struct {
+	billing.Ledger
+	sent atomic.Bool
+}
+
+func (t *twiceLedger) Settle(ctx context.Context, org, hold string, rec billing.Settlement) (billing.SettleResult, error) {
+	res, err := t.Ledger.Settle(ctx, org, hold, rec)
+	if err == nil && t.sent.CompareAndSwap(false, true) {
+		return t.Ledger.Settle(ctx, org, hold, rec)
+	}
+	return res, err
+}
+
+// The budget of the key counts a settlement that is sent twice once.
+func TestLateSettlementSentTwiceCountsOnTheKeyBudget(t *testing.T) {
+	eachLateCase(t, func(t *testing.T, surface, ledger string) {
+		g, spent, keyBudget := newKeyBudgetGatewayWith(t, "1.00")
+		l := waitForCosts(t, g, ledger, keyBudget)
+		g.ledger.SetMicros("org-m", auth.USDToMicros(5))
+		l.sendSettlementTwice()
+		l.told["gen-1"] = 0.002
+		stopStream(g, surface, limitModel, 32_000, "gen-1", "gen-1")
+		for range 5 {
+			l.after(20 * time.Second)
+		}
+		l.expect(t, "at the final cost", 2_100, false)
+		if got := spent(); got != 2_100 {
+			t.Errorf("the key's budget counts %d, want 2100", got)
+		}
+	})
+}
+
 // Without a final cost a stopped stream costs its fallback. A stream that broke off
 // costs what it does without a wait.
 func TestStreamWithoutAFinalCost(t *testing.T) {

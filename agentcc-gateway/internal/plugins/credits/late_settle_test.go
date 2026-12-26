@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing/inclusive"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 const (
@@ -91,7 +93,12 @@ type lateLab struct {
 
 func newLateLab(t *testing.T) *lateLab {
 	t.Helper()
-	l := &lateLab{managedGateway: newManagedGateway(t, 1_000_000), store: &finalcosttest.Store{}, budget: &lateBooker{}, clock: time.Unix(1_800_000_000, 0)}
+	return newLateLabOn(t, newManagedGateway(t, 1_000_000))
+}
+
+func newLateLabOn(t *testing.T, g *managedGateway) *lateLab {
+	t.Helper()
+	l := &lateLab{managedGateway: g, store: &finalcosttest.Store{}, budget: &lateBooker{}, clock: time.Unix(1_800_000_000, 0)}
 	l.cost = func() (int64, error) { return lateUpstream, nil }
 	l.plugin.SetLateCosts(LateCosts{
 		Store: l.store, Limits: finalcost.Limits{Pending: 1, PendingPerOrg: 1}, Lookups: []time.Duration{2 * time.Second, time.Minute},
@@ -205,6 +212,38 @@ func TestLateCallIsSettledOnce(t *testing.T) {
 			}
 			if unpriced := l.rc.Metadata["cost_source"] == "unpriced" && l.rc.Billing.CostSource == models.CostSourceUnpriced; unpriced == tc.atOnce {
 				t.Errorf("the request's cost source is %q and %q", l.rc.Metadata["cost_source"], l.rc.Billing.CostSource)
+			}
+		})
+	}
+}
+
+// Redis runs the settlement, the connection breaks before the answer, and go-redis sends
+// the settlement again: credits charge the call once and its budgets count it once.
+func TestLateSettlementSentTwiceIsCountedOnce(t *testing.T) {
+	for name, noCost := range map[string]bool{"at the final cost": false, "a void": true} {
+		t.Run(name, func(t *testing.T) {
+			proxy, _, _ := newLossyRedis(t)
+			g := newManagedGateway(t, 0)
+			g.ledger = NewOrgLedger(redisstate.NewManagedCreditStore(proxy.client, newPrefix(t)))
+			g.ledger.SetMicros(testOrg, 1_000_000)
+			g.plugin.SetOrgLedger(g.ledger, true)
+			l, want := newLateLabOn(t, g), int64(lateFinal)
+			if noCost {
+				want = 0
+				l.cost = func() (int64, error) { return 0, inclusive.ErrNoCost }
+				l.rc.UpdateAttempt(l.rc.AttemptsSnapshot()[0].AttemptID, func(a *models.Attempt) { a.CallerStopped = false })
+			}
+			l.end()
+			proxy.set(func(cmd string) bool { return strings.Contains(cmd, "\r\nlate") }, breakConnection, 1)
+			l.work(t)
+			if proxy.picked() != 1 {
+				t.Fatalf("%d settlements were sent again, want 1", proxy.picked())
+			}
+			if acct := l.account(t); acct.SpentMicros != want || acct.HeldMicros != 0 {
+				t.Errorf("spent %d, held %d; want %d and nothing held", acct.SpentMicros, acct.HeldMicros, want)
+			}
+			if !slices.Equal(l.budget.booked, []int64{want}) || !slices.Equal(l.logged, []int64{want}) {
+				t.Errorf("the budget counted %v, logged %v; want %d once", l.budget.booked, l.logged, want)
 			}
 		})
 	}

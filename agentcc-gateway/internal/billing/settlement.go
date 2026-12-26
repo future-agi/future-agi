@@ -30,9 +30,11 @@ type Settlement struct {
 	// UnansweredMicros is OwnedAttempt.UnansweredMicros of the attempt that is
 	// about to be sent, by its id. Private as well.
 	UnansweredMicros map[string]int64 `json:",omitempty"`
-	// Late says that the call waited for its cost and is settled after its request
-	// ended. The ledger remembers it (SettleResult.Late); the record does not have it.
-	Late         bool `json:"-"`
+	// LateID is set for a call that waited for its cost and is settled after its request
+	// ended: a new id for each attempt to settle it. The ledger remembers it: the same
+	// settlement sent again gets its first answer, any other one SettleResult.Late. The
+	// record does not have it.
+	LateID       string `json:"-"`
 	Kind         string
 	RequestID    string
 	GenerationID string
