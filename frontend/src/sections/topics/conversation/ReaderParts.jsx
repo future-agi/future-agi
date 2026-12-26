@@ -9,6 +9,7 @@ import PropTypes from "prop-types";
 import { Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { hideUntilFound, useReader } from "./readerContext";
+import { ASKED } from "./readerCounts";
 import { lettered, markClass, stretches } from "./readerMarks";
 import { aboutQuote, noOf } from "./readerModel";
 import { tidy } from "./readerText";
@@ -89,7 +90,7 @@ export function Door({ door, words }) {
   const { model, act } = useReader();
   const { n, v, id, msg } = door;
   let where = `Turn ${noOf(model, n ?? msg.x)}`;
-  if (v) where = `Quote ${v.n}, ${aboutQuote(model, v)}`;
+  if (v && v.n !== ASKED) where = `Quote ${v.n}, ${aboutQuote(model, v)}`;
   else if (msg) where = `${WHO[msg.role]}, turn ${noOf(model, msg.x)}`;
   return (
     <Tooltip title={where} arrow describeChild>

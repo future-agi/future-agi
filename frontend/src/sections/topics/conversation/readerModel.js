@@ -27,6 +27,7 @@ import {
   titleOf,
   wantedOf,
 } from "./readerWords";
+import { ASKED, countedOf } from "./readerCounts";
 import { doorsOf } from "./readerDoors";
 
 // What the transcript endpoint sends, as the reader shows it: the turns with
@@ -322,6 +323,20 @@ export function readConversation(data, { labels } = {}) {
   }
   model.agents = agents;
   model.compared = new Map();
+  // What the page counted of the claim itself. Where that bears it out the
+  // fault is a measure or something missing, not the words quoted of the
+  // reply: they are not red, and what was asked for is marked.
+  model.counted = failed ? countedOf(model) : null;
+  if (model.counted) {
+    const { ask, q } = model.counted;
+    const held = model.ev.find((v) => v.msg === ask && within(v.q, q));
+    model.counted.id = held?.n ?? ASKED;
+  }
+  if (model.counted?.bears) {
+    model.ev.forEach((one) => {
+      one.red = false;
+    });
+  }
   // The names and numbers of the sentence that stand in the conversation.
   model.doors = doorsOf(model);
   // Resolved or partly so, although it broke earlier: the end of the
@@ -376,9 +391,17 @@ export function aboutQuote(model, v) {
 export function marksOf(model, message) {
   const marks = model.ev
     .filter((v) => v.msg === message || v.also.includes(message))
-    .map((v) => ({ q: v.q, n: v.n, red: Boolean(message.broke) }));
+    .map((v) => ({
+      q: v.q,
+      n: v.n,
+      red: Boolean(message.broke) && !model.counted?.bears,
+    }));
   if (model.back && message === model.broken) {
     marks.push({ q: model.back.q, n: null, red: false });
+  }
+  const { counted } = model;
+  if (counted?.ask === message && counted.id === ASKED) {
+    marks.push({ q: counted.q, n: ASKED, red: false, bare: true });
   }
   return [...marks, ...doorsIn(model, message)];
 }
@@ -390,9 +413,13 @@ export const doorsIn = (model, message) =>
     .filter((one) => one.msg === message && !one.v)
     .map(({ q, id }) => ({ q, n: id, red: false, door: true }));
 
-/** What a letter or an underlined name of the sentence leads to. */
+/** What a letter or an underlined name of the sentence leads to, or what was
+ * asked for: `{msg, q}`. */
 export const placeOf = (model, id) =>
-  model.ev.find((v) => v.n === id) ?? model.doors.find((one) => one.id === id);
+  id === ASKED
+    ? { msg: model.counted.ask, q: model.counted.q }
+    : model.ev.find((v) => v.n === id) ??
+      model.doors.find((one) => one.id === id);
 
 /**
  * What a reply brings back of an earlier one, counted once: at the broken
@@ -433,12 +460,14 @@ export const reasonOf = (model) => {
 };
 
 /** Whether something supports that it broke there: words quoted from that
- * turn, or the user who repeats its reply. Where every quote is from
- * elsewhere, or is not in the text, "Broke here" is not red. */
+ * turn, the user who repeats its reply, or what the page counted in it. Where
+ * every quote is from elsewhere, or is not in the text, "Broke here" is not
+ * red. */
 export const isBorneOut = (model) =>
   model.mute ||
   !model.ev.length ||
   Boolean(model.back) ||
+  Boolean(model.counted?.bears) ||
   model.ev.some((v) => v.msg?.x === model.brokeAt);
 
 /** What stands under "Broke here" when its words can't be marked: `{lost}`
@@ -474,7 +503,14 @@ const some = (list) =>
  */
 export function misfits(model) {
   const out = [];
-  const { missed, late, skipped, turns, msgs } = model;
+  const { missed, late, skipped, turns, msgs, counted } = model;
+  if (counted && !counted.bears) {
+    out.push({
+      text: `The reading finds the ${counted.subject} wrong: the reply has ${counted.text}, the user asked for `,
+      ref: { n: counted.ask.x, text: `“${tidy(counted.q)}”` },
+      rest: ".",
+    });
+  }
   if (missed.evals.length) {
     out.push({
       text: `${inWords(missed.evals)} failed it, the reading found no failure.`,

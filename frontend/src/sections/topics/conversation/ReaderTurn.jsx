@@ -44,6 +44,7 @@ import {
   lengthOf,
   plain,
   shapeOf,
+  tidy,
 } from "./readerText";
 import {
   clock,
@@ -359,6 +360,39 @@ function Checked({ message }) {
 }
 Checked.propTypes = { message: PropTypes.object.isRequired };
 
+// What the page counted of the claim: the two numbers, what was asked for in
+// the user's own words, which lead there. Where they speak against the claim
+// that stands with what does not fit.
+function Counted() {
+  const { model, act } = useReader();
+  const { counted } = model;
+  if (!counted?.bears) return null;
+  const { text, rest, q, id } = counted;
+  const go = (event) => act.toWords(id, { mouse: event.detail > 0 });
+  return (
+    <p className="cmp ok">
+      <Iconify icon="solar:check-linear" width={14} />
+      <span dir="ltr">
+        {`Checked: ${text}`}
+        {rest ? " " : ", the user asked for "}
+        {rest ? (
+          <Press className="ref" data-v={id} onClick={go}>
+            the user asked for
+          </Press>
+        ) : (
+          <span className="glue">
+            <Press className="ref" data-v={id} onClick={go}>
+              <bdi>{`“${tidy(q)}”`}</bdi>
+            </Press>
+            .
+          </span>
+        )}
+        {rest}
+      </span>
+    </p>
+  );
+}
+
 // The reply holds none of the quoted words: the way to those there are comes
 // first, the agent's before the user's.
 function NoneQuoted({ back, first }) {
@@ -400,6 +434,7 @@ function BrokeHere({ message = null }) {
         </span>
       </h4>
       {message && <Checked message={message} />}
+      {message && <Counted />}
       {lost.length > 0 && (
         <p className="cmp ok">
           {`The words the reading quotes of this reply, ${lost.length > 1 ? "quotes" : "quote"} ${inWords(lost)}, are not in it.`}

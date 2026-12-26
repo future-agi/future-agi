@@ -161,7 +161,11 @@ export function doorsOf(model) {
     Number(Boolean(q.held)) - Number(Boolean(p.held)) ||
     Math.abs(p.msg.index - at) - Math.abs(q.msg.index - at) ||
     q.msg.index - p.msg.index;
-  const quotes = ev
+  // What the user asked for, where the page counted it, is marked like a
+  // quote.
+  const { counted } = model;
+  const asked = counted && { n: counted.id, msg: counted.ask, q: counted.q };
+  const quotes = [...ev, ...(asked ? [asked] : [])]
     .filter((v) => v.msg)
     .map((v) => ({ v, ...find(v.msg.text, v.q) }));
   // Where a message holds a name, and the quote it stands in there.

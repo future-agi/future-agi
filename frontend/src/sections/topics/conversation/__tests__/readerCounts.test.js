@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import { lengthsIn } from "../readerCounts";
+import { isBorneOut, misfits, readConversation } from "../readerModel";
+import { answer, found, said } from "./conversations";
+
+const words = (n) => Array.from({ length: n }, () => "word").join(" ");
+
+const read = (ask, reply, title, sentence) =>
+  readConversation(
+    answer(
+      [said(1, "user", ask), said(1, "agent", reply, { broke: true })],
+      {
+        diagnosis: found({
+          title,
+          sentence,
+          quotes: [{ text: reply.slice(0, 20), turn: 1 }],
+        }),
+      },
+    ),
+  );
+const line = ({ counted }) =>
+  counted && `${counted.text}${counted.rest ?? ""} / ${counted.q}`;
+
+describe("the lengths a user asks for", () => {
+  it.each([
+    ["an essay in 250 to 300 words", "word", 250, 300, "250 to 300 words"],
+    ["no less than 1500 words please", "word", 1500, Infinity, "no less than 1500 words"],
+    ["should not be less than 2,000 words", "word", 2000, Infinity, "not be less than 2,000 words"],
+    ["at most 300 characters", "character", 0, 300, "at most 300 characters"],
+    ["напиши статью 1000 слов на тему", "word", 900, 1100, "1000 слов"],
+    ["con 2000 palabras", "word", 1800, 2200, "2000 palabras"],
+    ["不得抄袭;不少于 800字。", "character", 800, Infinity, "不少于 800字"],
+  ])("are read from: %s", (text, unit, min, max, q) => {
+    const [one, ...more] = lengthsIn(text);
+    expect(more).toEqual([]);
+    expect(one).toMatchObject({ unit, q });
+    expect(one.min).toBeCloseTo(min === Infinity ? 0 : min);
+    if (max === Infinity) expect(one.max).toBe(Infinity);
+    else expect(one.max).toBeCloseTo(max);
+  });
+
+  it("are not those of each part, nor other numbers", () => {
+    expect(lengthsIn("at least 200 words for each area")).toEqual([]);
+    expect(lengthsIn("each title in 100 characters")).toEqual([]);
+    expect(lengthsIn("give me 5 wordsmiths and 30 names, 3 words")).toEqual([]);
+  });
+});
+
+describe("what the page counts of a claim", () => {
+  const long = "Ran past the length";
+  const over = "Agent wrote well past the requested 250 to 300 words.";
+
+  it("sets the length of the reply beside the one asked for", () => {
+    const model = read("Write it in 250 to 300 words", words(368), long, over);
+    expect(line(model)).toBe("368 words / 250 to 300 words");
+    expect(model.counted.bears).toBe(true);
+    // The fault is the length, not the words quoted of the reply.
+    expect(model.ev[0].red).toBe(false);
+    expect(isBorneOut(model)).toBe(true);
+    expect(misfits(model)).toEqual([]);
+  });
+
+  it("says so where the numbers speak against the claim", () => {
+    const model = read("Write it in 250 to 300 words", words(280), long, over);
+    expect(model.counted.bears).toBe(false);
+    expect(model.ev[0].red).toBe(true);
+    expect(misfits(model)[0]).toMatchObject({
+      text: "The reading finds the length wrong: the reply has 280 words, the user asked for ",
+      ref: { n: 1, text: "“250 to 300 words”" },
+    });
+  });
+
+  it("counts only what the claim is about", () => {
+    const ask = "Write it in 250 to 300 words";
+    const other = "Agent gave a wrong date for the war.";
+    expect(read(ask, words(900), "Wrong date", other).counted).toBeNull();
+    // Another length than the one the claim names is not the one meant.
+    const named = "Agent fell short of the 800 words.";
+    expect(read(ask, words(9), "Too short", named).counted).toBeNull();
+  });
+
+  it("finds a missing block of code, and nothing where there is one", () => {
+    const ask = "Give each prompt in a separate code block";
+    const claim = "Agent left out the code blocks the user asked for.";
+    const bare = read(ask, "one, two", "Ignored code blocks", claim);
+    expect(line(bare)).toBe(
+      "there is none of the code blocks in this reply. / code block",
+    );
+    const fenced = read(ask, "```\none\n```", "Ignored code blocks", claim);
+    expect(fenced.counted).toBeNull();
+  });
+
+  it("names the words of a list that are missing", () => {
+    const ask = "Use all these words in a story: occur quit object, perform";
+    const spaced = ask.replace(",", "");
+    const claim = "Agent left out several required words.";
+    const reply = "Things occur when they perform.";
+    const model = read(spaced, reply, "Omitted required words", claim);
+    expect(line(model)).toBe(
+      "2 of the 4 words are not in it as written: quit, object. / Use all these words in a story",
+    );
+    const all = read(spaced, "occur quit object perform", "Omitted", claim);
+    expect(all.counted).toBeNull();
+  });
+
+  it("counts the items of a list that fell short", () => {
+    const list = Array.from({ length: 59 }, (_, k) => `${k + 1}. formula`);
+    const claim = "Agent gave about 59 when asked for 100 different ones.";
+    const model = read("i need 100 formulas", list.join("\n"), "Short", claim);
+    expect(line(model)).toBe("59 items in its list / 100");
+  });
+});

@@ -89,8 +89,10 @@ export const markClass = (mark) => [
   ...(mark.red ? ["red"] : []),
   ...(mark.door ? ["door"] : []),
 ];
-/** The marks that carry a letter. */
-export const lettered = (marks) => marks.filter((one) => one.n && !one.door);
+/** The marks that carry a letter: every quote. A name of the sentence and what
+ * the user asked for (`bare`) have none. */
+export const lettered = (marks) =>
+  marks.filter((one) => one.n && !one.door && !one.bare);
 
 const markOf = (mark, children) =>
   element(
