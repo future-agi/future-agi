@@ -286,7 +286,7 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 	if voice := session.Voice(); voice != "" {
 		rc.SetMetadata("voice", voice)
 	}
-	rc.SetMetadata("close_reason", relaySession.CloseReason)
+	rc.SetMetadata("close_reason", relaySession.Reason())
 	h.engine.RunPostPlugins(context.WithoutCancel(r.Context()), rc)
 }
 

@@ -258,6 +258,7 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                 "avg_latency_ms": 300.0,
                 "unique_users": 2,
                 "unique_api_keys": 1,
+                "active_accounts": 1,
             }
 
         def values(self, *fields):
@@ -270,6 +271,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "sample_provider": "openai-codex",
                         "sample_label": "Team Codex",
                         "sample_scope": "workspace",
@@ -291,6 +294,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1200,
                         "cost_usd": 0.015,
                         "errors": 0,
+                        "cached_tokens": 200,
+                        "last_used": now,
                         "account_count": 1,
                     },
                     {
@@ -299,6 +304,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 300,
                         "cost_usd": 0.005,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     },
                 ]
@@ -310,6 +317,8 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
                         "tokens": 1500,
                         "cost_usd": 0.02,
                         "errors": 1,
+                        "cached_tokens": 0,
+                        "last_used": now,
                         "account_count": 1,
                     }
                 ]
@@ -397,10 +406,13 @@ def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin()
         "avg_latency_ms": 300.0,
         "unique_users": 2,
         "unique_api_keys": 1,
+        "active_accounts": 1,
     }
     assert resp.data["by_account"][0]["account_pool_id"] == "acc_codex_1"
     assert resp.data["by_account"][0]["top_model"] == "gpt-5.3-codex"
     assert resp.data["by_account"][0]["error_rate_pct"] == 50.0
+    assert resp.data["by_account"][0]["error_count"] == 1
+    assert [row["error_count"] for row in resp.data["by_user"]] == [0, 1]
     assert resp.data["by_api_key"][0]["name"] == "Alpha Key"
     assert resp.data["by_api_key"][0]["account_count"] == 1
     assert resp.data["by_user"][0]["email"] == "alice@example.com"

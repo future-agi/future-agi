@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"net/http"
 	"strings"
 )
 
@@ -144,29 +143,6 @@ func SetRemovedErrorSecrets(ctx context.Context, text string, secrets ...string)
 	if rc := GetRequestContext(ctx); rc != nil {
 		rc.SetRemovedErrorSecrets(text, secrets...)
 	}
-}
-
-// NoteRetryAfter records on the same RequestContext how long the provider's answer to
-// a native call asks to wait, for a call that hands back a status and a body only. ""
-// takes back what an earlier attempt was told.
-func NoteRetryAfter(ctx context.Context, header http.Header) {
-	rc, _ := ctx.Value(removedErrorSecretsSinkKey{}).(*RequestContext)
-	if rc == nil {
-		rc = GetRequestContext(ctx)
-	}
-	if rc == nil {
-		return
-	}
-	rc.mu.Lock()
-	rc.nativeRetryAfter = strings.TrimSpace(header.Get("Retry-After"))
-	rc.mu.Unlock()
-}
-
-// NativeRetryAfter is what NoteRetryAfter recorded last.
-func (rc *RequestContext) NativeRetryAfter() string {
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	return rc.nativeRetryAfter
 }
 
 // MatchesRemovedSecrets reports whether any removed-secret fingerprint recorded

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -325,15 +324,15 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 }
 
 // CreateAnthropicMessage sends a raw Anthropic Messages API request (native pass-through).
-func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer p.releaseSemaphore()
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal("anthropic request could not be built")
+		return nil, 0, nil, models.ErrInternal("anthropic request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -341,35 +340,34 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
-			return nil, 0, models.ErrGatewayTimeout("anthropic request timed out")
+			return nil, 0, nil, models.ErrGatewayTimeout("anthropic request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, "anthropic request failed: "+common.NativeRelayFailure(err))
+		return nil, 502, nil, models.ErrUpstreamProvider(0, "anthropic request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
 	if resp.StatusCode >= 400 {
-		models.NoteRetryAfter(ctx, resp.Header)
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
-	return respBody, resp.StatusCode, nil
+	return respBody, resp.StatusCode, resp.Header, nil
 }
 
 // CountAnthropicTokens sends a raw Anthropic count_tokens request.
-func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer p.releaseSemaphore()
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal("anthropic count_tokens request could not be built")
+		return nil, 0, nil, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
 
 	p.setNativeHeaders(httpReq, headers)
@@ -377,23 +375,22 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
-			return nil, 0, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
+			return nil, 0, nil, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, "anthropic count_tokens request failed: "+common.NativeRelayFailure(err))
+		return nil, 502, nil, models.ErrUpstreamProvider(0, "anthropic count_tokens request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
 	if resp.StatusCode >= 400 {
-		models.NoteRetryAfter(ctx, resp.Header)
 		models.SetRemovedErrorSecrets(ctx, string(respBody), p.apiKey)
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
-	return respBody, resp.StatusCode, nil
+	return respBody, resp.StatusCode, resp.Header, nil
 }
 
 // StreamAnthropicMessage sends a streaming native Anthropic Messages API request.
@@ -424,10 +421,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
-		refusal.DetailCode = anthropicfmt.DetailCode(respBody)
-		refusal.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
-		return nil, resp.StatusCode, refusal
+		return nil, resp.StatusCode, NativeError(resp.StatusCode, resp.Header, respBody, p.apiKey)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil

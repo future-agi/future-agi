@@ -67,7 +67,7 @@ function Finding({ finding, acknowledged, onToggle }) {
         <Typography
           typography="s2"
           color="text.primary"
-          sx={{ overflowWrap: "anywhere" }}
+          sx={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
         >
           {finding.message}
         </Typography>

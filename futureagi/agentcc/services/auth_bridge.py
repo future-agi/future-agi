@@ -199,6 +199,7 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
             providers=key.allowed_providers or [],
             allowed_ips=key_allowed_ips(key.metadata),
             metadata=gw_metadata,
+            expires_at=key.expires_at,
         )
         return True
     except GatewayClientError as exc:
@@ -597,9 +598,10 @@ def update_key(api_key, **kwargs):
     Accepted kwargs: name, owner, allowed_models, allowed_providers, metadata,
     metadata_enforcement, expires_at.
 
-    The gateway's update call takes no expiry: every replica reads a changed
-    ``expires_at`` from the key list on its next successful key sync, normally
-    within about a minute.
+    The gateway that takes the call has a changed ``expires_at`` at once; every
+    other one reads it from the key list on its next successful key sync,
+    normally within about a minute. An edit of the expiry alone does not fail
+    when the gateway cannot be told: the list brings it.
     """
     metadata_passed = "metadata" in kwargs
     if "allowed_ips" in kwargs:
@@ -666,8 +668,14 @@ def update_key(api_key, **kwargs):
 
         get_or_create_org_config(api_key.organization)
 
+    expiry = {"expires_at": kwargs["expires_at"]} if "expires_at" in kwargs else {}
     if gw_kwargs:
-        client.update_key(api_key.gateway_key_id, **gw_kwargs)
+        client.update_key(api_key.gateway_key_id, **gw_kwargs, **expiry)
+    elif expiry:
+        try:
+            client.update_key(api_key.gateway_key_id, **expiry)
+        except GatewayClientError:
+            logger.warning("gateway_key_expiry_not_sent", key_id=api_key.gateway_key_id)
 
     # Update local DB fields
     update_fields = ["updated_at"]

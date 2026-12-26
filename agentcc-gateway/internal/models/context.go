@@ -158,9 +158,6 @@ type RequestContext struct {
 	// adapter's own keys removed from a native non-streaming error body,
 	// guarded by mu.
 	removedSecretFingerprints [][32]byte
-	// nativeRetryAfter is the Retry-After of the latest native error answer
-	// (NoteRetryAfter).
-	nativeRetryAfter string
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
@@ -617,7 +614,6 @@ func (rc *RequestContext) Release() {
 	rc.UnbuiltPrimary = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
-	rc.nativeRetryAfter = ""
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
