@@ -7,6 +7,20 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A Responses stream ends when an output item fails
+
+- A stream of `/v1/responses` from an upstream with a native Responses API ends with one error
+  event when an output item has the status `failed`, and the request is recorded as failed
+  with 502. A failed MCP call or tool listing does not end it, nor does an item with only an
+  `error` field.
+- It ends the same way on an output event whose data is not UTF-8 JSON, and on an `error`
+  event without data.
+
+**Who notices:** people who stream `/v1/responses`. **What to do:** nothing.
+
+Proof: `TestResponsesStreamFatalEventEndsWithOneError`,
+`TestResponsesStreamNonfatalItemIsRelayed`.
+
 ### A key budget whose key is gone does not stop other saves
 
 - A budget of a gateway key can outlive its key: the key was deleted or renamed, or v1.68
