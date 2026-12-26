@@ -8274,6 +8274,104 @@ def test_annotation_membership_batches_use_current_state_without_ceilings(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("label_type", "payloads", "request_extra", "expected"),
+    [
+        # The graph picker sends the raw label type as output_type, no value.
+        ("numeric", [{"rating": 2}, {"rating": 4}, {"rating": 9}], {}, 5.0),
+        ("star", [{"rating": 1}, {"rating": 2}, {"rating": 3}], {}, 2.0),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {},
+            pytest.approx(66.666666667),
+        ),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {"value": "down"},
+            pytest.approx(33.333333333),
+        ),
+        # No option chosen: the count of labelled rows.
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {},
+            3.0,
+        ),
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {"value": "A"},
+            pytest.approx(66.666666667),
+        ),
+    ],
+)
+@pytest.mark.parametrize("requested_output_type", ["label_type", "float", None])
+def test_annotation_graph_output_type_follows_label_type(
+    monkeypatch,
+    label_type,
+    payloads,
+    request_extra,
+    expected,
+    requested_output_type,
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    _stub_annotation_label_ids(monkeypatch, exact_module)
+    scores = [
+        {
+            "trace_id": f"44444444-4444-4444-8444-44444444444{index}",
+            "observation_span_id": None,
+            "created_at": datetime(2026, 1, 2, index),
+            "value": payload,
+        }
+        for index, payload in enumerate(payloads, start=1)
+    ]
+    label = SimpleNamespace(name="quality", type=label_type)
+    monkeypatch.setattr(
+        exact_module,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager(scores)),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "get_annotation_labels_for_project",
+        lambda _project_id: SimpleNamespace(get=lambda **_kwargs: label),
+    )
+    monkeypatch.setattr(exact_module.transaction, "atomic", nullcontext)
+    monkeypatch.setattr(exact_module, "connection", SimpleNamespace(vendor="sqlite"))
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger", "deleted = 0"),
+    )
+    req_data_config = {
+        "id": "55555555-5555-4555-8555-555555555555",
+        "type": "ANNOTATION",
+        **request_extra,
+    }
+    if requested_output_type == "label_type":
+        req_data_config["output_type"] = label_type
+    elif requested_output_type:
+        req_data_config["output_type"] = requested_output_type
+
+    result = read_exact_annotation_graph(
+        analytics=_RelationSnapshotAnalytics(),
+        project_id="11111111-1111-4111-8111-111111111111",
+        filters=_combined_relation_filters(datetime(2026, 1, 1), datetime(2026, 1, 3)),
+        interval="day",
+        req_data_config=req_data_config,
+        observe_type="trace",
+    )
+
+    bucket = result["data"][1]
+    assert bucket["timestamp"] == "2026-01-02T00:00:00+00:00"
+    assert bucket["primary_traffic"] == 3
+    assert bucket["value"] == expected
+
+
+@pytest.mark.unit
 def test_annotation_membership_batches_share_one_whole_refresh_deadline(monkeypatch):
     from tracer.services.clickhouse import exact_graph_reads as exact_module
 
