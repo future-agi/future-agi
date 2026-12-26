@@ -119,6 +119,45 @@ const ui = (id, data) => (
 const button = (name) => screen.getByRole("button", { name });
 const press = (name) => fireEvent.click(button(name), { detail: 1 });
 
+describe("a drawer that changes its size", () => {
+  it("puts the break in its place again, until somebody scrolls", async () => {
+    const seen = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(tell) {
+          this.tell = tell;
+        }
+
+        observe(el) {
+          seen.push([el, this.tell]);
+        }
+
+        disconnect() {}
+      },
+    );
+    const resize = async (to) => {
+      height = to;
+      const contentRect = { width: 960, height: to };
+      act(() =>
+        seen
+          .filter(([el]) => el.matches(".reader"))
+          .forEach(([, tell]) => tell([{ contentRect }])),
+      );
+      await rest(50);
+    };
+    render(ui("a", long(6, 3)));
+    await resize(HEIGHT);
+    // A quarter of the way down, below the bar of 48 px.
+    expect(rectOf(turn(3)).top).toBe(216 - 48);
+    await resize(700);
+    expect(rectOf(turn(3)).top).toBe(189 - 48);
+    await scrollBy(200);
+    await resize(HEIGHT);
+    expect(rectOf(turn(3)).top).toBe(189 - 48 - 200);
+  });
+});
+
 describe("every reply of five hundred turns", () => {
   it("opens around the turn being read, which stands still", async () => {
     render(ui("a", long(500, 253)));

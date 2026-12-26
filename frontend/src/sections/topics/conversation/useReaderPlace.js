@@ -105,7 +105,9 @@ export default function useReaderPlace({
   // The turn a jump went to, and the place it ended at: it stays lit until
   // one scrolls on. `first`: nobody has scrolled since the opening.
   const aim = useRef(null);
-  const settling = useRef(kept.top === undefined ? { tries: 0 } : null);
+  const again = useRef(null);
+  const comesBack = useRef(kept.top !== undefined);
+  const settling = useRef(comesBack.current ? null : { tries: 0 });
   const frame = useRef(0);
   const from = useRef(null);
   const filling = useRef(null);
@@ -466,7 +468,7 @@ export default function useReaderPlace({
   // Coming back to a conversation finds the same place.
   useLayoutEffect(() => {
     const sc = scroller();
-    if (kept.top === undefined || !sc) return;
+    if (!comesBack.current || !sc) return;
     const { top, at } = kept;
     if (kept.style) find(".talk > .col")?.setAttribute("style", kept.style);
     sc.scrollTop = top;
@@ -488,7 +490,6 @@ export default function useReaderPlace({
     settling.current = { tries: MOST_EARLIER, full: true };
     draw((n) => n + 1);
   };
-  const again = useRef(settleAgain);
   again.current = settleAgain;
   useLayoutEffect(() => {
     let live = true;
