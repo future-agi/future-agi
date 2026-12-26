@@ -42,10 +42,25 @@ const filled = (value) => value !== null && value !== undefined && value !== "";
  */
 export function sessionsParams(pid, opts = {}) {
   const params = { project_id: pid, kind: opts.kind ?? "all" };
-  ["start", "end", "sub_topic_id", "outcome", "cursor", "page_size", "limit"]
+  [
+    "start",
+    "end",
+    "sub_topic_id",
+    "outcome",
+    "cursor",
+    "page_size",
+    "limit",
+    "offset",
+  ]
     .filter((key) => filled(opts[key]))
     .forEach((key) => {
       params[key] = opts[key];
+    });
+  // Switches are sent only when they are on.
+  ["ended_badly", "words"]
+    .filter((key) => opts[key])
+    .forEach((key) => {
+      params[key] = true;
     });
   if (Array.isArray(opts.filters) && opts.filters.length) {
     params.filters = JSON.stringify(opts.filters);
@@ -81,18 +96,16 @@ export async function postRootCause({ projectId, topicId, refresh = false }) {
 }
 
 /**
- * E11 for a topic: `{total, rows, next_cursor, daily}`. `opts` holds
- * `kind` (examples | all | ended_badly | ids), `start`, `end`, `filters`,
- * `sub_topic_id`, `outcome`, `cursor`, `page_size` and `enabled`.
- * `refetch: false` stops the hub's refresh, so rows someone is reading
- * don't swap under them.
+ * One read of E11, as React Query takes it: `{total, rows, next_cursor,
+ * daily}`. `opts` holds `kind` (examples | all | ended_badly | ids),
+ * `start`, `end`, `filters`, `sub_topic_id`, `outcome`, `cursor`,
+ * `page_size`, `offset`, `ended_badly`, `words` and `enabled`.
  */
-export function useTopicSessions(pid, topicId, opts = {}) {
-  const refetchInterval = useTopicsRefetchInterval(pid);
-  const { enabled = true, refetch = true, ...rest } = opts ?? {};
+export function topicSessionsQuery(pid, topicId, opts = {}) {
+  const { enabled = true, ...rest } = opts ?? {};
   const params = sessionsParams(pid, rest);
   delete params.project_id;
-  return useQuery({
+  return {
     queryKey: topicsKeys.sessions(
       pid,
       topicId,
@@ -101,22 +114,39 @@ export function useTopicSessions(pid, topicId, opts = {}) {
     ...(rest.filters?.length ? { gcTime: 0 } : {}),
     queryFn: ({ signal }) => fetchTopicSessions(pid, topicId, rest, signal),
     enabled: Boolean(pid && topicId) && enabled !== false,
-    refetchInterval: refetch ? refetchInterval : false,
     staleTime: 30_000,
     retry: retryUnlessRefused,
     meta: { errorHandled: true },
+  };
+}
+
+/**
+ * E11 for a topic (topicSessionsQuery). `refetch: false` stops the hub's
+ * refresh, so rows someone is reading don't swap under them.
+ */
+export function useTopicSessions(pid, topicId, opts = {}) {
+  const refetchInterval = useTopicsRefetchInterval(pid);
+  const { refetch = true, ...rest } = opts ?? {};
+  return useQuery({
+    ...topicSessionsQuery(pid, topicId, rest),
+    refetchInterval: refetch ? refetchInterval : false,
   });
 }
+
+/** One read of E12, as React Query takes it. */
+export const transcriptQuery = (pid, unitId, lens) => ({
+  queryKey: topicsKeys.transcript(pid, unitId, lens || "want"),
+  queryFn: ({ signal }) => fetchTranscript(pid, unitId, lens, signal),
+  staleTime: 60_000,
+  retry: retryUnlessRefused,
+  meta: { errorHandled: true },
+});
 
 /** E12 for one unit; a 404 (no longer available) is not retried. */
 export function useTranscript(pid, unitId, lens, { enabled = true } = {}) {
   return useQuery({
-    queryKey: topicsKeys.transcript(pid, unitId, lens || "want"),
-    queryFn: ({ signal }) => fetchTranscript(pid, unitId, lens, signal),
+    ...transcriptQuery(pid, unitId, lens),
     enabled: Boolean(pid && unitId) && enabled !== false,
-    staleTime: 60_000,
-    retry: retryUnlessRefused,
-    meta: { errorHandled: true },
   });
 }
 

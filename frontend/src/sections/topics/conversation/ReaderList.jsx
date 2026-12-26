@@ -1,0 +1,230 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import PropTypes from "prop-types";
+import { count, grouped, tidy } from "./readerText";
+import {
+  isRead,
+  nameOf,
+  outcomeWords,
+  quoteOf,
+  sentenceOf,
+  usualOutcome,
+  wantedOf,
+} from "./readerWords";
+import { Press } from "./ReaderParts";
+import { WALK_PAGE } from "./useConversationWalk";
+
+// The conversations of the topic. Beside two columns the list takes the
+// place of the claim, so the words that broke stay in sight, and the arrow
+// keys show each conversation beside it: that is how one compares them.
+
+/** One conversation in a list: its name, how it ended where that is not the
+ * usual, the words that broke. The row in sight is open: its whole sentence,
+ * and its broken words on two lines. */
+export const ConversationRow = React.forwardRef(function ConversationRow(
+  {
+    row,
+    id,
+    labels,
+    current = false,
+    opened = false,
+    usual,
+    day,
+    one,
+    ...props
+  },
+  ref,
+) {
+  const diagnosis = row?.diagnosis;
+  const quote = quoteOf(diagnosis);
+  const outcome =
+    row && isRead(diagnosis) && row.outcome !== usual
+      ? outcomeWords(row.outcome, labels)
+      : "";
+  return (
+    <Press
+      ref={ref}
+      className={`row${opened ? " was" : ""}`}
+      aria-current={current ? "true" : undefined}
+      {...props}
+    >
+      <span className="t">
+        {row ? nameOf(diagnosis, { ask: row.ask, id, one }) : "…"}
+      </span>
+      <span className="o">{[outcome, day].filter(Boolean).join(", ")}</span>
+      {diagnosis?.failure_present && (
+        <span className="y" dir="auto">
+          {sentenceOf(diagnosis, one)}
+        </span>
+      )}
+      <span className="s">
+        {quote ? (
+          <span className={`q${quote.broke ? " red" : ""}`}>
+            {tidy(quote.text)}
+          </span>
+        ) : (
+          row && (isRead(diagnosis) ? wantedOf(diagnosis) : "Not read yet")
+        )}
+      </span>
+      <span className="sr">
+        {opened ? ", opened before" : ", not opened yet"}
+      </span>
+    </Press>
+  );
+});
+ConversationRow.propTypes = {
+  // A row of the topic's list; null until it was read.
+  row: PropTypes.object,
+  id: PropTypes.string,
+  labels: PropTypes.object,
+  current: PropTypes.bool,
+  opened: PropTypes.bool,
+  // The outcome most rows have: only another one is said.
+  usual: PropTypes.string,
+  day: PropTypes.string,
+  one: PropTypes.string,
+};
+
+/**
+ * The list. `walk` is what useConversationWalk returns; `onPick(id)` takes a
+ * conversation, `onShow(id)` only shows it beside the list, `onClose` leaves
+ * it, `register` is given the function that goes up or down by one (J, K).
+ */
+export default function ReaderList({
+  walk,
+  labels,
+  one,
+  opened,
+  wide,
+  onPick,
+  onShow,
+  onClose,
+  register,
+}) {
+  const { ids, total, index, rowAt, show } = walk;
+  const here = Math.max(0, index);
+  const first = Math.floor(here / WALK_PAGE);
+  const [pages, setPages] = useState([first, first]);
+  // The line the keyboard is on: the open conversation beside two columns.
+  const [line, setLine] = useState(here);
+  const ref = useRef(null);
+  const [from, to] = pages;
+  const start = from * WALK_PAGE;
+  const end = Math.min(ids.length, (to + 1) * WALK_PAGE);
+
+  useEffect(() => {
+    show(Array.from({ length: to - from + 1 }, (_, k) => from + k));
+  }, [show, from, to]);
+  useEffect(() => () => show([]), [show]);
+
+  const move = (to1) => {
+    if (to1 < 0 || to1 >= ids.length) return;
+    const page = Math.floor(to1 / WALK_PAGE);
+    // The next page is added to those shown; one far away stands alone.
+    setPages(([a, b]) =>
+      page < a - 1 || page > b + 1
+        ? [page, page]
+        : [Math.min(a, page), Math.max(b, page)],
+    );
+    setLine(to1);
+    if (wide) onShow(ids[to1]);
+  };
+  const mover = useRef(move);
+  mover.current = move;
+  const lineRef = useRef(line);
+  lineRef.current = line;
+  useEffect(() => {
+    register((d) => mover.current(lineRef.current + d));
+    return () => register(null);
+  }, [register]);
+  useLayoutEffect(() => {
+    const row = ref.current?.querySelector(`[data-line="${line}"]`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [line, from, to]);
+
+  const seen = ids.filter((id) => opened.has(id)).length;
+  const next =
+    ids.find((id, k) => k > here && !opened.has(id)) ??
+    ids.find((id) => !opened.has(id));
+  const shown = ids.slice(start, end);
+  const usual = usualOutcome(shown.map((_, k) => rowAt(start + k)));
+  const onKeyDown = (event) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      onClose({ back: true });
+      return;
+    }
+    const goal = {
+      ArrowDown: line + 1,
+      ArrowUp: line - 1,
+      Home: 0,
+      End: ids.length - 1,
+    }[event.key];
+    if (goal === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    move(goal);
+  };
+  return (
+    // The arrows move between its rows, one Tab stop for all of them.
+    <div
+      className="list"
+      ref={ref}
+      role="group"
+      aria-label="Conversations of this topic, use the arrow keys"
+      onKeyDown={onKeyDown}
+    >
+      <div className="lh">
+        <p>{`${grouped(seen)} of ${grouped(total)} opened`}</p>
+        {next && (
+          <Press className="text" onClick={() => onPick(next)}>
+            Next not opened
+          </Press>
+        )}
+      </div>
+      {start > 0 && (
+        <div className="edge">
+          <Press className="text" onClick={() => setPages([from - 1, to])}>
+            {`Show ${WALK_PAGE} newer`}
+          </Press>
+        </div>
+      )}
+      <ol>
+        {shown.map((id, k) => (
+          <li key={id}>
+            <ConversationRow
+              row={rowAt(start + k)}
+              id={id}
+              one={one}
+              labels={labels}
+              usual={usual}
+              opened={opened.has(id)}
+              current={start + k === index}
+              data-line={start + k}
+              tabIndex={start + k === line ? 0 : -1}
+              onClick={() => onPick(id)}
+            />
+          </li>
+        ))}
+      </ol>
+      {end < ids.length && (
+        <div className="edge">
+          <Press className="text" onClick={() => setPages([from, to + 1])}>
+            {`Show ${count(Math.min(WALK_PAGE, ids.length - end), "more", "more")}`}
+          </Press>
+        </div>
+      )}
+    </div>
+  );
+}
+ReaderList.propTypes = {
+  walk: PropTypes.object.isRequired,
+  labels: PropTypes.object,
+  one: PropTypes.string,
+  opened: PropTypes.instanceOf(Set).isRequired,
+  wide: PropTypes.bool,
+  onPick: PropTypes.func.isRequired,
+  onShow: PropTypes.func.isRequired,
+  onClose: PropTypes.func.isRequired,
+  register: PropTypes.func.isRequired,
+};

@@ -25,7 +25,6 @@ import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
 import LiveTopicDetail from "../LiveTopicDetail";
 import {
-  brokeReason,
   captionRelease,
   chartPeriod,
   leadAlert,
@@ -44,6 +43,7 @@ const h = vi.hoisted(() => ({
   sessions: vi.fn(),
   examples: null,
   transcript: vi.fn(),
+  walk: vi.fn(),
   why: vi.fn(),
   plan: vi.fn(),
   units: vi.fn(),
@@ -88,6 +88,11 @@ vi.mock("../../api/topicSessionsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicSessions: (...args) => h.sessions(...args),
   useTranscript: (...args) => h.transcript(...args),
+}));
+// The list Prev and Next go through has its own tests.
+vi.mock("../../../conversation/useConversationWalk", async (original) => ({
+  ...(await original()),
+  default: (...args) => h.walk(...args),
 }));
 // Every change is a POST to the edits endpoint; the messages stay real.
 vi.mock("../../api/editsApi", async (importOriginal) => ({
@@ -327,9 +332,10 @@ function mount({
   topicId = "t1",
   measure = lens === "short" ? "ended_badly" : "resolution_rate",
   state,
+  turn,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const preview = state ? `&state=${state}` : "";
+  const preview = `${state ? `&state=${state}` : ""}${turn ? `&turn=${turn}` : ""}`;
   const path = liveTopicPath(
     {
       project_id: "p1",
@@ -415,8 +421,52 @@ const EXAMPLES = {
   ],
 };
 
+// What the reading of a conversation found, and a conversation that broke.
+const READING = {
+  by_model: true,
+  failure_present: true,
+  title: "Refund claimed too early",
+  sentence: "The agent said it was done while it was pending.",
+  mode: "",
+  wanted: "",
+  wanted_label: "",
+  did: "",
+  feeling: "",
+  feeling_words: "",
+  signals: [],
+  quotes: [{ text: "It is done.", turn: 1 }],
+  broke_turn: 1,
+  read_at: null,
+  metrics: {},
+  evals: [],
+};
+const BROKE = {
+  unit_id: "u1",
+  outcome: "unresolved",
+  topic: { id: "t1", name: "Refund status", lens: "want" },
+  turns: [
+    { index: 0, turn: 1, role: "agent", text: "It is done.", broke: true },
+  ],
+  links: {},
+  diagnosis: READING,
+};
+// A conversation with no other beside it.
+const alone = (id) => ({
+  ids: [id],
+  total: 1,
+  index: 0,
+  rowAt: () => null,
+  prevId: null,
+  nextId: null,
+  show: () => {},
+});
+// The drawer a conversation is read in, whatever it is titled.
+const conversation = () =>
+  screen.getByTestId("conversation-reader").closest('[role="dialog"]');
+
 beforeEach(() => {
   vi.clearAllMocks();
+  h.walk.mockImplementation(({ id }) => alone(id));
   h.mode = "model";
   h.status = "live";
   h.lenses = undefined;
@@ -2613,20 +2663,15 @@ describe("live topic conversations", () => {
     const section = screen.getByRole("region", { name: "Conversations" });
     expect(within(section).getByText("Unresolved")).toBeVisible();
     expect(within(section).getByText("Resolved")).toBeVisible();
-    expect(
-      within(section).getByText("free").closest(".MuiChip-root"),
-    ).toHaveAttribute("title", "Plan: free");
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
-    // "Broke here" says why, as the design's tooltip does.
-    expect(
-      within(section)
-        .getByText("Your refund was issued.")
-        .closest("[title='Broke here: this reply did not do what was asked']"),
-    ).not.toBeNull();
-    // A resolved conversation shows its last reply, untinted.
+    // Two that no model read: the user's words and the agent's last ones,
+    // with nothing marked in them.
+    expect(within(section).getByText("Your refund was issued.")).toBeVisible();
     expect(within(section).getByText("Refund confirmed")).toBeVisible();
-    const last = within(section).getByText("It reached your card on Monday.");
-    expect(last.closest("[title^='Broke here']")).toBeNull();
+    expect(
+      within(section).getByText("It reached your card on Monday."),
+    ).toBeVisible();
+    expect(section.querySelector(".q")).toBeNull();
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
@@ -2766,7 +2811,9 @@ describe("live topic conversations", () => {
     );
   });
 
-  it("moves an open conversation out from its footer, then closes it", async () => {
+  // The drawer stays where it was: thirty are read in a row, and Undo stands
+  // in the place of the button that was pressed.
+  it("moves an open conversation out and keeps it in sight, with Undo", async () => {
     h.transcript.mockReturnValue({
       data: {
         unit_id: "u1",
@@ -2779,8 +2826,7 @@ describe("live topic conversations", () => {
       },
     });
     mount({ example: "u1" });
-    // Titled "<Session> <id>", as the design does.
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const drawer = conversation();
     expect(
       within(drawer)
         .getByRole("link", { name: "Open this session in Observe" })
@@ -2789,13 +2835,24 @@ describe("live topic conversations", () => {
     fireEvent.click(
       within(drawer).getByRole("button", { name: "Remove from topic" }),
     );
-    await waitFor(() => expect(search().has("example")).toBe(false));
+    expect(
+      await within(drawer).findByText("Moved out of Refund status"),
+    ).toBeVisible();
+    expect(search().get("example")).toBe("u1");
     expect(h.edit).toHaveBeenCalledWith({
       project_id: "p1",
       lens: "want",
       op: "move_session",
       unit_ids: ["u1"],
     });
+    expect(
+      within(drawer).queryByRole("button", { name: "Remove from topic" }),
+    ).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(h.undo).toHaveBeenCalled());
+    expect(
+      await within(drawer).findByRole("button", { name: "Remove from topic" }),
+    ).toBeVisible();
   });
 
   it.each([
@@ -2816,7 +2873,7 @@ describe("live topic conversations", () => {
       },
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const drawer = conversation();
     expect(
       within(drawer).queryByRole("button", { name: "Remove from topic" }),
     ).toBeNull();
@@ -2828,7 +2885,10 @@ describe("live topic conversations", () => {
     ).toBe("/dashboard/observe/p1/trace/tr1");
   });
 
-  it("heads the transcript with its outcome, topic, attributes and turns", () => {
+  // What the reader does with a conversation (folding, marks, the turns left
+  // out) is tested with it, in topics/conversation; here, what the page
+  // hands it.
+  it("opens a conversation with what its reading found, and its attributes", () => {
     h.transcript.mockReturnValue({
       data: {
         unit_id: "u1",
@@ -2838,200 +2898,144 @@ describe("live topic conversations", () => {
           { key: "prompt_version", label: "Prompt version", value: "v2.4" },
           { key: "plan", label: "Plan", value: "free" },
         ],
-        timeline: [
-          { turn: 1, role: "user", status: "ok" },
-          { turn: 1, role: "tool", status: "error" },
-          { turn: 1, role: "agent", status: "broke" },
-        ],
         turns: [
-          { index: 0, role: "user", text: "Where is my refund?" },
+          { index: 0, turn: 1, role: "user", text: "Where is my refund?" },
           {
             index: 1,
-            role: "tool",
-            text: "pending",
-            tool: { name: "refund.status", status: "error" },
+            turn: 1,
+            role: "agent",
+            text: "It is done.",
+            broke: true,
           },
-          { index: 2, role: "agent", text: "It is done.", broke: true },
         ],
         links: { session_url: null, trace_url: null },
+        diagnosis: READING,
       },
     });
+    h.detail.mockReturnValue({
+      data: detail({ outcome_labels: { unresolved: "Failed" } }),
+    });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(within(drawer).getByText("Unresolved")).toBeVisible();
+    const drawer = screen.getByRole("dialog", {
+      name: "Refund claimed too early",
+    });
+    expect(drawer).toHaveAccessibleDescription(
+      /^The agent said it was done while it was pending\. AI reading/,
+    );
+    // The outcome in the project's own words.
+    expect(within(drawer).getByText("Failed.")).toBeVisible();
     expect(within(drawer).getByText("Refund status")).toBeVisible();
     expect(within(drawer).getByText("v2.4 +1")).toBeVisible();
-    const strip = within(drawer).getByTestId("transcript-timeline");
-    expect(strip.children).toHaveLength(3);
-    expect(strip.children[2]).toHaveAttribute("data-status", "broke");
-    expect(within(drawer).getByText("Broke here")).toBeVisible();
     expect(
-      brokeReason({ role: "agent" }, [{ role: "tool", text: "pending" }]),
-    ).toBe("the agent said it was done, but the tool reply says otherwise");
-  });
-
-  it("folds a long message with Show more, and keeps its lines", () => {
-    const code = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "resolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [
-          { index: 0, role: "user", text: "Write the code" },
-          { index: 1, role: "agent", text: code },
-        ],
-        links: { session_url: null, trace_url: null },
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    const reply = within(drawer).getByText(/line 0/);
-    expect(reply.textContent).toBe(code);
-    expect(reply).toHaveStyle({ whiteSpace: "pre-wrap", overflow: "hidden" });
-    // Only the long one can be opened.
-    const more = within(drawer).getByRole("button", { name: "Show more" });
-    expect(more).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(more);
-    expect(reply).not.toHaveStyle({ overflow: "hidden" });
-    expect(
-      within(drawer).getByRole("button", { name: "Show less" }),
-    ).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("says what of a long conversation it does not show, with the way to it", () => {
-    const shown = { role: "user", text: "Next", omitted_before: 0 };
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "resolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [
-          { ...shown, index: 0, turn: 1, text: "Hi" },
-          { ...shown, index: 1, turn: 2, steps_unlisted: true },
-          { ...shown, index: 2, turn: 2, role: "agent", steps_unlisted: true },
-          { ...shown, index: 3, turn: 9, omitted_before: 6 },
-        ],
-        links: { session_url: "/dashboard/observe/p1/s", trace_url: null },
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText(/^Any tool calls in 1 turn of this/),
+      within(drawer).getByRole("heading", { name: /^Broke here/ }),
     ).toBeVisible();
-    const gap = within(drawer).getByText(/^6 turns not shown\./);
-    expect(within(gap).getByRole("link")).toHaveAttribute(
-      "href",
-      "/dashboard/observe/p1/s",
+    // The list it was opened from: the topic's, in the page's time range.
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectId: "p1",
+        topicId: "t1",
+        id: "u1",
+        range: expect.objectContaining(range),
+        endedBadly: false,
+      }),
     );
   });
 
-  it("shows how many more ended badly under a transcript that broke", () => {
-    h.detail.mockReturnValue({
-      data: detail({
-        series: series.map((point, i) => ({
-          ...point,
-          ended_badly: i < 7 ? 10 : 20,
-        })),
-        topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
-      }),
-    });
+  it("goes through the list of those that ended badly when opened from it", () => {
+    h.examples = EXAMPLES;
+    h.sessions.mockImplementation((pid, topicId, opts) =>
+      opts?.kind === "examples"
+        ? { data: EXAMPLES }
+        : { data: { ...EXAMPLES, rows: [EXAMPLES.rows[0]] } },
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "All 12.5k" }));
+    const all = screen.getByRole("dialog", { name: "All conversations" });
+    fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
+    fireEvent.click(within(all).getByText("Where is my refund?"));
+    expect(search().get("example")).toBe("u1");
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", endedBadly: true }),
+    );
+  });
+
+  it("keeps the turn of a link only for the conversation it names", () => {
+    h.walk.mockImplementation(({ id }) => ({
+      ...alone(id),
+      ids: ["u1", "u2"],
+      total: 2,
+      index: id === "u1" ? 0 : 1,
+      nextId: id === "u1" ? "u2" : null,
+    }));
     h.transcript.mockReturnValue({
       data: {
         unit_id: "u1",
-        outcome: "unresolved",
         topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [
-          { index: 0, role: "user", text: "Where is my refund?" },
-          { index: 1, role: "agent", text: "It is done.", broke: true },
-        ],
+        turns: [{ index: 0, turn: 1, role: "user", text: "Hi" }],
         links: {},
       },
     });
-    mount({ example: "u1", start: "2026-11-25T00:00:00.000Z" });
-    const card = screen.getByRole("region", { name: "Ended badly" });
-    // This week: the last 7 days, 20 a day.
-    expect(within(card).getByText("140")).toBeVisible();
-    expect(card).toHaveTextContent("140 this week");
-    expect(within(card).getByTestId("ended-badly-release")).toBeTruthy();
+    mount({ example: "u1", turn: 6 });
+    expect(search().get("turn")).toBe("6");
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(search().get("example")).toBe("u2");
+    expect(search().has("turn")).toBe(false);
+  });
+
+  // The chart of those that ended badly each day is the page's; the reader
+  // keeps the way to the fix plan, with how many there were.
+  it("offers the fix plan for one that broke, saying how many ended badly", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "Says done too early.", fix: "Wait for it" },
+          outcomes: { resolved: 14, partial: 40, escalated: 2, unresolved: 21 },
+        },
+      }),
+    });
+    h.transcript.mockReturnValue({ data: BROKE });
+    mount({ example: "u1" });
     expect(
-      within(card).getByRole("button", { name: "Fix plan" }),
-    ).toBeVisible();
+      within(conversation()).getByRole("button", { name: "Fix plan" }),
+    ).toHaveAttribute(
+      "title",
+      "23 sessions of this topic ended badly in this time range. Suggested fix: Wait for it. Opens the 4-step plan on the topic page.",
+    );
   });
 
   it.each([
-    ["2026-11-24T04:00:00.000Z", "2026-12-01T04:00:00.000Z", "23 this week", 8],
-    // Any other range is named for what it is.
-    [range.start, range.end, "23 in this time range", 14],
-  ])(
-    "counts the ones that ended badly from %s as the page does",
-    (start, end, words, darker) => {
-      // Three of the 23 are of the range's first day, which starts at 04:00:
-      // eight dates, of which the last seven held 20.
-      const bad = [3, 5, 1, 4, 2, 3, 4, 1];
-      h.detail.mockReturnValue({
-        data: detail({
-          series: series.map((point, i) => ({
-            ...point,
-            ended_badly: i < 6 ? 9 : bad[i - 6],
-          })),
-          topic: {
-            outcomes: {
-              resolved: 14,
-              partial: 40,
-              escalated: 2,
-              unresolved: 21,
-            },
-          },
-        }),
-      });
-      h.transcript.mockReturnValue({
-        data: {
-          unit_id: "u1",
-          outcome: "unresolved",
-          topic: { id: "t1", name: "Refund status", lens: "want" },
-          turns: [
-            { index: 0, role: "agent", text: "It is done.", broke: true },
-          ],
-          links: {},
-        },
-      });
-      mount({ example: "u1", start, end });
-      const card = screen.getByRole("region", { name: "Ended badly" });
-      expect(card).toHaveTextContent(words);
-      // The bars of the range are the darker ones.
-      const opacity = [...card.querySelectorAll("[title]")].map(
-        (bar) => getComputedStyle(bar).opacity,
-      );
-      expect(opacity.filter((value) => value === "0.85")).toHaveLength(darker);
-    },
-  );
+    ["one of another topic", { topic: { id: "t9", name: "Else" } }, {}],
+    ["one that did not break", { turns: [] }, {}],
+    ["a topic with no suggested fix", {}, { root_cause: null }],
+  ])("offers no fix plan for %s", (_, transcript, topic) => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { root_cause: { text: "Early.", fix: "Wait." }, ...topic },
+      }),
+    });
+    h.transcript.mockReturnValue({ data: { ...BROKE, ...transcript } });
+    mount({ example: "u1" });
+    expect(
+      within(conversation()).queryByRole("button", { name: "Fix plan" }),
+    ).toBeNull();
+  });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
     h.detail.mockReturnValue({
       data: detail({
-        series: series.map((point) => ({ ...point, ended_badly: 20 })),
         topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
       }),
     });
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [{ index: 0, role: "agent", text: "It is done.", broke: true }],
-        links: {},
-      },
-    });
+    h.transcript.mockReturnValue({ data: BROKE });
     const plan = document.createElement("section");
     plan.id = "fix-plan";
     plan.scrollIntoView = vi.fn();
     document.body.appendChild(plan);
     try {
       mount({ example: "u1" });
-      const card = screen.getByRole("region", { name: "Ended badly" });
-      fireEvent.click(within(card).getByRole("button", { name: "Fix plan" }));
+      fireEvent.click(
+        within(conversation()).getByRole("button", { name: "Fix plan" }),
+      );
       // Not at the click: the closing drawer would give focus back first.
       expect(plan.scrollIntoView).not.toHaveBeenCalled();
       expect(search().has("example")).toBe(false);
@@ -3148,10 +3152,9 @@ describe("live topic conversations", () => {
       refetch: vi.fn(),
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText("No retained transcript"),
-    ).toBeInTheDocument();
+    const drawer = screen.getByRole("dialog", {
+      name: "No retained transcript",
+    });
     expect(
       within(drawer).getByText("This conversation is not stored."),
     ).toBeInTheDocument();
@@ -3171,16 +3174,18 @@ describe("live topic conversations", () => {
         text_missing: true,
         content_unavailable: true,
         links: {},
+        diagnosis: READING,
       },
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const drawer = screen.getByRole("dialog", {
+      name: "Refund claimed too early",
+    });
     expect(
-      within(drawer).getByText("This conversation's text can't be shown."),
+      within(drawer).getByText("This session's text can't be shown."),
     ).toBeInTheDocument();
-    expect(
-      within(drawer).getByText("Asked where a refund is"),
-    ).toBeInTheDocument();
+    // Its reading's words stay, the ones it quoted among them.
+    expect(within(drawer).getByText("It is done.")).toBeInTheDocument();
     // Its text is stored, not gone, and there is nothing to retry.
     expect(within(drawer).queryByText("No retained transcript")).toBeNull();
     expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
@@ -3194,7 +3199,7 @@ describe("live topic conversations", () => {
       refetch,
     });
     mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const drawer = conversation();
     expect(
       within(drawer).getByText("Conversation unavailable"),
     ).toBeInTheDocument();

@@ -834,6 +834,8 @@ function ScopedTopic({
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
+  // Where the open conversation was opened from (`open` below).
+  const [readFrom, setReadFrom] = useState({ row: null, endedBadly: false });
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1073,11 +1075,17 @@ function ScopedTopic({
     data.metrics?.find((m) => m.id === measure);
   const unit = value?.unit ?? "pct";
   const example = params.get("example");
-  const open = (id) => {
+  // A link to a conversation can name one of its turns.
+  const exampleTurn = Number(params.get("turn")) || null;
+  // `row`: what the card or list it is opened from knows of it. From a list
+  // of those that ended badly, Next goes through that list.
+  const open = (id, row, { endedBadly = readFrom.endedBadly } = {}) => {
     const next = new URLSearchParams(params);
     if (id) next.set("example", id);
     else next.delete("example");
+    next.delete("turn");
     setParams(next, { replace: true });
+    setReadFrom({ row: row ?? null, endedBadly: Boolean(id && endedBadly) });
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
@@ -1527,36 +1535,24 @@ function ScopedTopic({
           label: `Alert below ${metric(data.alert.threshold, "pct")}`,
         }
       : null;
-  // The sessions that ended badly, per day, for the card under a
-  // transcript: the server's count, or the measure itself on Ended badly.
-  const badDays = (data.series ?? [])
-    .filter((point) => Number.isFinite(Date.parse(point.date)))
-    .map((point) => ({
-      date: point.date,
-      count: Number.isFinite(point.ended_badly)
-        ? point.ended_badly
-        : measure === "ended_badly" && Number.isFinite(point.measure)
-          ? Math.round(point.measure * point.sessions)
-          : null,
-    }));
+  // The way from a conversation that broke to the topic's fix plan: the
+  // suggested fix, and how many of the range ended badly, as the page's bar
+  // of outcomes adds up. The page's own cards show them per day.
   const { unresolved, escalated } = topic.outcomes ?? {};
-  const endedBadly = badDays.some((day) => day.count != null)
+  const suggested = cohort ? "" : String(topic.root_cause?.fix || "").trim();
+  const badly = Number.isFinite(unresolved)
+    ? unresolved + (escalated ?? 0)
+    : null;
+  const fixPlan = suggested
     ? {
-        days: badDays.map((day) => ({ ...day, count: day.count ?? 0 })),
-        // The range's own count, as the page's bar of outcomes adds up.
-        count: Number.isFinite(unresolved)
-          ? unresolved + (escalated ?? 0)
-          : null,
-        start,
-        end,
-        release: marker?.cohorts?.[1] ?? null,
-        fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
-        onFixPlan: () => {
+        fix: /[.!?]$/.test(suggested) ? suggested : `${suggested}.`,
+        endedBadly: badly
+          ? `${formatCount(badly)} ${badly === 1 ? data.unit_label?.one || "session" : units} of this topic ended badly in this time range.`
+          : "",
+        onOpen: () => {
           fixPlanPending.current = true;
           open(null);
         },
-        openAll,
-        units,
       }
     : null;
   const series = [
@@ -1637,7 +1633,7 @@ function ScopedTopic({
         why={topic.why}
         whyHref={whyHref}
         whyState={whyState}
-        onOpenExample={open}
+        onOpenExample={(id) => open(id)}
       />
     ),
     // Each sub-topic opens its sessions in Sessions ("Topic › sub-topic");
@@ -2000,7 +1996,6 @@ function ScopedTopic({
                 onUndo={undoMove}
                 canEdit={canRun}
                 openAll={openAll}
-                brokeTip={lens === "short" ? topic.name : null}
               />
               {parts.map || null}
               <TopicExploreFold
@@ -2054,16 +2049,23 @@ function ScopedTopic({
           projectId={projectId}
           lens={lens}
           id={example}
+          open={(id) => open(id)}
           close={() => open(null)}
           topicId={topicId}
           topicName={topic.name}
+          range={range}
+          known={readFrom.row?.unit_id === example ? readFrom.row : null}
+          turn={exampleTurn}
+          endedBadlyOnly={readFrom.endedBadly}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}
           canEdit={canRun}
           onRemove={removeConversation}
+          moved={moved}
+          onUndo={undoMove}
           listName={listName}
           openAll={openAll}
-          endedBadly={endedBadly}
+          fixPlan={fixPlan}
         />
       )}
       {alertView && (

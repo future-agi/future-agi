@@ -17,6 +17,7 @@ import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
+import { found, refund } from "../../../conversation/__tests__/conversations";
 import MapTranscript from "../MapTranscript";
 import { MapLabel } from "../MapMarks";
 
@@ -1965,32 +1966,35 @@ describe("a dot read over the map", () => {
       </MemoryRouter>,
     );
 
-  it("shows its summary, topic, outcome, day and values", () => {
+  // The same reader as on the topic page (topics/conversation, where what it
+  // says is tested), in one column.
+  it("shows what its reading found, the topic, how it ended and its values", () => {
     transcript.read = {
       isLoading: false,
-      data: {
+      data: refund({
         topic: { id: "Refunds", name: "Refunds", lens: "want" },
-        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
         links: { session_url: "/dashboard/session/1" },
-        started_at: "2026-12-20T00:28:00Z",
-      },
+      }),
     };
     const onOpenTopic = vi.fn();
     reader({ onOpenTopic });
-    const drawer = document.body;
-    expect(drawer).toHaveTextContent(point.label);
-    expect(drawer).toHaveTextContent("Topic");
-    expect(drawer).toHaveTextContent("Failed");
-    // The value already names its attribute: never "Prompt version:
-    // Prompt v2.4". The day is the session's own start.
-    expect(drawer).toHaveTextContent("Prompt v2.4");
-    expect(drawer).not.toHaveTextContent("Prompt version:");
-    expect(drawer).toHaveTextContent("Dec 20");
-    expect(drawer).toHaveTextContent("Where is my refund?");
+    const drawer = screen.getByRole("dialog", {
+      name: "Refund claimed too early",
+    });
+    expect(drawer).toHaveTextContent("Refunds");
+    // The outcome in the project's own words.
+    expect(drawer).toHaveTextContent("Outcome Failed.");
+    expect(drawer).toHaveTextContent("v2.4 +1");
+    expect(drawer).toHaveTextContent("20 Dec");
+    expect(drawer).toHaveTextContent("I was charged twice");
+    expect(within(drawer).getByText("Broke here")).toBeInTheDocument();
+    // The dots have no order: there is no next one, and no list.
+    expect(within(drawer).queryByRole("button", { name: "Next" })).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: "More" }));
     expect(
-      screen.getByRole("link", { name: "Open in Observe" }),
+      screen.getByRole("menuitem", { name: "Open in Observe" }),
     ).toHaveAttribute("href", "/dashboard/session/1");
-    fireEvent.click(screen.getByRole("button", { name: "Open Refunds" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open Refunds" }));
     expect(onOpenTopic).toHaveBeenCalledWith(
       expect.objectContaining({ id: "Refunds" }),
       point.id,
@@ -2018,32 +2022,22 @@ describe("a dot read over the map", () => {
         topic: { id: "Refunds", name: "Refunds", lens: "want" },
         turns: [],
         text_missing: true,
-        reading: {
-          asked: "wanted to know where the refund is",
-          did: "it said the refund was done",
-          quotes: ["Where is my refund?"],
-        },
+        diagnosis: found({
+          wanted: "The user wanted the agent to find a refund",
+          quotes: [{ text: "Where is my refund?", turn: 1 }],
+        }),
         links: {},
       },
     };
     reader();
     expect(
-      screen.getByRole("heading", { name: "What they asked" }),
+      screen.getByRole("heading", { name: "Refund claimed too early" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("Find a refund.")).toBeInTheDocument();
     expect(
-      screen.getByText("Wanted to know where the refund is."),
+      screen.getByText("The words of this session are no longer stored."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "What the AI did" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("It said the refund was done."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
-    // Each heading stands on its own, never run into the text after it.
-    expect(
-      screen.getByRole("heading", { name: "Conversation" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
     transcript.read = { data: null, isLoading: false };
   });
 
@@ -2055,15 +2049,17 @@ describe("a dot read over the map", () => {
         turns: [],
         text_missing: true,
         content_unavailable: true,
-        reading: { asked: "", did: "", quotes: ["Where is my refund?"] },
+        diagnosis: found({
+          quotes: [{ text: "Where is my refund?", turn: 1 }],
+        }),
         links: {},
       },
     };
     reader();
     expect(
-      screen.getByText("This conversation's text can't be shown."),
+      screen.getByText("This session's text can't be shown."),
     ).toBeInTheDocument();
-    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
+    expect(screen.getByText("Where is my refund?")).toBeInTheDocument();
     // Never the words for a conversation that is gone, nor a retry.
     expect(screen.queryByText(/no longer stored/)).toBeNull();
     expect(screen.queryByText("No retained transcript")).toBeNull();
@@ -2071,7 +2067,7 @@ describe("a dot read over the map", () => {
     transcript.read = { data: null, isLoading: false };
   });
 
-  it("shows no quote heading when nothing was quoted", () => {
+  it("speaks of no quote when there is no reading of it", () => {
     transcript.read = {
       isLoading: false,
       data: {
@@ -2079,15 +2075,15 @@ describe("a dot read over the map", () => {
         turns: [],
         text_missing: true,
         content_unavailable: true,
-        reading: null,
+        diagnosis: null,
         links: {},
       },
     };
     reader();
     expect(
-      screen.getByText("This conversation's text can't be shown."),
+      screen.getByText("This session's text can't be shown."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Quoted from it/)).toBeNull();
+    expect(screen.queryByText(/quote/)).toBeNull();
     transcript.read = { data: null, isLoading: false };
   });
 });
