@@ -64,7 +64,7 @@ var toolCallReaders = map[string]string{
 	"internal/providers/common/tool_policy.go":      "refuses them for a provider without custom tools",
 	"internal/providers/openai/openai.go":           "whether there is one",
 	"internal/providers/openai/reasoning_back.go":   "whether there is one",
-	"internal/providers/openai/responses_chat.go":   "refuses them: they are not carried over the Responses API yet",
+	"internal/providers/openai/responses_chat.go":   "carries them over the Responses API, both ways",
 	"internal/providers/openai/responses_answer.go": "reads the calls of the Responses API, custom ones too",
 
 	// Providers without custom tools: a request with one is refused before

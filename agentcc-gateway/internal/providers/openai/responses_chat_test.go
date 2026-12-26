@@ -670,8 +670,8 @@ func TestToResponsesRequestCarriesAssistantRefusals(t *testing.T) {
 // that says what and how to keep the request on chat completions: never sent
 // in chat shape, never dropped.
 func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql","description":"Run SQL"}}`), &custom); err != nil {
+	hosted := models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -687,22 +687,22 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 		{"file without data or id", `"file" content part`, func(r *models.ChatCompletionRequest) {
 			r.Messages[1].Content = json.RawMessage(`[{"type":"file","file":{"filename":"empty.pdf"}}]`)
 		}},
-		{"custom tool beside a function tool", `a non-function tool`, func(r *models.ChatCompletionRequest) {
-			r.Tools = append(r.Tools, custom)
+		{"another tool beside a function tool", `a tool that is neither`, func(r *models.ChatCompletionRequest) {
+			r.Tools = append(r.Tools, hosted)
 		}},
-		{"custom tool_choice", `this tool_choice`, func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"custom","custom":{"name":"run_sql"}}`)
+		{"tool_choice of another kind", `this tool_choice`, func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"web_search"}`)
 		}},
-		{"allowed_tools with a custom tool", `a non-function tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
-			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"custom","custom":{"name":"run_sql"}}]}}`)
+		{"allowed_tools with another tool", `a tool in allowed_tools that is neither`, func(r *models.ChatCompletionRequest) {
+			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"web_search"}]}}`)
 		}},
 		// Decision B: n > 1 now drops with a note; covered by
 		// TestChatOnlyParametersOverResponses instead of this refusal table.
 		{"unknown tool_choice mode", `this tool_choice mode`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`"sometimes"`)
 		}},
-		{"custom tool call in history", `a non-function tool call`, func(r *models.ChatCompletionRequest) {
-			r.Messages[2].ToolCalls[0].Type = "custom"
+		{"another tool call in history", `a tool call that is neither`, func(r *models.ChatCompletionRequest) {
+			r.Messages[2].ToolCalls[0].Type = "web_search"
 		}},
 		{"image in a tool result", `"image_url" content part in a tool message`, func(r *models.ChatCompletionRequest) {
 			r.Messages[3].Content = json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]`)
@@ -725,25 +725,6 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// Only function tools need the Responses route. A request whose tools are all
-// of another kind stays on chat completions, as on any other model.
-func TestNeedsResponsesOnlyForFunctionTools(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
-		t.Fatal(err)
-	}
-	onlyCustom := toolTurnRequest("gpt-5.6-terra")
-	onlyCustom.Tools = []models.Tool{custom}
-	if NeedsResponses(onlyCustom) {
-		t.Error("NeedsResponses(only a custom tool) = true, want false")
-	}
-	both := toolTurnRequest("gpt-5.6-terra")
-	both.Tools = append(both.Tools, custom)
-	if !NeedsResponses(both) {
-		t.Error("NeedsResponses(function and custom tools) = false, want true")
 	}
 }
 
@@ -798,30 +779,30 @@ func TestToResponsesRequestCarriesCacheKeyMetadataAndVerbosity(t *testing.T) {
 // A call item the chat answer cannot carry fails the call; it is never
 // dropped from the answer.
 func TestViaResponsesFailsOnACallItemItCannotCarry(t *testing.T) {
-	const customCall = `{"id":"ctc_1","type":"custom_tool_call","status":"completed","call_id":"call_7","name":"run_sql","input":"SELECT 1"}`
+	const otherCall = `{"id":"cu_1","type":"computer_call","status":"completed","call_id":"call_7"}`
 	ts := fakeOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Stream bool `json:"stream"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"gpt-5.6-terra","output":[` + customCall + `],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"gpt-5.6-terra","output":[` + otherCall + `],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
 		if !req.Stream {
 			_, _ = io.WriteString(w, final)
 			return
 		}
 		sse(w,
 			`{"type":"response.created","response":{"id":"resp_1","status":"in_progress","model":"gpt-5.6-terra","output":[]}}`,
-			`{"type":"response.output_item.added","output_index":0,"item":`+customCall+`}`,
+			`{"type":"response.output_item.added","output_index":0,"item":`+otherCall+`}`,
 			`{"type":"response.completed","response":`+final+`}`)
 	})
 	defer ts.Close()
 	p := newTestProvider(t, ts.URL)
 
-	if resp, err := p.ChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")); err == nil || !strings.Contains(err.Error(), "custom_tool_call") {
-		t.Errorf("non-stream: resp %+v, err %v; want an error naming custom_tool_call", resp, err)
+	if resp, err := p.ChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra")); err == nil || !strings.Contains(err.Error(), "computer_call") {
+		t.Errorf("non-stream: resp %+v, err %v; want an error naming computer_call", resp, err)
 	}
-	if _, err := collect(p.StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "custom_tool_call") {
-		t.Errorf("stream: err %v; want an error naming custom_tool_call", err)
+	if _, err := collect(p.StreamChatCompletionViaResponses(context.Background(), toolTurnRequest("gpt-5.6-terra"))); err == nil || !strings.Contains(err.Error(), "computer_call") {
+		t.Errorf("stream: err %v; want an error naming computer_call", err)
 	}
 }
 
@@ -937,19 +918,19 @@ func TestToResponsesRequestCarriesStoreAndOneChoice(t *testing.T) {
 // A refusal's remedy fits the route: a translated request (GenAI, Messages)
 // cannot set reasoning_effort, so it is not told to.
 func TestOverResponsesRemedyFitsTheRoute(t *testing.T) {
-	custom := models.Tool{}
-	if err := json.Unmarshal([]byte(`{"type":"custom","custom":{"name":"run_sql"}}`), &custom); err != nil {
+	hosted := models.Tool{}
+	if err := json.Unmarshal([]byte(`{"type":"web_search"}`), &hosted); err != nil {
 		t.Fatal(err)
 	}
 	req := toolTurnRequest("gpt-5.6-terra")
-	req.Tools = append(req.Tools, custom)
+	req.Tools = append(req.Tools, hosted)
 	_, err := toResponsesRequest(req, false)
 	if err == nil || !strings.Contains(err.Message, `reasoning_effort to "none"`) {
 		t.Errorf("direct: %v", err)
 	}
 	req.TranslatedFrom = "google"
 	_, err = toResponsesRequest(req, false)
-	if err == nil || strings.Contains(err.Message, "reasoning_effort") || !strings.Contains(err.Message, "without function tools") {
+	if err == nil || strings.Contains(err.Message, "reasoning_effort") || !strings.Contains(err.Message, "without tools") {
 		t.Errorf("translated: %v", err)
 	}
 	// A translated n > 1 is carried as one choice, not refused.
