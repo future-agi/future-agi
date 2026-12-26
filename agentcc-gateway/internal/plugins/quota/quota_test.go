@@ -301,6 +301,25 @@ func TestSpendPaused(t *testing.T) {
 	}
 }
 
+func TestTotalSpendPaused(t *testing.T) {
+	for key, want := range map[string]bool{
+		"pause:org-1:total_spend":      true,
+		"pause:org-1:managed_spend":    false,
+		"pause:org-1:gateway_requests": false,
+		"pause:org-2:total_spend":      false,
+	} {
+		got, err := New(newFakeRedis(t, fakeRedisHook{key: "2026-12"}), true).TotalSpendPaused(context.Background(), "org-1")
+		if got != want || err != nil {
+			t.Errorf("%s: TotalSpendPaused = %v, %v, want %v", key, got, err, want)
+		}
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _ = client.Close() })
+	if paused, err := New(client, true).TotalSpendPaused(context.Background(), "org-1"); err == nil {
+		t.Errorf("no server: TotalSpendPaused = %v without an error", paused)
+	}
+}
+
 // "Not paused" is only said after both pauses were read.
 func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
 	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend"} {

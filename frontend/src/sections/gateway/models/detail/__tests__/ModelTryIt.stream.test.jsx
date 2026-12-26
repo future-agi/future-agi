@@ -1,6 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import axios, { endpoints } from "src/utils/axios";
 import { ACCESS } from "../../catalogRows";
@@ -127,6 +128,59 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     expect(telemetry).toHaveTextContent(/TTFT\s*\d+ ms/);
     expect(telemetry).toHaveTextContent("42 in / 19 out");
   });
+
+  it.each(["mouse", "{Enter}", " "])(
+    "ends the answer with Stop (%s), keeps its text and sends nothing more",
+    async (press) => {
+      axios.post.mockImplementation((_url, _body, config) => {
+        config.onDownloadProgress({
+          event: {
+            target: {
+              responseText:
+                sseFrame("meta", { status_code: 200, model: MODEL_ROW.id }) +
+                sseFrame("delta", { content: "Ferns like shade." }),
+            },
+          },
+        });
+        return new Promise((_resolve, reject) => {
+          config.signal.addEventListener("abort", () =>
+            reject(
+              Object.assign(new Error("canceled"), { code: "ERR_CANCELED" }),
+            ),
+          );
+        });
+      });
+      render(
+        <ModelTryIt
+          row={MODEL_ROW}
+          gatewayId="gw-1"
+          baseUrl="https://gateway.example.test/v1"
+          delegatedPlaygroundAvailable={true}
+        />,
+      );
+      await userEvent.type(
+        screen.getByTestId("try-prompt-input"),
+        "A guide for ferns",
+      );
+      await userEvent.click(screen.getByTestId("try-run-btn"));
+      const stop = await screen.findByTestId("try-stop-btn");
+      if (press === "mouse") await userEvent.click(stop);
+      else {
+        stop.focus();
+        await userEvent.keyboard(press);
+      }
+
+      const run = await screen.findByTestId("try-run-btn");
+      expect(run).toBeEnabled();
+      // A browser ends the click on the button as React has left it: were it the
+      // same one, now of type submit, it would send the form. jsdom does not do
+      // that, so the test asks for another button.
+      expect(run).not.toBe(stop);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post.mock.calls[0][2].signal.aborted).toBe(true);
+      expect(screen.getByText("Ferns like shade.")).toBeInTheDocument();
+    },
+  );
 
   it("streams plain text deltas with real TTFT and omits tool names from footer when tools are disabled", async () => {
     const chunk1 =

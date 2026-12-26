@@ -89,7 +89,8 @@ to chat completions and Messages only. They now also apply to:
 - Assistants, threads and vector stores, a list and a read too, because
   OpenAI keeps these objects. A delete, and the cancel of a run, still pass.
 - A chat call with a provider key in the header. The platform makes these for
-  an organization, for example in an evaluation.
+  an organization only where the operator sets
+  `AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED`.
 - `/v1/decisions` and `/v1/systemone`. A call with an internal key is held to
   the rules of the organization of that key.
 - The speech WebSocket routes of Deepgram and Cartesia. The refusal comes
@@ -179,8 +180,9 @@ Proof: `internal/server` `TestOrgRulesHoldOnEveryEndpoint`,
 `TestOrgRulesNeverMoveACallToCredits`.
 
 **Who notices:** an organization with a provider lock or a data policy that
-calls these endpoints, or runs scheduled jobs with failover. Its evaluations
-and other runs of the platform are held to the rules too. A key with its
+calls these endpoints, or runs scheduled jobs with failover. Evaluations,
+prompt runs and experiments on its own provider key go directly to the
+provider and are not held to these rules. A key with its
 own provider list, in chat over the organization's own providers with a
 strategy or failover, gets fewer 503 answers. **What to do:** before the
 upgrade, check that the lock allows each provider these calls use.
@@ -188,10 +190,7 @@ Before a rule refuses `openai`, note the ids of the
 assistants, threads and vector stores you have there: you need them to delete
 these later.
 For `zdr` and `data_collection: deny` on your own keys, mark the provider as
-`zdr_attested`. For `allowed_regions`, set its `data_region`. Evaluations need
-this too: save the provider, enabled and with its key, in the gateway under
-the gateway's name for it, also when its key is already in Settings > AI
-Providers.
+`zdr_attested`. For `allowed_regions`, set its `data_region`.
 
 ### Request metadata: names up to 64 characters, values up to 8 KiB
 

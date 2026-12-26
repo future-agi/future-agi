@@ -19,6 +19,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -113,6 +114,9 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 
 	if d.spendGuard != nil {
 		deps.SpendGuard = &mcpSpendGuardHolder{guard: d.spendGuard}
+	}
+	if d.quota != nil && d.cfg != nil && d.cfg.Redis.QuotaURL != "" {
+		deps.SpendPause = mcpSpendPause(d.quota)
 	}
 
 	return nil
@@ -1198,6 +1202,37 @@ type mcpNoHold struct{}
 
 func (mcpNoHold) Settle(int64) {}
 func (mcpNoHold) Void()        {}
+
+// mcpSpendPause refuses a tool call on a server that is not managed while the
+// platform has paused everything its organization spends, or while that cannot
+// be read. The refusal has the code of a managed call's, and the text of a
+// model call's, which names the limit that was reached.
+func mcpSpendPause(quota *quotaplugin.Plugin) func(*mcp.CallContext) *mcp.Denial {
+	return func(cc *mcp.CallContext) *mcp.Denial {
+		orgID := strings.TrimSpace(cc.Principal.OrgID)
+		if orgID == "" {
+			return nil
+		}
+		paused, err := quota.TotalSpendPaused(context.WithoutCancel(cc.Context()), orgID)
+		if err != nil {
+			slog.Warn("mcp: spend pause not read; the tool call is refused", "org_id", orgID, "error", err)
+			return &mcp.Denial{
+				Type:          models.ErrTypeServer,
+				Code:          "managed_billing_unavailable",
+				Message:       quotaplugin.StateUnavailableMessage,
+				Metadata:      models.PaymentMeta{Reason: models.ReasonRedisUnavailable},
+				RetryAfterSec: 1,
+				HTTPStatus:    http.StatusServiceUnavailable,
+			}
+		}
+		if !paused {
+			return nil
+		}
+		d := apiErrorToMCPDenial(spendguard.ErrBudgetPaused())
+		d.Message = quotaplugin.TotalSpendPausedMessage
+		return d
+	}
+}
 
 func apiErrorToMCPDenial(apiErr *models.APIError) *mcp.Denial {
 	if apiErr == nil {

@@ -46,7 +46,8 @@ func isManagedBillingCall(cc *CallContext) bool {
 // reserveCredits resolves the active managed tool price card, stamps the
 // billing fields on cc, and takes fail-closed holds in order: SpendGuard,
 // KeyLimits, and Credits. On any refusal, earlier holds are voided immediately.
-// When Deps.ToolPrices is nil or the call is BYO, it is a no-op.
+// When Deps.ToolPrices is nil, it is a no-op. A BYO call takes no hold; it is
+// refused only by Deps.SpendPause.
 // Keep observeHook as its first statement.
 func reserveCredits(s *Server, cc *CallContext) *Denial {
 	observeHook(cc, hookReserveCredits)
@@ -59,6 +60,9 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 	if !isManagedBillingCall(cc) {
 		if cc.Billing.Mode == "" {
 			cc.Billing.Mode = BillingBYOK
+		}
+		if refuse := s.Deps().SpendPause; refuse != nil {
+			return refuse(cc)
 		}
 		return nil
 	}

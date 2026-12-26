@@ -77,6 +77,10 @@ const (
 	pausedByAnomaly                   // the spend guard's auto-pause
 )
 
+// ErrBudgetPaused is the refusal of a managed call while the platform's budget
+// enforcer has paused the org's spend.
+func ErrBudgetPaused() *models.APIError { return errPaused(pausedByBudget) }
+
 // errPaused is the 402 while the org's managed spend is paused. It is
 // org-scoped and lifts only when the pause is cleared (resets_at null).
 func errPaused(cause pauseCause) *models.APIError {

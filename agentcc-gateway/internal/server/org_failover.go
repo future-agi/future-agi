@@ -112,6 +112,16 @@ func (h *Handlers) customerFailover(ctx context.Context, rc *models.RequestConte
 	if key == "" || orgID == "" || !h.orgProvidersOnly(ctx, rc) {
 		return nil, ""
 	}
+	// Routing passes over the provider that model_map names for key when the
+	// org's rules or the key's provider list leave it out. The provider it chose
+	// instead then runs the request, under its own id for the model.
+	if mapped, _, ok := orgMappedRoute(orgCfg, key); ok && mapped != rc.Provider {
+		if own := orgCfg.Providers[rc.Provider]; orgProviderUsable(own) {
+			if listed, ok := orgProviderListing(own, rc.Provider, key); ok {
+				key = rc.Provider + "/" + listed
+			}
+		}
+	}
 	of := h.orgFailoverFor(orgID, orgCfg)
 	if of.router.TargetCount(key) == 0 {
 		return nil, ""
