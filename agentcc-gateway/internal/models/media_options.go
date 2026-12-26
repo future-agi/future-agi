@@ -9,6 +9,15 @@ import (
 	"strings"
 )
 
+// MediaCall is a kind of picture or sound call.
+type MediaCall int
+
+const (
+	PictureCall MediaCall = iota
+	SpeechCall
+	TranscriptionCall
+)
+
 // MediaOptions are the fields of a picture or speech request that the gateway has no
 // field for, by name, as the caller sent them (background, instructions). They go to a
 // provider of the same API.

@@ -16,17 +16,46 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
-// optionsFor makes the options of a picture or sound call ready for p, before a check
-// reads them. The gateway's own fields go out of them, as on chat. For a provider of
-// another API all of them do, and leftOut names them.
-func optionsFor(p providers.Provider, options models.MediaOptions, leftOut *[]string) models.MediaOptions {
+// optionsFor makes the options of a picture or speech call ready for p, before a check
+// reads them. The gateway's own fields go out of them, as on chat, and those that p is not
+// known to take (keepDocumented). leftOut names the latter.
+func optionsFor(p providers.Provider, call models.MediaCall, options models.MediaOptions, leftOut *[]string) models.MediaOptions {
 	stripOwnFields(options)
 	leaveOutRouting(options, leftOut)
-	if !takesMediaOptions(p) {
-		*leftOut = append(*leftOut, options.Names()...)
-		return nil
+	keepDocumented(p, call, options, leftOut)
+	if _, all := mediaOptionsOf(p, call); !all && call == models.PictureCall && slices.Contains(drawnApart, string(options["output_format"])) {
+		delete(options, "output_format")
+		*leftOut = append(*leftOut, "output_format")
 	}
 	return options
+}
+
+// drawnApart are the formats that cost more than a picture of this size and quality, which
+// is what the recorded cost has: svg is written by a second model, and gif has 9 pictures
+// or more.
+var drawnApart = []string{`"svg"`, `"gif"`}
+
+// mediaOptionsOf is what p says of the options of a call (openai.Provider.MediaOptions). A
+// provider of another API takes none.
+func mediaOptionsOf(p providers.Provider, call models.MediaCall) (documented []string, all bool) {
+	if takes, ok := p.(interface {
+		MediaOptions(models.MediaCall) ([]string, bool)
+	}); ok {
+		return takes.MediaOptions(call)
+	}
+	return nil, false
+}
+
+// keepDocumented leaves in options what p's own pages name for call, so that no field
+// costs a call that was answered without it. The others are named in leftOut.
+func keepDocumented[M ~map[string]V, V any](p providers.Provider, call models.MediaCall, options M, leftOut *[]string) {
+	documented, all := mediaOptionsOf(p, call)
+	for _, name := range slices.Sorted(maps.Keys(options)) {
+		if !all && !slices.Contains(documented, optionOf(name)) {
+			delete(options, name)
+			*leftOut = append(*leftOut, name)
+		}
+	}
 }
 
 // formOptionsFor is optionsFor for a form.
@@ -49,10 +78,7 @@ func formOptionsFor(p providers.Provider, options models.FormOptions, leftOut *[
 		}
 	}
 	leaveOutRouting(options, leftOut)
-	if !takesMediaOptions(p) {
-		*leftOut = append(*leftOut, options.Names()...)
-		return nil
-	}
+	keepDocumented(p, models.TranscriptionCall, options, leftOut)
 	return options
 }
 
@@ -90,30 +116,24 @@ func stripOwnFields(options models.MediaOptions) {
 	}
 }
 
-func takesMediaOptions(p providers.Provider) bool {
-	takes, ok := p.(interface{ TakesMediaOptions() bool })
-	return ok && takes.TakesMediaOptions()
-}
-
-// sendWithOptions makes a picture or sound call with the options that the gateway does
-// not know (names), where p takes them. They are left out, as all of them were before
-// the gateway sent any, on Future AGI credits and for a provider of another API. A
-// provider that refuses a field of the request is asked once more without the one option
-// that it names, when it names one, and then without any. left is what the call did not
-// carry, with leftOut (nameLeftOut).
-func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, names, leftOut []string, call func(names []string) (T, error)) (answer T, left []string, err error) {
+// sendWithOptions makes a picture or sound call with the options names. On Future AGI
+// credits it carries none, as before the gateway sent any. A provider that refuses one of
+// them by its name is asked once more without it, and when that fails too the first
+// refusal is the answer. An entry that takes all fields is asked once. left is what the
+// call did not carry, with leftOut (nameLeftOut).
+func sendWithOptions[T any](rc *models.RequestContext, p providers.Provider, kind models.MediaCall, names, leftOut []string, call func(names []string) (T, error)) (answer T, left []string, err error) {
 	sent := names
-	if !takesMediaOptions(p) || credentialType(rc) == models.CredentialManaged {
+	if credentialType(rc) == models.CredentialManaged {
 		sent = nil
 	}
 	answer, err = call(sent)
-	if refused, named := refusedRequest(err, sent); refused && named != "" {
-		sent = slices.DeleteFunc(slices.Clone(sent), func(name string) bool { return optionOf(name) == named })
-		answer, err = call(sent)
-	}
-	if refused, _ := refusedRequest(err, sent); refused && len(sent) > 0 {
-		sent = nil
-		answer, err = call(nil)
+	if _, all := mediaOptionsOf(p, kind); !all {
+		if named := refusedOption(err, sent); named != "" {
+			without := slices.DeleteFunc(slices.Clone(sent), func(name string) bool { return optionOf(name) == named })
+			if again, second := call(without); second == nil {
+				answer, sent, err = again, without, nil
+			}
+		}
 	}
 	left = slices.Clone(leftOut)
 	for _, name := range names {
@@ -153,67 +173,27 @@ func optionOf(name string) string {
 	return name
 }
 
-// refusedRequest reports whether err is a provider's refusal of a field of the request,
-// and which option of names it is about, when it names one. Only such a refusal says that
-// the request can be sent again: another one can be of what the caller wrote, or of the
-// picture that came of it, and a provider can charge for each try.
-func refusedRequest(err error, names []string) (refused bool, named string) {
-	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) {
-		return false, ""
-	}
-	status := apiErr.ProviderStatus
-	if status == 0 {
-		status = apiErr.UpstreamStatus
-	}
-	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
-		return false, ""
-	}
-	text := cmp.Or(apiErr.ProviderText, apiErr.Message)
-	isOption := func(name string) bool {
-		return slices.ContainsFunc(names, func(sent string) bool { return optionOf(sent) == name })
-	}
-	// "moderation" can be the name of an option, and what refused a picture.
-	other := namedField.ReplaceAllStringFunc(text, func(match string) string {
-		if words := optionWord.FindAllString(match, 2); isOption(words[len(words)-1]) {
-			return " "
-		}
-		return match
-	})
-	if aboutContent.MatchString(other) {
-		return false, ""
-	}
-	if param := optionOf(apiErr.ProviderParam); isOption(param) {
-		return true, param
-	}
-	aboutField := aboutAField.MatchString(text)
-	for _, at := range optionWord.FindAllStringIndex(text, -1) {
-		word := text[at[0]:at[1]]
-		isQuoted := at[0] > 0 && strings.IndexByte("'\"`", text[at[0]-1]) >= 0 && at[1] < len(text) && strings.IndexByte("'\"`\\[.", text[at[1]]) >= 0
-		if !isOption(word) || word == named || !aboutField && !isQuoted && !strings.Contains(word, "_") && !notTaken.MatchString(text[at[1]:]) {
-			continue
-		}
-		if named != "" {
-			return true, "" // two of them: which one is not said
-		}
-		named = word
-	}
-	return aboutField || named != "", named
-}
+// contentCodes are the codes by which OpenAI and Azure refuse what a caller wrote, or the
+// picture that came of it. A provider can charge for each try of those.
+var contentCodes = []string{"moderation_blocked", "content_policy_violation", "content_filter"}
 
-var (
-	optionWord = regexp.MustCompile(`[A-Za-z0-9_]+`)
-	notTaken   = regexp.MustCompile(`(?i)^ (?:is|are) (?:not |un)(?:supported|recogni[sz]ed|permitted|known|accepted)`)
-	// aboutAField is how providers say that they do not take a field.
-	aboutAField = regexp.MustCompile(`(?i)(?:unknown|unrecognized|unsupported|unexpected|undefined|additional|extra|invalid)[ _](?:[\w'"-]+ ){0,2}(?:param|arg|field|propert|name|key|input|option)` +
-		`|(?:parameter|argument|field|property|properties|input|option|key|name)s?\b[^.{}]{0,60}(?:not|n't) (?:be )?(?:supported|permitted|allowed|recogni[sz]ed|known|accepted|found|valid)|extra_forbidden`)
-	// namedField is a name where an answer names a field: in quotation marks, or behind the
-	// word for it.
-	namedField = regexp.MustCompile("(?i)['\"`][a-z0-9_]+['\"`\\\\\\[.]|(?:(?:parameter|param|argument|field|property|name|key|input|option)s?:? |: )[a-z0-9_]+")
-	// aboutContent is how they say that they do not take what the caller wrote, or what
-	// came of it.
-	aboutContent = regexp.MustCompile(`(?i)moderat|content[ _-]?(?:policy|filter|violation)|safety|guideline|violat|responsible[ _-]?ai|nsfw|harmful|prohibited|user_error`)
-)
+// refusedOption is the option of names that a provider's refusal names in its field for
+// that (param), or "". Its sentences are not read: they can quote the request, and speak of
+// the content in the same words.
+func refusedOption(err error, names []string) string {
+	var refusal *models.APIError
+	if !errors.As(err, &refusal) || slices.Contains(contentCodes, refusal.Code) {
+		return ""
+	}
+	if status := cmp.Or(refusal.ProviderStatus, refusal.UpstreamStatus); status != http.StatusBadRequest && status != http.StatusUnprocessableEntity {
+		return ""
+	}
+	named := optionOf(refusal.ProviderParam)
+	if named == "" || !slices.ContainsFunc(names, func(name string) bool { return optionOf(name) == named }) {
+		return ""
+	}
+	return named
+}
 
 // transcriptionOptions is the fields of a transcription's form that the gateway does not
 // know, and whether the caller asked for a stream. leftOut names the fields that go to no

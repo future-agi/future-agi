@@ -147,7 +147,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.Options = optionsFor(provider, req.Options, &req.LeftOut)
+	req.Options = optionsFor(provider, models.SpeechCall, req.Options, &req.LeftOut)
 	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
@@ -531,7 +531,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.TranscriptionReq
-		resp, notSent, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.TranscriptionResponse, error) {
+		resp, notSent, err := sendWithOptions(rc, provider, models.TranscriptionCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.TranscriptionResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
 			return tp.CreateTranscription(ctx, &sent)
@@ -673,7 +673,7 @@ func wavDurationSeconds(data []byte) (float64, bool) {
 // createSpeech makes the speech call of rc on provider, with its options (sendWithOptions).
 func createSpeech(ctx context.Context, rc *models.RequestContext, provider providers.Provider, sp providers.SpeechProvider) (io.ReadCloser, string, error) {
 	contentType, asked := "", rc.SpeechRequest
-	audio, _, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(names []string) (io.ReadCloser, error) {
+	audio, _, err := sendWithOptions(rc, provider, models.SpeechCall, asked.Options.Names(), asked.LeftOut, func(names []string) (io.ReadCloser, error) {
 		sent := *asked
 		sent.Options = asked.Options.Only(names)
 		var audio io.ReadCloser
@@ -816,7 +816,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.Options = optionsFor(provider, req.Options, &req.LeftOut)
+	req.Options = optionsFor(provider, models.SpeechCall, req.Options, &req.LeftOut)
 	if _, asked := req.Options["stream_format"]; asked { // this route packs sound, not a provider's events
 		delete(req.Options, "stream_format")
 		req.LeftOut = append(req.LeftOut, "stream_format")

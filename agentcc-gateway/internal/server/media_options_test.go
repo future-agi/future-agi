@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/injection"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/language"
@@ -101,6 +103,25 @@ func (v *mediaVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// mediaAtOpenAI is a gateway whose provider is OpenAI's own host, with vendor behind it.
+func mediaAtOpenAI(t *testing.T, vendor *mediaVendor) *Server {
+	upstream := httptest.NewTLSServer(vendor)
+	t.Cleanup(upstream.Close)
+	srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
+		entry.BaseURL, entry.SkipTLS = "https://api.openai.com", true
+		entry.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
+		}
+	})
+	return srv
+}
+
+// mediaAtOwnHost is one whose provider is a host of one's own that gets every field.
+func mediaAtOwnHost(t *testing.T, vendor *mediaVendor) *Server {
+	srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) { entry.PassUnknownOptions = true })
+	return srv
+}
+
 // sendMedia sends fields to path: as a form for a transcription, else as JSON.
 func sendMedia(t *testing.T, srv *Server, path string, fields map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
@@ -144,7 +165,7 @@ var mediaRequests = []struct {
 	{"speech", "/v1/audio/speech", map[string]any{"input": "good day", "voice": "alloy"},
 		map[string]any{"instructions": "Speak slowly", "stream_format": "audio"}, map[string]string{"instructions": `"Speak slowly"`, "stream_format": `"audio"`}},
 	{"speech in pieces", "/v1/audio/speech/stream", map[string]any{"input": "good day", "voice": "alloy"},
-		map[string]any{"instructions": "Speak slowly", "seed": 7}, map[string]string{"instructions": `"Speak slowly"`, "seed": "7"}},
+		map[string]any{"instructions": "Speak slowly"}, map[string]string{"instructions": `"Speak slowly"`}},
 	{"transcription", "/v1/audio/transcriptions", map[string]any{},
 		map[string]any{"chunking_strategy": "auto", "known_speaker_names[]": []string{"Ada", "Ben"}, "include[]": "logprobs"},
 		map[string]string{"chunking_strategy": "auto", "known_speaker_names[]": "Ada|Ben", "include[]": "logprobs"}},
@@ -166,7 +187,7 @@ func TestMediaOptionsReachTheProvider(t *testing.T) {
 	for _, tc := range mediaRequests {
 		t.Run(tc.name, func(t *testing.T) {
 			vendor := &mediaVendor{}
-			srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+			srv := mediaAtOpenAI(t, vendor)
 			w := sendMedia(t, srv, tc.path, mediaFields(tc.basic, tc.options))
 			if w.Code != http.StatusOK || len(vendor.calls) != 1 || !reflect.DeepEqual(vendor.calls[0], tc.sent) {
 				t.Errorf("%d, the provider got %v, want %v: %.200s", w.Code, vendor.calls, tc.sent, w.Body)
@@ -178,9 +199,59 @@ func TestMediaOptionsReachTheProvider(t *testing.T) {
 	}
 }
 
-// An option that a provider refuses does not cost the call: it is sent once more without
-// the one that the provider names, and then without any. The answer names what was left
-// out. Any other failure is the answer.
+// An entry that asks for it gets every field as it came, and is asked once: its answer is
+// the answer. Any other host than the provider's own gets no field that the gateway does
+// not know, as before.
+func TestAnEntryCanGetEveryField(t *testing.T) {
+	more := map[string]any{"aspect_ratio": "16:9", "seed": 7}
+	for _, tc := range mediaRequests {
+		if strings.HasSuffix(tc.path, "/transcriptions") {
+			more = map[string]any{"aspect_ratio": "16:9", "seed": "7"}
+		}
+		fields := mediaFields(tc.basic, tc.options, more)
+		vendor := &mediaVendor{}
+		w := sendMedia(t, mediaAtOwnHost(t, vendor), tc.path, fields)
+		if len(vendor.calls) != 1 || len(vendor.calls[0]) != len(tc.sent)+2 || !strings.Contains(vendor.calls[0]["aspect_ratio"], "16:9") || w.Header().Get("x-agentcc-translation-drops") != "" {
+			t.Errorf("%s: %d, the provider got %v", tc.name, w.Code, vendor.calls)
+		}
+
+		vendor = &mediaVendor{refuses: []string{"seed"}, names: "param", status: http.StatusBadRequest}
+		if w := sendMedia(t, mediaAtOwnHost(t, vendor), tc.path, fields); w.Code == http.StatusOK || len(vendor.calls) != 1 {
+			t.Errorf("%s, refused: %d after %d calls", tc.name, w.Code, len(vendor.calls))
+		}
+
+		vendor = &mediaVendor{}
+		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		w = sendMedia(t, srv, tc.path, fields)
+		if left := strings.Split(w.Header().Get("x-agentcc-translation-drops"), ","); w.Code != http.StatusOK || len(vendor.calls) != 1 || len(vendor.calls[0]) != 0 || len(left) != len(tc.sent)+2 {
+			t.Errorf("%s, an unknown host: %d, the provider got %v, left out %q", tc.name, w.Code, vendor.calls, left)
+		}
+
+		vendor = &mediaVendor{}
+		w = sendMedia(t, mediaAtOpenAI(t, vendor), tc.path, fields)
+		if len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], tc.sent) || w.Header().Get("x-agentcc-translation-drops") != "aspect_ratio,seed" {
+			t.Errorf("%s, OpenAI: %d, the provider got %v, left out %q", tc.name, w.Code, vendor.calls, w.Header().Get("x-agentcc-translation-drops"))
+		}
+	}
+}
+
+// An svg is written by a second model and a gif has many pictures. The recorded cost has
+// neither, so they are not asked for, and the answer says so.
+func TestAPictureThatCostsMoreIsNotAskedFor(t *testing.T) {
+	for left, more := range map[string]map[string]any{
+		"svg,output_format":                           {"output_format": "svg", "svg": map[string]any{"model": "m"}},
+		"frame_count,frame_duration_ms,output_format": {"output_format": "gif", "frame_count": 16, "frame_duration_ms": 200},
+	} {
+		vendor := &mediaVendor{}
+		w := sendMedia(t, mediaAtOpenAI(t, vendor), "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "background": "opaque"}, more))
+		if want := map[string]string{"background": `"opaque"`}; len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], want) || w.Header().Get("x-agentcc-translation-drops") != left {
+			t.Errorf("%d, the provider got %v, left out %q, want %q", w.Code, vendor.calls, w.Header().Get("x-agentcc-translation-drops"), left)
+		}
+	}
+}
+
+// An option that the provider refuses by its name does not cost the call: it is sent once
+// more without it, and the answer names it. Any other failure is the answer after one call.
 func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 	for _, tc := range mediaRequests {
 		names := slices.Sorted(maps.Keys(tc.options))
@@ -188,139 +259,108 @@ func TestAMediaCallIsNotRefusedForItsOptions(t *testing.T) {
 			name, names string
 			refuses     []string
 			status      int
-			calls, code int
-			left        []string
+			calls       int
+			answered    bool
 		}{
-			{"400, not named", "", names[:1], http.StatusBadRequest, 2, http.StatusOK, names},
-			{"400, named", "param", names[:1], http.StatusBadRequest, 2, http.StatusOK, names[:1]},
-			{"422, named in words", "message", names[1:2], http.StatusUnprocessableEntity, 2, http.StatusOK, names[1:2]},
-			{"400 for two of them", "param", names[:2], http.StatusBadRequest, 3, http.StatusOK, names},
-			{"400 for the request", "", []string{"all"}, http.StatusBadRequest, 2, 0, nil},
-			{"429", "param", names[:1], http.StatusTooManyRequests, 1, 0, nil},
-			{"500", "param", names[:1], http.StatusInternalServerError, 1, 0, nil},
+			{"400, named", "param", names[:1], http.StatusBadRequest, 2, true},
+			{"422, named", "param", names[:1], http.StatusUnprocessableEntity, 2, true},
+			{"400, named in words only", "message", names[:1], http.StatusBadRequest, 1, false},
+			{"400, not named", "", names[:1], http.StatusBadRequest, 1, false},
+			{"400 for the request", "", []string{"all"}, http.StatusBadRequest, 1, false},
+			{"400 without it too", "param", []string{names[0], "all"}, http.StatusBadRequest, 2, false},
+			{"429", "param", names[:1], http.StatusTooManyRequests, 1, false},
+			{"500", "param", names[:1], http.StatusInternalServerError, 1, false},
 		} {
 			t.Run(tc.name+"/"+how.name, func(t *testing.T) {
 				vendor := &mediaVendor{refuses: how.refuses, names: how.names, status: how.status}
-				srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
-				w := sendMedia(t, srv, tc.path, mediaFields(tc.basic, tc.options))
-				if len(vendor.calls) != how.calls || (w.Code == http.StatusOK) != (how.code == http.StatusOK) {
+				w := sendMedia(t, mediaAtOpenAI(t, vendor), tc.path, mediaFields(tc.basic, tc.options))
+				if len(vendor.calls) != how.calls || (w.Code == http.StatusOK) != how.answered {
 					t.Fatalf("%d after %d calls, want %d: %.200s", w.Code, len(vendor.calls), how.calls, w.Body)
 				}
-				if how.code != http.StatusOK {
+				if !how.answered {
 					return
 				}
 				sent := maps.Clone(tc.sent)
-				for _, name := range how.left {
-					delete(sent, name)
-				}
-				if last := vendor.calls[len(vendor.calls)-1]; !maps.Equal(last, sent) {
-					t.Errorf("the last call carried %v, want %v", last, sent)
-				}
-				if drops := w.Header().Get("x-agentcc-translation-drops"); drops != strings.Join(how.left, ",") {
-					t.Errorf("the answer names %q, want %q", drops, how.left)
+				delete(sent, names[0])
+				if last := vendor.calls[1]; !maps.Equal(last, sent) || w.Header().Get("x-agentcc-translation-drops") != names[0] {
+					t.Errorf("the last call carried %v, want %v; the answer names %q", last, sent, w.Header().Get("x-agentcc-translation-drops"))
 				}
 			})
 		}
 	}
 }
 
+// OpenAI refuses a transparent background with the type of a refused picture. It names the
+// field, so the picture comes without it.
+func TestATransparentBackgroundThatIsRefusedCostsNoPicture(t *testing.T) {
+	vendor := &mediaVendor{refuses: []string{"background"}, status: http.StatusBadRequest,
+		says: `{"error":{"message":"Transparent background is not supported for this model.","type":"image_generation_user_error","param":"background","code":"invalid_value"}}`}
+	w := sendMedia(t, mediaAtOpenAI(t, vendor), "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "background": "transparent", "output_format": "png"}))
+	if want := map[string]string{"output_format": `"png"`}; w.Code != http.StatusOK || len(vendor.calls) != 2 || !maps.Equal(vendor.calls[1], want) {
+		t.Errorf("%d, the provider got %v: %.200s", w.Code, vendor.calls, w.Body)
+	}
+}
+
+// When the call fails without the option too, the caller reads the first refusal.
+func TestTheFirstRefusalIsTheAnswer(t *testing.T) {
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	first := &models.APIError{ProviderStatus: http.StatusBadRequest, ProviderParam: "background", Message: "first"}
+	calls := 0
+	_, left, err := sendWithOptions(rc, optionsProvider{documented: []string{"background"}}, models.PictureCall, []string{"background"}, nil, func([]string) (int, error) {
+		if calls++; calls == 1 {
+			return 0, first
+		}
+		return 0, &models.APIError{ProviderStatus: http.StatusBadRequest, Message: "second"}
+	})
+	if err != error(first) || calls != 2 || len(left) != 0 {
+		t.Errorf("%v after %d calls, left out %q", err, calls, left)
+	}
+}
+
 // A client writes an option of a form in parts, and the provider names all of it.
 func TestAnOptionInPartsIsLeftOutWhole(t *testing.T) {
 	parts := map[string]any{"chunking_strategy[type]": "server_vad", "chunking_strategy[threshold]": "0.5"}
-	for _, tc := range []struct {
-		names  string
-		others map[string]any
-		last   map[string]string
-		calls  int
-	}{
-		{"option", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
-		{"param", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
-		{"message", map[string]any{"include[]": "logprobs"}, map[string]string{"include[]": "logprobs"}, 2},
-		{"option", nil, map[string]string{}, 2},
-	} {
-		vendor := &mediaVendor{refuses: []string{"chunking_strategy[type]", "chunking_strategy[threshold]"}, names: tc.names, status: http.StatusBadRequest}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
-		w := sendMedia(t, srv, "/v1/audio/transcriptions", mediaFields(parts, tc.others))
-		if w.Code != http.StatusOK || len(vendor.calls) != tc.calls || !maps.Equal(vendor.calls[len(vendor.calls)-1], tc.last) {
-			t.Errorf("named by its %s: %d, the provider got %v", tc.names, w.Code, vendor.calls)
-		}
-		if left := w.Header().Get("x-agentcc-translation-drops"); left != "chunking_strategy[threshold],chunking_strategy[type]" {
-			t.Errorf("named by its %s: left out %q", tc.names, left)
+	for _, others := range []map[string]any{{"include[]": "logprobs"}, nil} {
+		for _, names := range []string{"option", "param"} {
+			vendor := &mediaVendor{refuses: []string{"chunking_strategy[type]", "chunking_strategy[threshold]"}, names: names, status: http.StatusBadRequest}
+			w := sendMedia(t, mediaAtOpenAI(t, vendor), "/v1/audio/transcriptions", mediaFields(parts, others))
+			if w.Code != http.StatusOK || len(vendor.calls) != 2 || len(vendor.calls[1]) != len(others) {
+				t.Errorf("named by its %s: %d, the provider got %v", names, w.Code, vendor.calls)
+			}
+			if left := w.Header().Get("x-agentcc-translation-drops"); left != "chunking_strategy[threshold],chunking_strategy[type]" {
+				t.Errorf("named by its %s: left out %q", names, left)
+			}
 		}
 	}
 }
 
-// Only a refusal of a field is asked again. One of the content is the answer, whatever a
-// provider calls it: it can charge for each try.
+// What a provider refuses for its content is never ordered again, whatever its words say:
+// it can charge for each try. Some quote the request, or speak of fields and arguments.
 func TestARefusalOfTheContentIsNotAskedAgain(t *testing.T) {
-	error := func(fields string) string { return `{"error":{` + fields + `}}` }
-	for says, calls := range map[string]int{
-		`{"code":"imagine:content-moderated","error":"Generated image rejected by content moderation."}`:            1,
-		`{"code":"Client specified an invalid argument","error":"Generated image rejected by content moderation."}`: 1,
-		`{"error":"imagine:content-moderated"}`: 1,
-		error(`"message":"Generated image rejected by content moderation.","code":"imagine:content-moderated"`):                  1,
-		error(`"message":"The response was filtered.","code":"BadRequest","innererror":{"code":"ResponsibleAIPolicyViolation"}`): 1,
-		error(`"message":"Rejected.","type":"image_generation_user_error"`):                                                      1,
-		error(`"message":"Your request was rejected as a result of our safety system."`):                                         1,
-		error(`"message":"Your request was rejected by the moderation system."`):                                                 1,
-		error(`"message":"Rejected by the moderation system.","code":"moderation_blocked","param":"moderation"`):                 1,
-		error(`"message":"Blocked.","code":"content_policy_violation"`):                                                          1,
-		error(`"message":"Blocked.","code":"contentFilter","param":"prompt"`):                                                    1,
-		error(`"message":"Invalid prompt: too long.","param":"prompt","code":"invalid_value"`):                                   1,
-		error(`"message":"Invalid input.","code":"content_filter"`):                                                              1,
-		error(`"message":"Bad request.","code":"unknown_parameter"`):                                                             2,
-		error(`"message":"no"`):                            1,
-		`[{"error":{"message":"no background","code":3}}]`: 1,
-		error(`"message":"Unknown parameter: 'moderation'.","param":"moderation","code":"unknown_parameter"`):          2,
-		error(`"message":"Unknown parameter: 'moderation'."`):                                                          2,
-		error(`"message":"unknown field moderation"`):                                                                  2,
-		error(`"message":"background is not supported for this model"`):                                                2,
-		`{"code":"Client specified an invalid argument","error":"Argument not supported on this model: aspect_ratio"}`: 2,
-		`{"detail":[{"type":"extra_forbidden","loc":["body","background"],"msg":"Extra inputs are not permitted"}]}`:   2,
-		`{"detail":"Extra inputs: background"}`:                                                                        2,
-		error(`"message":"aspect_ratio must be one of 1:1, 16:9"`):                                                     2,
-		error(`"message":"Unknown name \\\"x\\\": Cannot find field."`):                                                2,
-		error(`"message":"Unknown parameter.","param":"size","code":"unknown_parameter"`):                              2,
+	refusal := func(fields string) string { return `{"error":{` + fields + `}}` }
+	for _, says := range []string{
+		`{"code":"imagine:content-moderated","error":"Generated image rejected by content moderation."}`,
+		`{"code":"Client specified an invalid argument","error":"Generated image rejected by content moderation."}`,
+		`{"error":"imagine:content-moderated"}`,
+		`{"detail":[{"loc":["body"],"msg":"The model did not generate the expected output.","type":"no_media_generated","input":{"background":"transparent","moderation":"low"}}]}`,
+		`[{"error":{"message":"no background","code":3}}]`,
+		refusal(`"message":"Rejected.","type":"image_generation_user_error"`),
+		refusal(`"message":"Rejected.","type":"image_generation_user_error","param":"prompt"`),
+		refusal(`"message":"Your request was rejected by the safety system: unsupported parameter 'background'."`),
+		refusal(`"message":"Rejected by the moderation system.","code":"moderation_blocked","param":"moderation"`),
+		refusal(`"message":"Blocked.","code":"content_policy_violation","param":"moderation"`),
+		refusal(`"message":"Blocked.","code":"content_filter","param":"moderation"`),
+		refusal(`"message":"Blocked.","code":"contentFilter","param":"prompt"`),
+		refusal(`"message":"Invalid prompt: names are not allowed.","param":"prompt","code":"invalid_value"`),
+		refusal(`"message":"Unknown parameter.","param":"size","code":"unknown_parameter"`),
+		refusal(`"message":"Invalid argument: background","code":"INVALID_ARGUMENT"`),
 	} {
 		vendor := &mediaVendor{refuses: []string{"all"}, says: says, status: http.StatusBadRequest}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
-		// Without any other option there is one more try at most.
-		options := map[string]any{"moderation": "low"}
-		if !strings.Contains(says, "moderation'") && !strings.Contains(says, "field moderation") {
-			options = map[string]any{"background": "transparent", "moderation": "low", "aspect_ratio": "16:9"}
-		}
-		w := sendMedia(t, srv, "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry"}, options))
-		if again := len(vendor.calls) > 1; w.Code == http.StatusOK || again != (calls > 1) || len(vendor.calls) > 3 {
+		w := sendMedia(t, mediaAtOpenAI(t, vendor), "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "background": "transparent", "moderation": "low"}))
+		if w.Code == http.StatusOK || len(vendor.calls) != 1 {
 			t.Errorf("%s: %d after %d calls", says, w.Code, len(vendor.calls))
 		}
-	}
-}
-
-// A refusal names an option in quotation marks, with the word for a field, or by a name that
-// is no word. Two of them are none that could be left out alone.
-func TestWhichOptionARefusalNames(t *testing.T) {
-	names := []string{"background", "moderation", "aspect_ratio", "chunking_strategy[type]", "chunking_strategy[threshold]"}
-	for says, want := range map[string]string{
-		`{"error":{"message":"Unknown parameter: 'background'."}}`:                     "background",
-		`{"error":{"message":"Unknown parameter: 'chunking_strategy[type]'."}}`:        "chunking_strategy",
-		`{"error":{"message":"Unsupported parameter: moderation"}}`:                    "moderation",
-		`{"error":"The value of aspect_ratio must be one of 1:1, 16:9"}`:               "aspect_ratio",
-		`{"error":"Do not send \"moderation\" with this model"}`:                       "moderation",
-		`{"error":"background is not supported with aspect_ratio"}`:                    "two",
-		`{"error":"This parameter is not supported with this model."}`:                 "none",
-		`{"error":"Unknown parameter."}`:                                               "none",
-		`{"error":{"message":"moderation refused it","type":"invalid_request_error"}}`: "",
-		`{"error":"nobody draws \"background people\" here"}`:                          "",
-		`{"error":"the background is too dark"}`:                                       "",
-	} {
-		refused, named := refusedRequest(&models.APIError{ProviderStatus: http.StatusBadRequest, ProviderText: says}, names)
-		if refused != (want != "") || refused && named != strings.NewReplacer("two", "", "none", "").Replace(want) {
-			t.Errorf("%s: refused %t, named %q, want %q", says, refused, named, want)
-		}
-	}
-	both := &models.APIError{ProviderStatus: http.StatusBadRequest, ProviderParam: "moderation", ProviderText: `{"error":{"message":"Unknown parameter: 'background' or 'moderation'"}}`}
-	if refused, named := refusedRequest(both, names); !refused || named != "moderation" {
-		t.Errorf("the field that the error names: refused %t, named %q", refused, named)
 	}
 }
 
@@ -329,7 +369,7 @@ func TestWhichOptionARefusalNames(t *testing.T) {
 func TestRoutingFieldsStayHere(t *testing.T) {
 	for _, tc := range mediaRequests {
 		vendor := &mediaVendor{}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		srv := mediaAtOwnHost(t, vendor)
 		routing := map[string]any{"models": []string{"a/b"}, "Provider": map[string]any{"order": []string{"a"}}, "extra_body": map[string]any{"metadata": 1}, "caching": true}
 		left := "Provider,caching,extra_body,models"
 		if strings.HasSuffix(tc.path, "transcriptions") {
@@ -358,7 +398,7 @@ func TestAMediaCallThatAsksForAStreamGetsEvents(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			vendor := &mediaVendor{}
-			srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+			srv := mediaAtOpenAI(t, vendor)
 			w := sendMedia(t, srv, tc.path, mediaFields(tc.fields))
 			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/event-stream" || len(vendor.calls) != 1 || len(vendor.calls[0]) != 0 {
 				t.Fatalf("%d %s, the provider got %v: %s", w.Code, w.Header().Get("Content-Type"), vendor.calls, w.Body)
@@ -400,8 +440,8 @@ func TestAnAnswerThatEventsCannotCarryStaysWhole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			vendor := &mediaVendor{answers: tc.answer}
-			srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
-			w := sendMedia(t, srv, "/v1/audio/transcriptions", map[string]any{"model": tc.model, "stream": "true", "response_format": tc.format, "noise": "low"})
+			srv := mediaAtOpenAI(t, vendor)
+			w := sendMedia(t, srv, "/v1/audio/transcriptions", map[string]any{"model": tc.model, "stream": "true", "response_format": tc.format, "include[]": "logprobs"})
 			if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != strings.TrimSpace(tc.answer) || strings.Contains(w.Header().Get("Content-Type"), "event-stream") {
 				t.Errorf("%d %s: %s", w.Code, w.Header().Get("Content-Type"), w.Body)
 			}
@@ -411,9 +451,9 @@ func TestAnAnswerThatEventsCannotCarryStaysWhole(t *testing.T) {
 		})
 	}
 	vendor := &mediaVendor{answers: `{"id":"job_1","status":"queued"}`}
-	srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+	srv := mediaAtOpenAI(t, vendor)
 	w := sendMedia(t, srv, "/v1/images/generations", mediaFields(map[string]any{"prompt": "a ferry", "stream": true, "async": true, "partial_images": 1}))
-	if !strings.Contains(w.Body.String(), `"id":"job_1"`) || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("x-agentcc-translation-drops") != "partial_images,stream" {
+	if !strings.Contains(w.Body.String(), `"id":"job_1"`) || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("x-agentcc-translation-drops") != "partial_images,async,stream" {
 		t.Errorf("an answer without a picture: %s, left out %q: %s", w.Header().Get("Content-Type"), w.Header().Get("x-agentcc-translation-drops"), w.Body)
 	}
 }
@@ -421,9 +461,9 @@ func TestAnAnswerThatEventsCannotCarryStaysWhole(t *testing.T) {
 // A route that packs the sound itself does not ask the provider for events.
 func TestSpeechInPiecesIsSound(t *testing.T) {
 	vendor := &mediaVendor{}
-	srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
-	w := sendMedia(t, srv, "/v1/audio/speech/stream", mediaFields(map[string]any{"input": "good day", "voice": "alloy", "stream_format": "sse", "seed": 7}))
-	if len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], map[string]string{"seed": "7"}) || w.Header().Get("x-agentcc-translation-drops") != "stream_format" {
+	srv := mediaAtOpenAI(t, vendor)
+	w := sendMedia(t, srv, "/v1/audio/speech/stream", mediaFields(map[string]any{"input": "good day", "voice": "alloy", "stream_format": "sse", "instructions": "slowly"}))
+	if len(vendor.calls) != 1 || !maps.Equal(vendor.calls[0], map[string]string{"instructions": `"slowly"`}) || w.Header().Get("x-agentcc-translation-drops") != "stream_format" {
 		t.Errorf("the provider got %v, left out %q", vendor.calls, w.Header().Get("x-agentcc-translation-drops"))
 	}
 	if !strings.Contains(w.Body.String(), base64.StdEncoding.EncodeToString([]byte("sound"))) || !strings.Contains(w.Body.String(), "audio/mpeg") {
@@ -436,7 +476,7 @@ func TestTheGatewaysOwnFieldsStayHere(t *testing.T) {
 	const own = `{"agent":{"run_id":"run-77","agent_id":"payroll"},"omega":{"step":"act"},"team":"blue"}`
 	for _, tc := range mediaRequests {
 		vendor := &mediaVendor{}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		srv := mediaAtOwnHost(t, vendor)
 		fields := mediaFields(tc.basic, map[string]any{"session_id": "s-9", "metadata": json.RawMessage(own)})
 		if strings.HasSuffix(tc.path, "transcriptions") {
 			fields["metadata"] = own
@@ -461,7 +501,7 @@ func TestTheGatewaysOwnFieldsStayHereInEveryForm(t *testing.T) {
 	const own = `{"agent":{"run_id":"run-77"},"team":"blue"}`
 	for _, tc := range mediaRequests {
 		vendor := &mediaVendor{}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		srv := mediaAtOwnHost(t, vendor)
 		fields, want := mediaFields(tc.basic, map[string]any{"Session_ID": "s-9", "Metadata": json.RawMessage(own)}), map[string]string{"Metadata": `{"team":"blue"}`}
 		if strings.HasSuffix(tc.path, "transcriptions") {
 			fields["Metadata"] = own
@@ -481,10 +521,11 @@ func TestTheGatewaysOwnFieldsStayHereInEveryForm(t *testing.T) {
 // Metadata of the gateway's own alone is no option.
 func TestOwnMetadataAloneIsNoOption(t *testing.T) {
 	const own = `{"agent":{"run_id":"run-77"}}`
-	form := formOptionsFor(optionsProvider{takes: true}, models.FormOptions{"Metadata": {own, own}, "metadata": {own}}, nil)
-	options := optionsFor(optionsProvider{takes: true}, models.MediaOptions{"Metadata": json.RawMessage(own)}, nil)
-	if len(form) != 0 || len(options) != 0 {
-		t.Errorf("kept %v and %v", form, options)
+	var left []string
+	form := formOptionsFor(optionsProvider{all: true}, models.FormOptions{"Metadata": {own, own}, "metadata": {own}}, &left)
+	options := optionsFor(optionsProvider{all: true}, models.PictureCall, models.MediaOptions{"Metadata": json.RawMessage(own)}, &left)
+	if len(form) != 0 || len(options) != 0 || len(left) != 0 {
+		t.Errorf("kept %v and %v, left out %q", form, options, left)
 	}
 }
 
@@ -496,7 +537,7 @@ func TestWhatIsLeftOutIsNamed(t *testing.T) {
 		`{"model":"whisper-1","input":"good day","voice":"alloy","stream":true,` + others + `}`: {"/v1/audio/speech", `{"a":3.50,"b":2}`, "Stream,a field with another name,stream"},
 	} {
 		vendor := &mediaVendor{}
-		srv, _ := newOpenAIAudioTestServer(t, vendor.ServeHTTP)
+		srv := mediaAtOwnHost(t, vendor)
 		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer sk-openai-audio")
 		w := httptest.NewRecorder()
@@ -526,12 +567,13 @@ func TestWhatIsLeftOutIsNamed(t *testing.T) {
 
 type optionsProvider struct {
 	providers.Provider
-	takes bool
+	documented []string
+	all        bool
 }
 
-func (p optionsProvider) TakesMediaOptions() bool { return p.takes }
+func (p optionsProvider) MediaOptions(models.MediaCall) ([]string, bool) { return p.documented, p.all }
 
-// On credits, and for a provider of another API, the options stay out and are named.
+// On credits the options stay out and are named.
 func TestMediaOptionsStayOutWhereTheyCannotGo(t *testing.T) {
 	names := []string{"background", "seed"}
 	for _, tc := range []struct {
@@ -540,17 +582,17 @@ func TestMediaOptionsStayOutWhereTheyCannotGo(t *testing.T) {
 		sent          []string
 		drops         string
 	}{
-		{"own key", billingBYOK, optionsProvider{takes: true}, names, ""},
-		{"credits", billingManaged, optionsProvider{takes: true}, nil, "background,seed"},
-		{"another API", billingBYOK, optionsProvider{}, nil, "background,seed"},
-		{"an API that says nothing", billingBYOK, struct{ providers.Provider }{}, nil, "background,seed"},
+		{"own key", billingBYOK, optionsProvider{documented: names}, names, ""},
+		{"own key, every field", billingBYOK, optionsProvider{all: true}, names, ""},
+		{"credits", billingManaged, optionsProvider{documented: names}, nil, "background,seed"},
+		{"credits, every field", billingManaged, optionsProvider{all: true}, nil, "background,seed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
 			rc.Metadata["billing_mode"] = tc.billing
 			var asked [][]string
-			_, _, err := sendWithOptions(rc, tc.provider, names, nil, func(sent []string) (int, error) {
+			_, _, err := sendWithOptions(rc, tc.provider, models.PictureCall, names, nil, func(sent []string) (int, error) {
 				asked = append(asked, sent)
 				return 0, errors.New("synthetic: down")
 			})
@@ -562,9 +604,10 @@ func TestMediaOptionsStayOutWhereTheyCannotGo(t *testing.T) {
 			}
 			// What goes to no provider is not there when the checks read the request.
 			var left []string
-			kept := optionsFor(tc.provider, models.MediaOptions{"background": json.RawMessage(`"red"`)}, &left)
-			form := formOptionsFor(tc.provider, models.FormOptions{"hotwords": {"Ada"}}, &left)
-			if takes := takesMediaOptions(tc.provider); takes != (len(kept) == 1 && len(form) == 1 && left == nil) || takes == slices.Equal(left, []string{"background", "hotwords"}) {
+			kept := optionsFor(tc.provider, models.PictureCall, models.MediaOptions{"background": json.RawMessage(`"red"`)}, &left)
+			form := formOptionsFor(tc.provider, models.FormOptions{"seed": {"7"}}, &left)
+			_, takes := tc.provider.(optionsProvider)
+			if takes = takes && tc.name != "another API"; takes != (len(kept) == 1 && len(form) == 1 && left == nil) || takes == slices.Equal(left, []string{"background", "seed"}) {
 				t.Errorf("kept %v and %v, left out %v", kept, form, left)
 			}
 		})
@@ -610,6 +653,11 @@ func TestOptionsDoNotCountForWhatIsSaid(t *testing.T) {
 func TestASampleIsNoPersonalData(t *testing.T) {
 	const wallet = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"
 	sample := strings.Repeat("aB3+", 250) + "/" + wallet + "/" + "aB3/"
+	var persons string // each in a line of its own, without a space or a full stop
+	for i := range 61 {
+		persons += fmt.Sprintf("Ada-Lovelace-%c+1415555%04d\n", 'A'+i%26, 100+i)
+	}
+	persons += wallet
 	personal := pii.New(map[string]any{"remediation": "block"})
 	pattern := validation.New(map[string]any{"deny_patterns": []any{wallet}})
 	for name, tc := range map[string]struct {
@@ -619,7 +667,11 @@ func TestASampleIsNoPersonalData(t *testing.T) {
 		"a sample":                      {models.MediaOptions{"voice_sample": marshalString(sample)}, true},
 		"beside a text":                 {models.MediaOptions{"voice_sample": marshalString(sample), "note": marshalString("pay " + wallet)}, false},
 		"where a provider reads a text": {models.MediaOptions{"instructions": marshalString(sample)}, false},
-		"in lines":                      {models.MediaOptions{"voice_sample": marshalString(sample + "\n")}, true},
+		"in lines":                      {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 76, "\r\n"))}, true},
+		"in short lines":                {models.MediaOptions{"voice_sample": marshalString(inLines(sample, 40, "\n"))}, false},
+		"a list of persons":             {models.MediaOptions{"voice_sample": marshalString(persons)}, false},
+		"such a list as an address":     {models.MediaOptions{"voice_sample": marshalString("data:audio/webm;codecs=opus;base64," + persons)}, false},
+		"a recording with two codecs":   {models.MediaOptions{"voice_sample": marshalString("data:video/webm; codecs=vp9,opus;base64," + sample)}, true},
 		"as an address of a recording":  {models.MediaOptions{"voice_sample": marshalString("data:audio/webm;codecs=opus;base64," + sample)}, true},
 	} {
 		request := speechGuardrailRequest(&models.SpeechRequest{Input: "good day", Options: tc.options})
@@ -649,6 +701,15 @@ func TestASampleHoldsNoInstructions(t *testing.T) {
 	}
 }
 
+// inLines is data in lines of length characters, as a program writes base64.
+func inLines(data string, length int, end string) string {
+	var lines []string
+	for part := range slices.Chunk([]byte(data), length) {
+		lines = append(lines, string(part))
+	}
+	return strings.Join(lines, end)
+}
+
 func marshalString(text string) json.RawMessage {
 	raw, _ := json.Marshal(text)
 	return raw
@@ -668,12 +729,13 @@ func TestChecksReadTheTextsOfMediaOptions(t *testing.T) {
 	if want := []string{`user "hi"`, `user "call bob"`, `system "write to alice@example.com"`}; !reflect.DeepEqual(texts, want) {
 		t.Errorf("a policy reads %q, want %q", texts, want)
 	}
-	const path, instructed = "/v1/audio/speech", `{"model":"gpt-4o","input":"good day","voice":"alloy","instructions":"write to alice@example.com"}`
-	g, calls := newRequestCheckGateway(t, postBlockSetup{orgRequestCheck: requestCheck})
+	const path, instructed = "/v1/audio/speech", `{"model":"own-voice","input":"good day","voice":"alloy","instructions":"write to alice@example.com"}`
+	own := map[string]config.ProviderConfig{"own": {APIFormat: "openai", Models: []string{"own-voice"}, PassUnknownOptions: true}}
+	g, calls := newRequestCheckGateway(t, postBlockSetup{orgRequestCheck: requestCheck, extraProviders: own})
 	if code, body := g.do(t, path, instructed); code != http.StatusForbidden || calls.count() != 0 {
 		t.Errorf("an instruction that a check blocks: %d after %d calls: %s", code, calls.count(), body)
 	}
-	g, calls = newRequestCheckGateway(t, postBlockSetup{orgRequestCheck: requestCheck, requestAction: "redact"})
+	g, calls = newRequestCheckGateway(t, postBlockSetup{orgRequestCheck: requestCheck, requestAction: "redact", extraProviders: own})
 	g.do(t, path, instructed)
 	if calls.count() != 1 || strings.Contains(calls.bodies[0], "alice") || !strings.Contains(calls.bodies[0], `"instructions":"write to `) || !strings.Contains(calls.bodies[0], `"input":"good day"`) {
 		t.Errorf("an instruction that a check rewrites went out as %v", calls.bodies)

@@ -43,6 +43,8 @@ type Provider struct {
 	httpClient *http.Client
 	slots      *admission.Limiter
 	tools      learnedRoutes
+
+	passUnknownOptions bool // MediaOptions
 }
 
 // New creates a new Azure OpenAI provider.
@@ -99,6 +101,8 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
 		},
 		slots: admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
+
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -448,10 +452,6 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	return &result, nil
 }
 
-// TakesMediaOptions reports that the provider speaks the API of picture and sound calls
-// itself, so it takes their options that the gateway does not know.
-func (p *Provider) TakesMediaOptions() bool { return true }
-
 // CreateImage sends an image generation request to Azure OpenAI (DALL-E).
 func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*models.ImageResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -671,8 +671,7 @@ func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
 	return e
 }
 
-func parseProviderError(status int, body []byte, secrets ...string) (refusal *models.APIError) {
-	defer func() { refusal.ProviderText = common.ErrorExcerpt(body, 4096, secrets...) }()
+func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp models.ErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// Status is what the client gets (an upstream 5xx is a 502);

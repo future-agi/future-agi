@@ -39,7 +39,7 @@ func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *model
 	return pipeline.PluginResult{}
 }
 
-func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server, *audioSecondsCapturePlugin) {
+func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc, change ...func(*config.ProviderConfig)) (*Server, *audioSecondsCapturePlugin) {
 	t.Helper()
 	fakeOpenAI := testhttp.NewServer(upstream)
 	t.Cleanup(fakeOpenAI.Close)
@@ -54,7 +54,7 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 		KeyType:   "internal",
 		Providers: []string{"openai"},
 	}}
-	cfg.Providers["openai"] = config.ProviderConfig{
+	entry := config.ProviderConfig{
 		BaseURL:      "http://openai.test",
 		APIKey:       "platform-openai-key",
 		APIFormat:    "openai",
@@ -62,6 +62,10 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 		AutoDiscover: &autoDiscoverOff,
 		DialContext:  fakeOpenAI.DialContext,
 	}
+	for _, change := range change {
+		change(&entry)
+	}
+	cfg.Providers["openai"] = entry
 
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {

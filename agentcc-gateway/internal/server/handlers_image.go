@@ -141,12 +141,12 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.Options = optionsFor(provider, req.Options, &req.LeftOut)
+	req.Options = optionsFor(provider, models.PictureCall, req.Options, &req.LeftOut)
 	var left []string // of what the caller asked for
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		asked := rc.ImageRequest
-		resp, notSent, err := sendWithOptions(rc, provider, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
+		resp, notSent, err := sendWithOptions(rc, provider, models.PictureCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
 			sent := *asked
 			sent.Options = asked.Options.Only(names)
 			return ip.CreateImage(ctx, &sent)

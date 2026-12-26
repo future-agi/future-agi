@@ -94,9 +94,6 @@ type APIError struct {
 	// ProviderParam is the field of the request that the provider's error names, as an
 	// adapter read it. Never written to the client.
 	ProviderParam string `json:"-"`
-	// ProviderText is the beginning of the body that the provider's error came in, with
-	// its secrets redacted. Never written to the client or a log.
-	ProviderText string `json:"-"`
 	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
 	// know what to do next: send the whole conversation when a thread is not known.
 	// It is written to a Messages client only.

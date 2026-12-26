@@ -111,27 +111,50 @@ func isSetting(text string) bool {
 	return digits <= 8 && setting.MatchString(text)
 }
 
-// mediaAddress is the beginning of a data address of a sound or a picture. It can have
-// parameters, such as codecs=opus.
-var mediaAddress = regexp.MustCompile(`^data:(?:(?:audio|image|video)/[A-Za-z0-9.+-]{1,32}|application/octet-stream)((?:;[A-Za-z0-9-]+=[A-Za-z0-9.,+"-]+)*);base64$`)
+// mediaAddress is the beginning of a data address of a sound or a picture, up to its data.
+// It can have parameters, such as codecs=vp9,opus, with or without a space before them.
+var mediaAddress = regexp.MustCompile(`^data:(?:(?:audio|image|video)/[A-Za-z0-9.+-]{1,32}|application/octet-stream)((?:; {0,2}[A-Za-z0-9-]{1,32}=[A-Za-z0-9.,+"-]{1,64}){0,4})$`)
+
+// mediaData is the data of a data address, and whether the address has parameters.
+func mediaData(text string) (data string, parameters, ok bool) {
+	head, data, ok := strings.Cut(text, ";base64,")
+	if !ok || len(head) > 400 {
+		return "", false, false
+	}
+	address := mediaAddress.FindStringSubmatch(head)
+	return data, address != nil && address[1] != "", address != nil
+}
 
 // isMedia reports whether text is a sound or a picture as a data address, such as a
 // speaker's voice: all of it is base64, and it says nothing else.
 func isMedia(text string) bool {
-	head, data, _ := strings.Cut(text, ",")
-	address := mediaAddress.FindStringSubmatch(head)
-	return address != nil && address[1] == "" && !strings.ContainsAny(data, "\r\n") && isBase64(data)
+	data, parameters, ok := mediaData(text)
+	return ok && !parameters && !strings.ContainsAny(data, "\r\n") && isBase64(data)
 }
 
 // isSample reports whether text is a sound or a picture as base64 alone, or as an address
 // with parameters or lines. No words that are written together have capitals, digits and
 // signs among them for so long.
 func isSample(text string) bool {
-	if head, data, ok := strings.Cut(text, ","); ok && mediaAddress.MatchString(head) {
-		return isBase64(data)
+	if data, _, ok := mediaData(text); ok {
+		return inEqualLines(data) && isBase64(data)
 	}
 	return len(text) >= 1000 && strings.ContainsAny(text, "+/-_") && strings.ContainsAny(text, "0123456789") &&
-		strings.ToLower(text) != text && strings.ToUpper(text) != text && isBase64(text)
+		strings.ToLower(text) != text && strings.ToUpper(text) != text && inEqualLines(text) && isBase64(text)
+}
+
+// inEqualLines reports whether data is one line, or lines as a program writes base64: all
+// but the last have one length, of 60 characters or more. A list that a person wrote has
+// none of these.
+func inEqualLines(data string) bool {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimRight(data, "\r\n"), "\r\n", "\n"), "\n")
+	last := len(lines) - 1
+	for i, line := range lines {
+		if last > 0 && len(lines[0]) < 60 || i < last && len(line) != len(lines[0]) || len(line) > len(lines[0]) {
+			return false
+		}
+	}
+	return true
 }
 
 // isBase64 reports whether all of data is base64, of either alphabet, also in lines.

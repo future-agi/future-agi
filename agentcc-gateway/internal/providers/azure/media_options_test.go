@@ -38,9 +38,6 @@ func TestAzureTakesMediaOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.TakesMediaOptions() {
-		t.Error("it says that it takes none")
-	}
 	picture := &models.ImageRequest{Model: "pictures", Prompt: "a ferry", Options: models.MediaOptions{"background": json.RawMessage(`"red"`)}}
 	if _, err := p.CreateImage(context.Background(), picture); err != nil || !strings.Contains(got, `"background":"red"`) {
 		t.Errorf("a picture: %v, sent %s", err, got)

@@ -55,6 +55,7 @@ type Provider struct {
 	baseURLHost string
 	// ignoreProviderCost is the config's ignore_provider_cost.
 	ignoreProviderCost bool
+	passUnknownOptions bool // MediaOptions
 }
 
 // officialAPIHost is the host of the official OpenAI API. Other upstreams speak
@@ -150,6 +151,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		configType:         cfg.Type,
 		baseURLHost:        hostname(cfg.BaseURL),
 		ignoreProviderCost: cfg.IgnoreProviderCost,
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
@@ -783,10 +785,6 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 
 	return result.Data, nil
 }
-
-// TakesMediaOptions reports that the provider speaks the API of picture and sound calls
-// itself, so it takes their options that the gateway does not know.
-func (p *Provider) TakesMediaOptions() bool { return true }
 
 // CreateImage sends an image generation request (DALL-E).
 func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*models.ImageResponse, error) {
@@ -1510,7 +1508,6 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// known fields; never keep the raw error body in billing records.
 	defer func() {
 		if result != nil {
-			result.ProviderText = common.ErrorExcerpt(body, 4096, secrets...)
 			result.ProviderRejected = status >= 400 && status <= 599
 		}
 		var response models.ChatCompletionResponse
