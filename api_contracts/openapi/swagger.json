@@ -151840,7 +151840,7 @@
         "/tracer/topics/alerts/level/": {
             "get": {
                 "operationId": "tracer_topics_alerts_level_list",
-                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days, or that the\ntopic holds too few sessions to judge.",
+                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days and how far from\nits line it must be, or that the topic holds too few sessions to judge.\nWithout a line, also the goal to start one from.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -392869,7 +392869,10 @@
                 "judged",
                 "units",
                 "needed",
-                "days"
+                "days",
+                "judged_from",
+                "line",
+                "margin"
             ],
             "type": "object",
             "properties": {
@@ -392888,6 +392891,22 @@
                 "days": {
                     "title": "Days",
                     "type": "integer"
+                },
+                "judged_from": {
+                    "title": "Judged from",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "margin": {
+                    "title": "Margin",
+                    "type": "number",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -393153,7 +393172,9 @@
         "TopicAlertNow": {
             "required": [
                 "value",
-                "level"
+                "level",
+                "goal",
+                "behind"
             ],
             "type": "object",
             "properties": {
@@ -393164,6 +393185,16 @@
                 },
                 "level": {
                     "$ref": "#/definitions/TopicAlertLevel"
+                },
+                "goal": {
+                    "title": "Goal",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "behind": {
+                    "title": "Behind",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -403340,6 +403371,8 @@
                 "run_id",
                 "answers_id",
                 "shared",
+                "answers",
+                "issues",
                 "made_by",
                 "created_at"
             ],
@@ -403378,6 +403411,17 @@
                 "shared": {
                     "title": "Shared",
                     "type": "boolean"
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "integer"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "made_by": {
                     "$ref": "#/definitions/TopicMaker"
@@ -403443,7 +403487,8 @@
         "TopicLoopEpoch": {
             "required": [
                 "state",
-                "fix_run_id"
+                "fix_run_id",
+                "import_id"
             ],
             "type": "object",
             "properties": {
@@ -403462,6 +403507,11 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "import_id": {
+                    "title": "Import id",
+                    "type": "string",
+                    "format": "uuid"
                 }
             },
             "x-nullable": true
@@ -403547,11 +403597,44 @@
                 }
             }
         },
+        "TopicLoopShared": {
+            "required": [
+                "environment_id",
+                "environment_name",
+                "session_ids",
+                "tests"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "tests": {
+                    "title": "Tests",
+                    "type": "integer"
+                }
+            }
+        },
         "TopicLoop": {
             "required": [
                 "eval",
                 "dataset",
-                "tests"
+                "tests",
+                "shared"
             ],
             "type": "object",
             "properties": {
@@ -403565,6 +403648,12 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/TopicLoopTests"
+                    }
+                },
+                "shared": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicLoopShared"
                     }
                 }
             }

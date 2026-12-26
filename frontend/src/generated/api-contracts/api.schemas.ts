@@ -84986,6 +84986,10 @@ export interface TopicAlertLevelApi {
   units: number;
   needed: number;
   days: number;
+  /** @minLength 1 */
+  judged_from: string;
+  line: number;
+  margin: number;
 }
 
 export interface TopicMakerApi {
@@ -85074,6 +85078,8 @@ export interface TopicAlertResponseApi {
 export interface TopicAlertNowApi {
   value: number;
   level: TopicAlertLevelApi;
+  goal: number;
+  behind: boolean;
 }
 
 export interface TopicAlertNowResponseApi {
@@ -88797,6 +88803,8 @@ export interface TopicLoopEvalApi {
   run_id: string;
   answers_id: string;
   shared: boolean;
+  answers: number;
+  issues: string[];
   made_by: TopicMakerApi;
   created_at: string;
 }
@@ -88826,6 +88834,7 @@ export const TopicLoopEpochApiState = {
 export interface TopicLoopEpochApi {
   state: TopicLoopEpochApiState;
   fix_run_id: string;
+  import_id: string;
 }
 
 export interface TopicLoopTestsApi {
@@ -88845,10 +88854,19 @@ export interface TopicLoopTestsApi {
   created_at: string;
 }
 
+export interface TopicLoopSharedApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  session_ids: string[];
+  tests: number;
+}
+
 export interface TopicLoopApi {
   eval: TopicLoopEvalApi;
   dataset: TopicLoopDatasetApi;
   tests: TopicLoopTestsApi[];
+  shared: TopicLoopSharedApi[];
 }
 
 export interface TopicLoopResponseApi {
