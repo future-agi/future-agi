@@ -123,7 +123,8 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	}
 
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
-	if p.SelectsKeyPolicies(rc) && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest == nil && rc.PassThrough != nil {
+	selectsKeyPolicies := p.SelectsKeyPolicies(rc)
+	if selectsKeyPolicies && rc.Request == nil && rc.GuardrailRequest == nil && rc.SelectedGuardrailRequest == nil && rc.PassThrough != nil {
 		if req, reason := rc.PassThrough.ChatRequest(ctx); reason != "" {
 			rc.GuardrailInputUnsupported = reason
 		} else if req != nil {
@@ -134,7 +135,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		}
 	}
 	preserveSelectedProjection(rc, StagePre)
-	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
+	wasComplete := selectsKeyPolicies && rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 	// With no view of the body every check below would run on nil and several
 	// pass it. When a block check applies, refuse as key policies do instead.
 	if rc.GuardrailInputUnsupported != "" && rc.Request == nil && rc.GuardrailRequest == nil && rc.PassThrough == nil && p.BlocksPreStage(rc) {
@@ -683,7 +684,7 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 	}
 
 	preserveSelectedProjection(rc, StagePost)
-	wasComplete := rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
+	wasComplete := p.SelectsKeyPolicies(rc) && rc.Inspection.IsComplete(models.InspectionOutput, inspectionPayload(rc, StagePost))
 
 	// The checks on the answer that read the request share what they read
 	// in its tool calls' arguments (argumentsCache).

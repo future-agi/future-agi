@@ -33,6 +33,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 	resolved := p.keyPoliciesForInvocation(ctx, orgID, keyID, cfg)
 	cfg = resolved.config
 	rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))
+	if len(resolved.policies) == 0 {
+		return pipeline.ResultContinue()
+	}
 	if rc.Inspection.IsDecided(inspectionStage(stage), inspectionPayload(rc, stage)) {
 		return pipeline.ResultContinue()
 	}
@@ -61,7 +64,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if !monitor && parseAction(c.check.Action) == ActionBlock {
 				rc.Inspection.Require(inspectionStage(stage))
 			}
-			if notApplicable, _, _ := inspectionCapability(rc, stage, true); notApplicable {
+			if inspectionStageNotApplicable(rc, stage) {
 				continue
 			}
 			c.action = orgCheckAction(c.check, c.g)
@@ -171,7 +174,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
-		refreshInspection(rc, stage, wasComplete)
+		if writesWire || len(result.Triggered) > 0 {
+			refreshInspection(rc, stage, wasComplete)
+		}
 	}
 	if ranChecks && wasComplete {
 		rc.Inspection.SetPolicyRevision(inspectionStage(stage), selectedTextPolicyRevision(resolved, rc, stage))

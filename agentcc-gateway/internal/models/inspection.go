@@ -169,6 +169,33 @@ func (s *InspectionState) Complete(stage InspectionStage, payload any) {
 	r.digest, r.complete = s.fingerprint(stage, payload)
 }
 
+// RefreshComplete re-attests shape completeness in a single fingerprint pass.
+// When the payload still matches the current complete receipt, any existing
+// decision is preserved; otherwise the receipt is updated and the decision is
+// cleared so the rewritten payload must be decided again.
+func (s *InspectionState) RefreshComplete(stage InspectionStage, payload any) {
+	if s == nil || stage > InspectionOutput {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := &s.receipts[stage]
+	if s.support(stage) != InspectionSupported {
+		r.decided = false
+		r.complete = false
+		r.payload = payload
+		return
+	}
+	digest, ok := s.fingerprint(stage, payload)
+	if r.complete && ok && digest == r.digest {
+		return
+	}
+	r.decided = false
+	r.payload = payload
+	r.digest = digest
+	r.complete = ok
+}
+
 func (s *InspectionState) complete(stage InspectionStage, payload any) bool {
 	r := &s.receipts[stage]
 	if !r.complete || s.support(stage) != InspectionSupported {
