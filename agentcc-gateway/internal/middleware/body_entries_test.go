@@ -236,8 +236,22 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 		"input parts":      {"/v1/responses", `{"model":"m","input":[{"role":"user","content":[`, `{"type":"input_text","text":"a"}`, `]}]}`, responses},
 		"native messages":  {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[`, `{"role":"user","content":"a"}`, `]}`, messages},
 		"native content":   {"/v1/messages", `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[`, `{"type":"text","text":"a"}`, `]}]}`, messages},
-		"another field":    {"/v1/chat/completions", `{"messages":[],"a":[`, `{"b":1}`, `]}`, into(new(map[string]any))},
-		"parts":            {GenAIRoot, `{"contents":[{"role":"user","parts":[`, `{"text":"a"}`, `]}]}`, google},
+		"token count":      {"/v1/count_tokens", `{"model":"m","messages":[`, `{}`, `]}`, into(new(models.CountTokensRequest))},
+		"native token count": {"/v1/messages/count_tokens", `{"model":"m","messages":[`, `{"role":"user","content":"a"}`, `]}`, func(body []byte) (any, error) {
+			return asChat(requestview.AnthropicCountTokens(body))
+		}},
+		"documents": {"/v1/rerank", `{"query":"q","documents":[`, `"a"`, `]}`, func(body []byte) (any, error) {
+			var req models.RerankRequest
+			if err := json.Unmarshal(body, &req); err != nil {
+				return nil, err
+			}
+			return asChat(requestview.Rerank(&req))
+		}},
+		"parts to count": {GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a"}`, `]}]}`, func(body []byte) (any, error) {
+			return asChat(requestview.GeminiCountTokens(body, "m"))
+		}},
+		"another field": {"/v1/chat/completions", `{"messages":[],"a":[`, `{"b":1}`, `]}`, into(new(map[string]any))},
+		"parts":         {GenAIRoot, `{"contents":[{"role":"user","parts":[`, `{"text":"a"}`, `]}]}`, google},
 	} {
 		t.Run(name, func(t *testing.T) {
 			const entries = 20_000
@@ -260,9 +274,9 @@ func TestEntriesCountForWhatTheyKeep(t *testing.T) {
 	}
 }
 
-// What a content part needs while a check reads or rewrites it was measured on the whole
+// What an entry needs while a check reads or rewrites it was measured on the whole
 // gateway, on top of plannedPerByte for its text.
-func TestAContentPartCountsForWhatItsCheckNeeds(t *testing.T) {
+func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 	for _, c := range []struct {
 		route, before, part, after string
 		checks                     CallerChecks
@@ -271,11 +285,109 @@ func TestAContentPartCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/chat/completions", `{"messages":[{"content":[`, `{"type":"text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 422},
 		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a"}`, `]}]}`, ReadingChecks, 381},
 		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 942},
+		{"/v1/count_tokens", `{"messages":[`, `{}`, `]}`, NoChecks, 532},
+		{"/v1/count_tokens", `{"messages":[{"tool_calls":[`, `{}`, `]}]}`, NoChecks, 126},
+		{"/v1/messages/count_tokens", `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 707},
+		{"/v1/messages/count_tokens", `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, RewritingChecks, 1345},
+		{"/v1/messages/count_tokens", `{"messages":[{"role":"user","content":[`, `{"type":"text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 713},
+		{"/v1/messages/count_tokens", `{"system":[`, `{"type":"text","text":"a@b.co"}`, `]}`, RewritingChecks, 598},
+		{"/v1/messages/count_tokens", `{"tools":[`, `{"name":"a"}`, `]}`, ReadingChecks, 480},
+		{"/v1/rerank", `{"documents":[`, `"a"`, `]}`, ReadingChecks, 409},
+		{"/v1/rerank", `{"documents":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
+		{"/v1/search", `{"query":[`, `"a"`, `]}`, ReadingChecks, 409},
+		{"/v1/search", `{"query":[`, `"a@b.co"`, `]}`, RewritingChecks, 1167},
+		{assistantsAPI, `{"query":[`, `"a@b.co"`, `]}`, ReadingChecks, 703},
+		{assistantsAPI, `{"query":[`, `"a@b.co"`, `]}`, RewritingChecks, 1302},
+		{assistantsAPI, `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, ReadingChecks, 705},
+		{assistantsAPI, `{"additional_messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, RewritingChecks, 1387},
+		{assistantsAPI, `{"messages":[{"role":"user","content":[`, `{"type":"text","text":"a@b.co"}`, `]}]}`, RewritingChecks, 720},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, ReadingChecks, 633},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, RewritingChecks, 1299},
+		{assistantsAPI, `{"tools":[`, `{"type":"function","function":{"name":"a"}}`, `]}`, RewritingChecks, 398},
+		// A limit of tokens per minute reads these without a check.
+		{"/v1/messages", `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 936},
+		{"/v1/responses", `{"input":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 663},
+		{"/v1/responses", `{"input":[{"content":[`, `{"type":"input_text","text":"a@b.co"}`, `]}]}`, NoChecks, 350},
+		{assistantsAPI, `{"messages":[`, `{"role":"user","content":"a@b.co"}`, `]}`, NoChecks, 674},
+		{assistantsAPI, `{"tool_outputs":[`, `{"tool_call_id":"a","output":"a@b.co"}`, `]}`, NoChecks, 633},
+		{assistantsAPI, `{"query":[`, `"a"`, `]}`, NoChecks, 693},
+		// A part of a type that the gateway does not know can have a list of texts.
+		{"/v1/messages", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, RewritingChecks, 430},
+		{"/v1/messages/count_tokens", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, NoChecks, 388},
+		{"/v1/responses", `{"input":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 451},
+		{assistantsAPI, `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 415},
+		// null is an empty text there.
+		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
+		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, NoChecks, 444},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, ReadingChecks, 455},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"text":"a@b.co"}`, `]}]}`, RewritingChecks, 853},
+		{GenAIRoot, `{"contents":[`, `{"role":"user","parts":[{"text":"a@b.co"}]}`, `]}`, NoChecks, 1054},
+		{GenAIRoot, `{"contents":[`, `{"role":"user","parts":[{"text":"a@b.co"}]}`, `]}`, RewritingChecks, 1940},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"name":"a"}`, `]}]}`, ReadingChecks, 653},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"name":"a"}`, `]}]}`, RewritingChecks, 815},
+		{GenAIRoot, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, ReadingChecks, 511},
+		{GenAIRoot, `{"content":{"parts":[`, `{"text":"a@b.co"}`, `]}}`, RewritingChecks, 776},
 	} {
 		const parts = 1000
 		body := c.before + strings.Repeat(c.part+",", parts-1) + c.part + c.after
 		if memory, _, _, _ := countEntries(entryLists[c.route], []byte(body)).memory(c.checks); memory/parts < c.need {
-			t.Errorf("%s with check %d: a part counts for %d bytes, and needs %d", c.route, c.checks, memory/parts, c.need)
+			t.Errorf("%s with check %d: an entry counts for %d bytes, and needs %d", c.route, c.checks, memory/parts, c.need)
+		}
+	}
+}
+
+// A decoder makes room for every entry of a list, whatever type it has.
+func TestAnEntryOfTheWrongTypeCounts(t *testing.T) {
+	const entries = 1000
+	for route, lists := range entryLists {
+		for _, l := range lists {
+			for _, checks := range []CallerChecks{NoChecks, ReadingChecks, RewritingChecks} {
+				other := 2 * max(l.object[checks], l.str[checks], l.number[checks])
+				for entry, own := range map[string]int64{`1`: l.number[checks], `true`: l.number[checks], `""`: l.str[checks]} {
+					if own == 0 {
+						own = other
+					}
+					body := `{"` + l.name + `":[` + strings.Repeat(entry+",", entries-1) + entry + `]}`
+					if memory, _, _, _ := countEntries(lists, []byte(body)).memory(checks); memory < entries*own {
+						t.Errorf("%s, %s in %q with check %d counts for %d bytes, want %d", route, entry, l.name, checks, memory/entries, own)
+					}
+				}
+			}
+		}
+	}
+	var messages []models.Message
+	before := liveHeap()
+	if err := json.Unmarshal([]byte(`[`+strings.Repeat(`1,`, entries-1)+`1]`), &messages); err == nil {
+		t.Fatal("numbers are messages")
+	}
+	kept := (liveHeap() - before) / entries
+	runtime.KeepAlive(messages)
+	if counted := 2 * chatLists[0].object[NoChecks]; kept < 200 || kept > counted {
+		t.Errorf("a number in a list of messages keeps %d bytes, want what a message keeps, and at most %d", kept, counted)
+	}
+}
+
+func TestOnlyRoutesWithAKeyHaveEntryLists(t *testing.T) {
+	for path, want := range map[string]string{
+		"/v1/chat/completions":                     "/v1/chat/completions",
+		"/v1/search":                               "/v1/search",
+		"/v1beta/models/m:generateContent":         GenAIRoot,
+		"/v1beta/models/p/m:streamGenerateContent": GenAIRoot,
+		"/v1beta/models/m:CountTokens":             GenAIRoot,
+		"/v1beta/models/m:embedContent":            GenAIRoot,
+		"/v1beta/models/m":                         "",
+		"/v1beta":                                  "",
+		"/v1beta:countTokens":                      "",
+		"/v1/models":                               "",
+		"/v1/threads":                              assistantsAPI,
+		"/v1/threads/t/runs":                       assistantsAPI,
+		"/v1/vector_stores/v/search":               assistantsAPI,
+		"/v1/assistants":                           assistantsAPI,
+		"/v1/threadsy":                             "",
+	} {
+		if got := EntryLists(path); got != want {
+			t.Errorf("EntryLists(%q) = %q, want %q", path, got, want)
 		}
 	}
 }

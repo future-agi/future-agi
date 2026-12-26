@@ -31,7 +31,8 @@ type CapabilityFlags struct {
 // Returns ("", true) if OK, or (reason, false) if a capability is missing.
 func (c *CapabilityFlags) ValidateRequest(req *models.ChatCompletionRequest) (string, bool) {
 	// Check tool/function calling.
-	if len(req.Tools) > 0 && !c.FunctionCalling && !c.FunctionCallingUnstated {
+	offered, _ := req.OfferedTools()
+	if len(offered) > 0 && !c.FunctionCalling && !c.FunctionCallingUnstated {
 		return "model does not support function calling / tools", false
 	}
 

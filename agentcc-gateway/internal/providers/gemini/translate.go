@@ -504,12 +504,14 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	model := resolveModelName(req.Model)
 
+	messages := models.NormalizeLegacyFunctionCalls(req.Messages)
+
 	// Map each tool_call id -> its function name from the assistant turns. A
 	// tool-result message may omit `name` (the OpenAI spec only requires
 	// tool_call_id), yet Gemini still needs functionResponse.Name to match the
 	// originating functionCall.Name. Hence the established id->name fallback.
 	toolCallNames := make(map[string]string)
-	for _, msg := range req.Messages {
+	for _, msg := range messages {
 		for _, tc := range msg.ToolCalls {
 			if tc.ID != "" {
 				toolCallNames[tc.ID] = tc.Function.Name
@@ -522,7 +524,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// on the system prefix.
 	var systemParts []geminiPart
 	leadingSystem := true
-	for _, msg := range req.Messages {
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			if leadingSystem {
 				text := extractTextContent(msg.Content)

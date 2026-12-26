@@ -2,9 +2,10 @@ import React from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "@mui/material/styles";
+import { enqueueSnackbar } from "notistack";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import AccountPoolsPanel from "./AccountPoolsPanel";
@@ -387,10 +388,22 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     // Disconnect via DS ConfirmDialog
     await userEvent.click(screen.getByTestId("pool-remove-btn-a1"));
     const confirmBtn = await screen.findByTestId("confirm-remove-account-btn");
+    // It says what happens here, and that the provider is not asked.
+    expect(
+      screen.getByText(
+        /Its stored sign-in is removed here\. To end it at the provider too, remove this app's access in your account settings there\./,
+      ),
+    ).toBeInTheDocument();
     await userEvent.click(confirmBtn);
     expect(api.delete).toHaveBeenCalledWith(
       "/agentcc/account-pools/a1",
       expect.anything(),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Subscription disconnected. Its stored sign-in was removed here.",
+        { variant: "success" },
+      ),
     );
   });
 

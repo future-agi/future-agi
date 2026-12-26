@@ -65,6 +65,13 @@ type BillingState struct {
 	// UnansweredMicros is what that attempt is charged when it is sent and its
 	// usage is never known. nil when its hold is the charge.
 	UnansweredMicros *int64
+	// LastAddPending tracks the most recent ReserveAdd delta so startAttempt
+	// can give that hold back if the fallback hop is skipped before dispatch.
+	LastAddPending          bool
+	LastAddMicros           int64
+	LastAddPrevExcessMicros int64
+	LastAddPrevAttemptHold  int64
+	LastAddPrevUnanswered   *int64
 	// OutputLimit is the output limit the gateway chose for a request that
 	// sets none: the attempt's hold was taken for it, and the dispatch sends
 	// it. It is never written into rc.Request, whose limits are the caller's.

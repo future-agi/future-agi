@@ -1,14 +1,15 @@
 """Billing Temporal activities and schedules.
 
-Schedules: budget catch-up (15 min), monthly closing (``0 0 1 * *``),
-and hourly scoped-credit refill sweep (Startup Plan & custom contracts).
+Schedules: budget catch-up (15 min), the check that usage is being counted (5 min),
+monthly closing (``0 0 1 * *``), and hourly scoped-credit refill sweep (Startup Plan
+& custom contracts).
 Cloud deployments also register declarative schedules returned by
 ``ee.cloud.temporal.get_schedules()`` (e.g. ``ScopedCreditRefillWorkflow``,
 ``ContractInvoicingWorkflow``).
 Dunning is owned by Stripe Revenue Recovery — no scheduled checks here.
 Meter events fire at invoice-close inside the monthly closing activity —
 no hourly catch-up. The usage consumer is a separate long-lived
-workflow, not a schedule.
+workflow, not a schedule; ``usage-counting-check`` starts it again when it has ended.
 """
 
 from collections.abc import Mapping
@@ -110,6 +111,15 @@ def evaluate_budgets_catchup_activity():
     return {"evaluated": evaluated, "period": period}
 
 
+@temporal_activity(time_limit=120, queue="tasks_s", max_retries=0)
+def check_usage_counting_activity():
+    """Start the usage consumer again when it has ended, and raise the alarm when
+    usage waits to be counted. Not retried: the next look comes in five minutes."""
+    from ee.usage.services.usage_counting_check import check_usage_counting
+
+    return check_usage_counting()
+
+
 @temporal_activity(time_limit=1800, queue="default")
 def refill_monthly_scoped_credits_activity():
     """Refill all due active scoped credit grants idempotently (hourly sweep).
@@ -190,6 +200,17 @@ BILLING_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=900,
         queue="default",
         description="Evaluate budgets missed by consumer (every 15 min)",
+    ),
+    ScheduleConfig(
+        schedule_id="usage-counting-check",
+        activity_name="check_usage_counting_activity",
+        interval_seconds=300,
+        # Not the queue of the usage consumer: see usage_counting_check.py.
+        queue="tasks_s",
+        description=(
+            "Check that usage is being counted: start the usage consumer again when "
+            "it has ended, raise the alarm when usage waits (every 5 min)"
+        ),
     ),
     ScheduleConfig(
         schedule_id="scoped-credit-refill-hourly",

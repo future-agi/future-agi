@@ -284,6 +284,9 @@ type legacyState struct {
 	promptArgs   map[string]string
 	prompt       *RegisteredPrompt
 	promptResult *GetPromptResult
+	// listed is the item that an admin opens from the org's lists
+	// (admin_items.go); nil for every other caller.
+	listed *listedItem
 }
 
 // Context is the request's context, cancelled when the client goes away.

@@ -327,8 +327,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -351,7 +351,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -399,7 +399,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
 	reqCopy.Stream = false
@@ -464,7 +464,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	var result *models.ChatCompletionResponse
 	err := p.withReasoningBack(ctx, req, func(ctx context.Context, filled bool) (err error) {
@@ -649,7 +649,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
 		var resp *http.Response
 		err := p.withReasoningBack(ctx, req, func(next context.Context, filled bool) (err error) {
@@ -782,7 +782,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
 	reqCopy.Model = resolveModelName(req.Model)
@@ -840,13 +840,13 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	body, err := json.Marshal(&reqCopy)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("marshaling speech request: %v", err))
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/audio/speech"), bytes.NewReader(body))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("creating speech request: %v", err))
 	}
 
@@ -857,7 +857,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
@@ -866,7 +866,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -884,7 +884,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	// Wrap the body to release semaphore on close.
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, contentType, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, contentType, nil
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -904,7 +904,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	// Build multipart form.
 	var buf bytes.Buffer
@@ -987,7 +987,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
@@ -1029,7 +1029,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/responses"), bytes.NewReader(reqBody))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal(fmt.Sprintf("creating streaming responses request: %v", err))
 	}
 
@@ -1041,7 +1041,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 
 	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming responses request timed out")
 		}
@@ -1050,7 +1050,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -1062,7 +1062,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		return nil, resp.StatusCode, p.parseError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
 // CreateTranslation sends an audio translation request (Whisper — translates to English).
@@ -1070,7 +1070,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	// Build multipart form.
 	var buf bytes.Buffer
@@ -1147,7 +1147,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	reqCopy := *req
 	reqCopy.Model = resolveModelName(req.Model)
@@ -1304,7 +1304,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {
@@ -1386,7 +1386,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, nil, requestBuildError("streaming assistants", p.baseURL)
 	}
 
@@ -1399,7 +1399,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 
 	resp, err := p.doStream(httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("streaming assistants request timed out")
 		}
@@ -1408,7 +1408,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024+1))
 		if len(respBody) > 1024*1024 {
 			respBody = []byte(`{"error":{"message":"The provider returned an error whose details are not shown."}}`)
@@ -1420,7 +1420,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		return nil, resp.StatusCode, nil, p.assistantsError(resp.StatusCode, resp.Header.Get("Retry-After"), respBody, p.credential(ctx))
 	}
 
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // ProxyVectorStoresRequest forwards a Vector Stores API request (no OpenAI-Beta header).
@@ -1428,7 +1428,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	upstreamURL := p.endpoint(escapedPath(path))
 	if len(queryParams) > 0 {

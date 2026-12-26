@@ -46,4 +46,12 @@ func TestTheSharedCopyFollowsTheExpiry(t *testing.T) {
 	if shared, _ := save(&past); shared != nil {
 		t.Errorf("an expired key leaves a copy: %+v", shared)
 	}
+	// Limits that the metadata gives are left to the metadata. The operator's go along.
+	key.RateLimitRPM, key.RateLimitTPM = 7, 900
+	for source, rpm := range map[string]int{"sync": 0, "ephemeral": 0, "config": 7} {
+		key.Source = source
+		if shared, _ := save(nil); shared == nil || shared.RateLimitRPM != rpm || shared.RateLimitTPM != rpm/7*900 {
+			t.Errorf("a key of source %q: %+v, want %d requests per minute", source, shared, rpm)
+		}
+	}
 }

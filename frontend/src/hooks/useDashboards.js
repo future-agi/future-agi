@@ -908,13 +908,27 @@ export function useDeleteWidget() {
 export function useReorderWidgets() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ dashboardId, order }) =>
-      axios.post(endpoints.dashboard.widgetReorder(dashboardId), { order }),
+    mutationFn: ({ dashboardId, order, expectedUpdatedAt }) =>
+      axios.post(endpoints.dashboard.widgetReorder(dashboardId), {
+        order,
+        ...(expectedUpdatedAt
+          ? { expected_updated_at: expectedUpdatedAt }
+          : {}),
+      }),
     onSuccess: (_, { dashboardId }) => {
       queryClient.invalidateQueries({
         queryKey: DASHBOARD_KEYS.detail(dashboardId),
       });
       queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+    onError: (error, { dashboardId }) => {
+      const status =
+        error?.response?.status ?? error?.statusCode ?? error?.status;
+      if (status === 409) {
+        queryClient.invalidateQueries({
+          queryKey: DASHBOARD_KEYS.detail(dashboardId),
+        });
+      }
     },
   });
 }

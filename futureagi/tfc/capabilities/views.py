@@ -194,7 +194,7 @@ class CapabilitiesView(APIView):
             if service.get_deployment_flavor() == DeploymentFlavor.CLOUD:
                 return LicenseState.NOT_APPLICABLE
             return LicenseState.MISSING
-        return snapshot.state
+        return snapshot.live_state()
 
     def _get_license_details(self) -> dict | None:
         snapshot = service.get_license_snapshot()
@@ -215,7 +215,7 @@ class CapabilitiesView(APIView):
             if snapshot.grace_ends_at
             else None,
             "features_count": len(snapshot.features),
-            "state": snapshot.state.value,
+            "state": snapshot.live_state().value,
         }
 
     def _get_instance_id(self) -> str | None:

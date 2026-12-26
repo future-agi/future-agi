@@ -4830,8 +4830,8 @@ def _user_aggregate_source_sql(
     eval_cte = ""
     eval_join = ""
     eval_columns = (
-        "coalesce(ue.bool_eval_pass_rate, 0) AS bool_eval_pass_rate,\n"
-        "            coalesce(ue.avg_output_float, 0) AS avg_output_float"
+        "ue.bool_eval_pass_rate AS bool_eval_pass_rate,\n"
+        "            ue.avg_output_float AS avg_output_float"
     )
     if needs_eval:
         # The logger has no project_id. Match UsersListManager._read_evals /

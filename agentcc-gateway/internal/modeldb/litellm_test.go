@@ -490,3 +490,25 @@ func TestBundledModels_SafetyClassifiersMappedToModeration(t *testing.T) {
 		}
 	}
 }
+
+// The Realtime API's models are priced as before and are no chat models.
+func TestRealtimeModelsHaveAModeOfTheirOwn(t *testing.T) {
+	db := New(BundledModels, nil)
+	for _, name := range []string{"gpt-realtime-2.1", "gpt-realtime-mini", "azure/gpt-realtime", "gpt-4o-mini-realtime-preview",
+		"gpt-4o-realtime-preview-2024-10-01"} { // the table calls the last one chat
+		info, ok := db.Get(name)
+		if !ok || info.Mode != ModeRealtime || info.Pricing.InputPerToken <= 0 || !info.Capabilities.Streaming {
+			t.Errorf("%s: %+v, %t", name, info, ok)
+		}
+	}
+	for _, name := range []string{"gpt-4o", "gpt-6-luna"} {
+		if info, ok := db.Get(name); !ok || info.Mode != ModeChat {
+			t.Errorf("%s: %+v, %t", name, info, ok)
+		}
+	}
+	for _, key := range []string{"acme-realtime-support", "gpt-6-luna-realtime"} {
+		if isRealtimeAPIModel(key) {
+			t.Errorf("%s", key)
+		}
+	}
+}

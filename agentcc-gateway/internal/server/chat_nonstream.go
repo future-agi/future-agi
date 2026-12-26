@@ -63,6 +63,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	// The request's fallback plan, as admission judged it: resolved on the
 	// route routing fixed (fallback_plan.go).
 	modelChain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+	h.allowPassingOver(rc, orgCfg, effectiveFailover, modelChain)
 
 	originalModel := rc.Request.Model
 	orgID := rc.Metadata["org_id"]
@@ -133,7 +134,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		}
 
 		lastErr, skipsBefore := err, rc.SkippedHopCount()
-		for _, fbModel := range modelChain {
+		for fbModel := range fallbackTries(rc, modelChain) {
 			excluded := make(map[string]bool)
 			for ctx.Err() == nil {
 				fbProvider, fbProviderID, resolvedModel, ok := h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fbModel, excluded)
@@ -180,6 +181,9 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					rc.Metadata["fallback_model"] = resolvedModel
 					completeOutputInspection(rc)
 					return nil
+				}
+				if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+					return refusal
 				}
 				if isGatewayToolRequestError(fbCallErr) {
 					return fbCallErr
@@ -253,6 +257,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
 		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
+	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
+		return nil, err
+	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
 		// First reject plugin/caller additions; then qualify the exact payload
@@ -283,7 +290,14 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var sent dispatchTrace
 	started := time.Now()
 	markScheduledDispatch(ctx)
-	resp, err := h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
+	var resp *models.ChatCompletionResponse
+	var err error
+	known := h.passedOver(rc)
+	if known != nil {
+		err = known
+	} else {
+		resp, err = h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, rc.Request)
+	}
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
 			recordScheduledToolRefusal(ctx, err)
@@ -293,8 +307,16 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// This attempt's outcome and latency, once, for routing and health: on
 	// the request's context, so a client that left counts toward nothing,
 	// and only for the operator's own instance (recordProviderOutcome).
-	h.recordProviderOutcome(ctx, p, time.Since(started), err)
-	stampProvider(err, providerID)
+	stampProvider(rc, err, providerID)
+	if known == nil {
+		h.recordProviderOutcome(ctx, p, time.Since(started), err)
+		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
+	}
+	if err == nil {
+		if err = heldBackInput(rc); err != nil {
+			resp = nil
+		}
+	}
 	// Record the outcome before post-plugins finalize admission accounting.
 	if attemptCtx.Err() == context.DeadlineExceeded {
 		rc.Flags.Timeout = true
@@ -456,6 +478,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		ctx, release := withRequestDeadline(ctx, rc) // a retry backoff ends at the request deadline
 		defer release()
 		h.planHedge(rc, orgCfg)
+		h.allowPassingOver(rc, orgCfg, effective, h.effectiveFallbackPlan(rc, rc.FallbackRoute()))
 		hops := newFailoverHops(rc, of)
 		schedAttempted := false
 		// One attempt on p, the instance providerID names (targetID is the
@@ -573,7 +596,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			}
 
 			lastErr, skipsBefore := err, rc.SkippedHopCount()
-			for _, fbModel := range modelChain {
+			for fbModel := range fallbackTries(rc, modelChain) {
 				excluded := make(map[string]bool)
 				for ctx.Err() == nil {
 					// Resolve and admit the fallback model: org providers first, then
@@ -620,6 +643,9 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Metadata["fallback_model"] = resolvedModel
 						completeOutputInspection(rc)
 						return nil
+					}
+					if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
+						return refusal
 					}
 					if isGatewayToolRequestError(fbCallErr) {
 						return fbCallErr
