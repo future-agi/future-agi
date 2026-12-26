@@ -416,7 +416,74 @@ def test_volume_below_is_judged_on_enough_days_or_not_at_all(
     assert fired(watch) == (1 if value is not None else 0)
 
 
+@pytest.mark.parametrize(
+    "kind, measure, threshold, was, value, good",
+    [
+        ("measure_above", "resolution_rate", 0.55, "below", 0.61, True),
+        ("measure_above", "ended_badly", 0.55, "below", 0.61, False),
+        ("measure_below", "resolution_rate", 0.85, None, 0.61, False),
+    ],
+)
+def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
+    observe_project,
+    monkeypatch,
+    settings,
+    mailoutbox,
+    kind,
+    measure,
+    threshold,
+    was,
+    value,
+    good,
+):
+    settings.APP_URL = "app.example.test"
+    settings.APP_BASE_URL = "https://app.example.test"
+    slack = []
+    monkeypatch.setattr(
+        monitor_utils, "post_webhook", lambda url, json, **_: slack.append(json)
+    )
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=value)
+    logs = [{"state": was, "value": 0.5, "at": NOW.isoformat()}] if was else []
+    watch = monitor_for(observe_project, refunds, kind, threshold, logs=logs)
+    watch.filters = {**watch.filters, "measure": measure}
+    watch.notification_emails = ["owner@example.com"]
+    watch.save()
+
+    run(watch)
+
+    page = (
+        f"https://app.example.test/dashboard/topics/{observe_project.id}"
+        f"/topic/want/{refunds.id}?source=live"
+    )
+    [mail] = mailoutbox
+    [(html, _)] = [part for part in mail.alternatives if part[1] == "text/html"]
+    assert f'href="{page}"' in html
+    assert "Open topic" in html
+    assert "Open monitor" not in html
+    [message] = slack
+    header = message["blocks"][0]["text"]["text"]
+    assert page in message["blocks"][1]["text"]["text"]
+    log = UserAlertMonitorLog.objects.get(alert=watch)
+    if good:
+        said = "Refund status: resolution rate is back above 55%"
+        assert mail.subject == said
+        assert header == f":white_check_mark: {said}"
+        assert "Good news" in html
+        assert log.type == "warning"
+    else:
+        assert mail.subject.startswith("[CRITICAL] Alert Triggered: ")
+        assert header.startswith(":bell: [CRITICAL] Alert Triggered: ")
+        assert "Good news" not in html
+        assert log.type == "critical"
+
+
 def test_volume_below_names_and_bounds_its_count():
+    assert (
+        alerts.alert_name("volume_below", topic_name="Refusals", threshold=1)
+        == "Topic · Refusals · back under 1 session a day"
+    )
     assert (
         alerts.alert_name(
             "volume_below", topic_name="Tool failed", threshold=640, unit_many="calls"

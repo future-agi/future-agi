@@ -182,6 +182,11 @@ def whole(value) -> str:
     return str(int(number)) if number == int(number) else f"{number:g}"
 
 
+def count_line(threshold, one: str, many: str) -> str:
+    """ "640 sessions a day", "1 session a day"."""
+    return f"{whole(threshold)} {one if float(threshold) == 1 else many} a day"
+
+
 def unit_words(project, config=None) -> tuple[str, str]:
     """(one, many): session/sessions, call/calls for voice, run/runs for any
     other trace project (CONTRACT C2)."""
@@ -221,6 +226,7 @@ def alert_name(
     threshold=0,
     lens_label="",
     unit_many="sessions",
+    unit_one="session",
 ) -> str:
     """The alert's name in Observe › Alerts."""
     label = measure_label(measure).lower()
@@ -235,7 +241,7 @@ def alert_name(
     if kind == "volume_jump":
         return f"{where} · {unit_many} up {whole(threshold)}% in a day"
     if kind == "volume_below":
-        return f"{where} · back under {whole(threshold)} {unit_many} a day"
+        return f"{where} · back under {count_line(threshold, unit_one, unit_many)}"
     if kind == "measure_drop_points":
         return f"{where} · {label} drops {round(float(threshold) * 100)} points"
     return f"Topics · new topic in {lens_label or 'this grouping'}"
@@ -903,7 +909,8 @@ def _under_since(previous: dict | None, now) -> datetime | None:
 
 
 def _topic_url(project_id, lens, topic_id=None) -> str:
-    base = (getattr(settings, "APP_URL", "") or "").rstrip("/")
+    # Read outside the app: APP_URL is a host without a scheme.
+    base = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
     if topic_id:
         return (
             f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
@@ -911,21 +918,34 @@ def _topic_url(project_id, lens, topic_id=None) -> str:
     return f"{base}/dashboard/topics/{project_id}?lens={lens}"
 
 
-def _fire(monitor, message, *, now, window_start, value, threshold) -> None:
-    """Writes the alert log and sends it. Never raises after a send: the
-    task retries on an error and would fire the alert twice."""
+def _fire(
+    monitor, message, *, link, now, window_start, value, threshold, good=""
+) -> None:
+    """Writes the alert log and sends it with the ``link`` its message ends in.
+    ``good`` is the headline of good news, a topic back at its goal, which is
+    not sent as an alarm. Never raises after a send: the task retries on an
+    error and would fire the alert twice."""
     from tracer.models.monitor import AlertTypeChoices
-    from tracer.utils.monitor import _handle_alert_trigger
+    from tracer.utils.monitor import AlertTold, _handle_alert_trigger
 
+    told = AlertTold(
+        headline=good or monitor.name,
+        url=link,
+        action="Open topic" if monitor.metric else "Open Topics",
+        hint=f"Open {'the topic' if monitor.metric else 'Topics'} to see what is "
+        "behind it, or to change or remove this alert.",
+        good=bool(good),
+    )
     try:
         _handle_alert_trigger(
             monitor,
             message,
-            AlertTypeChoices.CRITICAL,
+            AlertTypeChoices.WARNING if good else AlertTypeChoices.CRITICAL,
             time_window_start=window_start,
             now=now,
             current_value=value,
             threshold_value=threshold,
+            told=told,
         )
     except Exception:  # noqa: BLE001 - a raise here would retry the task and send twice
         logger.exception("topic_alert_send_failed", monitor_id=str(monitor.id))
@@ -1046,6 +1066,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             return None
         window_start = now - span
         over = span_words(span)
+        higher = above_word(measure_id) == "back above"
+        good = ""
         # A level against a fixed line, not a step against the days before:
         # a change marked as expected does not mute it (the drop alert and
         # Observe's percentage-change eval monitors skip the step).
@@ -1062,29 +1084,32 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
                 f"{over} (alert below {fmt_value(measure_id, threshold)}). "
                 f"{n:,} {many}.\n{link}"
             )
+            if not higher:
+                # Fewer of what is better lower: the way back, no drop.
+                line_words = fmt_value(measure_id, threshold)
+                good = f"{where}: {label} is back below {line_words}"
         else:
             state = "above" if value > threshold else "below"
             previous = _last_state(monitor.logs)
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
             if not (previous and previous.get("state") == "below" and state == "above"):
                 return None
-            crossed = (
-                "is back above"
-                if above_word(measure_id) == "back above"
-                else "rose above"
-            )
+            crossed = "is back above" if higher else "rose above"
+            headline = f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)}"
+            good = headline if higher else ""
             message = (
-                f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)} "
-                f"at {fmt_value(measure_id, value)} over the last {over}. "
+                f"{headline} at {fmt_value(measure_id, value)} over the last {over}. "
                 f"{n:,} {many}.\n{link}"
             )
         return _fire(
             monitor,
             message,
+            link=link,
             now=now,
             window_start=window_start,
             value=value,
             threshold=threshold,
+            good=good,
         )
 
     if kind == "measure_drop_points":
@@ -1112,6 +1137,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         return _fire(
             monitor,
             message,
+            link=link,
             now=now,
             window_start=window_start,
             value=drop,
@@ -1138,18 +1164,20 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             return None
         quiet = growth.all_words(line / threshold - 1, many) if threshold else ""
         beside = f", {quiet}" if line <= threshold * (1 - growth.ALL_MOVED) else ""
+        good = f"{where} is back under {count_line(threshold, one, many)}"
         message = (
-            f"{where} is back under {whole(threshold)} "
-            f"{one if threshold == 1 else many} a day: {count_words(value)} a day "
+            f"{good}: {count_words(value)} a day "
             f"over the last {span_words(span)}{beside}.\n{link}"
         )
         return _fire(
             monitor,
             message,
+            link=link,
             now=now,
             window_start=now - span,
             value=round(value, 2),
             threshold=threshold,
+            good=good,
         )
 
     if kind == "volume_jump":
@@ -1173,6 +1201,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         return _fire(
             monitor,
             message,
+            link=link,
             now=now,
             window_start=window_start,
             value=up,
@@ -1209,6 +1238,7 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     return _fire(
         monitor,
         message,
+        link=link,
         now=now,
         window_start=cursor,
         value=float(len(names)),
