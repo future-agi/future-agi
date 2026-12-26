@@ -22,6 +22,7 @@ const (
 type Descriptor struct {
 	id         ToolID
 	policyName string
+	group      string
 	kind       Kind
 }
 type Snapshot struct {
@@ -29,6 +30,7 @@ type Snapshot struct {
 	generation   uint64
 	tools        []Descriptor
 	declarations []*nativeNode
+	named        []Named
 	root         *nativeNode
 }
 type NativeToolRequest interface {
@@ -85,7 +87,11 @@ func (r *NativeRequest) rebuild(body []byte) {
 func (d Descriptor) ID() ToolID         { return d.id }
 func (d Descriptor) PolicyName() string { return d.policyName }
 func (d Descriptor) Kind() Kind         { return d.kind }
-func (s Snapshot) Len() int             { return len(s.tools) }
+
+// Group is the type of a tool that has a name of its own beside it, "" for none: a
+// policy that names the type covers every such tool, as on chat.
+func (d Descriptor) Group() string { return d.group }
+func (s Snapshot) Len() int        { return len(s.tools) }
 func (s Snapshot) Tool(i int) (Descriptor, bool) {
 	if i < 0 || i >= len(s.tools) {
 		return Descriptor{}, false
@@ -183,12 +189,12 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	}
 	wanted := make(map[ToolID]bool, len(keep))
 	for _, id := range keep {
-		if id == 0 || int(id) > len(s.tools) || wanted[id] {
+		if id == 0 || int(id) > len(s.tools)+len(s.named) || wanted[id] {
 			return errNative
 		}
 		wanted[id] = true
 	}
-	if len(wanted) == len(s.tools) {
+	if len(wanted) == len(s.tools)+len(s.named) {
 		return nil
 	}
 	// Without the accepted schema's reference semantics a required declaration
@@ -196,7 +202,10 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	if r.required.Required {
 		return errNative
 	}
-	removed := map[*nativeNode]bool{}
+	removed, replaced := map[*nativeNode]bool{}, map[*nativeNode]string{}
+	if !s.withoutNames(wanted, removed, replaced) {
+		return errNative
+	}
 	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
 	for i, d := range s.tools {
 		if !wanted[d.id] {
@@ -208,11 +217,12 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 			stays.builtins[d.policyName] = true
 		}
 	}
-	if nativeReferences(r.protocol, s.root, stays, r.stored) {
+	// A name that a server's entry loses is no declaration that something refers to.
+	if len(stays.removed) > 0 && nativeReferences(r.protocol, s.root, stays, r.stored) {
 		return errNative
 	}
 	body := r.view.Body()
-	candidate, ok := filterNative(body, s.root, removed)
+	candidate, ok := filterNative(body, s.root, removed, replaced)
 	if !ok || ctx.Err() != nil {
 		return errNative
 	}

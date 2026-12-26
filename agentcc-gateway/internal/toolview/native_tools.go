@@ -7,6 +7,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"io"
+	"strings"
 )
 
 // nativeNode retains private byte spans. It never exposes a payload edit handle.
@@ -99,13 +100,13 @@ func readNative(ctx context.Context, d *json.Decoder, body []byte, depth int) (*
 }
 func (r *NativeRequest) describe(s *Snapshot) error {
 	seen := map[string]bool{}
-	add := func(node *nativeNode, name string, kind Kind) error {
+	add := func(node *nativeNode, name string, kind Kind, group ...string) error {
 		key := string(rune(kind)) + name
 		if name == "" || seen[key] || kind == Unknown {
 			return errNative
 		}
 		seen[key] = true
-		s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: name, kind: kind})
+		s.tools = append(s.tools, Descriptor{id: ToolID(len(s.tools) + 1), policyName: name, group: strings.Join(group, ""), kind: kind})
 		s.declarations = append(s.declarations, node)
 		return nil
 	}
@@ -160,8 +161,20 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 					continue
 				}
 			case models.NativeResponses:
-				if typ == "function" {
+				switch typ {
+				case "function":
 					if tool.field("function") != nil || add(tool, name, Function) != nil {
+						return errNative
+					}
+					continue
+				case "custom": // a tool of the caller's own, with free text for its input
+					if tool.field("custom") != nil || add(tool, name, Function, typ) != nil {
+						return errNative
+					}
+					continue
+				case "mcp": // a server, as in mcp_servers of the Messages API
+					server := tool.field("server_label").str()
+					if server == "" || add(tool, "mcp:"+server, Builtin, typ) != nil {
 						return errNative
 					}
 					continue
@@ -174,6 +187,12 @@ func (r *NativeRequest) describe(s *Snapshot) error {
 				return errNative
 			}
 		}
+	}
+	if r.protocol == models.NativeResponses {
+		if !s.nameOffered() {
+			return errNative
+		}
+		r.nameChosen(s)
 	}
 	if r.protocol == models.NativeMessages {
 		if mcpServers := s.root.field("mcp_servers"); mcpServers != nil && mcpServers.kind != 'n' {
@@ -213,11 +232,16 @@ func nativeList(n *nativeNode, singleton bool) ([]*nativeNode, bool) {
 	return nil, false
 }
 
-func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool) ([]byte, bool) {
+// filterNative is body without the nodes in removed, and with the text in replaced for
+// those that have one.
+func filterNative(body []byte, root *nativeNode, removed map[*nativeNode]bool, replaced map[*nativeNode]string) ([]byte, bool) {
 	var render func(*nativeNode, bool) ([]byte, bool, bool)
 	render = func(n *nativeNode, dropEmpty bool) ([]byte, bool, bool) {
 		if removed[n] {
 			return nil, true, true
+		}
+		if text, ok := replaced[n]; ok {
+			return []byte(text), true, false
 		}
 		if len(n.children) == 0 {
 			return body[n.start:n.end], false, false

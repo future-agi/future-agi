@@ -1251,20 +1251,55 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   that a tool search found, and reasoning with empty fields sent as `null`.
 - A result is refused, as before, when its call is neither in the request nor in that
   response, and so is the result of a call of a tool that the policy takes out.
-- These are still refused, as before: a `conversation`, which only the provider knows;
-  the calls of custom tools and MCP tools and the compaction items of the Responses API;
-  a version of a provider's tool that the gateway does not know; the calls of a
-  provider's tool that the request no longer offers; and a background response that was
-  not read yet. **What to do** there: leave the forbidden tool out of the request.
+- With a tool policy, a request over `/v1/responses` that offered a custom tool (such as
+  `apply_patch` of a coding agent) or an MCP server was refused as a whole. Both are
+  read now, with their calls, the questions whether a server may be called, and the
+  compaction items. On this route a list names a custom tool by its own name or all of
+  them by `custom`, and a server by `mcp:<server_label>` or all of them by `mcp`. On
+  chat, a custom tool and an MCP server go by `custom` and `mcp` only. On
+  `/v1/messages`, a server goes by `mcp:<name>` only.
+- The label of a server is what the caller writes, and the gateway does not look at the
+  address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
+  servers out. A server's own name keeps out only one that is called so.
+- On `/v1/responses`, a denied name that the request gives for a tool of a server does not
+  reach the provider, which calls such tools on its own. `reject` refuses the request with
+  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  left. It takes the name out of `require_approval` too: a `never` filter goes with its
+  last name, and when no filter is left, every call needs approval. The choice of such a
+  tool, and a yes to a call of it, are refused.
+- An entry without `allowed_tools` offers all tools of its server, and the policy does not
+  know which. A denied name does not hold for it, unless `require_approval` names the tool:
+  then `strip` takes the whole entry out.
+- On chat and on `/v1/messages`, the names inside a server's entry are not looked at. Keep
+  the server out there with `mcp` (chat) or `mcp:<name>` (Messages).
+- A yes to a call needs its question, in the request or in the previous response. Where a
+  list denies tools, a yes without it is refused.
+- The calls of a provider's tool or an MCP server that the request no longer offers are
+  no reason to refuse it. The calls of a tool that is taken out are, unless another tool
+  that stays makes such calls too, as with two web search tools.
+- These are still refused, as before, when a tool is taken out: a `conversation`, which
+  only the provider knows; an `item_reference`; a `tool_choice` of the type
+  `allowed_tools`; a `tool_choice` `required` when only a server or a tool of the
+  provider's is left; the call of a function that the request no longer offers; and a
+  background response that was not read yet. A tool of another type, or a version of a
+  provider's tool, that the gateway does not know is refused with any tool policy.
+  **What to do** there: leave the forbidden tool out of the request.
 
-**Who notices:** organizations with a tool policy that takes tools out. **What
-to do:** nothing.
+**Who notices:** organizations with a tool policy. **What to do:** with a list of denied
+tools only, custom tools and MCP servers on `/v1/responses` now reach the provider. Add
+`custom` or `mcp` to the list to keep them out as before. With a list of allowed tools,
+name the custom tools and MCP servers of your agents in it; the others are taken out.
 
 Proof: `TestNativeStripReadsTheResultsOfAnsweredCalls`,
 `TestNativeStripReadsTheCallsOfTheProvidersOwnTools`,
 `TestNativeStripReadsTheCallsOfTheStoredResponse`,
 `TestNativeStripTakesEveryDocumentedFieldOfAResult`,
-`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`.
+`TestNativePolicyContinuesAStoredResponse`, `TestNativePolicyWaitsForAnAnswerOnItsWay`,
+`TestNativeStripReadsWhatACodingAgentKeeps`,
+`TestNativeStripKeepsTheCallsThatAToolThatStaysMakes`,
+`TestPolicyNamesCustomToolsAndMCPServersOfResponses`,
+`TestPolicyDeniesAToolThatTheRequestNamesOnAServer`,
+`TestNativePolicyKeepsADeniedToolOfAServerFromTheProvider`.
 
 ### The action `redact` applies on every route
 
