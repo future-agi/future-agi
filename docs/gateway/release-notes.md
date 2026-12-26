@@ -1438,6 +1438,16 @@ Proof: `TestRawBodyIsFreeWhileTheProviderWorks`,
 **Who notices:** a gateway with many large chat requests at the same time.
 **What to do:** nothing.
 
+### A seed reaches Gemini, Vertex and Cohere
+
+- `seed` of a chat request is now sent to Gemini, Vertex and Cohere. It was left
+  out before. Repeated requests with the same seed can now give the same answer,
+  as far as the provider promises it.
+- A seed that the provider does not take (a negative one for Cohere, one of more
+  than 32 bits for Gemini) is left out, and the answer names `seed_unsupported`.
+- When a provider refuses a request that has a seed, it is sent once more without it,
+  as before, and the answer names `seed_unsupported`.
+
 ### Requests with long lists take less memory
 
 - A request with a long list of messages, tools, tool calls, Responses input
@@ -1688,6 +1698,27 @@ set the failover status codes to 429, 500, 502, 503 and 504. That list does
 not apply to a request that sends its own `models`: such a caller sets
 `on_status_codes` in `x-agentcc-config`. Check the request log for refused
 keys.
+
+### A chat request's effort reaches Claude
+
+- **Some calls cost more than before, some less.** `reasoning_effort` of a chat
+  request is now sent to Claude as `output_config.effort`, directly and on Bedrock.
+  It was left out before, so every call ran at the model's own level. `xhigh` and
+  `max` make longer and dearer answers, `low` and `minimal` shorter and cheaper ones.
+  `high` is what most models do by themselves; Claude Opus 5.5 and Haiku 5.5 run at
+  `medium`, so `high` costs more there.
+- **Who notices:** callers of Claude who set `reasoning_effort`. A request without it
+  is sent as before. `max_tokens` is the limit as before, and the hold of a managed
+  call is taken from it. **What to do:** leave the field out, or set `medium`, where a
+  call should cost no more than today on Opus 5.5 and Haiku 5.5.
+- It goes to the models that have an effort: Opus 4.5 and later, Sonnet 4.6 and
+  later, Haiku 5.5 and later, Fable and Mythos. On Bedrock Opus 4.5 is left out.
+  For another model, for `none`, and for a level that the model does not have,
+  nothing is sent and the answer names `reasoning_effort_unsupported`.
+- On a Bedrock inference profile, a request with a `json_schema` keeps the schema
+  and is not sent the effort; the answer names it.
+- When a provider refuses a request that has an effort, it is sent once more without
+  it, as before, and the answer names `reasoning_effort_unsupported`.
 
 ### A model timeout covers the model named with its provider
 
@@ -10183,14 +10214,16 @@ neither served nor named is dropped, as before.
   request that fires an alert waits for the channels to answer (each one up
   to 10 seconds) before its response is sent.
 - **Chat parameters the Anthropic, Gemini and Bedrock adapters do not send.**
-  A chat request translated for one of these providers loses these fields,
-  with no error or header to say so: on Anthropic and Bedrock, `n`, `seed`,
+  A chat request translated for one of these providers loses these fields, and
+  the answer names them in `x-agentcc-translation-drops` (all but `user`): on
+  Anthropic and Bedrock, `n`, `seed`,
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`,
   `top_logprobs`, `user`, `service_tier`, a `response_format` of type
   `json_object` (only `json_schema` is sent) and a request for extended
-  thinking (`thinking`, `thinking_budget` or `reasoning_effort`); on Gemini,
-  `n`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
-  `logprobs`, `top_logprobs`, `user` and `service_tier` (`json_object`,
+  thinking (`thinking`, `thinking_budget`, and `reasoning_effort` for a model
+  without effort); on Gemini,
+  `n`, `presence_penalty`, `frequency_penalty`, `logit_bias`,
+  `logprobs`, `top_logprobs`, `user` and `service_tier` (`seed`, `json_object`,
   `json_schema`, `thinking_budget` and `reasoning_effort` are sent).
   Requests to OpenAI-format providers carry them as sent
   (`TestR7iChatParametersThisAdapterDoesNotSend` in each of the three

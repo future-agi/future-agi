@@ -29,7 +29,7 @@ func TestR7iChatParametersThisAdapterDoesNotSend(t *testing.T) {
 		ServiceTier:      "flex",
 	}
 	out := r7iTranslated(t, req)
-	for _, field := range []string{"candidateCount", "\"n\"", "seed", "presence", "frequency", "logit", "logprob", "user-r7i-marker", "service_tier", "serviceTier", "flex"} {
+	for _, field := range []string{"candidateCount", "\"n\"", "presence", "frequency", "logit", "logprob", "user-r7i-marker", "service_tier", "serviceTier", "flex"} {
 		if strings.Contains(strings.ToLower(out), strings.ToLower(field)) {
 			t.Errorf("translated request %s carries %s", out, field)
 		}

@@ -56,8 +56,16 @@ type converseRequest struct {
 	InferenceConfig converseInference     `json:"inferenceConfig,omitempty"`
 	ToolConfig      *converseToolConfig   `json:"toolConfig,omitempty"`
 	OutputConfig    *converseOutputConfig `json:"outputConfig,omitempty"`
+	// AdditionalModelRequestFields goes to the model as it is. Claude reads its
+	// effort there:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
+	AdditionalModelRequestFields *converseModelFields `json:"additionalModelRequestFields,omitempty"`
 
 	leftOut []string // of its messages
+}
+
+type converseModelFields struct {
+	OutputConfig *bedrockOutputConfig `json:"output_config,omitempty"`
 }
 
 type converseOutputConfig struct {
@@ -264,6 +272,9 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
 		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
+	}
+	if effort := models.BedrockClaudeEffort(req); effort != "" {
+		cr.AdditionalModelRequestFields = &converseModelFields{OutputConfig: &bedrockOutputConfig{Effort: effort}}
 	}
 
 	if cr.ToolConfig != nil {

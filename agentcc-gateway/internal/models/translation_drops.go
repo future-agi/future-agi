@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 )
@@ -110,9 +111,24 @@ var omittedParams = map[ChatRoute]map[string]bool{
 // someSent holds the settings on a route's list of which the provider takes some
 // values: whether this request's value is sent nevertheless.
 var someSent = map[ChatRoute]map[string]func(*ChatCompletionRequest) bool{
-	RouteMessages: {"json_schema": claudeTakesSchema},
-	RouteMiniMax:  {"json_schema": claudeTakesSchema},
-	RouteCohere:   {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }},
+	RouteMessages: {"json_schema": claudeTakesSchema,
+		"reasoning_effort": func(r *ChatCompletionRequest) bool { return ClaudeEffort(r) != "" }},
+	RouteMiniMax: {"json_schema": claudeTakesSchema},
+	RouteBedrock: {"reasoning_effort": func(r *ChatCompletionRequest) bool { return BedrockClaudeEffort(r) != "" }},
+	RouteCohere:  {"json_schema": func(r *ChatCompletionRequest) bool { return CohereAnswerSchema(r) != nil }, "seed": CohereTakesSeed},
+	RouteGemini:  {"seed": GeminiTakesSeed},
+}
+
+// CohereTakesSeed is false for a negative seed, which Cohere refuses:
+// https://docs.cohere.com/reference/chat
+func CohereTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= 0
+}
+
+// GeminiTakesSeed is false for a seed that is no 32-bit number, which Gemini
+// refuses: https://ai.google.dev/api/generate-content (generationConfig.seed)
+func GeminiTakesSeed(r *ChatCompletionRequest) bool {
+	return !r.AsBefore && r.Seed != nil && *r.Seed >= math.MinInt32 && *r.Seed <= math.MaxInt32
 }
 
 func claudeTakesSchema(r *ChatCompletionRequest) bool { return ClaudeAnswerSchema(r) != nil }

@@ -61,11 +61,17 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	return messages
 }
 
-// AddsParts reports whether req goes out on route with anything in its messages that
-// the gateway used to leave out.
+// AddsParts reports whether req goes out on route with anything in its messages, or a
+// setting, that the gateway used to leave out. A schema has a rule of its own.
 func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
+	before := WithoutAddedParts(req)
+	for name, sent := range someSent[route] {
+		if name != "json_schema" && sent(req) && !sent(before) {
+			return true
+		}
+	}
 	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
-	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, WithoutAddedParts(req)), same)
+	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same)
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini
