@@ -52,21 +52,22 @@
     },
     {
       "image": "futureagi/agentcc-gateway",
-      "budget_mb": 28,
+      "budget_mb": 30,
       "projected_mb": 24.8,
-      "measured_mb": 24.8,
-      "note": "TH-10227 (PR #4085): 9 -> 12 MB for TLS healthcheck probe. Release 2026-12-11 (connector catalog, MCP proxy/OAuth, and guardrail/alerting modules, CI run 48958077494): measured amd64 24.8 MB, arm64 23.0 MB; budget moves 12 -> 28 MB (~10% headroom over amd64)."
+      "measured_mb": 27.6,
+      "note": "TH-10227 (PR #4085): 9 -> 12 MB for TLS healthcheck probe. Release 2026-12-11 (connector catalog, MCP proxy/OAuth, and guardrail/alerting modules, CI run 48958077494): measured amd64 24.8 MB, arm64 23.0 MB; budget moves 12 -> 28 MB (~10% headroom over amd64). Release 2026-12-25 (standalone CI job 160109781761): measured amd64 27.6 MB; budget moves 28 -> 30 MB."
     },
     {
       "image": "futureagi/serving",
       "budget_mb": {
-        "amd64": 520,
-        "arm64": 480
+        "amd64": 620,
+        "arm64": 545
       },
       "projected_mb": {
-        "amd64": 450,
-        "arm64": 400
-      }
+        "amd64": 540,
+        "arm64": 475
+      },
+      "note": "amd64 built from this Dockerfile on 2026-12-25 with torch 2.16.0+cpu: 539.6 MB. arm64 projected, not measured: v1.68.2 (398.1 MB) plus the larger CPU torch wheel (2.6.0 -> 2.16.0: 95.7 -> 175.1 MB). Budget: ~15% headroom. Replace it with the size the next release measures."
     },
     {
       "image": "futureagi/serving",
@@ -74,8 +75,9 @@
       "arches": [
         "amd64"
       ],
-      "budget_mb": 3800,
-      "projected_mb": 3340
+      "budget_mb": 4480,
+      "projected_mb": 3900,
+      "note": "Built from this Dockerfile on 2026-12-25 with TORCH_BACKEND=cu126 (torch 2.14.1+cu126): 3976.6 MB; v1.68.2 had 3307.9 MB. Budget: ~13% headroom. Replace it with the size the next release measures."
     },
     {
       "image": "futureagi/code-executor",

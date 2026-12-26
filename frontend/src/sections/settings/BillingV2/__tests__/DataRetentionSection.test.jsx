@@ -822,6 +822,43 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(raw).not.toHaveTextContent("90 GB");
   });
 
+  it("says that days added to the ones agreed in a contract are extended, not included", async () => {
+    // 180 days agreed on Business, 365 chosen for simulation recordings.
+    const agreed = {
+      days: 180,
+      included_days: 180,
+      options: [90, 180, 365],
+    };
+    showRetention({
+      included_days: 180,
+      contract_retention_days: 180,
+      data_types: [
+        retentionRow("traces", { ...agreed, enforced: false }),
+        retentionRow("simulation_recordings", {
+          ...agreed,
+          days: 365,
+          extra_gb_month: 185,
+          monthly_cost_usd: 37,
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+
+    const added = await screen.findByTestId(
+      "retention-row-simulation_recordings",
+    );
+    expect(added).toHaveTextContent("365 days");
+    expect(added).toHaveTextContent("Extended · $0.20/GB-mo");
+    expect(added).not.toHaveTextContent("Included");
+    expect(screen.getByTestId("retention-row-traces")).toHaveTextContent(
+      "180 daysIncluded",
+    );
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Business: 180 days",
+    );
+  });
+
   it("heads the table with the 30 days a free organization from before the new plans keeps", async () => {
     // Migration 0044 gave it 30 days; the plan's own number stays 14.
     const developer = {

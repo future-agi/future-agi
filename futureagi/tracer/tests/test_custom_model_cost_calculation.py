@@ -11,16 +11,23 @@ import inspect
 import json
 import os
 import uuid
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import (
+    CustomAIModel,
+    custom_model_pricing_cache_key,
+    model_name_hash,
+)
+from model_hub.services.custom_model_prices import add_price
 from tfc.settings.xdist_isolation import (
     BASE_CH_DATABASE_VARIABLE,
     worker_scoped_name,
@@ -965,3 +972,118 @@ def test_legacy_pricing_cache_entries_are_never_read(
     assert not any(model in key for key in keys), keys
     for key in old_keys:
         assert cache.get(key) == rate
+
+
+@pytest.mark.django_db
+def test_custom_rate_is_the_price_in_effect_at_the_span_start(
+    organization,
+    user,
+    workspace,
+    monkeypatch,
+    django_assert_num_queries,
+    django_capture_on_commit_callbacks,
+):
+    """A price saved with a later start applies to spans from that start on,
+    and one saved for late spans to spans of that window, from one lookup."""
+    from tracer.utils import otel
+
+    _catalogue(monkeypatch, {})
+    now = timezone.now()
+    name = f"dated-{uuid.uuid4().hex}"
+    custom = CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        user_model_id=name,
+        provider="openai",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+
+    def cost(at, prompt=1_000_000, completion=1_000_000):
+        return calculate_cost_from_tokens(
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            model=name,
+            organization_id=str(organization.id),
+            project_type="observe",
+            workspace=workspace,
+            at=at,
+        )
+
+    assert cost(now) == pytest.approx(3.0)
+    later = now + timedelta(hours=1)
+    earlier = custom.created_at - timedelta(hours=1)
+    with django_capture_on_commit_callbacks(execute=True):
+        for start, rate, late_only in ((later, 100.0, False), (earlier, 10.0, True)):
+            add_price(
+                custom,
+                {
+                    "effective_from": start,
+                    "input_token_cost": rate,
+                    "output_token_cost": 2 * rate,
+                    "late_spans_only": late_only,
+                },
+                created_by=user,
+            )
+    # The clock, for a span without a time, is before the later price.
+    assert cost(None) == pytest.approx(3.0)
+    with django_assert_num_queries(0):
+        assert cost(later - timedelta(microseconds=1)) == pytest.approx(3.0)
+        assert cost(later) == pytest.approx(300.0)
+        assert cost(later + timedelta(days=1), completion=0) == pytest.approx(100.0)
+        assert cost(earlier) == pytest.approx(30.0)
+        # Before every price, the earliest one applies.
+        assert cost(earlier - timedelta(days=1)) == pytest.approx(30.0)
+
+    # Through the span's own start time, as the span writers read it.
+    for start, expected in ((now, 1.0), (later, 100.0)):
+        attributes = {"fi.normalization.profile": "synthetic"}
+        otel_span = {"start_time": (int(start.timestamp()) + 60) * 1_000_000_000}
+        assert calculate_cost(
+            attributes,
+            1_000_000,
+            0,
+            name,
+            str(organization.id),
+            project_type="observe",
+            workspace=workspace,
+            at=otel._span_priced_at(otel_span),
+        ) == pytest.approx(expected)
+        assert attributes["fi.cost.kind"] == "estimated"
+
+
+@pytest.mark.django_db
+def test_custom_rate_without_dated_prices_is_the_models_own(
+    organization, user, workspace, monkeypatch
+):
+    """A model without price history, and a cached rate that lists none, are
+    priced at the model's own rates; every cached rate still names them."""
+    _catalogue(monkeypatch, {})
+    name = f"undated-{uuid.uuid4().hex}"
+    custom = CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        user_model_id=name,
+        provider="openai",
+        input_token_cost=4.0,
+        output_token_cost=8.0,
+    )
+    custom.price_history.all().delete()
+    kwargs = {
+        "prompt_tokens": 1_000_000,
+        "completion_tokens": 0,
+        "model": name,
+        "organization_id": str(organization.id),
+        "project_type": "observe",
+        "workspace": workspace,
+    }
+    key = custom_model_pricing_cache_key(
+        organization.id, workspace.pk, model_name_hash(name, str(organization.id))
+    )
+    assert calculate_cost_from_tokens(**kwargs) == pytest.approx(4.0)
+    cached = cache.get(key)
+    assert (cached["input_cost"], cached["output_cost"]) == (4.0, 8.0)
+    cache.set(key, {"input_cost": 5.0, "output_cost": 0.0}, 60)
+    assert calculate_cost_from_tokens(**kwargs) == pytest.approx(5.0)

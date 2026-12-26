@@ -332,9 +332,12 @@ class MainTests(unittest.TestCase):
         head_sha = commit(fixture.origin, "ordinary-main")
         out = root / "github.out"
         out.write_text("", encoding="utf-8")
+        # The runner's own ref and gate mark never reach a case: this file also
+        # runs in the release gate, whose ref is a release tag.
+        ambient = {"GITHUB_REF": "", "GITHUB_REF_NAME": "", "RELEASE_GATE": "false"}
         with patch.dict(
             os.environ,
-            {**env, "GITHUB_OUTPUT": str(out), "PR_HEAD_SHA": env.get("PR_HEAD_SHA", head_sha)},
+            {**ambient, **env, "GITHUB_OUTPUT": str(out), "PR_HEAD_SHA": env.get("PR_HEAD_SHA", head_sha)},
             clear=False,
         ), patch.object(pointer.Path, "cwd", return_value=fixture.origin), \
                 contextlib.redirect_stdout(io.StringIO()) as stdout:

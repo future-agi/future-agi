@@ -2,10 +2,13 @@
 history, the seed migration, and the custom_models/<id>/prices/ endpoint."""
 
 import importlib
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from django.apps import apps as django_apps
+from django.db import connection
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -134,6 +137,56 @@ def test_price_at_uses_at_most_two_queries(
     model = _fixture_model(organization, workspace, user)
     with django_assert_max_num_queries(2):
         model.price_at(_dt("2025-01-01T00:00:00Z"))
+
+
+def _collector_query(name):
+    """A price statement of the collector, read from its source and written
+    for psycopg: it is the constant's own text, then the shared FROM."""
+    source = (
+        Path(__file__).resolve().parents[3] / "fi-collector/pkg/pricing/custom.go"
+    ).read_text()
+    parts = [
+        re.search(rf"const {const} = `(.*?)`{end}\n", source, re.DOTALL)
+        for const, end in ((name, r" \+ customPricingFrom"), ("customPricingFrom", ""))
+    ]
+    assert all(parts), name
+    sql = "".join(part.group(1) for part in parts).replace("%", "%%")
+    sql = re.sub(r"\$([123])\b", lambda ref: f"%(p{ref.group(1)})s", sql)
+    assert "$" not in sql
+    return sql
+
+
+@pytest.mark.django_db
+def test_collector_reads_the_same_prices(organization, workspace, user):
+    """The collector's statements run on the migrated schema: the model's own
+    rates, then its dated prices, oldest first, as price_at orders them."""
+
+    def read(const, model):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                _collector_query(const),
+                {
+                    "p1": organization.pk,
+                    "p2": model.user_model_id,
+                    "p3": workspace.pk,
+                },
+            )
+            rows = cursor.fetchall()
+        assert len(rows) == 1
+        return rows[0]
+
+    dated = _fixture_model(organization, workspace, user)
+    assert read("customPricingQuery", dated) == (
+        1.0,
+        2.0,
+        [_dt(price["effective_from"]) for price in PRICES],
+        [price["input_token_cost"] for price in PRICES],
+        [price["output_token_cost"] for price in PRICES],
+    )
+    assert read("customPricingOwnRatesQuery", dated) == (1.0, 2.0)
+    undated = _model(organization, workspace, user, name="undated-model")
+    undated.price_history.all().delete()
+    assert read("customPricingQuery", undated) == (1.0, 2.0, [], [], [])
 
 
 # --- write paths -------------------------------------------------------------

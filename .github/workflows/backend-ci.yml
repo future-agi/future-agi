@@ -550,11 +550,10 @@ jobs:
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     # Room for a comparison with the released line (a release branch, its pull
     # request, a release tag), not only for a push to dev: every migration since
-    # the last release is linted in one run. 88 migrations took 230 s; 174 are
-    # estimated at 5 to 8 minutes, 13 to 16 for the whole job (Dec 2026). A
-    # migration that drops storage also replays its ancestors, which that
-    # estimate does not include.
-    timeout-minutes: 30
+    # the last release is linted in one run. For a release that took 17.5 of the
+    # job's 24.5 minutes (Dec 2026, run 51790201036): a migration that drops
+    # storage also replays its ancestors.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: futureagi

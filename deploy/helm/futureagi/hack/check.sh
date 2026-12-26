@@ -43,6 +43,25 @@ fail() {
   exit 1
 }
 
+# kubeconform downloads one schema per kind. Each is kept for the next manifest,
+# and a manifest whose schema could not be downloaded is checked again.
+schema_cache=$(mktemp -d)
+check_schemas() {
+  local try log="$schema_cache/check.log"
+  for try in 1 2 3; do
+    if "$kubeconform" -strict -summary -cache "$schema_cache" "$@" >"$log" 2>&1; then
+      cat "$log"
+      return 0
+    fi
+    cat "$log" >&2
+    grep -q "failed downloading schema" "$log" || return 1
+    if [ "$try" -lt 3 ]; then
+      sleep $((try * 20))
+    fi
+  done
+  return 1
+}
+
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the chart
 # refuses to render a chart-managed one there ("API key pepper" in the README).
 # Offline renders without secrets.existingSecret pass this render-only value.
@@ -331,7 +350,7 @@ for set in "${value_sets[@]}"; do
   mkdir -p "$out/kube"
   for version in $kube_versions; do
     "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" "${args[@]}" >"$out/kube/$name-$version.yaml"
-    "$kubeconform" -strict -summary -kubernetes-version "$version" \
+    check_schemas -kubernetes-version "$version" \
       -schema-location default -schema-location "$crd_schemas" "$out/kube/$name-$version.yaml" ||
       fail "kubeconform ($name, Kubernetes $version)"
   done
@@ -512,7 +531,7 @@ echo "== executor-relaxed (codeExecutor.confinement=relaxed, the Unconfined opt-
 for version in $kube_versions; do
   "$helm" template futureagi "$chart" --namespace futureagi --kube-version "$version" \
     -f "$chart/examples/bundled.yaml" "${pepper[@]}" --set codeExecutor.enabled=true --set codeExecutor.confinement=relaxed >"$out/kube/executor-relaxed-$version.yaml"
-  "$kubeconform" -strict -summary -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
+  check_schemas -kubernetes-version "$version" -schema-location default "$out/kube/executor-relaxed-$version.yaml" ||
     fail "kubeconform (executor-relaxed, Kubernetes $version)"
 done
 echo "ok   rendered"
@@ -574,7 +593,7 @@ echo "== GitOps examples (not Helm values): YAML and CRD schemas"
 for file in "$chart"/examples/gitops/*.yaml; do
   "$python" -c 'import sys, yaml; docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]; assert docs and all("kind" in d for d in docs), sys.argv[1]' "$file" ||
     fail "invalid YAML: $file"
-  "$kubeconform" -strict -summary -schema-location default -schema-location "$crd_schemas" "$file" ||
+  check_schemas -schema-location default -schema-location "$crd_schemas" "$file" ||
     fail "kubeconform ($file)"
 done
 

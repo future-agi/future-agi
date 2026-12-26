@@ -53,7 +53,12 @@ class ReleaseBackendGateTests(unittest.TestCase):
     def test_gate_calls_backend_ci_with_full_scope(self) -> None:
         gate = self.jobs[GATE]
         self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
-        self.assertEqual(gate.get("with"), {"scope": "full"})
+        # The called jobs are listed as "<caller job> / <job>": the terminal
+        # inventory check finds the shard jobs by this prefix.
+        self.assertNotIn("name", gate)
+        self.assertEqual(
+            gate.get("with"), {"scope": "full", "job_prefix": f"{GATE} / "}
+        )
         self.assertEqual(needs(gate), ["guard", "approve"])
         # Nothing can switch the gate off.
         self.assertNotIn("if", gate)

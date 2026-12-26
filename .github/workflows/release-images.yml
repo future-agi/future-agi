@@ -254,6 +254,9 @@ jobs:
     uses: ./.github/workflows/backend-ci.yml
     with:
       scope: full
+      # This job's name, as GitHub puts it before the called jobs' names:
+      # check_collected_ids.py looks the shard jobs up by it.
+      job_prefix: "backend_tests / "
     secrets:
       EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
 
@@ -720,9 +723,10 @@ jobs:
   # Release smoke gate: boot the default Standalone Compose stack at this
   # release ref with `cp .env.example .env && docker compose up -d` and no
   # version override, and fail the release if /health/ does not return HTTP 200
-  # within a hard deadline.
+  # within a hard deadline. The stack pulls this release's code-executor too, so
+  # the job waits for that image where the run builds it.
   standalone-release-smoke:
-    needs: [guard, approve, backend_tests, standalone]
+    needs: [guard, approve, backend_tests, standalone, code-executor]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -738,6 +742,9 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
+          # The code executor starts under this profile (INSTALLATION.md), which
+          # ./bin/install loads too.
+          sudo bash bin/lib/sandbox-profile.sh --no-recreate
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
           # A fresh install migrates an empty database first; give it the
           # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).

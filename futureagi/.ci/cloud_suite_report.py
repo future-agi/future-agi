@@ -145,6 +145,9 @@ def main():
         os.environ.get("GITHUB_EVENT_NAME") == "push"
         and os.environ.get("GITHUB_REF") == "refs/heads/main"
     )
+    # A release tag's run gates every image: a known failure that passes there is
+    # reported and blocks nothing. A new failure still does.
+    release_gate = os.environ.get("RELEASE_GATE") == "true"
     try:
         require(len(sys.argv) == 5)
         collected, counts, retention, modules, failed = summarize(Path(sys.argv[1]))
@@ -201,7 +204,12 @@ def main():
         emit(f"Extended overlay: collected count below floor ({collected} < {floor}).")
     if missing_modules:
         emit(f"Extended overlay: expected modules missing: {len(missing_modules)}.")
-    return int(bool(guard_failed or unknown or fixed or below_floor or missing_modules))
+    blocking_fixed = fixed and not release_gate
+    return int(
+        bool(
+            guard_failed or unknown or blocking_fixed or below_floor or missing_modules
+        )
+    )
 
 
 if __name__ == "__main__":

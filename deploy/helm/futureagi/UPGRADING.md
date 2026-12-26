@@ -112,7 +112,11 @@ or a ClusterIP gateway directly, and that every Host your clients send is
 `urls.api` or listed in `config.allowedHosts`. See
 [Secure network defaults](README.md#secure-network-defaults).
 
-### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
+### Upgrading from chart 1.67.0 or earlier: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
+
+No chart was published for 1.68.0, 1.68.1 and 1.68.2, so an installed chart is
+1.67.0 or earlier. Upgrade from it to this release directly. Items 4 and 5 also
+apply to releases installed from a v1.68 checkout.
 
 Review each of these release changes before upgrading an existing release:
 
@@ -440,6 +444,31 @@ helm history futureagi --kube-context CONTEXT -n futureagi
 kubectl --context CONTEXT -n futureagi get deployments,statefulsets,jobs,pvc
 ```
 
+**From `v1.67.0` or earlier: stop the old workers right before `helm upgrade`.**
+They keep writing while the bootstrap Job changes the tables. On an installation
+in use the Job can then fail with `deadlock detected` or `canceling statement due
+to lock timeout`. It starts again by itself up to `bootstrap.backoffLimit` times;
+after that the upgrade stops before any Deployment is rolled, and you can run it
+again.
+
+```sh
+kubectl --context CONTEXT -n futureagi get deployment -o name \
+  | grep '^deployment.apps/futureagi-worker' \
+  | xargs kubectl --context CONTEXT -n futureagi scale --replicas=0
+# Repeat until it prints nothing:
+kubectl --context CONTEXT -n futureagi get pods -o name | grep '^pod/futureagi-worker'
+```
+
+Background work, such as evaluations and dataset imports, waits until the new
+workers run. A step that is still running after the old workers' grace period
+(60 seconds by default) is stopped and started again on the new workers, unless
+that step allows no second try. `helm upgrade` sets the number of workers again.
+An autoscaled worker stays at 0; scale it back after the upgrade:
+
+```sh
+kubectl --context CONTEXT -n futureagi scale deployment/futureagi-worker --replicas=2
+```
+
 Complete the release/backup review above. Use the verified local chart, the
 intended context/namespace and the complete current values file:
 
@@ -499,8 +528,8 @@ When upgrading from `v1.67.0` or earlier (`v1.68.0`+ reads `enc:v1:`), use
 `--wait`: `--wait` (and Argo CD / Flux health gating before `PostSync`) starts
 the Job after the updated pods are ready; old pods may still be finishing
 in-flight work for up to their termination grace period (backend 90 s, workers
-105 s by default). If that window matters, scale the old workers down before
-upgrading or upgrade in a maintenance window.
+105 s by default). [Direct Helm](#direct-helm) shows how to stop the old workers
+first.
 
 If `<release>-post-upgrade` fails (for example, on a database error or malformed
 `INTEGRATION_ENCRYPTION_KEY`) after updated Deployments become ready (with
@@ -547,8 +576,8 @@ NS=futureagi        # release namespace
 FULL=futureagi      # chart full name: Deployments $FULL-backend, $FULL-fi-collector, $FULL-worker*
 RELEASE=futureagi   # Helm release name
 
-# Going back to v1.68: first wait until no simulation, experiment or agent playground run is
-# running. v1.68 cannot continue one that this release has worked on; it would stay open for good.
+# Going back to v1.68 or v1.67: first wait until no simulation, experiment or agent playground run is
+# running. They cannot continue one that this release has worked on; it would stay open for good.
 
 # 1. Record the writers' replicas, then scale them to 0.
 kubectl -n "$NS" get deployment -o name | grep -E "^deployment.apps/$FULL-(backend|fi-collector|worker)" > writers.txt
@@ -636,10 +665,10 @@ JSON line; continue only when `mode` is `reverse` and `skipped_undecryptable`
 is `0`. Running it again reports `reversed: 0`.
 
 **Voice calls.** Two Temporal workflows that hand out voice calls never finish
-by themselves, and v1.68 cannot continue one that this release has worked on:
-every voice simulation would then wait without an error. Going back to v1.68,
+by themselves, and v1.68 or v1.67 cannot continue one that this release has
+worked on: every voice simulation would then wait without an error. Going back,
 let running voice simulations finish before step 1, and end both workflows
-after it. v1.68 starts new ones with its next call. An answer that a workflow is
+after it. The older release starts new ones with its next call. An answer that a workflow is
 not found is fine. With bundled Temporal:
 
 ```sh
@@ -653,9 +682,9 @@ With an external Temporal, run the same `temporal workflow terminate` commands
 against `temporal.external.address`. In both cases use the namespace in
 `temporal.namespace`.
 
-**Decision tree evaluators.** v1.68 does not know decision tree evaluators, or
-remote evaluators made through the API, and shows an error instead of its list
-of evaluators. Going back to v1.68, hide them after step 1. With bundled
+**Decision tree evaluators.** v1.68 and v1.67 do not know decision tree
+evaluators, or remote evaluators made through the API, and show an error instead
+of their list of evaluators. Going back, hide them after step 1. With bundled
 PostgreSQL (otherwise run the statement on your own server, in the application's
 database):
 
@@ -671,11 +700,24 @@ SQL
 Keep the ids it prints. After the next upgrade, show these evaluators again with
 `UPDATE model_hub_evaltemplate SET visible_ui = true WHERE id IN ('<id>', ...);`.
 
+**Going back to v1.67.0 or earlier.** All steps above apply. Three more points:
+
+- *Alert addresses.* v1.67.0 cannot read the encrypted Slack and webhook addresses
+  of alerts and sends nothing. Enter them again on each alert after step 3.
+- *Service provider error rates.* The upgrade turned these alerts around (`less
+  than 0.9` became `greater than 0.1`), and v1.67.0 measures the opposite share.
+  Before step 3 run step 2 again with the command
+  `["python", "manage.py", "migrate", "tracer", "0171_evaltask_failure_reason"]`.
+  It gives back the saved numbers. The next upgrade converts them again.
+- *Scheduled jobs.* v1.67.0 does not know some jobs of this release. They stay open
+  in Temporal, and its workers log `Workflow class ... is not registered`. The next
+  upgrade continues them.
+
 **Private files.** With bundled object storage, or with
-`objectStorage.privateBucket` set, v1.68 does not find the knowledge base files,
-agent source code, Falcon attachments and other private files saved since the
-upgrade: this release keeps them in the private bucket (`futureagi-private` with
-bundled storage), which v1.68 does not read. They are back after the next
+`objectStorage.privateBucket` set, v1.68 and v1.67 do not find the knowledge base
+files, agent source code, Falcon attachments and other private files saved since
+the upgrade: this release keeps them in the private bucket (`futureagi-private`
+with bundled storage), which they do not read. They are back after the next
 upgrade, so do not delete that bucket.
 
 ## Argo CD

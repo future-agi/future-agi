@@ -109,6 +109,57 @@ class Certification(unittest.TestCase):
                 self.assertEqual(data["result"], "fail")
                 self.assertIn("**Result: FAIL**", md)
 
+    def retried_shard(self, node_ids, **changes):
+        """A green shard whose first pass had failures, as Run shard uploads it:
+        the first pass's JUnit file and the ids that passed on their one retry."""
+        self.shard("junit-results-main-3", "junit-3.xml", [
+            ("c.tests.test_c.TestC", "slow[a::b/c.py-1]", "", '<failure message="x"/>'),
+            ("c.tests.test_c", "teardown", "", '<error message="x"/>'),
+            ("c.tests.test_c", "steady", "", ""),
+        ])
+        listed = {"suite": "main", "group": 3, "sha": SHA, "passed_on_retry": node_ids, **changes}
+        path = self.root / "junit" / "junit-results-main-3" / "flaky-tests-main-3.json"
+        path.write_text(json.dumps(listed))
+        return path
+
+    RETRIED = ["c/tests/test_c.py::TestC::slow[a::b/c.py-1]", "c/tests/test_c.py::teardown"]
+
+    def test_failures_that_passed_on_their_retry_certify_and_are_listed(self):
+        self.green_shards()
+        self.retried_shard(self.RETRIED)
+        rc, data, md = self.run_main()
+        self.assertEqual((rc, data["result"]), (0, "pass"))
+        self.assertEqual(data["passed_on_retry"], self.RETRIED)
+        self.assertEqual(data["totals"], {"passed": 7, "failed": 0, "errors": 0, "skipped": 1, "tests": 8})
+        self.assertIn("## Passed on retry\n\n- `c/tests/test_c.py::TestC::slow[a::b/c.py-1]`\n", md)
+        # A red required check still fails, whatever passed on retry.
+        self.assertEqual(self.run_main("failure")[0], 1)
+
+    def test_a_retry_list_covers_only_its_own_shard_commit_and_tests(self):
+        self.green_shards()
+        for name, node_ids, changes in (
+            ("one failure not listed", self.RETRIED[:1], {}),
+            ("another test of that name", ["d/tests/test_c.py::TestC::slow[a::b/c.py-1]", self.RETRIED[1]], {}),
+            ("another commit", self.RETRIED, {"sha": "f" * 40}),
+            ("another shard", self.RETRIED, {"group": 2}),
+            ("another suite", self.RETRIED, {"suite": "metrics"}),
+            ("ids that are not text", [1, 2], {}),
+            ("no ids", None, {}),
+        ):
+            with self.subTest(name):
+                self.retried_shard(node_ids, **changes)
+                rc, data, _ = self.run_main()
+                self.assertEqual((rc, data["result"]), (1, "fail"))
+        for text in ("", "[]", "not json"):
+            with self.subTest(text=text):
+                self.retried_shard(self.RETRIED).write_text(text)
+                self.assertEqual(self.run_main()[0], 1)
+        # A list beside another shard's JUnit file says nothing about this one.
+        with self.subTest("misplaced"):
+            path = self.retried_shard(self.RETRIED)
+            path.rename(self.root / "junit" / "junit-results-main-2" / path.name)
+            self.assertEqual(self.run_main()[0], 1)
+
     def test_a_red_or_skipped_verdict_fails(self):
         self.green_shards()
         for verdict in ("failure", "skipped", "cancelled"):

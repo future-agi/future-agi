@@ -84,7 +84,8 @@ class ResolverTests(unittest.TestCase):
     def test_main_bound_queue_prefers_main_to_dev_and_ignores_synthetic_ref(self):
         queue = "gh-readonly-queue/main/pr-42"
         probe, seen = self.probe({queue: (SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})
-        with patch.dict(resolver.os.environ, {"GITHUB_EVENT_NAME": "merge_group", "HEAD_REF": queue,
+        # GITHUB_REF is set here and below: the release gate runs this file on a release tag.
+        with patch.dict(resolver.os.environ, {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "", "HEAD_REF": queue,
                                               "BASE_REF": queue, "QUEUE_BASE_REF": "refs/heads/main"}):
             self.assertEqual(resolver.choose_ref("", *resolver.branch_inputs(), probe), (OTHER_SHA, "main"))
         self.assertEqual(seen, ["main"])
@@ -92,7 +93,7 @@ class ResolverTests(unittest.TestCase):
     def test_malformed_queue_base_fails_instead_of_qualifying_dev(self):
         for ref in ("", "main", "refs/tags/main", "refs/heads/", "refs/heads/bad..name"):
             with self.subTest(ref=ref), patch.dict(resolver.os.environ, {
-                "GITHUB_EVENT_NAME": "merge_group", "QUEUE_BASE_REF": ref,
+                "GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "", "QUEUE_BASE_REF": ref,
             }), self.assertRaises(resolver.InvalidRefError):
                 resolver.branch_inputs()
 
@@ -307,7 +308,7 @@ class ResolverTests(unittest.TestCase):
     def test_main_passes_the_release_pointer_through(self):
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "out.txt"
-            env = {"GITHUB_EVENT_NAME": "pull_request", "HEAD_REF": self.RELEASE_HEAD, "BASE_REF": "main",
+            env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "", "HEAD_REF": self.RELEASE_HEAD, "BASE_REF": "main",
                    "SDK_REF_INPUT": "", "RELEASE_POINTER": self.POINTER, "GITHUB_OUTPUT": str(out)}
             with patch.dict("os.environ", env), patch.object(resolver, "choose_ref", return_value=(SHA, self.POINTER)) as chosen, \
                     contextlib.redirect_stdout(io.StringIO()):

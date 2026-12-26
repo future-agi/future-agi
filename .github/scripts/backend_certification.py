@@ -12,6 +12,10 @@ backend-certification-<sha>, and only when the run was forced to full scope
 The verdict is the required "Backend Tests Pass" result. Even then, the
 certification passes only if the junit files hold at least one test and no
 failure or error: a summary can never be greener than its run.
+
+A shard re-runs its few failed tests once (backend-ci.yml, Run shard) and its
+JUnit file keeps the first pass. The tests that then passed are named beside it,
+in flaky-tests-<suite>-<group>.json: they count as passed and are listed apart.
 """
 
 from __future__ import annotations
@@ -61,26 +65,57 @@ def outcome(case: ET.Element) -> str:
     return "passed"
 
 
-def summarize(junit_files):
+def junit_key(node_id: str) -> tuple[str, str]:
+    """How pytest's JUnit file names a test id: its (classname, name)."""
+    address, bracket, params = node_id.partition("[")
+    *scope, name = address.split("::")
+    scope[0] = scope[0].replace("/", ".").removesuffix(".py")
+    return ".".join(scope), name + bracket + params
+
+
+def retried(junit_file: Path, sha: str) -> dict[tuple[str, str], str]:
+    """The shard's tests that failed, then passed on their one retry.
+
+    A list that is absent, unreadable, or of another shard or commit names no
+    test: the failures in the JUnit file then stand.
+    """
+    suite, group = shard_of(junit_file)
+    path = junit_file.with_name(f"flaky-tests-{suite}-{group}.json")
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        if (found["suite"], str(found["group"]), found["sha"]) != (suite, group, sha):
+            return {}
+        return {junit_key(node_id): node_id for node_id in found["passed_on_retry"]}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return {}
+
+
+def summarize(junit_files, sha):
     files = defaultdict(lambda: dict.fromkeys(("passed", "failed", "errors", "skipped"), 0))
     shards = defaultdict(set)
     totals = dict.fromkeys(("passed", "failed", "errors", "skipped"), 0)
+    passed_on_retry = set()
     for path in junit_files:
         suite, group = shard_of(path)
         shards[suite].add(group)
+        again = retried(path, sha)
         root = ET.parse(path).getroot()
         for case in root.iter("testcase"):
             result = outcome(case)
+            key = (case.get("classname"), case.get("name"))
+            if result in ("failed", "errors") and key in again:
+                passed_on_retry.add(again[key])
+                result = "passed"
             files[test_file(case)][result] += 1
             totals[result] += 1
-    return files, shards, totals
+    return files, shards, totals, sorted(passed_on_retry)
 
 
 def build(sha, junit_dir, verdict, services, exclusions, run_url=""):
     if not SHA.fullmatch(sha):
         raise ValueError(f"not a commit SHA: {sha!r}")
     junit_files = sorted(Path(junit_dir).rglob("*.xml"))
-    files, shards, totals = summarize(junit_files)
+    files, shards, totals, passed_on_retry = summarize(junit_files, sha)
     tests = sum(totals.values())
     passed = (
         verdict == "success"
@@ -101,6 +136,7 @@ def build(sha, junit_dir, verdict, services, exclusions, run_url=""):
         "services": services,
         "exclusions": exclusions,
         "totals": {**totals, "tests": tests},
+        "passed_on_retry": passed_on_retry,
         "files": {name: files[name] for name in sorted(files)},
         "result": "pass" if passed else "fail",
     }
@@ -135,6 +171,8 @@ def markdown(cert):
     ]
     lines += ["", "## Exclusions", ""]
     lines += [f"- {item}" for item in cert["exclusions"]] or ["- none"]
+    lines += ["", "## Passed on retry", ""]
+    lines += [f"- `{node_id}`" for node_id in cert["passed_on_retry"]] or ["- none"]
     lines += [
         "",
         "## Per file",

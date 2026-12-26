@@ -916,6 +916,11 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
+          # The code executor starts under this profile, which ./bin/install
+          # loads too. Releases up to v1.68 have no such step.
+          if [ -f bin/lib/sandbox-profile.sh ]; then
+            sudo bash bin/lib/sandbox-profile.sh --no-recreate
+          fi
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
           # A fresh install migrates an empty database first; give it the
           # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).

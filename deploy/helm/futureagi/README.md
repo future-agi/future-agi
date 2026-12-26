@@ -85,16 +85,13 @@ helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VER
 - The packaged chart is also attached to the GitHub Release `vX.Y.Z` (see
   [Verify](#verify)), for registries that cannot proxy GHCR.
 
-> **Before the first published chart.** Until a platform release that
-> contains this chart ships, `oci://ghcr.io/future-agi/charts/futureagi` has
-> no versions. Install from a git checkout instead: `helm install futureagi
-> deploy/helm/futureagi ...` in place of `oci://... --version "$VERSION"`
-> (see [Developing from a git checkout](#developing-from-a-git-checkout)),
-> and point `image.tag` (and `image.registry`) at images built from the same
-> branch and pushed where your cluster can pull them. The bootstrap job runs
-> `python manage.py bootstrap_install`, which no image published
-> before this chart contains; with such an image it fails with
-> `Unknown command: 'bootstrap_install'`.
+> **Published versions.** The registry has no chart for 1.68.0, 1.68.1 and
+> 1.68.2. To run a version without a chart, install from a git checkout:
+> `helm install futureagi deploy/helm/futureagi ...` in place of
+> `oci://... --version "$VERSION"` (see
+> [Developing from a git checkout](#developing-from-a-git-checkout)), and point
+> `image.tag` (and `image.registry`) at images built from the same branch and
+> pushed where your cluster can pull them.
 
 Helm waits for the bootstrap job (migrations and schema, a few minutes on
 the first install), then prints the next steps. If Helm times out first,
@@ -1276,9 +1273,9 @@ to encrypt legacy plaintext monitor delivery webhook URLs at rest (`enc:v1:`).
 after the updated pods are ready; old pods may still be finishing in-flight
 work for up to their termination grace period (backend 90 s, workers 105 s by
 default). When upgrading from `v1.67.0` or earlier (supported upgrade floor
-`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and if that termination
-window matters, scale the old workers down before upgrading or upgrade in a
-maintenance window.
+`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and stop the old workers
+first as [Direct Helm](UPGRADING.md#direct-helm) shows: their database work can
+block the schema changes of the bootstrap job.
 
 A failed bootstrap (`<release>-bootstrap`) stops the upgrade before any Deployment is rolled:
 `kubectl -n futureagi logs job/futureagi-bootstrap` says why.
@@ -2106,7 +2103,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `bootstrap.propertyCatalog` | `true` | Create the observed-attribute index database and its two ClickHouse users (needs CREATE USER and GRANT). `false`: create them yourself. |
 | `bootstrap.waitTimeoutSeconds` | `600` | Seconds to wait for each datastore to accept connections. |
 | `bootstrap.clickhouseTimeoutSeconds` | `600` | Deadline of the ClickHouse schema step, in seconds. |
-| `bootstrap.backoffLimit` | `2` | Retries of a failed job. |
+| `bootstrap.backoffLimit` | `5` | Retries of a failed job. During an upgrade a migration can lose a lock to the running release and pass on the next try. |
 | `bootstrap.activeDeadlineSeconds` | `1080` | Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration. |
 | `bootstrap.ttlSecondsAfterFinished` | `86400` | Seconds a finished job (and its logs) is kept. `0`: deleted as soon as it finishes. Empty: kept until the next install or upgrade replaces it. |
 | `bootstrap.resources` | see values.yaml | Resources of the bootstrap job. |

@@ -12,9 +12,9 @@
  * and no budget claims either way. A budget that is turned off says so and
  * makes no claim about what reaching it does. Where the package acts on
  * total-spend budgets, a total-spend pause budget that fired in this billing
- * period says that usage is paused and what lifts it. In the budget dialog a
- * total-spend budget always says what it counts, and that line describes the
- * Threshold input.
+ * period says, while total spend holds usage paused, that usage is paused and
+ * what lifts it. In the budget dialog a total-spend budget always says what it
+ * counts, and that line describes the Threshold input.
  */
 
 import EmptyState from "src/components/empty-state";
@@ -166,12 +166,15 @@ const SCOPE_RETIRED =
 const AI_CREDITS_COUNTS =
   "AI Credits are usage units, not the $1 credits in your credit balance.";
 // What a total-spend pause budget that fired in this billing period says
-// under its threshold line where the package acts on total-spend budgets:
-// every usage check for the organization is refused. Raising the budget above
-// the spend or removing it lifts the pause (so does the next billing period).
+// under its threshold line while total spend holds usage paused: every usage
+// check for the organization is refused. Raising the budget above the spend or
+// removing it lifts the pause; so do the next billing period and a spend that
+// falls below the budget again.
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
+// The backend's id of the notification that total spend holds usage paused.
+const TOTAL_SPEND_PAUSE = "pause-total_spend";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -294,13 +297,29 @@ export default function BudgetManager({
     packageAnswered && billingPackage.budget_notices_delivered === false;
   const thisPeriod = currentPeriod();
 
+  // The Billing page's own notifications: they name the total-spend pause for
+  // as long as it holds. Nothing is said of a pause until they have answered.
+  const { data: totalSpendPaused = false } = useQuery({
+    queryKey: ["v2-notifications"],
+    queryFn: () => axios.get(endpoints.settings.v2.notifications),
+    select: (res) =>
+      res?.data?.result?.banners?.some(({ id }) => id === TOTAL_SPEND_PAUSE) ===
+      true,
+  });
+
+  // A changed budget can set or lift a pause, so both are read again.
+  const refreshBudgets = () => {
+    queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+    queryClient.invalidateQueries({ queryKey: ["v2-notifications"] });
+  };
+
   const createMutation = useMutation({
     mutationFn: (data) => {
       if (!canEdit) throw new Error("Organization Owner or Admin required");
       return axios.post(endpoints.settings.v2.budgets, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgets();
       setDialogOpen(false);
       setEditingId(null);
       resetBudget();
@@ -316,7 +335,7 @@ export default function BudgetManager({
       return axios.put(endpoints.settings.v2.budgetDetail(id), data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgets();
       setDialogOpen(false);
       setEditingId(null);
       resetBudget();
@@ -332,7 +351,7 @@ export default function BudgetManager({
       return axios.delete(endpoints.settings.v2.budgetDetail(id));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["v2-budgets"] });
+      refreshBudgets();
       setDeleteOpen(false);
       enqueueSnackbar("Budget deleted", { variant: "success" });
     },
@@ -482,17 +501,21 @@ export default function BudgetManager({
                 ? totalSpendNotEnforcedText(budget.action)
                 : null;
             // A total-spend pause budget that fired in this billing period
-            // holds usage paused for the whole organization, so it says so
-            // where the package acts on total-spend budgets. A mark from an
-            // earlier period says nothing: the first total-spend evaluation
-            // of a new period lifts that pause. A warn or notify budget does
-            // not pause, and a dimension's pause has the page's banner.
+            // says that usage is paused for the whole organization while the
+            // pause holds, where the package acts on total-spend budgets. Its
+            // period is recorded only once its e-mails are out, the time at
+            // once, so either counts. A mark from an earlier period says
+            // nothing: the first total-spend evaluation of a new period lifts
+            // that pause. A warn or notify budget does not pause, and a
+            // dimension's pause has the page's banner.
             const pausedNow =
               !isOff &&
               budget.scope === "total_spend" &&
               budget.action === "pause" &&
               totalSpendEnforced &&
-              budget.last_triggered_period === thisPeriod;
+              totalSpendPaused &&
+              (budget.last_triggered_period === thisPeriod ||
+                budget.last_triggered_at?.slice(0, 7) === thisPeriod);
             // A budget that lists no recipients of its own says its e-mails
             // are not sent: notify, warn and pause budgets all e-mail when
             // reached. A notify budget only e-mails, so it says so instead of

@@ -1224,7 +1224,12 @@ class CloudSuiteReportTest(unittest.TestCase):
 
     def run_report(self, **context):
         env = os.environ.copy()
-        for name in ("OVERLAY_BOOTSTRAP", "GITHUB_EVENT_NAME", "GITHUB_REF"):
+        for name in (
+            "OVERLAY_BOOTSTRAP",
+            "GITHUB_EVENT_NAME",
+            "GITHUB_REF",
+            "RELEASE_GATE",
+        ):
             env.pop(name, None)
         result = subprocess.run(
             [
@@ -1280,6 +1285,14 @@ class CloudSuiteReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("2 passed, 0 failed", result.stdout)
         self.assertIn(f"fixed: remove its line: {key}\n", result.stdout)
+        # On a release tag it is reported and does not stop the images; a new
+        # failure does.
+        released = self.run_report(RELEASE_GATE="true")
+        self.assert_report(released, 0, result.stdout)
+        self.known.write_text("")
+        self.rows[1][2][1][1] = "failed"
+        self.write_receipts(self.rows)
+        self.assertEqual(self.run_report(RELEASE_GATE="true").returncode, 1)
 
     def test_empty_known_failures_passes_only_when_no_tests_failed(self):
         self.rows[1][2][1][1] = "passed"

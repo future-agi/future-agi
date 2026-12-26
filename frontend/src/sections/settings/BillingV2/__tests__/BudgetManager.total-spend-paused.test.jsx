@@ -1,7 +1,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "src/utils/test-utils";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 import BudgetManager from "../BudgetManager";
 
@@ -13,10 +20,31 @@ import BudgetManager from "../BudgetManager";
 // chip and line it already had. A mark from an earlier period, a budget that
 // has not fired, a warn or notify budget, a dimension's pause budget and a
 // budget that is turned off say nothing of a pause; nor does any budget where
-// total spend is not enforced or the probe gives no answer.
+// total spend is not enforced or the probe gives no answer. The pause can end
+// before the period does, so the row says it only while the notifications name
+// a total-spend pause.
 
 const PROBE_URL = "/api/deployment-info/";
 const BUDGETS_URL = "/usage/v2/budgets/";
+const NOTIFICATIONS_URL = "/usage/v2/notifications/";
+
+// The notification the backend sends while total spend holds usage paused.
+const PAUSE_NOTICE = {
+  id: "pause-total_spend",
+  type: "error",
+  message: "Usage paused for total spend — budget limit reached",
+  action: {
+    label: "Manage budgets",
+    url: "/dashboard/settings/billing#budgets",
+  },
+  dismissible: false,
+};
+// Another scope's pause.
+const AI_PAUSE_NOTICE = {
+  ...PAUSE_NOTICE,
+  id: "pause-ai_credits",
+  message: "Usage paused for AI Credits — budget limit reached",
+};
 
 // Mid-October 2026, UTC: "2026-10" is the current billing period.
 const NOW = "2026-10-20T12:00:00Z";
@@ -146,7 +174,10 @@ const SPEND_PAUSE_OFF_TEXT = `Old total spend stopTotal Spend: $2,500.00 → Pau
 
 const state = vi.hoisted(() => ({
   get: vi.fn(),
+  put: vi.fn(),
   budgets: [],
+  notices: [],
+  noticesFail: false,
   probe: {},
   probeFails: false,
 }));
@@ -166,12 +197,13 @@ vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => state.get(...args),
     post: vi.fn(),
-    put: vi.fn(),
+    put: (...args) => state.put(...args),
     delete: vi.fn(),
   },
   endpoints: {
     settings: {
       v2: {
+        notifications: "/usage/v2/notifications/",
         budgets: "/usage/v2/budgets/",
         budgetDetail: (id) => `/usage/v2/budgets/${id}/`,
         deploymentInfo: "/api/deployment-info/",
@@ -237,9 +269,15 @@ beforeEach(() => {
   // Only Date is set; timers stay real, so queries and waits run as usual.
   vi.setSystemTime(new Date(NOW));
   state.budgets = [SPEND_PAUSE];
+  state.notices = [AI_PAUSE_NOTICE, PAUSE_NOTICE];
+  state.noticesFail = false;
   state.probe = BOTH;
   state.probeFails = false;
   state.get.mockImplementation(async (url) => {
+    if (url === NOTIFICATIONS_URL) {
+      if (state.noticesFail) throw new Error("Network Error");
+      return { data: { status: true, result: { banners: state.notices } } };
+    }
     if (url === PROBE_URL) {
       if (state.probeFails) throw new Error("Network Error");
       return {
@@ -320,6 +358,59 @@ describe("Only a total-spend pause budget that is on and fired this billing peri
       expect(screen.getAllByText(PAUSED)).toHaveLength(1);
     },
   );
+});
+
+describe("The sentence follows the pause itself", () => {
+  it.each([
+    ["the pause was lifted in the same period", { notices: [] }],
+    ["only another scope is paused", { notices: [AI_PAUSE_NOTICE] }],
+    ["the notifications cannot be read", { noticesFail: true }],
+  ])(
+    "says nothing of a pause when %s, and keeps the Triggered chip",
+    async (_when, setup) => {
+      Object.assign(state, setup);
+      mount();
+      const row = await rowOf(SPEND_PAUSE.name);
+      await probeAnswered();
+
+      expect(row.textContent).toBe(SPEND_PAUSE_TODAY);
+      expect(screen.queryByText(PAUSED)).toBeNull();
+      expect(screen.queryByText(NOT_CHECKED)).toBeNull();
+    },
+  );
+
+  it("says it while the budget's e-mails are still on their way", async () => {
+    // The period is recorded once they are out, the time at once.
+    state.budgets = [
+      { ...UNFIRED, last_triggered_at: "2026-10-20T11:45:00.123456Z" },
+    ];
+    mount();
+    const row = await rowOf(UNFIRED.name);
+    await probeAnswered();
+
+    await expectPausedLine(row, SPEND_CAPTION);
+  });
+
+  it("says it as soon as a saved budget pauses usage", async () => {
+    state.budgets = [UNFIRED];
+    state.notices = [];
+    state.put.mockImplementation(async () => {
+      state.budgets = [{ ...UNFIRED, last_triggered_period: "2026-10" }];
+      state.notices = [PAUSE_NOTICE];
+      return { data: { result: {} } };
+    });
+    mount();
+    const row = await rowOf(UNFIRED.name);
+    await probeAnswered();
+    expect(row.textContent).toBe(UNFIRED_TODAY);
+
+    fireEvent.click(within(row).getByTitle("Edit budget"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Save Changes" }),
+    );
+
+    expect(await screen.findByText(PAUSED)).toBeInTheDocument();
+  });
 });
 
 describe("The billing period is the UTC month", () => {

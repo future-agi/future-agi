@@ -137,5 +137,7 @@ jobs:
           python -m unittest discover -s deploy/tests -p 'test_image_standards.py' -v
       - name: Release dispatch payload
         run: python -m unittest discover -s deploy/tests -p 'test_image_release_dispatch.py' -v
+      - name: Release backend gate
+        run: python -m unittest discover -s deploy/tests -p 'test_image_release_backend_gate.py' -v
       - name: Image pins and the floating-image rules
         run: python -m unittest discover -s deploy/tests -p 'test_image_pins.py' -v

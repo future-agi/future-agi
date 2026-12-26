@@ -1197,8 +1197,8 @@ bootstrap:
   waitTimeoutSeconds: 600
   # -- Deadline of the ClickHouse schema step, in seconds.
   clickhouseTimeoutSeconds: 600
-  # -- Retries of a failed job.
-  backoffLimit: 2
+  # -- Retries of a failed job. During an upgrade a migration can lose a lock to the running release and pass on the next try.
+  backoffLimit: 5
   # -- Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration.
   activeDeadlineSeconds: 1080
   # -- Seconds a finished job (and its logs) is kept. `0`: deleted as soon as it finishes. Empty: kept until the next install or upgrade replaces it.
