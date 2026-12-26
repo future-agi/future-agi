@@ -1,0 +1,328 @@
+package answer
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/room"
+)
+
+const (
+	firstPiece = 4 << 10 // of a text whose length is not known
+	mostPiece  = 1 << 20
+
+	// usualText is the most that the reader of an ordinary answer reads.
+	usualText = 10<<20 + 1
+
+	// smallWork is the memory up to which the work on a small text needs no room.
+	smallWork = 8 * smallText
+
+	// waitThatCounts is the part of the time for reading an answer, one tenth, from which
+	// on a wait for memory can be why the time ended. Under load almost every large answer
+	// waits a little.
+	waitThatCounts = 10
+)
+
+// Memory is the memory for the answers of all requests. A text takes its part while it
+// arrives, so the gateway reads no more of the answers than it can hold. When the text is
+// here, the answer takes a part for all that the gateway makes of it, and gives back the
+// part of the text. So nothing that holds a part for its work waits for one for a text.
+type Memory struct {
+	texts *room.Texts
+	work  *room.Room
+	most  int64 // that one answer gets of work
+}
+
+// NewMemory divides size bytes, nil without a limit.
+func NewMemory(size int64) *Memory {
+	if size <= 0 {
+		return nil
+	}
+	texts := max(size/4, 4*usualText)
+	work := max(size-texts, 8*usualText)
+	last := work / 8
+	return &Memory{texts: room.NewTexts(texts, usualText), work: room.New(work, 0).KeepLast(last), most: work - last}
+}
+
+// Weight is what an answer needs for each byte of its text, the text included: while the
+// gateway works on it, and while the client reads it.
+type Weight struct{ Work, Sent int64 }
+
+type holderKey struct{}
+
+// holder is what the answers of one request hold.
+type holder struct {
+	memory *Memory
+	caller string
+	weight Weight
+
+	mu      sync.Mutex
+	share   *room.Share // of the last answer that was read
+	sent    int64       // what share keeps when the client reads
+	reading int         // answers that are read now
+	ended   bool
+	waits   []wait
+	inFull  bool // the last answer was read to its end
+}
+
+// wait is one wait for memory.
+type wait struct {
+	from time.Time
+	time time.Duration
+}
+
+// WithMemory returns ctx for a request of caller, whose answers take their parts of m.
+// done gives back what the request holds.
+func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_ context.Context, done func()) {
+	h := &holder{memory: m, caller: caller, weight: weight}
+	return context.WithValue(ctx, holderKey{}, h), h.done
+}
+
+// WithOwnMemory returns ctx for a call that holds what it reads apart from the request
+// of from: one that outlives that request, or that runs inside it.
+func WithOwnMemory(ctx, from context.Context) (_ context.Context, done func()) {
+	h := holderOf(from)
+	return WithMemory(ctx, h.memory, h.caller, h.weight)
+}
+
+func holderOf(ctx context.Context) *holder {
+	if h, ok := ctx.Value(holderKey{}).(*holder); ok {
+		return h
+	}
+	return &holder{}
+}
+
+func (h *holder) done() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ended = true
+	h.drop()
+}
+
+// drop gives back what the last answer holds; h.mu is held.
+func (h *holder) drop() {
+	if h.share != nil {
+		h.share.Close()
+		h.share = nil
+	}
+}
+
+// Sent says that the answer to the request of ctx is encoded, so that only what the
+// client still has to read is needed.
+func Sent(ctx context.Context) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.share != nil {
+		h.share.Keep(h.sent)
+	}
+}
+
+// Elapsed is time.Since(start) for a call of the request of ctx, less the time for which
+// its answers have waited for memory since then: what the provider needed.
+func Elapsed(ctx context.Context, start time.Time) time.Duration {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	elapsed := time.Since(start)
+	for _, w := range h.waits {
+		if !w.from.Before(start) {
+			elapsed -= w.time
+		}
+	}
+	return elapsed
+}
+
+// InFull reports whether the last answer of the request of ctx was read to its end. Then
+// the provider has answered in time, also when the time of the call ended after that.
+func InFull(ctx context.Context) bool {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.inFull
+}
+
+// waitedError is the error of an answer that has waited for memory before it ended.
+type waitedError struct{ error }
+
+func (e waitedError) Unwrap() error { return e.error }
+
+// HasWaited reports whether err ended an answer that the gateway had let wait for memory
+// for a good part of its time. It can come from that wait, so it says nothing about the
+// provider.
+func HasWaited(err error) bool {
+	var waited waitedError
+	return errors.As(err, &waited)
+}
+
+// Read reads the body of resp to its end or to max bytes, whichever comes first, as
+// io.ReadAll of a limited reader does. It fails with ErrTooManyEntries.
+//
+// It waits for memory while it reads, as long as the time of the call lasts. An answer
+// that is here waits for the memory for the work on it without a limit, as for its turn:
+// it is paid for. The text is counted in the turn of the request of ctx, before anything
+// decodes it.
+func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
+	h := holderOf(ctx)
+	h.begin()
+	var share *room.Share
+	var sent int64
+	defer func() { h.end(share, sent) }()
+
+	a := arrival{holder: h}
+	if h.memory != nil {
+		a.text = h.memory.texts.Text(h.caller, max)
+		defer a.text.Close()
+	}
+	calling := ctx
+	if resp.Request != nil {
+		calling = resp.Request.Context() // ends with the time limit of the client too
+	}
+	start := time.Now()
+	err := a.read(calling, resp, max)
+	if err != nil {
+		end, ok := calling.Deadline()
+		if !ok {
+			end = time.Now()
+		}
+		if a.waited > 0 && a.waited >= end.Sub(start)/waitThatCounts {
+			err = waitedError{err}
+		}
+		return a.whole(), err // nobody decodes it
+	}
+	if a.text != nil {
+		a.text.Arrived(a.size)
+	}
+	count := &scan{}
+	InTurn(ctx, int(a.size), func() {
+		for _, piece := range a.pieces {
+			if _, err = count.Write(piece); err != nil {
+				return
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if work := h.weight.Work*a.size + count.memory; h.memory != nil && (a.size > smallText || work > smallWork) {
+		share = h.memory.work.Share(h.caller)
+		start = time.Now()
+		_ = share.Wait(context.WithoutCancel(ctx), min(work, h.memory.most)) // has no end
+		h.wait(start)
+		sent = h.weight.Sent*a.size + count.memory
+	}
+	h.mu.Lock()
+	h.inFull = true
+	h.mu.Unlock()
+	return a.whole(), nil
+}
+
+// begin gives back what an earlier answer of the request holds. It waits for no other
+// answer while it holds something.
+func (h *holder) begin() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.drop()
+	h.reading++
+	h.inFull = false
+}
+
+// end keeps share until the request ends. When another answer is read at the same time,
+// that one could wait for it, so then nothing is kept.
+func (h *holder) end(share *room.Share, sent int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reading--
+	if share == nil {
+		return
+	}
+	if h.ended || h.reading > 0 {
+		share.Close()
+		return
+	}
+	h.drop()
+	h.share, h.sent = share, sent
+}
+
+// wait keeps the wait since from, and returns how long it was.
+func (h *holder) wait(from time.Time) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := wait{from, time.Since(from)}
+	h.waits = append(h.waits, w)
+	return w.time
+}
+
+// arrival is a text while it arrives.
+type arrival struct {
+	holder *holder
+	text   *room.Text // nil without a limit
+	pieces [][]byte
+	size   int64
+	waited time.Duration
+}
+
+// read reads the body of resp in pieces. One whose length is known takes its memory at
+// once. Else each piece is as large as all before it, and the first smallText bytes are
+// free.
+func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) error {
+	body, next := io.LimitReader(resp.Body, most), int64(firstPiece)
+	taken := int64(smallText)
+	if length := min(resp.ContentLength, most); length >= 0 && !resp.Uncompressed {
+		next = length + 1 // one more finds the end
+		if length > smallText {
+			if err := a.take(ctx, length); err != nil {
+				return err
+			}
+			taken = length
+		}
+	}
+	for {
+		if more := a.size + next - 1 - taken; more > 0 {
+			if err := a.take(ctx, more); err != nil {
+				return err
+			}
+			taken += more
+		}
+		piece, n := make([]byte, next), 0
+		var err error
+		for n < len(piece) && err == nil {
+			var got int
+			got, err = body.Read(piece[n:])
+			n += got
+		}
+		a.pieces, a.size = append(a.pieces, piece[:n]), a.size+int64(n)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		next = min(max(a.size, firstPiece), mostPiece)
+	}
+}
+
+func (a *arrival) take(ctx context.Context, n int64) error {
+	if a.text == nil {
+		return nil
+	}
+	start := time.Now()
+	waited, err := a.text.Take(ctx, n)
+	if waited {
+		a.waited += a.holder.wait(start)
+	}
+	return err
+}
+
+// whole is the text in one piece. The pieces are not used after it.
+func (a *arrival) whole() []byte {
+	if len(a.pieces) == 1 {
+		return a.pieces[0]
+	}
+	return bytes.Join(a.pieces, nil)
+}

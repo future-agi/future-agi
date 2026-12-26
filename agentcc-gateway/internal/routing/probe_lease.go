@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -59,19 +60,23 @@ func (l *ProbeLease) Abandon() {
 // conversion to a client-facing error. The context belongs to the call lifetime.
 // A gateway tool refusal and an error from before the adapter sent anything
 // (models.NotSent) made no upstream call, so they release the lease
-// without recording an outcome, like a dispatch rejection. So does a call its
+// without recording an outcome, like a dispatch rejection. So does a call whose
+// answer the gateway let wait (models.NotTheProviders), and a call its
 // caller ended, by leaving or by its own time limit (models.CallEndedByCaller).
 func (l *ProbeLease) Complete(ctx context.Context, err error) {
 	if l == nil {
 		return
 	}
 	// A skipped hop sent nothing: the error it carries is another provider's.
-	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) || models.NotSent(err) ||
+	if DispatchRejection(err) != nil || IsGatewayToolRefusal(err) || IsHopSkipped(err) || models.NotTheProviders(err) ||
 		models.CallEndedByCaller(ctx, err) || (ctx.Err() == nil && errors.Is(err, context.Canceled)) {
 		l.Abandon()
 		return
 	}
-	if ctx.Err() != nil && !models.ProviderFailureAnswer(err) {
+	// An answer that is here in full came in time, also when it was worked on until after
+	// the end of the call.
+	inFull := err == nil && answer.InFull(ctx)
+	if ctx.Err() != nil && !inFull && !models.ProviderFailureAnswer(err) {
 		err = ctx.Err()
 	}
 	l.once.Do(func() {

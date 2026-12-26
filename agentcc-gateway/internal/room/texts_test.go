@@ -331,9 +331,9 @@ func TestEveryTextArrives(t *testing.T) {
 
 func TestAWaitForATextEndsWithItsContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := NewTexts(30*mib, 10*mib)
-		full := r.Text("a", 30*mib)
-		if waited, err := full.Take(t.Context(), 30*mib); waited || err != nil {
+		r := NewTexts(40*mib, 10*mib)
+		full := r.Text("a", 40*mib)
+		if waited, err := full.Take(t.Context(), 40*mib); waited || err != nil {
 			t.Fatal(waited, err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

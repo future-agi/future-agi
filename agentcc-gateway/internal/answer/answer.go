@@ -4,7 +4,6 @@
 package answer
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,22 +46,6 @@ const smallEvent = MaxMemory / (topEntryMemory / 2)
 
 // MaxDepth is how deep encoding/json reads objects and lists in each other.
 const MaxDepth = 10_000
-
-// Read reads r to its end or to max bytes, whichever comes first, as io.ReadAll
-// of a limited reader does. It fails with ErrTooManyEntries. The text is counted in the
-// turn of the request of ctx, before anything decodes it.
-func Read(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
-	text, err := io.ReadAll(io.LimitReader(r, max))
-	if err != nil {
-		return text, err // nobody decodes it
-	}
-	InTurn(ctx, len(text), func() {
-		if _, tooMany := (&scan{}).Write(text); tooMany != nil {
-			text, err = nil, tooMany
-		}
-	})
-	return text, err
-}
 
 // Decode decodes the first JSON value of r into v, and does not wait for what comes
 // after it. It fails with ErrTooLarge when it had to read more than max bytes, and with

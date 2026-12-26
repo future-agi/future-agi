@@ -43,7 +43,7 @@ func (p *Provider) CreateDecision(ctx context.Context, req *models.DecisionReque
 	}
 	defer resp.Body.Close()
 
-	data, err := answer.Read(ctx, resp.Body, models.MaxDecisionResponseBytes+1)
+	data, err := answer.Read(ctx, resp, models.MaxDecisionResponseBytes+1)
 	if err != nil {
 		if errors.Is(err, answer.ErrTooManyEntries) {
 			return nil, models.DecisionInvalidResponse(decisionsVendor)

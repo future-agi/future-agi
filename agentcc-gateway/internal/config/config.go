@@ -2161,14 +2161,35 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. It stops at maxDefaultInFlightBodyBytes. 0, no gate, without
-// such a limit.
+// caches may fill. The answers of models get their part first, see AnswerBytes, and a
+// quarter of it more for the small ones, which are not counted. It stops at
+// maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
-	limit := debug.SetMemoryLimit(-1)
-	if limit == math.MaxInt64 {
+	free, ok := freeMemory(caches)
+	if !ok {
 		return 0
 	}
-	return min(max((limit-(240<<20)-caches)/7, 16<<20), maxDefaultInFlightBodyBytes)
+	return min(max((free-answerBytes(free)/4*5)/7, 16<<20), maxDefaultInFlightBodyBytes)
+}
+
+// freeMemory is what the Go memory limit leaves for requests, ok is false without one.
+func freeMemory(caches int64) (free int64, ok bool) {
+	limit := debug.SetMemoryLimit(-1)
+	return limit - (240 << 20) - caches, limit != math.MaxInt64
+}
+
+// answerBytes is a fifth of free, and enough for one whole answer of the largest size
+// beside others.
+func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
+
+// AnswerBytes is the memory that the answers of models may take together while the
+// gateway reads them, works on them and sends them. 0 is no limit.
+func (c *Config) AnswerBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return answerBytes(free)
 }
 
 // maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not

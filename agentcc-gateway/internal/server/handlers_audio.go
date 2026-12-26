@@ -201,7 +201,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(audioData)
+	sendAnswer(ctx, w, audioData)
 }
 
 // CreateTranslation handles POST /v1/audio/translations.

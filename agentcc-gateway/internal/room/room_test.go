@@ -134,7 +134,8 @@ func TestCallersThatHoldTheSameTakeTurns(t *testing.T) {
 	})
 }
 
-func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
+// The next call does not fit, also not without those that pass it.
+func TestACallThatFitsPassesOneThatDoesNot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(100, 0)
 		a, b, a2, b2 := r.Share("a"), r.Share("b"), r.Share("a"), r.Share("b")
@@ -142,11 +143,8 @@ func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
 		b.Grow(20)
 		second := wait(t, a2, 80)
 		third := wait(t, b2, 30)
-		if second() || third() {
-			t.Fatal("a call did not wait")
-		}
-		if !a.Grow(25) || !third() || second() {
-			t.Error("the call that fits still waits")
+		if second() || !third() || !a.Grow(25) {
+			t.Error("the call that fits waits, or the other one does not")
 		}
 		a.Close()
 		b.Close()
@@ -156,6 +154,51 @@ func TestACallerThatGrowsLetsTheNextOneIn(t *testing.T) {
 		}
 		a2.Close()
 		empty(t, r)
+	})
+}
+
+// Small calls come all the time. They pass a large one only until those before it have
+// ended.
+func TestCallsThatPassDoNotKeepALargeOneWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0)
+		old, large := r.Share("a"), r.Share("b")
+		old.Grow(50)
+		served := wait(t, large, 80)
+		var passed []*Share
+		for i := range 3 {
+			s := r.Share(string(rune('c' + i)))
+			if passed = append(passed, s); !wait(t, s, 10)() {
+				t.Errorf("small call %d waits behind one that cannot get in", i)
+			}
+		}
+		old.Close()
+		late := wait(t, r.Share("f"), 10)
+		if served() || late() {
+			t.Error("a small call goes before the large one, which now waits only for small ones")
+		}
+		passed[0].Close()
+		passed[1].Close()
+		if !served() || !late() {
+			t.Error("the large call still waits, or the small one after it")
+		}
+	})
+}
+
+func TestTheLastPartIsForCallersThatHoldNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := New(100, 0).KeepLast(20)
+		for range 4 {
+			r.Share("a").Grow(20) // for long
+		}
+		more := wait(t, r.Share("a"), 10)
+		other := r.Share("b")
+		if more() || !wait(t, other, 20)() {
+			t.Error("the last part is not left for the other caller")
+		}
+		if other.Close(); more() {
+			t.Error("a caller that holds something got the last part")
+		}
 	})
 }
 

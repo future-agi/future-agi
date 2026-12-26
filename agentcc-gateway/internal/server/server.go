@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/audit"
 	"io"
 	"log/slog"
@@ -1304,6 +1305,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	sessionStreams := newSessionStreamRoutes(cfg)
 	s.bodyLine = newBodyLine(cfg.Server)
 	handler = answersTakeTurns(s.bodyLine)(handler)
+	handler = answersTakeMemory(answer.NewMemory(cfg.AnswerBytes()))(handler)
 	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	bodies := s.bodyLine
 	if cfg.Server.MaxWaitingBodies <= 0 {

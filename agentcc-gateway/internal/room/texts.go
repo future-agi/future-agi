@@ -41,9 +41,9 @@ type textStep struct {
 }
 
 // NewTexts returns a room of limit bytes for texts, most of which need at most usual. It
-// has room for three of those. One that needs more than the room has arrives alone.
+// has room for four of those. One that needs more than the room has arrives alone.
 func NewTexts(limit, usual int64) *Texts {
-	return &Texts{limit: max(limit, 3*usual), usual: usual, held: make(map[string]int64)}
+	return &Texts{limit: max(limit, 4*usual), usual: usual, held: make(map[string]int64)}
 }
 
 // Text is a text of caller that needs at most most bytes. Close gives back what it holds.
@@ -181,10 +181,11 @@ func (r *Texts) fits(w *textStep) bool {
 	return r.ordinary(w) || r.canPick(w.text)
 }
 
-// ordinary reports whether the step leaves enough for one text to be picked, if none
-// is, and as much for others as its caller then holds in such steps.
+// ordinary reports whether the step leaves enough for two texts to be picked, and as much
+// for others as its caller then holds in such steps. Two, because one that was picked can
+// keep its memory for long after it has arrived.
 func (r *Texts) ordinary(w *textStep) bool {
-	own, keep := r.held[w.text.caller]+w.n, r.usual
+	own, keep := r.held[w.text.caller]+w.n, 2*r.usual
 	for _, p := range r.picked {
 		if p == w.text {
 			return false
@@ -197,12 +198,13 @@ func (r *Texts) ordinary(w *textStep) bool {
 }
 
 // canPick reports whether all that t can still need is free. A caller that holds other
-// texts leaves enough for one of another caller. When all texts that hold something wait,
+// texts leaves enough for one of two other callers each: texts can stay for long after
+// they have arrived. When all texts that hold something wait,
 // one goes on in any case, also one that needs more than the room.
 func (r *Texts) canPick(t *Text) bool {
 	left := r.free() - (t.most - t.held)
 	if r.held[t.caller] > t.held {
-		left -= r.usual
+		left -= 2 * r.usual
 	}
 	return left >= 0 || r.allWait()
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -305,7 +306,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 			start := time.Now()
 			var callErr error
 			resp, callErr = provider.TextCompletion(ctx, req)
-			h.recordProviderOutcome(ctx, provider, time.Since(start), callErr)
+			h.recordProviderOutcome(ctx, provider, answer.Elapsed(ctx, start), callErr)
 			return callErr
 		})
 		if err != nil {

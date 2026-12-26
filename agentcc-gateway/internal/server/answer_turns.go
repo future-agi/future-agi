@@ -19,6 +19,31 @@ func answersTakeTurns(line *middleware.BodyLine) func(http.Handler) http.Handler
 	}
 }
 
+// answersTakeMemory lets the answers of the requests to next take their parts of memory,
+// each until its request ends. It goes behind KeyAuth too.
+func answersTakeMemory(memory *answer.Memory) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if memory == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, done := answer.WithMemory(r.Context(), memory, middleware.InFlightTenant(r.Context()), answerWeight(r.URL.Path))
+			defer done()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// answerWeight is what an answer of the route needs, as measured. The gateway passes on
+// a chat answer or embeddings without a second copy of the text.
+func answerWeight(path string) answer.Weight {
+	switch path {
+	case "/v1/chat/completions", "/v1/embeddings":
+		return answer.Weight{Work: 5, Sent: 2}
+	}
+	return answer.Weight{Work: 7, Sent: 3}
+}
+
 // answerInTurn runs work on body, an answer that a provider sent, in its turn (answer.InTurn).
 func answerInTurn(ctx context.Context, body []byte, work func()) {
 	answer.InTurn(ctx, len(body), work)
@@ -35,4 +60,10 @@ func writeAnswer(ctx context.Context, w http.ResponseWriter, v any) {
 	if body, err := answer.Encode(ctx, v); err == nil {
 		_, _ = w.Write(body)
 	}
+}
+
+// sendAnswer writes text, the answer to the request of ctx. Nothing works on it after that.
+func sendAnswer(ctx context.Context, w http.ResponseWriter, text []byte) {
+	answer.Sent(ctx)
+	_, _ = w.Write(text)
 }

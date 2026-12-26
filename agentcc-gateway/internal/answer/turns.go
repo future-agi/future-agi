@@ -63,9 +63,10 @@ func Unmarshal(ctx context.Context, data []byte, v any) (err error) {
 }
 
 // Encode is the text that a json.Encoder writes for v, an answer for the client, made
-// in its turn.
+// in its turn. Nothing works on the answer after it (Sent).
 func Encode(ctx context.Context, v any) (text []byte, err error) {
 	var b bytes.Buffer
 	InTurn(ctx, 0, func() { err = json.NewEncoder(&b).Encode(v) })
+	Sent(ctx)
 	return b.Bytes(), err
 }

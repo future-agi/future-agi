@@ -1,0 +1,272 @@
+package answer
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"testing/synctest"
+	"time"
+)
+
+const mib = 1 << 20
+
+var chatWeight = Weight{Work: 5, Sent: 2}
+
+// allFree fails when anything still holds a part of m.
+func allFree(t *testing.T, m *Memory) {
+	t.Helper()
+	text, share := m.texts.Text("check", 4*usualText), m.work.Share("check")
+	if waited, err := text.Take(t.Context(), 4*usualText); waited || err != nil {
+		t.Errorf("a text still holds memory: waited %t, %v", waited, err)
+	}
+	if !share.Grow(m.most) {
+		t.Error("the work on an answer still holds memory")
+	}
+	text.Close()
+	share.Close()
+}
+
+func known(text string) *http.Response {
+	return &http.Response{Body: io.NopCloser(strings.NewReader(text)), ContentLength: int64(len(text))}
+}
+
+func TestReadReturnsTheTextOfEveryLength(t *testing.T) {
+	m := NewMemory(1)
+	for _, n := range []int{0, 1, firstPiece - 1, firstPiece, firstPiece + 1, smallText - 1, smallText, smallText + 1, 200_000, mib, 3*mib + 5} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			text := `"` + strings.Repeat("x", n)
+			for _, most := range []int64{100_000, 10 * mib} {
+				want := text[:min(most, int64(len(text)))]
+				for name, resp := range map[string]*http.Response{
+					"length": known(text), "no length": response(strings.NewReader(text)), "in halves": response(iotest.HalfReader(strings.NewReader(text))),
+					"unpacked": {Body: io.NopCloser(strings.NewReader(text)), ContentLength: int64(len(text)) / 9, Uncompressed: true},
+					"empty":    {Body: http.NoBody},
+				} {
+					want := want
+					if name == "empty" {
+						want = ""
+					}
+					ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+					got, err := Read(ctx, resp, most)
+					if err != nil || string(got) != want {
+						t.Errorf("%s, at most %d: %d bytes and %v, want %d", name, most, len(got), err, len(want))
+					}
+					if done(); !InFull(ctx) {
+						t.Errorf("%s: the answer was not read in full", name)
+					}
+				}
+			}
+		})
+	}
+	allFree(t, m)
+}
+
+func TestReadKeepsTheErrorAndWhatCame(t *testing.T) {
+	m, text := NewMemory(1), strings.Repeat("x", 300_000)
+	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+	defer done()
+	resp := response(io.MultiReader(strings.NewReader(text), iotest.ErrReader(io.ErrUnexpectedEOF)))
+	if got, err := Read(ctx, resp, 10*mib); err != io.ErrUnexpectedEOF || string(got) != text || InFull(ctx) || HasWaited(err) {
+		t.Errorf("%d bytes and %v, in full %t", len(got), err, InFull(ctx))
+	}
+	allFree(t, m)
+}
+
+// waitUntil is a body that gives nothing until ctx ends or for d, and then err.
+type waitUntil struct {
+	ctx context.Context
+	d   time.Duration
+	err error
+}
+
+func (w waitUntil) Read([]byte) (int, error) {
+	select {
+	case <-w.ctx.Done():
+		return 0, w.ctx.Err()
+	case <-time.After(w.d):
+		return 0, w.err
+	}
+}
+
+// An error says nothing about the provider only when the gateway let the answer wait for a
+// good part of its time.
+func TestOnlyALongWaitExcusesTheProvider(t *testing.T) {
+	broken := errors.New("connection reset")
+	for _, tc := range []struct {
+		name  string
+		full  time.Duration // how long others hold all the memory for texts
+		then  time.Duration // how long the provider sends nothing after that
+		end   error
+		waits bool
+	}{
+		{"the time ends during the wait", time.Hour, 0, context.DeadlineExceeded, true},
+		{"the provider hangs, no wait", 0, time.Hour, context.DeadlineExceeded, false},
+		{"the provider hangs after a short wait", 900 * time.Millisecond, time.Hour, context.DeadlineExceeded, false},
+		{"the provider hangs after a long wait", 1100 * time.Millisecond, time.Hour, context.DeadlineExceeded, true},
+		{"the connection breaks after a long wait", 5 * time.Second, time.Second, broken, true},
+		{"the connection breaks, no wait", 0, time.Second, broken, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := NewMemory(1)
+				others := m.texts.Text("others", 4*usualText)
+				if tc.full > 0 {
+					_, _ = others.Take(t.Context(), 4*usualText)
+				}
+				time.AfterFunc(tc.full, others.Close)
+				ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+				defer done()
+				call, cancel := context.WithTimeout(ctx, 10*time.Second) // as the client of the provider has it
+				defer cancel()
+				resp := response(io.MultiReader(strings.NewReader(strings.Repeat("x", 100_000)), waitUntil{call, tc.then, broken}))
+				resp.Request = (&http.Request{}).WithContext(call)
+				start := time.Now()
+				_, err := Read(ctx, resp, 10*mib)
+				if !errors.Is(err, tc.end) || HasWaited(err) != tc.waits {
+					t.Errorf("%v, waited %t; want %v, %t", err, HasWaited(err), tc.end, tc.waits)
+				}
+				if whole, own := time.Since(start), Elapsed(ctx, start); own != whole-min(tc.full, 10*time.Second) {
+					t.Errorf("of %v the provider needed %v", whole, own)
+				}
+				synctest.Wait()
+				time.Sleep(time.Hour)
+				allFree(t, m)
+			})
+		})
+	}
+}
+
+// An answer that is here is paid for. It gets its memory also after its call has ended.
+func TestAnAnswerThatIsHereIsNotLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		others := m.work.Share("others")
+		others.Grow(m.most)
+		time.AfterFunc(time.Minute, others.Close)
+		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+		call, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		resp := known(strings.Repeat("x", 9*mib))
+		resp.Request = (&http.Request{}).WithContext(call)
+		start := time.Now()
+		got, err := Read(call, resp, 10*mib)
+		if len(got) != 9*mib || err != nil || !InFull(ctx) || call.Err() == nil {
+			t.Errorf("%d bytes and %v, in full %t", len(got), err, InFull(ctx))
+		}
+		if whole, own := time.Since(start), Elapsed(ctx, start); whole != time.Minute || own != 0 {
+			t.Errorf("the call took %v, the provider %v", whole, own)
+		}
+		done()
+		allFree(t, m)
+	})
+}
+
+func TestARequestHoldsOnlyItsLastAnswer(t *testing.T) {
+	m := NewMemory(1)
+	ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
+	held := func() int64 {
+		if share := holderOf(ctx).share; share != nil {
+			return share.Held()
+		}
+		return 0
+	}
+	read := func(text string) {
+		t.Helper()
+		if _, err := Read(ctx, known(text), 10*mib); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const n = 2 * mib
+	if read(strings.Repeat("x", n)); held() != 5*n {
+		t.Errorf("holds %d for its work", held())
+	}
+	if Sent(ctx); held() != 2*n {
+		t.Errorf("holds %d while the client reads", held())
+	}
+	if read(strings.Repeat("x", smallText)); held() != 0 {
+		t.Errorf("a small answer after it holds %d", held())
+	}
+	if read("[" + strings.Repeat("{},", 20_000) + "{}]"); held() < 20*mib {
+		t.Errorf("a small text with many entries holds %d", held())
+	}
+	if read(strings.Repeat("x", 10*mib)); held() != 50*mib {
+		t.Errorf("another attempt holds %d", held())
+	}
+	own, ownDone := WithOwnMemory(ctx, ctx)
+	if _, err := Read(own, known(strings.Repeat("x", n)), 10*mib); err != nil || held() != 50*mib {
+		t.Errorf("an answer of a call inside the request: %v, the request holds %d", err, held())
+	}
+	ownDone()
+	done()
+	allFree(t, m)
+	if read(strings.Repeat("x", n)); held() != 0 {
+		t.Error("an answer after the end of the request holds something")
+	}
+}
+
+// Two answers of one request do not wait for each other.
+func TestARequestCanReadTwoAnswersAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		ctx, done := WithMemory(t.Context(), m, "a", Weight{Work: 7, Sent: 3})
+		ends := make(chan error)
+		for range 2 {
+			go func() {
+				_, err := Read(ctx, known(strings.Repeat("x", 10*mib)), 10*mib)
+				ends <- err
+			}()
+		}
+		for range 2 {
+			if err := <-ends; err != nil {
+				t.Error(err)
+			}
+		}
+		done()
+		allFree(t, m)
+	})
+}
+
+// The clients of two callers read their large answers slowly, and more of these wait. A
+// third caller goes on as if they were not there.
+func TestSlowClientsDoNotKeepAnotherCallerWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewMemory(1)
+		ends := make(chan struct{})
+		for i := range 40 {
+			go func() {
+				ctx, done := WithMemory(t.Context(), m, "slow"+strconv.Itoa(i%2), chatWeight)
+				if _, err := Read(ctx, response(bytes.NewReader(make([]byte, 9*mib))), 10*mib); err != nil {
+					t.Error(err)
+				}
+				Sent(ctx)
+				time.Sleep(90 * time.Second)
+				done()
+				ends <- struct{}{}
+			}()
+		}
+		synctest.Wait()
+		for i := range 100 {
+			ctx, done := WithMemory(t.Context(), m, "third", chatWeight)
+			start := time.Now()
+			if _, err := Read(ctx, response(bytes.NewReader(make([]byte, []int{200_000, 1_000_000}[i%2]))), 10*mib); err != nil {
+				t.Error(err)
+			}
+			if waited := time.Since(start); waited > 0 {
+				t.Errorf("answer %d waited %v", i, waited)
+			}
+			Sent(ctx)
+			done()
+			time.Sleep(200 * time.Millisecond)
+		}
+		for range 40 {
+			<-ends
+		}
+		allFree(t, m)
+	})
+}
