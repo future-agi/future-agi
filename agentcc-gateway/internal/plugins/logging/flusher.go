@@ -195,6 +195,11 @@ type logEntry struct {
 	// RequestID, not one more request. It is not in Metadata, where a caller
 	// could set it.
 	SettlesRequest bool `json:"settles_request,omitempty"`
+	// CostPending says that the cost of this request is not known yet and comes in
+	// an entry with SettlesRequest and SettlesPending. This one has no tokens and no
+	// cost.
+	CostPending    bool `json:"cost_pending,omitempty"`
+	SettlesPending bool `json:"settles_pending,omitempty"`
 
 	Attempts               []models.Attempt `json:"attempts,omitempty"`
 	AttemptCount           int              `json:"attempt_count,omitempty"`
@@ -815,9 +820,15 @@ func buildLogEntry(rec TraceRecord, v2 *models.RequestV2, usage *models.Usage, o
 				e.Attempts[i].ErrorMessage = ""
 			}
 		}
+		if rec.CostPending {
+			for i := range e.Attempts {
+				a := &e.Attempts[i]
+				a.UpstreamCostMicros, a.BilledCostMicros, a.LandedCostMicros, a.CostSource = 0, 0, 0, ""
+			}
+		}
 		e.AttemptCount = len(e.Attempts)
 	}
-	if usage != nil {
+	if usage != nil && !rec.CostPending {
 		u := *usage
 		u.ParseDetails()
 		e.CachedTokens = u.PromptDetails.CachedTokens
@@ -832,7 +843,7 @@ func buildLogEntry(rec TraceRecord, v2 *models.RequestV2, usage *models.Usage, o
 	// The request log, its API and its export show the public name
 	// (catalogue for modeldb); attempts[] keeps the precise source.
 	e.CostSource = string(models.PublicCostSource(b.CostSource))
-	e.UsageEstimated = b.UsageEstimated
+	e.UsageEstimated = b.UsageEstimated && !rec.CostPending
 	e.ServedUpstreamProvider = b.ServedUpstreamProvider
 	e.UpstreamKeyID = b.UpstreamKeyID
 
@@ -1063,6 +1074,8 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		ResponseBody:       respBody,
 		RequestHeaders:     reqHeaders,
 		SettlesRequest:     rec.SettlesRequest,
+		SettlesPending:     rec.SettlesPending,
+		CostPending:        rec.CostPending,
 	}
 }
 

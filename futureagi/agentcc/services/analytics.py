@@ -9,7 +9,7 @@ and returns a plain Python dictionary ready for JSON serialization.
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from functools import cache
 from importlib.resources import files
 from itertools import accumulate
@@ -375,12 +375,52 @@ def _add_unstored(stored, unstored):
     stored["cache_hit_count"] += unstored["cache_hit_count"]
 
 
-def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
+def _cache_savings(stored, hits):
+    """What the answers served from the cache cost when they were paid for.
+
+    A cached answer keeps its token counts, so a paid request of the same model and
+    size shows what each one would have cost. A hit without such a request (paid for
+    before the period, its log not stored, or without a price or tokens) is counted in
+    ``uncounted_hits`` and never guessed: the value is a floor then.
+    """
+    saved, counted = Decimal("0"), 0
+    if hits:
+        # An answer that a check withheld was paid for; a request that failed was not.
+        paid = Q(cache_hit=False) & PRICED_LOG_Q & ~(_ANALYTICS_ERROR_Q & Q(cost=0))
+        sizes = (
+            stored.exclude(input_tokens=0, output_tokens=0)
+            .order_by()
+            .values("model", "input_tokens", "output_tokens")
+            .annotate(
+                hits=Count("id", filter=Q(cache_hit=True)),
+                paid=Count("id", filter=paid),
+                paid_cost=Sum("cost", filter=paid),
+            )
+            .filter(hits__gt=0, paid__gt=0)
+        )
+        for size in sizes:
+            saved += size["paid_cost"] * size["hits"] / size["paid"]
+            counted += size["hits"]
+    return {
+        "value": (
+            format(saved.quantize(Decimal("0.000001"), rounding=ROUND_DOWN), "f")
+            if counted or not hits
+            else None
+        ),
+        "hits": hits,
+        "uncounted_hits": hits - counted,
+    }
+
+
+def get_overview_kpis(
+    queryset, period_start, period_end, metric_buckets=None, cache_savings=False
+):
     """Return high-level KPIs with trend comparison vs previous period.
 
     ``metric_buckets`` holds the counters of requests whose log is not stored
     (Gateway log storage off). They add to every count, sum and average here.
     P95 latency and ``estimated_cost_requests`` are read from stored rows only.
+    ``cache_savings`` adds ``_cache_savings``, which groups every request of the period.
     """
     current_qs = queryset.filter(
         started_at__gte=period_start, started_at__lte=period_end
@@ -520,6 +560,11 @@ def get_overview_kpis(queryset, period_start, period_end, metric_buckets=None):
             "value": round(cache_hit_rate, 2),
             "trend": _compute_trend(cache_hit_rate, prev_cache_hit_rate),
         },
+        **(
+            {"cache_savings": _cache_savings(current_qs, current["cache_hit_count"])}
+            if cache_savings
+            else {}
+        ),
         "p95_latency_ms": {
             "value": round(p95_latency, 2) if p95_latency is not None else None,
             "trend": (

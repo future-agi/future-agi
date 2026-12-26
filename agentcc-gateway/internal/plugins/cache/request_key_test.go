@@ -55,6 +55,12 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"HasUnknownMessageFields": leftOut(true),
 		// The route the request came in on; the provider gets the same request.
 		"TranslatedFrom": leftOut("anthropic"),
+		// Counts for a translated request with a schema only
+		// (TestCacheKeyOfATranslatedSchema).
+		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
+		// Set on an attempt's own copy.
+		"SchemaAsBefore": leftOut(true),
+		"AsBefore":       leftOut(true),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))
@@ -75,6 +81,31 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 	}
 	for name := range fields {
 		t.Errorf("%s is not a request field", name)
+	}
+}
+
+// The answer to a translated request can have been made without its schema, so no
+// chat client with the same schema gets it.
+func TestCacheKeyOfATranslatedSchema(t *testing.T) {
+	keys := map[string]string{}
+	for name, change := range map[string]func(*models.ChatCompletionRequest){
+		"a chat client's own":  func(*models.ChatCompletionRequest) {},
+		"of a Messages client": func(r *models.ChatCompletionRequest) { r.TranslatedFrom = "anthropic" },
+		"of a Gemini client": func(r *models.ChatCompletionRequest) {
+			r.TranslatedFrom, r.FormatBefore = "google", &models.ResponseFormat{Type: "json_object"}
+		},
+		"of a Gemini client, dialect": func(r *models.ChatCompletionRequest) {
+			r.TranslatedFrom, r.FormatBefore = "google", &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"OBJECT"}}`)}
+		},
+	} {
+		req := makeReq("gpt-4o", "hello")
+		req.ResponseFormat = &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"response","schema":{"type":"object"},"strict":false}`)}
+		change(req)
+		key := BuildCacheKey(cache.NoOrgScope, "default", req)
+		if other, taken := keys[key]; taken {
+			t.Errorf("the schema %s and %s share a key", name, other)
+		}
+		keys[key] = name
 	}
 }
 
@@ -216,6 +247,50 @@ func TestCutAnswerWithALoweredLimitIsNotStored(t *testing.T) {
 		if store.Len() != tc.wantExact || sem.Len() != tc.wantText {
 			t.Errorf("%+v: stored %d exact and %d text entries", tc, store.Len(), sem.Len())
 		}
+	}
+}
+
+func TestFallbackWithoutCallerOutputLimitDoesNotCacheCutAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		callerMax *int
+		finish    string
+		wantStore int
+	}{
+		{"fallback cut with no caller limit", nil, "length", 0},
+		{"fallback early eof with no caller limit", nil, "", 0},
+		{"fallback completed with no caller limit", nil, "stop", 1},
+		{"fallback cut with explicit caller limit", ptr(100), "length", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, store, sem := newTestSemanticPlugin()
+			rc := models.AcquireRequestContext()
+			t.Cleanup(rc.Release)
+			rc.Request = makeReq("gpt-4o", "hello")
+			rc.Request.MaxTokens = tc.callerMax
+			rc.Model = "gpt-4o"
+			p.ProcessRequest(t.Context(), rc)
+
+			rc.Flags.FallbackUsed = true
+			rc.Provider = "anthropic"
+			rc.Response = makeResp("r")
+			rc.Response.Choices[0].FinishReason = tc.finish
+			p.ProcessResponse(t.Context(), rc)
+
+			if store.Len() != tc.wantStore || sem.Len() != tc.wantStore {
+				t.Fatalf("stored %d exact and %d semantic entries, want %d", store.Len(), sem.Len(), tc.wantStore)
+			}
+
+			rc2 := models.AcquireRequestContext()
+			t.Cleanup(rc2.Release)
+			rc2.Request = makeReq("gpt-4o", "hello")
+			rc2.Request.MaxTokens = tc.callerMax
+			rc2.Model = "gpt-4o"
+			p.ProcessRequest(t.Context(), rc2)
+			if wantHit := tc.wantStore > 0; rc2.Flags.CacheHit != wantHit {
+				t.Fatalf("second request CacheHit = %v, want %v", rc2.Flags.CacheHit, wantHit)
+			}
+		})
 	}
 }
 

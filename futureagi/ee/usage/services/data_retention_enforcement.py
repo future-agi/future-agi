@@ -58,10 +58,52 @@ _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
 }
 
 
-def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
+class RetentionLookupError(Exception):
+    """At least one organization failed: its days could not be read, and nothing of it
+    was deleted, or its deletion broke off. Every other organization was handled."""
+
+
+def _note_failed_lookup(failed: set[str] | None, org_id: str, data_type: str) -> None:
+    """Call from an ``except``: the organization is left alone this time. Raises the
+    error again when nobody collects the failed ones."""
+    if failed is None:
+        raise
+    failed.add(org_id)
+    logger.exception("retention_lookup_failed", org_id=org_id, data_type=data_type)
+
+
+def _each_org(
+    windows: Mapping[str, int],
+    failed: set[str],
+    data_type: str,
+    delete: Callable[[str, int], dict[str, int]],
+) -> dict[str, dict[str, int]]:
+    """``delete(org_id, days)`` for each organization. One that fails is added to
+    ``failed``, and the next night takes up what is left of it."""
+    summary: dict[str, dict[str, int]] = {}
+    for org_id, days in sorted(windows.items()):
+        try:
+            summary[org_id] = delete(org_id, days)
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            logger.exception(
+                "retention_deletion_failed", org_id=org_id, data_type=data_type
+            )
+            failed.add(org_id)
+    return summary
+
+
+def _raise_if_failed(failed: set[str]) -> None:
+    if failed:
+        raise RetentionLookupError(f"Retention failed for {len(failed)} org(s)")
+
+
+def plan_entitlement_retention_days_by_org(
+    data_type: str, *, failed: set[str] | None = None
+) -> dict[str, int]:
     """Return ``{org_id: days}`` for orgs whose Cloud ``PlanEntitlement`` rows set a retention window.
 
-    One authoritative window per org via ``resolve_entitlement_retention_days``.
+    One authoritative window per org via ``resolve_entitlement_retention_days``. An
+    org whose lookup fails is added to ``failed``; without that set the error is raised.
     """
     feature_key = _RETENTION_ENTITLEMENT_FEATURES.get(data_type)
     if not feature_key:
@@ -79,30 +121,46 @@ def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
         rows_by_org.setdefault(str(raw_org_id), []).append((plan, value_int))
     windows: dict[str, int] = {}
     for org_id, org_rows in rows_by_org.items():
-        days = resolve_entitlement_retention_days(
-            org_id, data_type, override_rows=org_rows
-        )
+        try:
+            days = resolve_entitlement_retention_days(
+                org_id, data_type, override_rows=org_rows
+            )
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            _note_failed_lookup(failed, org_id, data_type)
+            continue
         if days is not None:
             windows[org_id] = days
     return windows
 
 
-def active_retention_days_by_org(data_type: str) -> dict[str, int]:
+def active_retention_days_by_org(
+    data_type: str, *, failed: set[str] | None = None
+) -> dict[str, int]:
     """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows.
 
-    Both sources are empty where this install does not enforce saved windows.
+    Both sources are empty where this install does not enforce saved windows. An org
+    with a source that cannot be read is added to ``failed`` and has no window at all;
+    without that set the error is raised.
     """
-    windows: dict[str, int] = plan_entitlement_retention_days_by_org(data_type)
+    windows = plan_entitlement_retention_days_by_org(data_type, failed=failed)
     org_ids = OrganizationRetentionPolicy.objects.filter(
         data_type=data_type,
         deleted=False,
     ).values_list("organization_id", flat=True)
     for org_id in map(str, org_ids):
-        days = _positive_int(get_effective_retention_days(org_id, data_type))
+        try:
+            days = _positive_int(
+                get_effective_retention_days(org_id, data_type, strict=True)
+            )
+        except Exception:  # noqa: BLE001 - one org must not stop the others
+            _note_failed_lookup(failed, org_id, data_type)
+            continue
         if days is not None:
             prev = windows.get(org_id)
             windows[org_id] = days if prev is None else min(prev, days)
-    return windows
+    return {
+        org_id: days for org_id, days in windows.items() if org_id not in (failed or ())
+    }
 
 
 def purge_expired_eval_results(
@@ -115,11 +173,13 @@ def purge_expired_eval_results(
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
     current_time = now or timezone.now()
-    windows = active_retention_days_by_org(RetentionDataTypeChoices.EVAL_RESULTS)
+    failed: set[str] = set()
+    windows = active_retention_days_by_org(
+        RetentionDataTypeChoices.EVAL_RESULTS, failed=failed
+    )
     manager = getattr(EvalLogger, "no_workspace_objects", None) or EvalLogger.objects
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
         org_filter = (
             Q(trace__project__organization_id=org_id)
@@ -142,8 +202,10 @@ def purge_expired_eval_results(
             )
             if len(batch_ids) < batch_size:
                 break
-        summary[org_id] = {"eval_results": deleted_total}
+        return {"eval_results": deleted_total}
 
+    summary = _each_org(windows, failed, RetentionDataTypeChoices.EVAL_RESULTS, delete)
+    _raise_if_failed(failed)
     return summary
 
 
@@ -373,8 +435,9 @@ def purge_expired_simulation_recordings(
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
     current_time = now or timezone.now()
+    failed: set[str] = set()
     windows = active_retention_days_by_org(
-        RetentionDataTypeChoices.SIMULATION_RECORDINGS
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS, failed=failed
     )
     delete_fn = delete_object_fn or delete_managed_recording_object
     call_manager = (
@@ -384,9 +447,8 @@ def purge_expired_simulation_recordings(
         getattr(CallExecutionSnapshot, "no_workspace_objects", None)
         or CallExecutionSnapshot.objects
     )
-    summary: dict[str, dict[str, int]] = {}
 
-    for org_id, days in sorted(windows.items()):
+    def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
         scrubbed_total = 0
         deleted_objects_total = 0
@@ -459,8 +521,12 @@ def purge_expired_simulation_recordings(
         }
         if failed_objects_total:
             org_summary["failed_objects"] = failed_objects_total
-        summary[org_id] = org_summary
+        return org_summary
 
+    summary = _each_org(
+        windows, failed, RetentionDataTypeChoices.SIMULATION_RECORDINGS, delete
+    )
+    _raise_if_failed(failed)
     return summary
 
 
@@ -469,12 +535,26 @@ def enforce_org_data_retention(
     now: datetime | None = None,
     delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, dict[str, int]]]:
-    """Run org-policy retention enforcement for eval results and simulation recordings."""
+    """Run org-policy retention enforcement for eval results and simulation recordings.
+
+    Each kind of data is handled, also after the other failed. What went wrong is raised
+    at the end: ``RetentionLookupError`` when single organizations failed.
+    """
     current_time = now or timezone.now()
-    return {
-        "eval_results": purge_expired_eval_results(now=current_time),
-        "simulation_recordings": purge_expired_simulation_recordings(
-            now=current_time,
-            delete_object_fn=delete_object_fn,
+    jobs: dict[str, Callable[[], dict[str, dict[str, int]]]] = {
+        "eval_results": lambda: purge_expired_eval_results(now=current_time),
+        "simulation_recordings": lambda: purge_expired_simulation_recordings(
+            now=current_time, delete_object_fn=delete_object_fn
         ),
     }
+    result: dict[str, dict[str, dict[str, int]]] = {}
+    failure: Exception | None = None
+    for data_type, job in jobs.items():
+        try:
+            result[data_type] = job()
+        except Exception as exc:  # noqa: BLE001 - raised below, after the other job
+            logger.exception("org_data_retention_job_failed", data_type=data_type)
+            failure = exc
+    if failure is not None:
+        raise failure
+    return result

@@ -30,7 +30,6 @@ export function volumeWindow(filters = {}, now = new Date(), oldest = null) {
     start: start.toISOString(),
     end: end.toISOString(),
     granularity,
-    since: Boolean(first),
     openEnd: !before,
     lastDay: !after && !before && !first,
   };
@@ -44,21 +43,20 @@ export function volumeWindow(filters = {}, now = new Date(), oldest = null) {
  * cut and the bars show) when there is one, else the window's.
  */
 export function volumeTitleParts(
-  { start, end, granularity: asked, lastDay, since, openEnd },
+  { start, end, granularity: asked, lastDay, openEnd },
   data,
 ) {
   const granularity = data?.granularity || asked;
   const per = `Requests per ${UNIT[granularity] || granularity}`;
   if (lastDay) return { text: `${per}, last 24 hours`, from: null, to: null };
-  if (since && openEnd)
-    return { text: `${per}, since `, from: start, to: null };
+  // The API ends an open window at its own time, not at this computer's.
+  if (openEnd) return { text: `${per}, since `, from: start, to: null };
   return { text: `${per}, `, from: start, to: end };
 }
 
 /**
- * "Requests per hour, last 24 hours", "..., since <first request>" (no time
- * filter: the table's whole window) or "..., <from> to <to>", which names the
- * day at both ends. Times read as the From / To chips do: "Nov 23, 09:07 AM".
+ * "Requests per hour, last 24 hours", "..., since <start or first request>" (no
+ * end is set) or "..., <from> to <to>", which names the day at both ends. Times read as the From / To chips do: "Nov 23, 09:07 AM".
  */
 export function volumeTitle(window, data) {
   const { text, from, to } = volumeTitleParts(window, data);

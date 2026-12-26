@@ -20,8 +20,9 @@ import (
 const backgroundBookingTimeout = 10 * time.Second
 
 // responsePayer is what pricing, the budgets and the request log need to know
-// about the request that created a background response. It is stored with the
-// response: it names the key by its ID, never by its secret, and has nothing
+// about a request whose cost is known only after it ended: one that created a
+// background response, or a stream that ended before its cost. It is stored until
+// then: it names the key by its ID, never by its secret, and has nothing
 // of the prompt.
 type responsePayer struct {
 	RequestID      string            `json:"request_id"`
@@ -33,21 +34,22 @@ type responsePayer struct {
 	FallbackModel  string            `json:"fallback_model,omitempty"`
 	User           string            `json:"user,omitempty"`
 	Metadata       map[string]string `json:"metadata"`
+
+	// A stream's only (LateCostPayer).
+	ResolvedModel string         `json:"resolved_model,omitempty"`
+	Privacy       models.Privacy `json:"privacy,omitzero"`
+	Usage         *models.Usage  `json:"usage,omitempty"` // the gateway's estimate
 }
 
-// payerMetadata are the request's metadata keys a payer keeps, with its tags.
+// payerMetadata are the request's metadata keys a payer keeps. A background
+// response's has its tags too.
 var payerMetadata = []string{
 	"org_id", tenant.MetadataKeyOrgID,
 	"auth_key_id", "auth_key_name", "auth_key_owner", "key_type", "key_team", "rbac_team",
 	"billing_mode", models.MetadataKeyBilling, "model_alias", "fallback_model",
 }
 
-// backgroundPayer is the payer of the background response that rc created, or
-// nil when its answer already had usage and is priced with rc.
-func backgroundPayer(rc *models.RequestContext) []byte {
-	if rc.UsageForAccounting() != nil {
-		return nil
-	}
+func payerOf(rc *models.RequestContext) responsePayer {
 	payer := responsePayer{
 		RequestID:      rc.RequestID,
 		StartedAt:      rc.StartTime,
@@ -67,6 +69,36 @@ func backgroundPayer(rc *models.RequestContext) []byte {
 			payer.Metadata[k] = v
 		}
 	}
+	return payer
+}
+
+// lateRequest is a new context for the late cost of payer's request. It has no
+// error, whatever that request ended with.
+func (payer *responsePayer) lateRequest() *models.RequestContext {
+	rc := models.AcquireRequestContext()
+	rc.RequestID = payer.RequestID
+	rc.StartTime = payer.StartedAt // the time it is priced and logged at
+	rc.Provider = payer.Provider
+	rc.Model = payer.Model
+	rc.RequestedModel = payer.RequestedModel
+	rc.RoutedModel = payer.RoutedModel
+	rc.FallbackModel = payer.FallbackModel
+	rc.UserID = payer.User
+	for k, v := range payer.Metadata {
+		rc.Metadata[k] = v
+	}
+	rc.Flags.NoAnswerToCheck = true
+	rc.Flags.SettlesRequest = true
+	return rc
+}
+
+// backgroundPayer is the payer of the background response that rc created, or
+// nil when its answer already had usage and is priced with rc.
+func backgroundPayer(rc *models.RequestContext) []byte {
+	if rc.UsageForAccounting() != nil {
+		return nil
+	}
+	payer := payerOf(rc)
 	for k, v := range rc.Metadata {
 		if strings.HasPrefix(k, "tag:") {
 			payer.Metadata[k] = v
@@ -102,29 +134,16 @@ func (h *Handlers) bookBackgroundAnswer(ctx context.Context, stored *responses.S
 		return nil
 	}
 
-	rc := models.AcquireRequestContext()
+	rc := payer.lateRequest()
 	defer rc.Release()
-	rc.RequestID = payer.RequestID
-	rc.StartTime = payer.StartedAt // the time it is priced and logged at
 	rc.EndpointType = "responses"
-	rc.Provider = payer.Provider
-	rc.Model = payer.Model
-	rc.RequestedModel = payer.RequestedModel
-	rc.RoutedModel = payer.RoutedModel
-	rc.FallbackModel = payer.FallbackModel
 	rc.ResolvedModel = model
-	rc.UserID = payer.User
-	for k, v := range payer.Metadata {
-		rc.Metadata[k] = v
-	}
 	if paidFromPrepaidCredit(rc) {
 		// refuseUnpricedBackground refuses these before the provider is called.
 		slog.Error("responses: a background response is not billed: it was paid from prepaid credit", "request_id", payer.RequestID, "response_id", stored.ID)
 		return nil
 	}
 	rc.Response = &models.ChatCompletionResponse{Model: model, Usage: usage}
-	rc.Flags.NoAnswerToCheck = true
-	rc.Flags.SettlesRequest = true
 	// The payer is taken, so this is the one chance: it does not end with the
 	// caller's request, and a failure does not hold back the paid answer.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backgroundBookingTimeout)
