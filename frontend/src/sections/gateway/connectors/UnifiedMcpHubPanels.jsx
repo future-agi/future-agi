@@ -521,7 +521,8 @@ export default function UnifiedMcpHubPanels({
         <SiemExportDrawer
           open={siemOpen}
           onClose={() => setSiemOpen(false)}
-          switchedOff={statusRead.data?.features?.siem_export === false}
+          switchedOff={mcpStatus?.features?.siem_export === false}
+          hosted={hostedDeployment}
         />
       </Box>
     );

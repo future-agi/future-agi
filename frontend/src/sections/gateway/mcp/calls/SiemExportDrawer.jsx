@@ -103,7 +103,12 @@ DeadLetter.propTypes = {
   onDiscard: PropTypes.func.isRequired,
 };
 
-export default function SiemExportDrawer({ open, onClose, switchedOff }) {
+export default function SiemExportDrawer({
+  open,
+  onClose,
+  switchedOff,
+  hosted,
+}) {
   // With the deployment's switch off the server has no such address.
   const destinations = useSiemDestinations(open && !switchedOff);
   const forbidden = destinations.error?.response?.status === 403;
@@ -119,16 +124,16 @@ export default function SiemExportDrawer({ open, onClose, switchedOff }) {
   // dead letter that still needs attention.
   const deadLetters = failures.data || [];
 
-  const waiting = (deliveries.data || []).some(
-    (row) => row.status === "pending",
-  );
+  // On a hosted gateway the customer has no operator to ask.
+  const waiting =
+    !hosted && (deliveries.data || []).some((row) => row.status === "pending");
 
   let content;
   if (switchedOff) {
     content = (
       <Typography typography="s2" color="text.secondary">
-        SIEM export is off on this deployment. Gateway settings &gt; General
-        says how it is turned on.
+        SIEM export is off on this deployment.
+        {!hosted && " Gateway settings > General says how it is turned on."}
       </Typography>
     );
   } else if (forbidden) {
@@ -315,4 +320,5 @@ SiemExportDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   switchedOff: PropTypes.bool,
+  hosted: PropTypes.bool,
 };

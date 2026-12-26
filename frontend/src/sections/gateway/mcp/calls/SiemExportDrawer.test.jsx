@@ -103,6 +103,21 @@ describe("SiemExportDrawer", () => {
     expect(api.get).not.toHaveBeenCalled();
   });
 
+  it("names neither a switch nor a command on a hosted gateway", async () => {
+    routeGets({ deliveries: [{ ...deadLetter, status: "pending" }] });
+    const { unmount } = renderMcp(
+      <SiemExportDrawer open hosted onClose={() => {}} />,
+    );
+    expect(await screen.findByText(/^pending · 3 calls/)).toBeVisible();
+    expect(screen.queryByText(/agentcc_siem_deliver/)).not.toBeInTheDocument();
+    unmount();
+
+    renderMcp(<SiemExportDrawer open hosted switchedOff onClose={() => {}} />);
+    expect(
+      screen.getByText(/SIEM export is off on this deployment/),
+    ).not.toHaveTextContent("Gateway settings");
+  });
+
   it("names the command only while a delivery waits for it", async () => {
     const waiting = { ...deadLetter, status: "pending", attempts: 0 };
     routeGets({ deliveries: [waiting] });
