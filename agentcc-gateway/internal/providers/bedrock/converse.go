@@ -256,11 +256,8 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 		}
 	}
 
-	if schema := models.BedrockAnswerSchema(req); schema != nil {
-		// A translated schema keeps the order of its fields: the model writes the
-		// answer in it. Any other goes out as before.
-		ordered := req.TranslatedFrom != "" && !req.SchemaAsBefore
-		cr.OutputConfig = &converseOutputConfig{TextFormat: buildConverseOutputFormat(req.ResponseFormat, schema, ordered)}
+	if format := buildConverseOutputFormat(req.ResponseFormat); format != nil {
+		cr.OutputConfig = &converseOutputConfig{TextFormat: format}
 	}
 
 	if cr.ToolConfig != nil {
@@ -274,25 +271,36 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	return cr, modelID
 }
 
-// buildConverseOutputFormat is schema, the one in rf, with the name and the
-// description that rf gives it.
-func buildConverseOutputFormat(rf *models.ResponseFormat, schema json.RawMessage, ordered bool) *converseTextFormat {
-	var wrapper struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
+func buildConverseOutputFormat(rf *models.ResponseFormat) *converseTextFormat {
+	if rf == nil || rf.Type != "json_schema" || len(rf.JSONSchema) == 0 {
+		return nil
 	}
-	_ = json.Unmarshal(rf.JSONSchema, &wrapper)
+	var wrapper struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Schema      json.RawMessage `json:"schema"`
+	}
+	schema := rf.JSONSchema
+	name := ""
+	description := ""
+	if json.Unmarshal(rf.JSONSchema, &wrapper) == nil {
+		if len(wrapper.Schema) > 0 {
+			schema = wrapper.Schema
+		}
+		name = wrapper.Name
+		description = wrapper.Description
+	}
 	// Bedrock's Converse outputConfig requires `additionalProperties: false` on
 	// every `object` schema. Inject it transparently so callers can ship
 	// OpenAI-shape json_schema without provider-specific tweaks.
-	schema = ensureObjectAdditionalPropertiesFalse(schema, ordered)
+	schema = ensureObjectAdditionalPropertiesFalse(schema)
 	return &converseTextFormat{
 		Type: "json_schema",
 		Structure: converseTextStructure{
 			JSONSchema: converseJSONSchema{
 				Schema:      string(schema),
-				Name:        wrapper.Name,
-				Description: wrapper.Description,
+				Name:        name,
+				Description: description,
 			},
 		},
 	}
@@ -756,28 +764,25 @@ func (s *converseStreamState) parseConverseEvent(msg *eventStreamMessage) (*mode
 // `additionalProperties: false` to every `object` node that lacks it. Bedrock's
 // Converse API rejects object schemas missing this field. Callers ship
 // OpenAI-shape json_schema (where the field is optional) and we normalize here.
-func ensureObjectAdditionalPropertiesFalse(raw json.RawMessage, ordered bool) json.RawMessage {
-	if ordered {
-		schema := models.ReadSchema(raw)
-		if schema == nil || !closeObjects(schema) {
-			return raw
-		}
-		return schema.JSON()
+func ensureObjectAdditionalPropertiesFalse(schema json.RawMessage) json.RawMessage {
+	if len(schema) == 0 {
+		return schema
 	}
-	var node any
-	if json.Unmarshal(raw, &node) != nil {
-		return raw
+	var node interface{}
+	if err := json.Unmarshal(schema, &node); err != nil {
+		return schema
 	}
-	out, err := json.Marshal(walkSchemaAddObjectAP(node))
+	walked := walkSchemaAddObjectAP(node)
+	out, err := json.Marshal(walked)
 	if err != nil {
-		return raw
+		return schema
 	}
 	return out
 }
 
-func walkSchemaAddObjectAP(n any) any {
+func walkSchemaAddObjectAP(n interface{}) interface{} {
 	switch v := n.(type) {
-	case map[string]any:
+	case map[string]interface{}:
 		if t, ok := v["type"].(string); ok && t == "object" {
 			if _, has := v["additionalProperties"]; !has {
 				v["additionalProperties"] = false
@@ -786,25 +791,13 @@ func walkSchemaAddObjectAP(n any) any {
 		for k, vv := range v {
 			v[k] = walkSchemaAddObjectAP(vv)
 		}
-	case []any:
+		return v
+	case []interface{}:
 		for i, x := range v {
 			v[i] = walkSchemaAddObjectAP(x)
 		}
+		return v
+	default:
+		return n
 	}
-	return n
-}
-
-func closeObjects(node *models.Value) (added bool) {
-	kind := node.Field("type")
-	if kind != nil && string(kind.Raw) == `"object"` && node.Field("additionalProperties") == nil {
-		node.Fields = append(node.Fields, models.Member{Name: "additionalProperties", Value: models.RawValue("false")})
-		added = true
-	}
-	for _, field := range node.Fields {
-		added = closeObjects(field.Value) || added
-	}
-	for _, item := range node.List {
-		added = closeObjects(item) || added
-	}
-	return added
 }
