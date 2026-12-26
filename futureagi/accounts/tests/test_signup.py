@@ -3933,7 +3933,9 @@ class TestDisposableEmailDomains:
         [
             "acme-corp.io",
             "euploading.com",
+            "freelet.org",
             "futureagi-probe.com",
+            "g3m4.dev",
             "securitytest.net",
             "ethereal.email",
             "inbox.mailtrap.io",
