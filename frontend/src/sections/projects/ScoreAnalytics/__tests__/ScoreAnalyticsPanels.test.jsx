@@ -1592,6 +1592,39 @@ describe("two scores", () => {
     expect(screen.queryByRole("link", { name: "ijklmnop" })).toBeNull();
   });
 
+  it("opens a compared span in its trace, and names it by its own id", () => {
+    const span = (id) => ({ trace_id: "trace-1", span_id: id });
+    compare("c", {
+      ...base,
+      label: { id: "d", name: "Judge", type: "categorical" },
+      kind: "categorical",
+      status: "ok",
+      n: 6,
+      labels: ["fail", "pass"],
+      matrix: [
+        [2, 0],
+        [0, 4],
+      ],
+      pairs: [
+        { a: "fail", b: "fail", ...span("span-one-1") },
+        { a: "fail", b: "fail", ...span("span-two-2") },
+      ],
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Verdict fail and Judge fail: 2. List them",
+      }),
+    );
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["span-one", "/dashboard/observe/p1/trace/trace-1?span_id=span-one-1"],
+      ["span-two", "/dashboard/observe/p1/trace/trace-1?span_id=span-two-2"],
+    ]);
+  });
+
   it("explains when too few traces have both scores", () => {
     compare("a", {
       ...base,

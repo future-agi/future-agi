@@ -228,7 +228,7 @@ class ScoreAnalyticsTrendPointSerializer(serializers.Serializer):
 class ScoreAnalyticsPointSerializer(serializers.Serializer):
     x = serializers.FloatField()
     y = serializers.FloatField()
-    # One of the two: trace scores pair by trace, span scores by span.
+    # Trace scores pair by trace, span scores by span; a span names its trace.
     trace_id = serializers.CharField(allow_null=True)
     span_id = serializers.CharField(allow_null=True)
 
@@ -236,7 +236,7 @@ class ScoreAnalyticsPointSerializer(serializers.Serializer):
 class ScoreAnalyticsPairSerializer(serializers.Serializer):
     a = serializers.CharField()
     b = serializers.CharField()
-    # One of the two, as in a point.
+    # As in a point.
     trace_id = serializers.CharField(allow_null=True)
     span_id = serializers.CharField(allow_null=True)
 

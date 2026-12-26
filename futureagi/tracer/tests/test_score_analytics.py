@@ -809,7 +809,8 @@ class TestScoreAnalyticsReviewR2:
         assert agreement["n"] == 10
         assert agreement["pearson"] == pytest.approx(1.0)
         point = agreement["points"][0]
-        assert point["trace_id"] is None
+        # The trace says where the span is opened; it is not what pairs them.
+        assert point["trace_id"] == str(shared_trace)
         assert point["span_id"].startswith("span-")
 
     def test_spans_of_one_trace_are_not_merged(

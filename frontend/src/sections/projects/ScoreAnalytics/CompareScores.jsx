@@ -265,7 +265,8 @@ function Cells({ projectId, label, agreement, itemsFrom }) {
             {said}:{" "}
             {entries.map(({ item }, index) => {
               const href = itemHref(projectId, item, itemsFrom);
-              const id = item.trace_id || item.span_id;
+              // Several spans can be of one trace.
+              const id = item.span_id || item.trace_id;
               return (
                 <React.Fragment key={id}>
                   {index > 0 && ", "}

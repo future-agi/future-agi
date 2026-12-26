@@ -1729,6 +1729,57 @@ class TestReviewers:
         }
         assert len(agreement["pairs"]) == agreement["n"] == 6
 
+    def test_a_compared_span_names_the_trace_it_is_opened_in(
+        self,
+        auth_client,
+        project,
+        category_label,
+        star_label,
+        organization,
+        workspace,
+        make_reviewer,
+    ):
+        asha = make_reviewer("Asha")
+
+        def second(kind, settings):
+            return _label(
+                organization, workspace, project, f"second {kind}", kind, settings
+            )
+
+        verdict = second(
+            AnnotationTypeChoices.CATEGORICAL.value, _options("pass", "fail")
+        )
+        stars = second(AnnotationTypeChoices.STAR.value, {"no_of_stars": 5})
+        trace_id = uuid.uuid4()
+        spans = [f"span-{index}" for index in range(5)]
+        for index, span_id in enumerate(spans):
+            for label, value in (
+                (category_label, {"selected": ["pass"]}),
+                (verdict, {"selected": ["pass"]}),
+                (star_label, {"rating": index + 1}),
+                (stars, {"rating": index + 1}),
+            ):
+                _score(
+                    label,
+                    value,
+                    project=project,
+                    trace_id=trace_id,
+                    source_type="observation_span",
+                    span_id=span_id,
+                    created_at=DAY,
+                    annotator=asha,
+                )
+        for label, other, key in (
+            (category_label, verdict, "pairs"),
+            (star_label, stars, "points"),
+        ):
+            agreement = _one(
+                auth_client, project, label, compare_label_id=str(other.id)
+            )["agreement"]
+            assert sorted(
+                (entry["trace_id"], entry["span_id"]) for entry in agreement[key]
+            ) == [(str(trace_id), span_id) for span_id in spans]
+
 
 # ── what they wrote ─────────────────────────────────────────────────────────
 

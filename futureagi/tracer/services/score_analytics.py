@@ -685,17 +685,24 @@ def agreement(label, label_rows, other, other_rows):
         result["status"] = "insufficient_overlap"
         return result
     x, y = [a[t] for t in shared], [b[t] for t in shared]
+    trace_of_span = {
+        str(span_id): str(trace_id)
+        for _, _, trace_id, span_id, source_type, *_ in (*other_rows, *label_rows)
+        if source_type == "observation_span" and span_id and trace_id
+    }
+
+    def item(source, item_id):
+        # A span is opened in its trace.
+        if source == "span":
+            return {"trace_id": trace_of_span.get(item_id), "span_id": item_id}
+        return {"trace_id": item_id, "span_id": None}
+
     if kind_a == "numeric":
         result["pearson"] = pearson(x, y)
         result["spearman"] = spearman(x, y)
         result["points"] = [
-            {
-                "x": x[i],
-                "y": y[i],
-                "trace_id": item_id if source == "trace" else None,
-                "span_id": item_id if source == "span" else None,
-            }
-            for i, (source, item_id) in enumerate(shared[:MAX_SCATTER_POINTS])
+            {"x": x[i], "y": y[i], **item(*key)}
+            for i, key in enumerate(shared[:MAX_SCATTER_POINTS])
         ]
         result["points_truncated"] = len(shared) > MAX_SCATTER_POINTS
         return result
@@ -707,13 +714,7 @@ def agreement(label, label_rows, other, other_rows):
     # cut list still holds them.
     order = sorted(range(len(shared)), key=lambda i: x[i] == y[i])
     result["pairs"] = [
-        {
-            "a": x[i],
-            "b": y[i],
-            "trace_id": shared[i][1] if shared[i][0] == "trace" else None,
-            "span_id": shared[i][1] if shared[i][0] == "span" else None,
-        }
-        for i in order[:MAX_SCATTER_POINTS]
+        {"a": x[i], "b": y[i], **item(*shared[i])} for i in order[:MAX_SCATTER_POINTS]
     ]
     result["points_truncated"] = len(shared) > MAX_SCATTER_POINTS
     return result
