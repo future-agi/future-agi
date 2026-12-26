@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,6 +61,12 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	if rc.Flags.AdmissionDryRun != nil {
 		return ctx, nil, models.ReasonPolicy
 	}
+	dispatched := false
+	defer func() {
+		if !dispatched && rc.Billing.LastAddPending {
+			h.releaseLastAdd(rc)
+		}
+	}()
 	if h.hookObserver != nil {
 		h.hookObserver(hookBeginAttempt, string(kind)+" "+providerID+" "+model, rc)
 	}
@@ -175,7 +182,7 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}
 	orgCreds := orgCredentials(rc)
 	cred := h.attemptCredential(orgCreds, providerID, credType)
-	loggedKind, loggedReason := recordUnbuiltPrimary(rc, kind, reason)
+	loggedKind, loggedReason := recordUnbuilt(rc, kind, reason)
 	a := rc.AddAttempt(models.Attempt{
 		FinancialID:       financialID,
 		InclusiveIdentity: rc.Billing.InclusiveIdentity,
@@ -200,6 +207,8 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, models.ReasonAttemptBudget
 	}
+	dispatched = true
+	rc.Billing.LastAddPending = false
 	// Whose credential this attempt uses, for a request routed to a pooled
 	// account: its outcome is that account's only when the account's own
 	// instance is called (recordAccountPoolStatusOutcome).
@@ -238,24 +247,51 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 	}, ""
 }
 
-// recordUnbuiltPrimary returns the kind and reason to record the request's
-// first attempt with. When it is made in place of a provider the gateway could
-// not set up (rc.UnbuiltPrimary), it is the model fallback, and that provider
-// goes on the record ahead of it: the same two entries a provider that refuses
-// the connection leaves. Nothing was sent to it (NotSent), so it carries no
-// latency and no charge and does not feed the model's health.
+// recordUnbuilt returns the kind and reason to record an attempt with. When it is made
+// in place of a provider the gateway could not set up (rc.UnbuiltPrimary, and for the
+// fallback models rc.UnbuiltHops), that provider goes on the record ahead of it, and the
+// attempt is the model fallback: the same two entries a provider that refuses the
+// connection leaves. Nothing was sent to it (NotSent), so it carries no latency and no
+// charge and does not feed the model's health. reason is why the request moves on from
+// the attempt before; it stays when such a provider has none of its own.
 //
 // Only the record is told so, right before the attempt is added to it. What
 // decides whether the attempt may be sent, and what is held for it, sees the
 // request's first attempt, as it does without a record of the provider.
-func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
-	if kind != models.AttemptPrimary || rc.UnbuiltPrimary == nil {
-		return kind, reason
+func recordUnbuilt(rc *models.RequestContext, kind models.AttemptKind, reason string) (models.AttemptKind, string) {
+	first, hops := rc.UnbuiltPrimary, rc.UnbuiltHops
+	rc.UnbuiltPrimary, rc.UnbuiltHops = nil, nil
+	if first != nil {
+		addUnbuilt(rc, models.AttemptPrimary, models.ReasonNone, first)
+		if kind == models.AttemptPrimary {
+			kind, reason = fallbackKind(rc), first.Reason
+		}
 	}
-	u := rc.UnbuiltPrimary
-	rc.UnbuiltPrimary = nil
+	for _, u := range hops {
+		addUnbuilt(rc, kind, reason, u)
+		if kind == models.AttemptPrimary { // nobody serves the model that was asked for
+			kind = fallbackKind(rc)
+		}
+		reason = cmp.Or(u.Reason, reason)
+	}
+	return kind, reason
+}
+
+// movedOnFrom is why the request moves on from its latest attempt that was made, "" for
+// the first one.
+func movedOnFrom(rc *models.RequestContext) string {
+	for _, a := range slices.Backward(rc.AttemptsSnapshot()) {
+		if a.Outcome != models.OutcomeSkipped {
+			return routing.ReasonOfClass(a.ErrorClass)
+		}
+	}
+	return models.ReasonNone
+}
+
+func addUnbuilt(rc *models.RequestContext, kind models.AttemptKind, reason string, u *models.UnbuiltProvider) {
 	rc.AddAttempt(models.Attempt{
-		Kind:           models.AttemptPrimary,
+		Kind:           kind,
+		Reason:         reason,
 		Provider:       u.Provider,
 		Model:          u.Model,
 		CredentialType: models.CredentialBYOK,
@@ -267,7 +303,21 @@ func recordUnbuiltPrimary(rc *models.RequestContext, kind models.AttemptKind, re
 		StartedAt:      u.At,
 		NotSent:        true,
 	})
-	return fallbackKind(rc), u.Reason
+}
+
+// noteUnbuiltHop keeps the org's provider providerID, which cause kept the gateway
+// from setting up for model, a fallback model, for the record. A chain that is gone
+// through twice, when its provider is chosen and after that one failed, names it once.
+func noteUnbuiltHop(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, cause error) {
+	if cause == nil || providerID == "" {
+		return
+	}
+	u := unbuiltProvider(orgCfg, providerID, model, cause, orgProviderError(model, providerID, cause))
+	if slices.ContainsFunc(rc.UnbuiltHops, func(o *models.UnbuiltProvider) bool { return o.Provider == u.Provider && o.Model == u.Model }) ||
+		slices.ContainsFunc(rc.AttemptsSnapshot(), func(a models.Attempt) bool { return a.NotSent && a.Provider == u.Provider && a.Model == u.Model }) {
+		return
+	}
+	rc.UnbuiltHops = append(rc.UnbuiltHops, u)
 }
 
 // holdAttemptBudget keeps the attempt under the call's maximum (capAttempt) and
@@ -615,7 +665,7 @@ func (h *Handlers) logUnrecordable(rc *models.RequestContext, kind models.Attemp
 // not feed the model's health.
 func (h *Handlers) recordSkippedHop(rc *models.RequestContext, kind models.AttemptKind, reason, providerID, model string) {
 	class, origin := routing.ClassifyError(routing.SkipHop(nil, reason), 0)
-	kind, _ = recordUnbuiltPrimary(rc, kind, reason)
+	kind, _ = recordUnbuilt(rc, kind, movedOnFrom(rc))
 	rc.AddAttempt(models.Attempt{
 		Kind:           kind,
 		Reason:         reason,

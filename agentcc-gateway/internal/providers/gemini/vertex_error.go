@@ -149,41 +149,24 @@ func vertexSecretForms(secret string) []string {
 	return forms
 }
 
-// jsonContainsSecret walks decoded JSON strings and keys iteratively so
-// arbitrary \uXXXX or \/ escapes inside error objects, arrays, or details
-// fields are matched without risking deep recursion.
+// jsonContainsSecret reads the JSON strings and keys of raw one by one, decoded, so
+// arbitrary \uXXXX or \/ escapes inside error objects, arrays, or details fields are
+// matched. It keeps none of them. What is not JSON ends it.
 func jsonContainsSecret(raw []byte, forms []string) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[' && trimmed[0] != '"') {
 		return false
 	}
-	var root any
-	if err := json.Unmarshal(trimmed, &root); err != nil {
-		return false
-	}
-	stack := []any{root}
-	for len(stack) > 0 {
-		curr := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		switch v := curr.(type) {
-		case string:
-			for _, form := range forms {
-				if strings.Contains(v, form) {
-					return true
-				}
-			}
-		case map[string]any:
-			for k, val := range v {
-				for _, form := range forms {
-					if strings.Contains(k, form) {
-						return true
-					}
-				}
-				stack = append(stack, val)
-			}
-		case []any:
-			stack = append(stack, v...)
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		text, ok := tok.(string)
+		if ok && slices.ContainsFunc(forms, func(form string) bool { return strings.Contains(text, form) }) {
+			return true
 		}
 	}
-	return false
 }

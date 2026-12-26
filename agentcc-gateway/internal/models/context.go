@@ -91,6 +91,30 @@ type RequestV2 struct {
 	LogEvidence map[string]json.RawMessage
 }
 
+// EndedModel is what the client is told when Provider answers that the model is
+// gone. It is of the attempt that comes next, or runs: a finished one has it on its
+// error (APIError.ModelEnded).
+type EndedModel struct {
+	Provider, Reason string
+	// At is the model at the address and for the organization of the attempt, for the
+	// memory of answers that it is gone; "" when no vendor has given a day for it.
+	At string
+}
+
+// AutoTries is what an auto request may do beyond its fallback plan.
+type AutoTries struct {
+	// More is tried after the plan.
+	More []string
+	// PassOver reports whether an attempt may leave out a model for its provider's recent
+	// answer that it is gone: the request has others to try, and comes back to it at the
+	// end. nil never allows it.
+	PassOver func(*APIError) bool `json:"-"`
+	// PassedOver is set by an attempt that did, and cleared by the walk of the plan.
+	PassedOver bool
+	// Passed is every EndedModel.At left out once; it is asked the next time.
+	Passed map[string]bool
+}
+
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
@@ -127,6 +151,13 @@ type RequestContext struct {
 	// model's upstream name, is never a booking name.
 	RoutedSent string
 
+	// Ended is set while the attempt's model is past the day that its vendor gave
+	// for its end, when the call is sent all the same.
+	Ended EndedModel
+
+	// Auto is an auto request's own.
+	Auto AutoTries
+
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
 
@@ -150,6 +181,9 @@ type RequestContext struct {
 	// UnbuiltPrimary is the provider the request was routed to, when the
 	// gateway could not set it up and a model fallback took its place.
 	UnbuiltPrimary *UnbuiltProvider
+	// UnbuiltHops are the providers of the fallback models that it could not set
+	// up either, since the last attempt on record.
+	UnbuiltHops []*UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
@@ -163,6 +197,12 @@ type RequestContext struct {
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
+	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
+	// that sent the request as it stands.
+	Sent *SentForms
+	// FailedForms names each provider and model where, in this request, a call with what
+	// the gateway adds failed. Its other tries there go out as before.
+	FailedForms []string
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -403,6 +443,9 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// PlaceTaken is set while the request counts against its organization's
+	// request limit and the platform has not counted it yet (quota plugin).
+	PlaceTaken bool
 	// CacheBypass is set by a handler whose wire response cannot be rebuilt
 	// from a cached entry: the cache key does not cover the option that
 	// shapes it (native /v1/completions echo, best_of and a list of prompts).
@@ -452,6 +495,9 @@ type RequestFlags struct {
 	// usage of the request RequestID names, which became known only after that
 	// request was logged. The log entry says so, and the request count stays.
 	SettlesRequest bool
+	// SettlesPending is set with SettlesRequest when the entry of that request said
+	// that its cost was still to come (BillingState.WaitsForCost).
+	SettlesPending bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,
@@ -604,6 +650,8 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.Ended = EndedModel{}
+	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil
@@ -614,11 +662,13 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
 	clear(rc.removedSecretFingerprints)
 	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
+	rc.Sent, rc.FailedForms = nil, nil
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -668,6 +718,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.ProviderUsage = nil
@@ -825,6 +876,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.RoutedModel = rc.RoutedModel
 	cp.RoutedSent = rc.RoutedSent
 	cp.Provider = rc.Provider
+	cp.Ended = rc.Ended
+	cp.Auto.More = rc.Auto.More
 	if rc.Request != nil {
 		req := *rc.Request
 		cp.Request = &req

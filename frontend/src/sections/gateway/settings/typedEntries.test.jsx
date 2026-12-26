@@ -17,7 +17,8 @@ import { budgetField, unfinishedEntry, withTypedEntries } from "./typedEntries";
 // rest, or the save stops with a sentence. It never goes without a word.
 // The editor sends what differs from the stored config.
 
-const { post, get, stub } = vi.hoisted(() => ({
+const { post, get, stub, models } = vi.hoisted(() => ({
+  models: { offered: [] },
   post: vi.fn(),
   get: vi.fn(),
   stub: () => ({ default: () => null }),
@@ -42,7 +43,7 @@ vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1" }),
 }));
 vi.mock("../hooks/useAvailableModels", () => ({
-  useAvailableModels: () => ["gpt-5-mini", "gpt-5.2"],
+  useAvailableModels: () => models.offered,
 }));
 vi.mock("./GatewayLogStorage", stub);
 vi.mock("../budgets/admission/AdmissionCapEditor", stub);
@@ -92,6 +93,7 @@ function open(defaultTab = "security", config = CONFIG) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  models.offered = ["gpt-5-mini", "gpt-5.2"];
   get.mockImplementation(async (url) => ({
     data: {
       result: url.endsWith("/providers/")
@@ -360,20 +362,21 @@ describe("a typed entry of the other tabs that was not added", () => {
   });
 });
 
+const remove = async (user, name) => {
+  await user.click(screen.getByRole("button", { name }));
+  await user.click(
+    within(await screen.findByRole("dialog", { name: /Remove/ })).getByRole(
+      "button",
+      { name: /Remove/ },
+    ),
+  );
+  // The window is out of reach until the question has closed.
+  await screen.findByRole("button", { name: "Save and activate" });
+  expect(screen.queryByRole("button", { name })).toBeNull();
+};
+
 // Chrome sends one Enter to the text field and to the list of suggestions.
 describe("a model that was added with Enter and removed again", () => {
-  const remove = async (user, name) => {
-    await user.click(screen.getByRole("button", { name }));
-    await user.click(
-      within(await screen.findByRole("dialog", { name: /Remove/ })).getByRole(
-        "button",
-        { name: /Remove/ },
-      ),
-    );
-    // The window is out of reach until the question has closed.
-    await screen.findByRole("button", { name: "Save and activate" });
-    expect(screen.queryByRole("button", { name })).toBeNull();
-  };
   const COSTS = { ...CONFIG, cost_tracking: { enabled: true } };
   const TEAM = {
     ...CONFIG,
@@ -441,6 +444,118 @@ describe("a fallback that was chosen and not added", () => {
     fireEvent.click(save());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(sent().routing.model_fallbacks).toEqual({ a: ["b", "gpt-5.2"] });
+  });
+});
+
+// The list of models can change while the window is open.
+describe("a chosen model that is no longer offered", () => {
+  const offer = (offered) => {
+    models.offered = offered;
+    type("Change note", `${offered.length} models`);
+  };
+  const CHAINS = {
+    ...CONFIG,
+    routing: { model_fallbacks: { a: ["b"] } },
+  };
+
+  it.each([
+    ["New fallback for a", () => {}],
+    ["Model", () => press(/^Model timeouts/)],
+  ])("is emptied, and not saved unseen: %s", async (label, start) => {
+    const onClose = open("routing", CHAINS);
+    start();
+    await choose(label, "gpt-5.2");
+    if (label === "Model") type("Timeout", "90s");
+    const field = () => screen.getByRole("combobox", { name: label });
+    expect(field()).toHaveTextContent("gpt-5.2");
+    offer(["gpt-5-mini"]);
+    await waitFor(() => expect(field()).not.toHaveTextContent("gpt-5.2"));
+    if (label === "Model") {
+      expect(save()).toBeDisabled();
+      type("Timeout", "");
+    }
+    offer(["gpt-5-mini", "gpt-5.2"]);
+    expect(field()).not.toHaveTextContent("gpt-5.2");
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(JSON.stringify(post.mock.calls)).not.toContain("gpt-5.2");
+  });
+
+  it("stays and shows while there is no list of models", async () => {
+    const onClose = open("routing", CHAINS);
+    await choose("New fallback for a", "gpt-5.2");
+    offer([]);
+    expect(
+      screen.getByRole("combobox", { name: "New fallback for a" }),
+    ).toHaveTextContent("gpt-5.2");
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent().routing.model_fallbacks).toEqual({ a: ["b", "gpt-5.2"] });
+  });
+});
+
+describe("what was typed for an entry that is removed", () => {
+  it("goes with a fallback chain", async () => {
+    const user = userEvent.setup();
+    const onClose = open("routing", {
+      ...CONFIG,
+      routing: { model_fallbacks: { "gpt-5-mini": ["b"] } },
+    });
+    await choose("New fallback for gpt-5-mini", "gpt-5.2");
+    await remove(user, "Remove fallback chain gpt-5-mini");
+    press("Add fallback chain");
+    expect(
+      screen.getByRole("combobox", { name: "New fallback for gpt-5-mini" }),
+    ).not.toHaveTextContent("gpt-5.2");
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(JSON.stringify(post.mock.calls)).not.toContain("gpt-5.2");
+  });
+
+  it("goes with a budget entry", async () => {
+    const user = userEvent.setup();
+    open("budgets", {
+      ...CONFIG,
+      budgets: { enabled: true, teams: { alpha: { limit: 5 } } },
+    });
+    press("Team budgets");
+    press("Add model limit");
+    type("Model", "half-model");
+    expect(save()).toBeDisabled();
+    await remove(user, "Remove team budget alpha");
+    type("Team name", "alpha");
+    press("Add");
+    expect(screen.queryByLabelText("Model")).toBeNull();
+    expect(save()).toBeEnabled();
+  });
+});
+
+describe("the sentence that says why Save is off", () => {
+  it("comes into a part of the page that screen readers follow", () => {
+    open("budgets", { ...CONFIG, budgets: { enabled: true } });
+    const status = within(save().parentElement).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    press("Team budgets");
+    type("Team name", "beta");
+    expect(status).toHaveTextContent(/"beta" in Budgets > Team budgets/);
+    type("Team name", "");
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it("names a model limit whose section is open again after another tab", () => {
+    open("budgets", {
+      ...CONFIG,
+      budgets: { enabled: true, teams: { alpha: { limit: 5 } } },
+    });
+    const section = () => screen.getByRole("button", { name: "Team budgets" });
+    expect(section()).toHaveAttribute("aria-expanded", "false");
+    press("Team budgets");
+    press("Add model limit");
+    type("Model", "half-model");
+    fireEvent.click(screen.getByRole("tab", { name: "Security" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Budgets" }));
+    expect(section()).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Model")).toHaveValue("half-model");
   });
 });
 

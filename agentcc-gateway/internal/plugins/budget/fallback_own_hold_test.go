@@ -550,3 +550,15 @@ func TestFallbacksAtOnceStayWithinTheModelLimit(t *testing.T) {
 		t.Errorf("$%v of the total still held after the calls", got)
 	}
 }
+
+// The last call that was sent says whether credits pay for the request. A provider on an
+// own key that could not be set up after it was never called.
+func TestAProviderThatWasNeverCalledDoesNotSayWhoPays(t *testing.T) {
+	rc := makeRC("m", "p", nil)
+	rc.AddAttempt(models.Attempt{Provider: "p", CredentialType: models.CredentialManaged, Outcome: models.OutcomeError})
+	rc.AddAttempt(models.Attempt{Provider: "lost", CredentialType: models.CredentialBYOK, Outcome: models.OutcomeError, NotSent: true})
+	rc.AddAttempt(models.Attempt{Provider: "p", CredentialType: models.CredentialManaged, Outcome: models.OutcomeSkipped})
+	if !servedOnCredits(rc) {
+		t.Error("the request counts as one on an own key")
+	}
+}

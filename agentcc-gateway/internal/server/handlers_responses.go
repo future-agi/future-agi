@@ -514,7 +514,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -777,7 +777,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -940,7 +940,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	providerSecrets := rc.ProviderSecrets()
 	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
+	errs := newPassedOnErrors(w, flusher, rc)
+	defer errs.ended()
+	w, flusher = errs, errs
 	var terminal *streaming.Event // the terminal event the metadata waits on
+	terminalFailed := false       // it is response.failed
 	var afterTerminal []byte      // what the upstream sent after it
 	sawTerminal := false
 	// streamErr is the error the stream ends with, when it stopped before its
@@ -990,8 +994,11 @@ relay:
 				afterTerminal = append(afterTerminal, ev.Raw...)
 			case isTerminal && wantsMetadata && !sawTerminal:
 				heldEvent := ev
-				terminal = &heldEvent
+				terminal, terminalFailed = &heldEvent, isFailure
 			default:
+				if isFailure || responsesUntypedErrorFrame(ev) {
+					errs.failed()
+				}
 				if _, writeErr := w.Write(ev.Raw); writeErr != nil {
 					slog.Warn("error writing response stream",
 						"request_id", rc.RequestID,
@@ -1031,8 +1038,9 @@ relay:
 	if streamErr != nil {
 		rc.AddError(streamErr)
 	}
+	holdTail(held, errs.ended())
 	if terminal != nil {
-		holdResponsesTail(held, len(terminal.Raw)+len(afterTerminal))
+		holdTail(held, len(terminal.Raw)+len(afterTerminal))
 	}
 
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
@@ -1101,10 +1109,16 @@ relay:
 	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
+	errs.settled(rc)
+	held.chargeFailure(rc)
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the
 		// post-plugins have priced the stream, then what followed it.
-		if _, err := w.Write(append(responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc)), afterTerminal...)); err != nil {
+		last := responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc))
+		if terminalFailed {
+			last = settledError(rc, last)
+		}
+		if _, err := w.Write(append(last, afterTerminal...)); err != nil {
 			slog.Warn("error writing response stream",
 				"request_id", rc.RequestID,
 				"error", err,
