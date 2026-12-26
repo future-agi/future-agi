@@ -80,41 +80,100 @@ def entered_log_days(org_id: Any, privacy: Any) -> int | None:
     return _still_entered(entered, saved.request_log_days if saved else None)
 
 
-def save_entered_retention(org: Any, sent: Any, stored: Any, user: Any = None) -> None:
-    """Remember the keep times that a request holds, so that records are deleted by them.
+# The names under which a request or a stored section can hold each keep time.
+_ENTERED_NAMES = {
+    "request_log_days": ("request_log_days", "requestLogDays"),
+    "attempt_days": ("attempt_days", "attemptDays"),
+}
 
-    ``sent`` is the privacy section as the request holds it, ``stored`` the one that is
-    saved. Call it in the transaction of the save, and only where somebody saves the
-    section: a version that is copied, restored or seeded starts no deletion.
+
+def _entered_days(privacy: Any) -> dict[str, int | None]:
+    """Each keep time that a privacy section holds."""
+    held = privacy.get("retention") if isinstance(privacy, Mapping) else None
+    held = held if isinstance(held, Mapping) else {}
+    attempts = held.get("attempt_days")
+    if attempts is None:
+        attempts = held.get("attemptDays")
+    return {
+        "request_log_days": extract_privacy_request_log_days(privacy),
+        "attempt_days": _days(attempts),
+    }
+
+
+def _named_days(sent: Any) -> dict[str, dict[str, Any]]:
+    """For each keep time the names that ``sent`` holds it under, with the values."""
+    if not isinstance(sent, Mapping):
+        return {field: {} for field in _ENTERED_NAMES}
+    held = sent.get("retention")
+    held = held if isinstance(held, Mapping) else {}
+    named = {
+        field: {name: held[name] for name in names if name in held}
+        for field, names in _ENTERED_NAMES.items()
+    }
+    # The request log days can stand beside the retention, too.
+    for name in _ENTERED_NAMES["request_log_days"]:
+        if name in sent and name not in held:
+            named["request_log_days"][name] = sent[name]
+    return named
+
+
+def without_cleared_days(sent: Any, privacy: Any) -> Any:
+    """``privacy``, the section to be stored, without the days that ``sent`` clears.
+
+    A null clears the days under both their names, whichever of them is stored. When
+    the same request sends a number under the other name, the number is meant.
+    """
+    if not isinstance(privacy, Mapping):
+        return privacy
+    kept = dict(privacy)
+    if isinstance(kept.get("retention"), Mapping):
+        kept["retention"] = dict(kept["retention"])
+    for field, values in _named_days(sent).items():
+        if not values:
+            continue
+        numbers = {name for name, value in values.items() if value is not None}
+        for name in _ENTERED_NAMES[field]:
+            if name in numbers:
+                continue
+            if isinstance(kept.get("retention"), dict):
+                kept["retention"].pop(name, None)
+            if field == "request_log_days":
+                kept.pop(name, None)
+    return kept
+
+
+def save_entered_retention(
+    org: Any, sent: Any, stored: Any, user: Any = None, *, before: Any = None
+) -> None:
+    """Remember the keep times that somebody saves, so that records are deleted by them.
+
+    ``sent`` is the privacy section as the request holds it: only a number in it counts,
+    and with ``before`` only one that differs from the number there. ``stored`` is the
+    section of the version that is active now. Days that it does not have are forgotten.
+
+    Call it in the transaction of the save, after the version was checked and stored. A
+    version that is restored names no days (``sent`` None), so it starts no deletion.
     """
     from agentcc.models import AgentccSavedLogRetention
 
-    sent_retention = sent.get("retention") if isinstance(sent, Mapping) else None
-    named = set(sent_retention) if isinstance(sent_retention, Mapping) else set()
-    if isinstance(sent, Mapping):
-        named |= set(sent) & {"request_log_days", "requestLogDays"}
     row = _saved_log_retention(org.pk)
-    attempts = stored.get("retention") if isinstance(stored, Mapping) else None
-    attempts = attempts if isinstance(attempts, Mapping) else {}
-    entered = {
-        "request_log_days": extract_privacy_request_log_days(stored),
-        "attempt_days": _days(
-            attempts.get("attempt_days", attempts.get("attemptDays"))
-        ),
-    }
-    aliases = {
-        "request_log_days": {"request_log_days", "requestLogDays"},
-        "attempt_days": {"attempt_days", "attemptDays"},
-    }
-    days = {
-        field: None
-        if value is None
-        else value
-        if named & aliases[field]
-        else getattr(row, field, None)
-        for field, value in entered.items()
-    }
-    if any(value is not None for value in days.values()):
+    was = _entered_days(before)
+    named = _named_days(sent)
+    days: dict[str, int | None] = {}
+    saved_now = False
+    for field, entered in _entered_days(stored).items():
+        counts = (
+            entered is not None
+            and entered != was[field]
+            and any(value is not None for value in named[field].values())
+        )
+        saved_now |= counts
+        remembered = entered if counts else getattr(row, field, None)
+        days[field] = None if entered is None else remembered
+    if all(value is None for value in days.values()):
+        if row is not None:
+            row.delete()
+    elif saved_now or any(getattr(row, field) != value for field, value in days.items()):
         AgentccSavedLogRetention.objects.update_or_create(
             organization=org,
             defaults={
@@ -122,8 +181,6 @@ def save_entered_retention(org: Any, sent: Any, stored: Any, user: Any = None) -
                 "saved_by": user if getattr(user, "is_authenticated", False) else None,
             },
         )
-    elif row is not None:
-        row.delete()
 
 
 def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:

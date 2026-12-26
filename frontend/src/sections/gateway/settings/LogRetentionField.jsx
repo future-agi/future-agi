@@ -64,6 +64,8 @@ export default function LogRetentionField({
           {onStartsChange && (
             <Box>
               <FormControlLabel
+                // By default the label starts left of the note, and is cut there.
+                sx={{ ml: 0, mt: 0.5 }}
                 control={
                   <Checkbox
                     size="small"

@@ -17,18 +17,27 @@ no test is not listed here as a feature.
   page says so beside it, with the date of the oldest log.
 - A number that is saved after the update counts from the next night on. The page asks
   first when that deletes logs.
-- Restoring an older version of the settings never starts a deletion. On a self-hosted
-  install only this number deletes gateway logs, not the log storage mode.
+- Saving something else starts nothing, also when a page or a program posts the whole
+  settings again with the same number in them.
+- An older version of the settings that is put back starts no deletion either: logs are
+  deleted only by days that somebody saved since the update. Putting back a version
+  without days, or clearing the field, forgets the days that were saved.
+- `GET /agentcc/gateways/default/config/` says in `log_retention` which days are entered,
+  whether logs are deleted by them, and when the oldest log is from.
+- On a self-hosted install only this number deletes gateway logs, not the log storage
+  mode.
 
 Proof: `test_an_old_value_deletes_nothing_until_it_is_saved_again`,
 `test_saving_something_else_does_not_count`,
+`test_a_whole_version_with_the_same_days_is_no_save_of_them`,
+`test_a_restored_version_without_days_forgets_them`,
 `test_a_value_that_is_entered_after_the_update_counts_at_once`,
 `test_an_older_version_that_is_restored_starts_no_deletion`.
 
 **Who notices:** owners who entered a number of days before the update. **What to do:**
 to start, tick "When I save, start deleting logs older than … days" beside the number and
-save, or send `privacy.retention.request_log_days` once more through the API. To keep all
-logs, do nothing or clear the field.
+save, or send `privacy.retention.request_log_days` once more through `update-config`. To
+keep all logs, do nothing or clear the field.
 
 ### A changed gateway key takes effect on every gateway
 
