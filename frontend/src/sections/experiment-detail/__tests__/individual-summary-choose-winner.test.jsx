@@ -2,6 +2,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -14,6 +15,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
 import { launchRedirect } from "src/launch/launchRoutes";
+import { OTHER_EXPERIMENTS_COPY } from "src/sections/develop-detail/ExperimentTabClassic/otherExperimentsCopy";
 
 const requests = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", async (original) => ({
@@ -65,17 +67,20 @@ import IndividualExperimentSummaryView from "../ExperimentSummary/IndividualExpe
 
 const parentId = "0b5b7b9e-1111-4c8f-9a8e-0e2f8d1d2c3e";
 const individualId = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a91";
+const snapshotId = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c61";
 const pathname = `/dashboard/develop/individual-experiment/${individualId}/summary`;
 const metadataUrl = `/model-hub/develops/${individualId}/get-experiment-dataset-table/`;
 const parentUrl = `/model-hub/experiments/v2/${parentId}/`;
 const clients = [];
 let metadataKey;
+let snapshotDatasetId;
 let savedWeights;
 let winnerSaved;
 
 beforeEach(() => {
   vi.clearAllMocks();
   metadataKey = "experiment_id";
+  snapshotDatasetId = snapshotId;
   savedWeights = null;
   winnerSaved = false;
   setLaunchOverrideForTest({
@@ -120,9 +125,14 @@ beforeEach(() => {
     if (url === parentUrl)
       return {
         data: {
+          status: true,
           result: {
             id: parentId,
+            snapshot_dataset_id: snapshotDatasetId,
             runs: [{ target_type: "prompt" }, { target_type: "prompt" }],
+            runs_total: 2,
+            runs_has_more: false,
+            runs_next: null,
           },
         },
       };
@@ -206,6 +216,7 @@ it.each([
     buttons.forEach((button) => expect(button).toBeEnabled());
     expect(requests.get.mock.calls.map(([url]) => url)).toEqual([
       metadataUrl,
+      parentUrl,
       `${parentUrl}stats/`,
     ]);
     expect(requests.get).toHaveBeenCalledWith(metadataUrl, {
@@ -292,3 +303,63 @@ it.each([0, 1])(
     expectLegacyOnly();
   },
 );
+
+it("shows no-summary text and skips stats when the parent experiment has no snapshot dataset", async () => {
+  snapshotDatasetId = null;
+  mountSummary();
+  const notice = await screen.findByTestId("summary-not-available");
+  expect(notice).toBeVisible();
+  expect(notice).toHaveTextContent(OTHER_EXPERIMENTS_COPY.summaryNotAvailable);
+  expect(requests.get.mock.calls.map(([url]) => url)).toEqual([
+    metadataUrl,
+    parentUrl,
+  ]);
+  expect(screen.queryByRole("table", { name: "Summary rankings" })).toBeNull();
+});
+
+it("waits for parent experiment detail to load before requesting stats", async () => {
+  let resolveDetail;
+  const pendingDetail = new Promise((resolve) => {
+    resolveDetail = resolve;
+  });
+  const defaultGet = requests.get.getMockImplementation();
+  requests.get.mockImplementation((url, options) => {
+    if (url === parentUrl) return pendingDetail;
+    return defaultGet(url, options);
+  });
+
+  mountSummary();
+  await waitFor(() =>
+    expect(requests.get.mock.calls.map(([url]) => url)).toEqual([
+      metadataUrl,
+      parentUrl,
+    ]),
+  );
+  expect(
+    requests.get.mock.calls.filter(([url]) => url === `${parentUrl}stats/`),
+  ).toHaveLength(0);
+
+  await act(async () => {
+    resolveDetail({
+      data: {
+        status: true,
+        result: {
+          id: parentId,
+          snapshot_dataset_id: snapshotId,
+          runs: [{ target_type: "prompt" }, { target_type: "prompt" }],
+          runs_total: 2,
+          runs_has_more: false,
+          runs_next: null,
+        },
+      },
+    });
+  });
+
+  const grid = await screen.findByRole("table", { name: "Summary rankings" });
+  expect(within(grid).getByText("Prompt A")).toBeVisible();
+  expect(requests.get.mock.calls.map(([url]) => url)).toEqual([
+    metadataUrl,
+    parentUrl,
+    `${parentUrl}stats/`,
+  ]);
+});

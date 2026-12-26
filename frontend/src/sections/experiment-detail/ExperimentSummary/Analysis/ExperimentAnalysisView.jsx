@@ -57,6 +57,7 @@ import {
   pairSignificanceText,
   useCompareSummary,
 } from "src/sections/experiment-detail/compareSummary";
+import { OTHER_EXPERIMENTS_COPY } from "src/sections/develop-detail/ExperimentTabClassic/otherExperimentsCopy";
 
 const LOADING_EVALS = "Loading the evaluations to rank…";
 const HIDE_EMPTY_NOTE = `The ${HIDE_EMPTY_LABEL} switch applies only to the Data tab. It is not applied here.`;
@@ -709,6 +710,7 @@ export default function ExperimentAnalysisView({
   mode = "compare",
   expectedColumnId = "",
   experimentRunCount,
+  snapshotDatasetId,
   onCompareFewer,
   onNarrowRuns,
   narrowed,
@@ -825,14 +827,16 @@ export default function ExperimentAnalysisView({
   const winnerReasonId = useId();
   const winnerErrorId = useId();
   const winnerDoor = mode === "experiment" && Boolean(experimentId);
-  const canRank = winnerDoor && runIds.length >= 2;
+  const hasSnapshot = Boolean(snapshotDatasetId);
+  const canRank = winnerDoor && runIds.length >= 2 && hasSnapshot;
   const stats = useExperimentStats(experimentId, { enabled: canRank });
   const statsData = canRank ? stats.data : undefined;
   const evalsList = statsData?.column_config || statsData?.columnConfig || [];
-  // A disabled Choose winner always says why: too few runs, the evaluations
-  // still loading, or (below) the load error with its Retry.
+  // A disabled Choose winner always says why: too few runs, no summary for
+  // this experiment, the evaluations still loading, or (below) the load error
+  // with its Retry.
   let winnerReason = null;
-  if (winnerDoor && !canRank) {
+  if (winnerDoor && runIds.length < 2) {
     // The Summary ranks one Run history group; the experiment can hold more
     // runs in other groups (the header counts them all).
     winnerReason =
@@ -841,6 +845,11 @@ export default function ExperimentAnalysisView({
           ? "Choose winner ranks two or more runs with the same examples, trials and evaluators. This Run history group has one run."
           : "Choose winner ranks two or more runs. This experiment has one run."
         : "Choose winner ranks two or more runs.";
+  } else if (winnerDoor && !hasSnapshot) {
+    winnerReason =
+      snapshotDatasetId === undefined
+        ? LOADING_EVALS
+        : OTHER_EXPERIMENTS_COPY.summaryNotAvailable;
   } else if (canRank && !statsData && !stats.isError) {
     winnerReason = stats.isPending
       ? LOADING_EVALS
@@ -1775,6 +1784,7 @@ ExperimentAnalysisView.propTypes = {
   baselineId: PropTypes.string,
   expectedColumnId: PropTypes.string,
   experimentRunCount: PropTypes.number,
+  snapshotDatasetId: PropTypes.string,
   onCompareFewer: PropTypes.func,
   onNarrowRuns: PropTypes.func,
   narrowed: PropTypes.shape({

@@ -157,6 +157,7 @@ beforeEach(() => {
             id: experimentId,
             name: "Support prompts",
             status: "Completed",
+            snapshot_dataset_id: "snapshot-1",
             runs: [],
             runs_total: 0,
             runs_has_more: false,

@@ -22,6 +22,7 @@ import {
 import * as launchSwitch from "src/launch/launchSwitch";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { madeRealSurfaceIds } from "src/launch/madeReal";
+import { OTHER_EXPERIMENTS_COPY } from "src/sections/develop-detail/ExperimentTabClassic/otherExperimentsCopy";
 
 const hooks = vi.hoisted(() => ({
   analysis: vi.fn(),
@@ -61,6 +62,7 @@ import ExperimentAnalysisView from "../ExperimentAnalysisView";
 const SUMMARY_PATH = "/dashboard/develop/experiment/E1/summary";
 const COMPARE_PATH = "/dashboard/develop/D1/compare/summary";
 const DATASET = "11111111-1111-4111-8111-111111111111";
+const SNAPSHOT = "66666666-6666-4666-8666-666666666666";
 const VERSION = "22222222-2222-4222-8222-222222222222";
 const EVALUATOR = "33333333-3333-4333-8333-333333333333";
 const EVALUATOR_NEXT = "44444444-4444-4444-8444-444444444444";
@@ -393,11 +395,18 @@ function newClient() {
   return client;
 }
 
-function renderSummary({
-  runIds = [RUN_A, RUN_B],
-  path = SUMMARY_PATH,
-  experimentRunCount,
-} = {}) {
+function renderSummary(options = {}) {
+  const {
+    runIds = [RUN_A, RUN_B],
+    path = SUMMARY_PATH,
+    experimentRunCount,
+  } = options;
+  const snapshotDatasetId = Object.prototype.hasOwnProperty.call(
+    options,
+    "snapshotDatasetId",
+  )
+    ? options.snapshotDatasetId
+    : SNAPSHOT;
   return renderWithRouter(
     <QueryClientProvider client={newClient()}>
       <Routes>
@@ -411,6 +420,7 @@ function renderSummary({
                 baselineId={runIds.length < 2 ? "none" : undefined}
                 mode="experiment"
                 experimentRunCount={experimentRunCount}
+                snapshotDatasetId={snapshotDatasetId}
               />
             }
           />
@@ -778,6 +788,34 @@ describe("FR-EXPERIMENTS-02 Summary winner door", () => {
     expect(screen.queryByText("Loading the evaluations to rank…")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalled();
+  });
+
+  it("(9c) skips stats and shows no-summary text when the experiment has no snapshot dataset", () => {
+    stats = WINNER_STATS;
+    renderSummary({ snapshotDatasetId: null });
+    const choose = screen.getByRole("button", { name: "Choose winner" });
+    expect(choose).toBeDisabled();
+    expect(choose).toHaveAccessibleDescription(
+      OTHER_EXPERIMENTS_COPY.summaryNotAvailable,
+    );
+    expect(
+      screen.getByText(OTHER_EXPERIMENTS_COPY.summaryNotAvailable),
+    ).toBeVisible();
+    expect(statsReadEnabled()).toBe(false);
+    expect(screen.queryByRole("region", { name: "Saved ranking" })).toBeNull();
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(INTERNAL_TERMS);
+  });
+
+  it("(9d) skips stats while experiment detail has not provided snapshot_dataset_id yet", () => {
+    renderSummary({ snapshotDatasetId: undefined });
+    const choose = screen.getByRole("button", { name: "Choose winner" });
+    expect(choose).toBeDisabled();
+    expect(choose).toHaveAccessibleDescription(
+      "Loading the evaluations to rank…",
+    );
+    expect(statsReadEnabled()).toBe(false);
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
   });
 });
 

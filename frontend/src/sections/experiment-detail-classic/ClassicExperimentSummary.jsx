@@ -32,17 +32,15 @@ export default function ClassicExperimentSummary() {
   const [chooseWinnerOpen, setChooseWinnerOpen] = useState(false);
   // Summary must follow completion even when re-run controls are unavailable.
   const detail = useExperimentDetail(experimentId, experimentStatusQueryOptions);
-  // The stats are computed from the experiment's snapshot dataset. An
-  // experiment the detail shows without one (snapshot_dataset_id null: the
-  // sample experiment every organization gets, and the first experiment
-  // writer's) has no stats to read (the stats read answers 400), so the read
-  // is not sent and the page says so in words.
-  const noSummary = detail.data?.snapshot_dataset_id === null;
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  // The stats are computed from the experiment's snapshot dataset. Wait for
+  // detail to load and skip the stats read when snapshot_dataset_id is absent.
+  const hasSnapshot = Boolean(detail.data?.snapshot_dataset_id);
+  const noSummary = Boolean(detail.data) && !hasSnapshot;
+  const { data, isLoading, isPending, isFetching, isError, refetch } = useQuery({
     queryKey: ["experiment-summary", experimentId],
     queryFn: ({ signal }) =>
       axios.get(endpoints.develop.experiment.getSummary(experimentId), { signal }),
-    enabled: Boolean(experimentId) && !noSummary,
+    enabled: Boolean(experimentId) && hasSnapshot,
     select: (response) => response?.data?.result,
   });
   const detailStatus = detail.data?.status;
@@ -51,7 +49,7 @@ export default function ClassicExperimentSummary() {
     if (previousDetail.current?.experimentId !== experimentId) {
       previousDetail.current = null;
     }
-    if (!experimentId || !detail.isSuccess) return;
+    if (!experimentId || !detail.isSuccess || !hasSnapshot) return;
     const previous = previousDetail.current;
     if (
       previous &&
@@ -77,7 +75,7 @@ export default function ClassicExperimentSummary() {
         }
       });
     }
-  }, [experimentId, detail.isSuccess, detail.dataUpdatedAt, detailStatus, queryClient]);
+  }, [experimentId, detail.isSuccess, detail.dataUpdatedAt, detailStatus, hasSnapshot, queryClient]);
   const columns = useMemo(
     () => [
       ...(data?.metadata?.is_winner_chosen || data?.metadata?.isWinnerChosen
@@ -115,12 +113,21 @@ export default function ClassicExperimentSummary() {
         </Alert>
       </Box>
     );
-  if (isLoading) return <LinearProgress />;
-  if (isError)
+  if (detail.isLoading || isLoading || (hasSnapshot && isPending))
+    return <LinearProgress />;
+  if (isError || (detail.isError && !detail.data))
     return (
       <Alert
         severity="error"
-        action={<Button onClick={() => refetch()}>{COPY.retry}</Button>}
+        action={
+          <Button
+            onClick={() =>
+              detail.isError && !detail.data ? detail.refetch() : refetch()
+            }
+          >
+            {COPY.retry}
+          </Button>
+        }
       >
         {COPY.summaryReadFailed}
       </Alert>
