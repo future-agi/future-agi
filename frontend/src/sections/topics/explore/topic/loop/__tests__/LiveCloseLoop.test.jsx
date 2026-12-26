@@ -700,6 +700,8 @@ describe("Create eval", () => {
     expect(lastToast()[0]).toBe(
       "Eval created: “Refund status”. It now answers every new session.",
     );
+    // Long enough to be read and its View eval pressed.
+    expect(lastToast()[1].autoHideDuration).toBeGreaterThanOrEqual(8000);
     expect(h.refresh).toHaveBeenCalled();
   });
 
@@ -1007,6 +1009,7 @@ describe("Build tests", () => {
         unit: "sessions",
       });
       expect(lastToast()[0]).toBe(`Dataset built: 4 sessions in “${DATASET}”.`);
+      expect(lastToast()[1].autoHideDuration).toBeGreaterThanOrEqual(8000);
       expect(h.refresh).toHaveBeenCalled();
     });
 
@@ -1527,6 +1530,7 @@ describe("Track", () => {
       },
     });
     const [text, options] = lastToast();
+    expect(options.autoHideDuration).toBeGreaterThanOrEqual(8000);
     expect(text).toBe(
       "Alert saved: we will tell me@example.com when Refund status is back above 90%.",
     );

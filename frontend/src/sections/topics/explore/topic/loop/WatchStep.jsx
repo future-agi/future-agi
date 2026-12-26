@@ -19,6 +19,7 @@ import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import {
   COUNT_KIND,
   JUDGED_UNITS,
+  VIEW_MS,
   capital,
   daysWords,
   emailsOf,
@@ -323,6 +324,7 @@ export default function WatchStep({
         `Alert saved: we will tell ${sendTo || "you"} when ${condition}.`,
         {
           variant: "success",
+          autoHideDuration: VIEW_MS,
           action: () => (
             <Button color="inherit" size="small" onClick={openView}>
               View alert

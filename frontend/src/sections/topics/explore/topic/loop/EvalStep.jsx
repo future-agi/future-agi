@@ -46,6 +46,7 @@ import {
 } from "./loopApi";
 import {
   SHORT,
+  VIEW_MS,
   caseCounts,
   caseResult,
   counted,
@@ -260,6 +261,7 @@ export default function EvalStep({
         close();
         enqueueSnackbar("This topic already has an eval.", {
           variant: "info",
+          autoHideDuration: VIEW_MS,
           action: view,
         });
         return;
@@ -314,6 +316,7 @@ export default function EvalStep({
         : `Eval created: “${topic.name}”. It now answers every new ${units.one}.`;
       enqueueSnackbar(notice.variant === "success" ? text : notice.text, {
         variant: notice.variant,
+        autoHideDuration: VIEW_MS,
         action: view,
       });
     } catch (failure) {

@@ -40,6 +40,10 @@ export const counted = (n, units) =>
   `${formatCount(n)} ${n === 1 ? units?.one || "session" : units?.many || "sessions"}`;
 export const CASES = Object.freeze({ one: "case", many: "cases" });
 
+// How long the message of a step stays that leads to what the step made: on a
+// busy page the usual 4 seconds are over before it is read and pressed.
+export const VIEW_MS = 10_000;
+
 // ---- The steps -------------------------------------------------------------
 
 export const STEP_IDS = Object.freeze({

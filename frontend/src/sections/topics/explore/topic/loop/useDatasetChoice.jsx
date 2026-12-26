@@ -8,6 +8,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { createTopicDataset, deleteDataset, useRefreshLoop } from "./loopApi";
 import {
   CASES,
+  VIEW_MS,
   SHORT,
   caseCounts,
   counted,
@@ -135,6 +136,7 @@ export function useDatasetChoice({
           : `Dataset built: ${counted(count, units)} in “${built.name}”.`,
         {
           variant: built.existing ? "info" : "success",
+          autoHideDuration: VIEW_MS,
           action: () => (
             <Button color="inherit" size="small" onClick={onOpen}>
               View dataset
