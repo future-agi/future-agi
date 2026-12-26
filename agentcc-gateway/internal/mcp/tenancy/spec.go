@@ -80,6 +80,13 @@ type spec struct {
 	fp string
 }
 
+// stored reports whether the server is reached with a credential that an admin
+// of the organization stored for it: not a person's own, not an account that is
+// signed in, and none of the gateway's operator.
+func (sp spec) stored() bool {
+	return sp.credentialRequired && !sp.perUser && !sp.sharedOAuth && !sp.managedVendor && sp.builtin == "" && sp.source != SourceStatic
+}
+
 // serverIDPattern is the org config's server id rule.
 var serverIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 

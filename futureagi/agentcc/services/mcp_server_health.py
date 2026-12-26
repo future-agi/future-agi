@@ -38,6 +38,16 @@ _SENTENCES = (
     "not connected",
     "the built-in server is not registered",
     "Connect your account for this server to use its tools.",
+    *(
+        f"{cause} An Owner or Admin can replace it in Connectors & MCP > Security &"
+        " approvals > Credentials."
+        for cause in (
+            "This server refused its stored credential.",
+            "The stored credential of this server has expired.",
+            "The stored credential of this server was changed or removed.",
+            "The gateway could not connect to this server with its stored credential.",
+        )
+    ),
     "mcp credentials: the upstream token service is unavailable",
     "mcp: this server signs in the organization's account over OAuth, and the gateway"
     " has no channel to fetch its token (mcp.django.base_url)",
