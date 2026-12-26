@@ -332,7 +332,7 @@ def gateway_key_payload(key, *, server_metadata=None):
                 key.metadata or {},
                 key.organization_id,
                 user_id=key.user_id,
-                workspace_id=key.workspace_id,
+                workspace_id=getattr(key, "workspace_id", None),
                 speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
                 byok_relay=_is_platform_byok_key(key),
             ),

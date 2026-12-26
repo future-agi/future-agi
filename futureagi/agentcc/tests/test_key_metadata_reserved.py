@@ -461,13 +461,16 @@ class TestAuthBridgeProvisionKeyMetadata:
         )
 
         sent = gateway_client.create_key.call_args.kwargs["metadata"]
-        assert sent == {
+        api_key.refresh_from_db()
+        expected_sent = {
             "env": "prod",
             "org_id": str(organization.id),
             "user_id": str(user.pk),
         }
+        if api_key.workspace_id is not None:
+            expected_sent["workspace_id"] = str(api_key.workspace_id)
+        assert sent == expected_sent
         assert other_person not in sent.values()
-        api_key.refresh_from_db()
         assert api_key.user_id == user.pk
         assert api_key.metadata == {"env": "prod", "org_id": str(organization.id)}
 
