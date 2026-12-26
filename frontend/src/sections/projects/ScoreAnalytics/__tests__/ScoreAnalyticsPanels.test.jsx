@@ -572,7 +572,9 @@ describe("one score", () => {
       const { unmount } = one(
         thumbsReport({ details: { reviewers: reviewers(found) } }),
       );
-      const { textContent } = screen.getByRole("button", { name: /through/ });
+      const { textContent } = screen.getByRole("button", {
+        name: /through|Look/,
+      });
       unmount();
       return textContent;
     };
@@ -587,6 +589,9 @@ describe("one score", () => {
     expect(button({ differ: 2, tied: 2, differences: waiting })).toBe(
       "Go through the 2",
     );
+    expect(
+      button({ differ: 2, tied: 1, differences: [difference(1), settled(2)] }),
+    ).toBe("Look at the open one");
     // Only the first of very many are listed.
     expect(button({ differ: 450, tied: 400, differences: waiting })).toBe(
       "Go through the first 2",

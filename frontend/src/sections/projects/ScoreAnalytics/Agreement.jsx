@@ -165,6 +165,7 @@ const goThrough = (waiting, answered, { differ, differences }) => {
   if (waiting && isCut) return `Go through the first ${waiting}`;
   if (waiting === differ)
     return differ === 1 ? "Open it" : `Go through the ${differ}`;
+  if (waiting === 1) return "Look at the open one";
   if (waiting)
     return answered
       ? `Go through the other ${waiting}`
