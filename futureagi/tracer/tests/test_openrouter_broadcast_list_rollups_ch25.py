@@ -802,6 +802,48 @@ def test_usage_sort_keeps_half_open_microsecond_time_predicates(
     ) == [{"total": len(expected)}]
 
 
+@pytest.mark.parametrize(
+    "op,col_type,listed,expected",
+    [
+        # Bookmarked only: the listed traces, in cost order.
+        ("in", "NORMAL", [0, 2], [2, 0]),
+        # bookmarked=false: every other trace, in cost order.
+        ("not_in", "NORMAL", [0, 2], [3, 1]),
+        # Trace-unit topic leaf (no col_type).
+        ("in", None, [1, 3], [3, 1]),
+        # No bookmarks: the nil sentinel matches nothing.
+        ("in", "NORMAL", None, []),
+    ],
+)
+def test_usage_sort_applies_trace_id_list_filters(
+    stored, op, col_type, listed, expected
+):
+    isolated = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
+    traces = [_usage_trace(isolated, "nested", cost=1e-6 * (i + 1)) for i in range(4)]
+    ids = (
+        [traces[i]["trace_id"] for i in listed]
+        if listed is not None
+        else ["00000000-0000-0000-0000-000000000000"]
+    )
+    config = {"filter_type": "text", "filter_op": op, "filter_value": ids}
+    if col_type is not None:
+        config["col_type"] = col_type
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=isolated.project_id,
+        filters=[_time_filter(), {"column_id": "trace_id", "filter_config": config}],
+    )
+    sort = [{"column_id": "cost", "direction": "desc"}]
+
+    rows = stored.ch.execute(*builder.build_usage_sorted_query(sort))
+
+    assert [row["trace_id"] for row in rows] == [
+        traces[i]["trace_id"] for i in expected
+    ]
+    assert stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, count_only=True)
+    ) == [{"total": len(expected)}]
+
+
 def test_org_usage_filter_does_not_pool_identical_trace_ids_between_projects(stored):
     first = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
     second = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))

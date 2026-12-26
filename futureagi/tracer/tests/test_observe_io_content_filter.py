@@ -325,8 +325,104 @@ def test_usage_sort_still_rejects_other_filters():
             "filter_value": "gpt-4o",
         },
     }
-    with pytest.raises(ValueError, match="input/output filters"):
+    with pytest.raises(UnsupportedFilterShapeError, match="trace id filters"):
         _usage_builder(other).build_usage_sorted_query(COST_SORT)
+
+
+TRACE_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+TRACE_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def _trace_id_leaf(op="in", value=(TRACE_A, TRACE_B), *, col_type="NORMAL"):
+    config = {"filter_type": "text", "filter_op": op, "filter_value": list(value)}
+    if col_type is not None:
+        config["col_type"] = col_type
+    return {"column_id": "trace_id", "filter_config": config}
+
+
+def _id_params(params):
+    return {k: v for k, v in params.items() if k.startswith("ids_")}
+
+
+@pytest.mark.parametrize(
+    "op,sql_op", [("in", "trace_id IN %("), ("not_in", "trace_id NOT IN %(")]
+)
+def test_usage_sort_applies_a_bookmark_trace_id_list(op, sql_op):
+    with pinned_read_state(NOT_READY):
+        sql, params = _usage_builder(_trace_id_leaf(op)).build_usage_sorted_query(
+            COST_SORT, include_total=True
+        )
+        count_sql, count_params = _usage_builder(
+            _trace_id_leaf(op)
+        ).build_usage_sorted_query(COST_SORT, count_only=True)
+
+    ids = _id_params(params)
+    assert list(ids.values()) == [(TRACE_A, TRACE_B)]
+    (name,) = ids
+    assert f"{sql_op}{name})s" in sql
+    # The id list narrows the spans read, not only the final rows.
+    prewhere = sql.split("FROM spans FINAL", 1)[1].split("WHERE is_deleted", 1)[0]
+    assert f"%({name})s" in prewhere
+    assert _id_params(count_params) == ids
+    assert f"%({name})s" in count_sql
+
+
+def test_usage_sort_applies_a_topic_trace_id_list_without_col_type():
+    with pinned_read_state(NOT_READY):
+        sql, params = _usage_builder(
+            _trace_id_leaf(col_type=None)
+        ).build_usage_sorted_query(COST_SORT)
+
+    assert list(_id_params(params).values()) == [(TRACE_A, TRACE_B)]
+
+
+def test_usage_sort_empty_trace_id_list_uses_compiler_empty_set_rules():
+    with pinned_read_state(NOT_READY):
+        in_sql, in_params = _usage_builder(
+            _trace_id_leaf("in", ())
+        ).build_usage_sorted_query(COST_SORT)
+        not_in_sql, _ = _usage_builder(
+            _trace_id_leaf("not_in", ())
+        ).build_usage_sorted_query(COST_SORT)
+
+    assert "AND (0 = 1)" in in_sql
+    assert not _id_params(in_params)
+    assert "AND (1 = 1)" in not_in_sql
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        {
+            "column_id": "trace_id",
+            "filter_config": {
+                "col_type": "NORMAL",
+                "filter_type": "text",
+                "filter_op": "contains",
+                "filter_value": TRACE_A,
+            },
+        },
+        _trace_id_leaf(col_type="SPAN_ATTRIBUTE"),
+    ],
+)
+def test_usage_sort_still_rejects_other_trace_id_leaves(leaf):
+    with pytest.raises(UnsupportedFilterShapeError, match="trace id filters"):
+        _usage_builder(leaf).build_usage_sorted_query(COST_SORT)
+
+
+def test_usage_sort_refuses_a_session_id_list_as_a_filter_shape_error():
+    # Sessions-unit topic scope; the view maps this error to 400, not 500.
+    leaf = {
+        "column_id": "session_id",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [TRACE_A],
+        },
+    }
+    with pytest.raises(UnsupportedFilterShapeError, match="trace id filters"):
+        _usage_builder(leaf).build_usage_sorted_query(COST_SORT)
 
 
 def test_usage_sort_content_filter_refuses_in_a_compacted_scope():
