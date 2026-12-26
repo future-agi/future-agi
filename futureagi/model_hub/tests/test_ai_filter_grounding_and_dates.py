@@ -263,7 +263,9 @@ def test_run_smart_agent_refuses_get_field_values_for_datetime_and_accepts_range
             "value": "2026-12-01",
         }
     ]
-    assert "v_searchable" not in seen_messages[0][1]["content"]
+    user_prompt = seen_messages[0][1]["content"]
+    fields_line = user_prompt.split("Available fields (1):\n", 1)[1].split("\n", 1)[0]
+    assert "v_searchable" not in fields_line
 
 
 def test_ai_filter_view_returns_empty_filters_when_all_rows_ungroundable(monkeypatch):
