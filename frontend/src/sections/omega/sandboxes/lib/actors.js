@@ -1,13 +1,13 @@
 /**
- * Who did an Activity entry, in words. EE records the actor as its internal
- * account id (`acc_…`) for a person and as `system:<what>` for automatic work
- * such as the idle reaper. Neither may reach a customer screen (internal ids
- * and names stay off them), and EE's sandbox API names no person yet, so a
- * person reads as "Workspace member" until the Activity API returns names,
- * and automatic work as "Automatic" ("Automatic (idle)" for
- * the idle hibernation).
+ * Who did an Activity entry, in words: "You", or the name that the person has
+ * in the organization. The server sends both; its ids and the names of its own
+ * parts never reach the page. Work that it did by itself reads as "Automatic"
+ * ("Automatic (idle)" for the idle hibernation). An older server names nobody,
+ * and somebody who left has no name any more: "Workspace member".
  */
-export function actorWords(actor) {
+export function actorWords({ actor, actorName, byYou }) {
+  if (byYou === true) return "You";
+  if (typeof actorName === "string" && actorName.trim()) return actorName;
   if (typeof actor !== "string" || actor === "") return actor;
   if (actor.startsWith("system:"))
     return /idle|reap/i.test(actor) ? "Automatic (idle)" : "Automatic";
@@ -17,5 +17,8 @@ export function actorWords(actor) {
 /** Activity lines with the actor in words; the raw id never reaches the page. */
 export function withActorWords(lines) {
   if (!Array.isArray(lines)) return lines;
-  return lines.map((line) => ({ ...line, actor: actorWords(line.actor) }));
+  return lines.map(({ actorName: _name, byYou: _you, ...line }, index) => ({
+    ...line,
+    actor: actorWords(lines[index]),
+  }));
 }

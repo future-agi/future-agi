@@ -8,7 +8,7 @@ import SandboxErrorState from "../components/SandboxErrorState";
 import { LoadingRows } from "../components/SessionGate";
 import StatePanel from "../components/StatePanel";
 import {
-  actorLabel,
+  EMPTY,
   formatBytes,
   formatCpus,
   formatExactTime,
@@ -47,6 +47,8 @@ function readOutcome({ verb, outcome, detail }) {
   };
 }
 
+// One answer of the server holds this many, the newest.
+const MOST_LINES = 100;
 const WAKE_MS = 2 * 60_000;
 // What starts and stops a sandbox.
 const LIFE = new Set([
@@ -205,11 +207,27 @@ export default function ActivityTab({ sandbox }) {
               }}
             >
               {outcome.words}
-              {actorLabel(line.actor)}
+              {line.actor || EMPTY}
             </Typography>
           </Box>
         );
       })}
+      {activity.data.length >= MOST_LINES && (
+        <Typography
+          component="li"
+          typography="s2"
+          color="text.secondary"
+          data-testid="activity-older"
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          Only the newest {MOST_LINES} actions are shown.
+        </Typography>
+      )}
     </Box>
   );
 }

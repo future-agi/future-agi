@@ -121,19 +121,6 @@ export function shortId(id, keep = 8) {
   return id.length > keep * 2 + 1 ? `${id.slice(0, keep)}…${id.slice(-4)}` : id;
 }
 
-/**
- * Who did an Activity entry. EE writes the idle reaper and other automatic
- * work as `system:<what>`: those read as "Automatic" (with "(idle)" for the
- * idle hibernation), never as the internal name. A person is EE's account id
- * until the Activity API names people, shortened.
- */
-export function actorLabel(actor) {
-  if (typeof actor !== "string" || actor === "") return EMPTY;
-  if (actor.startsWith("system:"))
-    return /idle|reap/i.test(actor) ? "Automatic (idle)" : "Automatic";
-  return shortId(actor);
-}
-
 const STATE_LABELS = {
   active: "Running",
   hibernated: "Hibernated",
