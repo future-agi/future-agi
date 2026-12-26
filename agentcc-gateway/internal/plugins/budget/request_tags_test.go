@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -165,6 +166,43 @@ func TestCallsInFlightOnAnotherGatewayHoldATagBudget(t *testing.T) {
 		t.Errorf("%d holds are left", n)
 	}
 	settle(another, admit(t, another, tagRC(way)), "0.1")
+}
+
+// A stream can end before its cost is known. Until then it holds the budget of its tag on
+// every gateway. The gateway that learns the cost counts it once and gives the hold back.
+func TestAWaitingCallHoldsATagBudgetUntilItsCost(t *testing.T) {
+	for name, way := range map[string]func(*models.RequestContext){
+		"x-agentcc-tags": newWays["x-agentcc-tags"], "the first way": firstWay,
+	} {
+		t.Run(name, func(t *testing.T) {
+			prefix := crossReplicaPrefix(t, crossReplicaRedisClient(t))
+			gateway := func() *Plugin {
+				p := New(nil, testPricing(), false, tagStore(&tenant.BudgetLevelConfig{Limit: 1, RequestTags: true}))
+				p.SetRedisBudget(redisstate.NewBudgetStore(crossReplicaRedisClient(t), prefix))
+				p.SetAdmissionEstimator(fixedEstimate(0.6))
+				return p
+			}
+			one, another := gateway(), gateway()
+			booking := waiting(t, one, admit(t, one, tagRC(way)))
+			if err := another.Keep(context.Background(), booking, time.Hour); err != nil {
+				t.Errorf("the hold does not live on: %v", err)
+			}
+			if err := refuse(t, another, tagRC(way)); err.Code != "budget_throttled" {
+				t.Errorf("a call beside it: %s %s", err.Code, err.Message)
+			}
+			for _, again := range []bool{false, true} {
+				if err := another.Book(context.Background(), "late:tag", again, booking, 200_000); err != nil {
+					t.Fatal(err)
+				}
+				if usd := tagSpend(t, one); usd != 0.2 {
+					t.Errorf("booked again %v: counted %v, want 0.2", again, usd)
+				}
+			}
+			if res := one.ProcessRequest(context.Background(), tagRC(way)); res.Error != nil {
+				t.Errorf("it is held although its cost is counted: %s", res.Error.Message)
+			}
+		})
+	}
 }
 
 func TestTheSpendOfATagIsTheLargerCount(t *testing.T) {
