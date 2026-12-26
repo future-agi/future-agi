@@ -74,6 +74,22 @@ def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
     }
 
 
+def _gateway_limits(docs: list[dict[str, Any]]) -> tuple[Any, Any, Any]:
+    """Requests at once, the most of one organization, and calls to OpenAI at once."""
+    config = yaml.safe_load(
+        _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")["data"][
+            "config.yaml"
+        ]
+    )
+    server = config["server"]
+    openai = (config.get("providers") or {}).get("openai") or {}
+    return (
+        server.get("max_in_flight"),
+        server.get("max_in_flight_per_org"),
+        openai.get("max_concurrent"),
+    )
+
+
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
     def test_code_executor_network_isolated_by_default(self) -> None:
@@ -306,9 +322,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertGreaterEqual(gw_hpa["spec"]["minReplicas"], 3)
         gw_cm = _by_kind_and_suffix(docs, "ConfigMap", "-agentcc-gateway")
         gw_cfg = yaml.safe_load(gw_cm["data"]["config.yaml"])
-        self.assertEqual(gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(_gateway_limits(docs), (1536, 1024, 1536))
         self.assertEqual(gw_cfg["provider_defaults"]["queue_timeout"], "5s")
-        self.assertEqual(gw_cfg["providers"]["openai"]["max_concurrent"], 1024)
         self.assertIs(gw_cfg["rate_limiting"]["enabled"], True)
         self.assertEqual(gw_cfg["rate_limiting"]["global_rpm"], 600)
         self.assertEqual(gw_cfg["rate_limiting"]["fair_share_rpm"], 10000)
@@ -316,6 +331,43 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_gateway_keeps_places_for_other_organizations(self) -> None:
+        """Without limits of its own an install gets a share for each organization.
+        One that sets a limit keeps its places and gets no share."""
+        config = "agentccGateway.config"
+        env = "agentccGateway.extraEnv"
+        cases: dict[tuple[str, ...], tuple[Any, Any, Any]] = {
+            (): (1536, 1024, 1536),
+            (f"{config}.server.max_in_flight=2000",): (2000, None, 1024),
+            (f"{config}.server.max_in_flight=0",): (0, None, 1024),
+            (f"{config}.server.max_in_flight=null",): (None, None, 1024),
+            (f"{config}.server.max_in_flight_per_org=300",): (1024, 300, 1024),
+            (
+                f"{config}.server.max_in_flight=2000",
+                f"{config}.server.max_in_flight_per_org=300",
+            ): (2000, 300, 1024),
+            (f"{env}.AGENTCC_MAX_IN_FLIGHT=3000",): (1024, None, 1024),
+            (f"{env}.AGENTCC_MAX_IN_FLIGHT_PER_ORG=300",): (1024, None, 1024),
+            ("agentccGateway.extraEnvFrom[0].secretRef.name=own",): (1024, None, 1024),
+            (f"{config}.providers.openai.max_concurrent=50",): (1536, 1024, 50),
+            (f"{config}.providers.openai=null",): (1536, 1024, None),
+            (f"{config}.providers=null",): (1536, 1024, None),
+        }
+        checksums = {}
+        for own, want in cases.items():
+            with self.subTest(own=own):
+                values = [arg for value in own for arg in ("--set", value)]
+                docs = _render("-f", str(CHART / "examples" / "external.yaml"), *values)
+                self.assertEqual(_gateway_limits(docs), want)
+                deploy = _by_kind_and_suffix(docs, "Deployment", "-agentcc-gateway")
+                checksums[own] = deploy["spec"]["template"]["metadata"]["annotations"][
+                    "checksum/config"
+                ]
+        # The gateway restarts when a limit moves it to other numbers.
+        self.assertNotEqual(
+            checksums[()], checksums[(f"{env}.AGENTCC_MAX_IN_FLIGHT=3000",)]
+        )
 
     def test_medium_and_default_gateway_rate_limit_and_queue_timeout_defaults(
         self,
@@ -338,7 +390,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         medium_gw_cm = _by_kind_and_suffix(medium_docs, "ConfigMap", "-agentcc-gateway")
         medium_gw_cfg = yaml.safe_load(medium_gw_cm["data"]["config.yaml"])
-        self.assertEqual(medium_gw_cfg["server"]["max_in_flight"], 1024)
+        self.assertEqual(_gateway_limits(medium_docs), (1536, 1024, 1536))
         self.assertEqual(medium_gw_cfg["provider_defaults"]["queue_timeout"], "5s")
         self.assertIs(medium_gw_cfg["rate_limiting"]["enabled"], True)
         self.assertEqual(medium_gw_cfg["rate_limiting"]["global_rpm"], 300)

@@ -174,6 +174,33 @@ Review each of these release changes before upgrading an existing release:
    until every old pod has exited. After a rollback to such a release, enter the
    headers and secret of webhooks changed since the upgrade again.
 
+### The gateway keeps places for the other organizations
+
+The chart used to set `agentccGateway.config.server.max_in_flight: 1024` and no share,
+so one organization could hold every place of a gateway. An install that sets neither
+limit now gets:
+
+| Setting                           | Before | Now   |
+| --------------------------------- | ------ | ----- |
+| `server.max_in_flight`            | 1,024  | 1,536 |
+| `server.max_in_flight_per_org`    | none   | 1,024 |
+| `providers.openai.max_concurrent` | 1,024  | 1,536 |
+
+One organization can hold as many places as before, and 512 stay free for the others.
+This protects against one busy organization. With several of them, set a lower
+`max_in_flight_per_org`.
+
+- **Your own limits stay.** If you set one of the two limits, in
+  `agentccGateway.config.server` or in `agentccGateway.extraEnv`, nothing changes: the
+  chart adds no share, and `max_in_flight` is 1,024 where you do not set it.
+- **`agentccGateway.extraEnvFrom` counts as your own limit,** because the chart cannot
+  see the variables in it. To get the new numbers, set all three in
+  `agentccGateway.config`.
+- **Providers that you added keep their own `max_concurrent`,** 1,024 by default for a
+  remote one. Raise it if several organizations share that provider.
+- **Memory:** a full gateway runs up to 1,536 requests at once. To keep the old limit,
+  set `max_in_flight: 1024`.
+
 ### Service provider error rate alerts
 
 The **Service provider error rates** alert metric is now the share of providers
@@ -309,6 +336,7 @@ resumes on the next run from the columns already added.
   Keeping the same user and password through the upgrade avoids this. When
   the native schema step cannot read or change what it needs, the job fails,
   and the upgrade stops before any Deployment is rolled.
+
 - The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
   empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
   other than `off`, because this release's collector refuses it at startup.

@@ -28,8 +28,8 @@ backend:
   preStopSleepSeconds: 15
   terminationGracePeriodSeconds: 300
   resources:
-    requests: {cpu: "2", memory: 4Gi}
-    limits: {cpu: "4", memory: 8Gi}
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { cpu: "4", memory: 8Gi }
   autoscaling:
     enabled: true
     minReplicas: 6
@@ -45,8 +45,8 @@ worker:
     # Whatever the queues below leave (trace ingestion and the rest).
     maxConcurrentActivities: 100
     resources:
-      requests: {cpu: "1", memory: 2Gi}
-      limits: {cpu: "2", memory: 4Gi}
+      requests: { cpu: "1", memory: 2Gi }
+      limits: { cpu: "2", memory: 4Gi }
     autoscaling:
       enabled: true
       minReplicas: 3
@@ -64,30 +64,54 @@ worker:
       maxConcurrentActivities: 100
       gracefulShutdownSeconds: 300
       resources:
-        requests: {cpu: "1", memory: 2Gi}
-        limits: {cpu: "2", memory: 4Gi}
-      autoscaling: {enabled: true, minReplicas: 3, maxReplicas: 8, targetCPUUtilizationPercentage: 70}
+        requests: { cpu: "1", memory: 2Gi }
+        limits: { cpu: "2", memory: 4Gi }
+      autoscaling:
+        {
+          enabled: true,
+          minReplicas: 3,
+          maxReplicas: 8,
+          targetCPUUtilizationPercentage: 70,
+        }
     - name: tasks_s
       maxConcurrentActivities: 200
       gracefulShutdownSeconds: 300
       resources:
-        requests: {cpu: "1", memory: 2Gi}
-        limits: {cpu: "2", memory: 4Gi}
-      autoscaling: {enabled: true, minReplicas: 4, maxReplicas: 12, targetCPUUtilizationPercentage: 70}
+        requests: { cpu: "1", memory: 2Gi }
+        limits: { cpu: "2", memory: 4Gi }
+      autoscaling:
+        {
+          enabled: true,
+          minReplicas: 4,
+          maxReplicas: 12,
+          targetCPUUtilizationPercentage: 70,
+        }
     - name: tasks_l
       maxConcurrentActivities: 50
       gracefulShutdownSeconds: 600
       resources:
-        requests: {cpu: "2", memory: 6Gi}
-        limits: {cpu: "4", memory: 10Gi}
-      autoscaling: {enabled: true, minReplicas: 3, maxReplicas: 8, targetCPUUtilizationPercentage: 70}
+        requests: { cpu: "2", memory: 6Gi }
+        limits: { cpu: "4", memory: 10Gi }
+      autoscaling:
+        {
+          enabled: true,
+          minReplicas: 3,
+          maxReplicas: 8,
+          targetCPUUtilizationPercentage: 70,
+        }
     - name: tasks_xl
       maxConcurrentActivities: 10
       gracefulShutdownSeconds: 900
       resources:
-        requests: {cpu: "2", memory: 12Gi}
-        limits: {cpu: "4", memory: 16Gi}
-      autoscaling: {enabled: true, minReplicas: 1, maxReplicas: 4, targetCPUUtilizationPercentage: 70}
+        requests: { cpu: "2", memory: 12Gi }
+        limits: { cpu: "4", memory: 16Gi }
+      autoscaling:
+        {
+          enabled: true,
+          minReplicas: 1,
+          maxReplicas: 4,
+          targetCPUUtilizationPercentage: 70,
+        }
       # Long jobs on their own pool (drop these if you have none).
       # nodeSelector: {workload: batch}
       # tolerations: [{key: workload, operator: Equal, value: batch, effect: NoSchedule}]
@@ -95,9 +119,15 @@ worker:
       maxConcurrentActivities: 50
       gracefulShutdownSeconds: 600
       resources:
-        requests: {cpu: "1", memory: 3Gi}
-        limits: {cpu: "2", memory: 6Gi}
-      autoscaling: {enabled: true, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70}
+        requests: { cpu: "1", memory: 3Gi }
+        limits: { cpu: "2", memory: 6Gi }
+      autoscaling:
+        {
+          enabled: true,
+          minReplicas: 2,
+          maxReplicas: 6,
+          targetCPUUtilizationPercentage: 70,
+        }
 frontend:
   autoscaling:
     enabled: true
@@ -108,8 +138,8 @@ fiCollector:
   extraEnv:
     FI_INSERT_CONCURRENCY: "12"
   resources:
-    requests: {cpu: "2", memory: 4Gi}
-    limits: {cpu: "4", memory: 4Gi}
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { cpu: "4", memory: 4Gi }
   autoscaling:
     enabled: true
     minReplicas: 6
@@ -124,15 +154,13 @@ agentccGateway:
   terminationGracePeriodSeconds: 120
   goMemLimit: 1800MiB
   config:
-    server:
-      max_in_flight: 1024
     rate_limiting:
       enabled: true
       global_rpm: 600
       fair_share_rpm: 10000
   resources:
-    requests: {cpu: "2", memory: 1Gi}
-    limits: {cpu: "4", memory: 2Gi}
+    requests: { cpu: "2", memory: 1Gi }
+    limits: { cpu: "4", memory: 2Gi }
   autoscaling:
     enabled: true
     minReplicas: 3
