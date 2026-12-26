@@ -297,6 +297,18 @@ LISTS = {
 }
 
 
+FIELD = {"resources": "uri", "prompts": "name"}
+
+
+def _open(client, gateway_id, kind, wanted):
+    path = {"resources": "mcp-resources/read", "prompts": "mcp-prompts/get"}[kind]
+    response = client.post(
+        f"/agentcc/gateways/{gateway_id}/{path}/", {FIELD[kind]: wanted}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    return response.json()["result"]
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("kind", ["resources", "prompts"])
@@ -357,6 +369,8 @@ class TestGatewayMCPResourcesAndPrompts:
         [
             ("access.default", "mcp_access_default_deny", "MCP access default"),
             ("access.rules[0]", "mcp_access_denied", "(access.rules[0])"),
+            ("virtual_server.members", "mcp_item_not_served", "doesn't have this"),
+            ("virtual_server.naming", "mcp_item_not_served", "already in use"),
             ("", None, "Resource not found"),
         ],
     )
@@ -366,17 +380,60 @@ class TestGatewayMCPResourcesAndPrompts:
     ):
         answer = {"error": "Resource not found", "code": "not_found", "rule": rule}
         gateway_request.return_value = answer
-        path, body = {
-            "resources": ("mcp-resources/read", {"uri": "mcp://docs/file:///guide"}),
-            "prompts": ("mcp-prompts/get", {"name": "docs__greet"}),
-        }[kind]
-        response = auth_client.post(
-            f"/agentcc/gateways/{gateway_id}/{path}/", body, format="json"
-        )
-        assert response.status_code == 200, response.content
-        result = response.json()["result"]
+        result = _open(auth_client, gateway_id, kind, LISTS[kind][0]["ref"])
         assert says in result["error"]
         assert result["code"] == (code or "not_found")
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_an_item_of_a_connector_goes_through_its_own_virtual_server(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        """As Try a tool does. Any other item names no virtual server."""
+        own = {"id": "vs_01M5FQ2V9W0KXH6ZJ3E4R7T8NA", "members": ["shelf"]}
+        config = _org_with_servers(user.organization, "docs", "shelf")
+        config.mcp["servers"]["shelf"]["catalog_ref"] = "shelf/shelf-mcp@1.0.0"
+        config.mcp["virtual_servers"] = {"shelf": own}
+        config.save(update_fields=["mcp"])
+        field = FIELD[kind]
+        docs, shelf = (
+            {field: name, "ref": f"{server}/{name}", "server_id": server}
+            for server, name in (("docs", "guide"), ("shelf", "leads"))
+        )
+        opened = []
+
+        def answer(method, path, params=None, json_body=None):
+            if method == "GET":
+                assert params == {"org_id": str(user.organization_id)}
+                return {kind: [docs, shelf]}
+            opened.append(json_body)
+            return {"contents": []}
+
+        gateway_request.side_effect = answer
+        for wanted, vs in (
+            (shelf["ref"], own["id"]),
+            (shelf[field], own["id"]),
+            (docs["ref"], None),
+            ("elsewhere", None),
+        ):
+            assert "error" not in _open(auth_client, gateway_id, kind, wanted)
+            sent = opened.pop()
+            assert (sent[field], sent.get("vs")) == (wanted, vs)
+
+        # Without it the connector's rules would not apply.
+        config.mcp["virtual_servers"] = {}
+        config.save(update_fields=["mcp"])
+        refused = _open(auth_client, gateway_id, kind, shelf["ref"])
+        assert refused["code"] == "mcp_connector_rules_missing"
+        assert "add it again" in refused["error"] and not opened
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_the_list_is_not_asked_for_without_a_connector(
+        self, gateway_request, auth_client, gateway_id, user, kind
+    ):
+        _org_with_servers(user.organization, "docs")
+        gateway_request.return_value = {"contents": []}
+        _open(auth_client, gateway_id, kind, LISTS[kind][0]["ref"])
+        gateway_request.assert_called_once()
 
 
 @pytest.mark.integration

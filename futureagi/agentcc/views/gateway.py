@@ -4110,8 +4110,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return self._gm.bad_request("Resource URI is required.")
         try:
             client = get_gateway_client()
-            result = client.mcp_read_resource(org.id, uri)
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_resources, "uri", uri
+            )
+            result = client.mcp_read_resource(org.id, uri, vs)
             return self._gm.success_response(mcp_admin.with_access_refusal(result))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
             return self._mcp_gateway_failed(e, org, "resources")
         except Exception as e:  # noqa: BLE001 - action boundary
@@ -4141,8 +4146,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         arguments = request.validated_data.get("arguments") or {}
         try:
             client = get_gateway_client()
-            result = client.mcp_get_prompt(org.id, name, arguments)
+            vs = mcp_admin.item_virtual_server(
+                org, gateway_mcp_admin.list_prompts, "name", name
+            )
+            result = client.mcp_get_prompt(org.id, name, arguments, vs)
             return self._gm.success_response(mcp_admin.with_access_refusal(result))
+        except mcp_admin.ToolRunRefused as e:
+            return self._gm.success_response({"code": e.code, "error": e.message})
         except GatewayClientError as e:
             return self._mcp_gateway_failed(e, org, "prompts")
         except Exception as e:  # noqa: BLE001 - action boundary
