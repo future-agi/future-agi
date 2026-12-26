@@ -1135,8 +1135,11 @@ export const AccountsOrganizationInviteCancelDeleteResponse = zod.object({
 
 /**
  * POST /accounts/organization/invite/resend/
-Resets expiration and resends the invite email.
+Resets expiration and resends the invite email. With ``send_email`` false
+no email goes out, and an invite link the members list shows is replaced.
  */
+export const accountsOrganizationInviteResendCreateBodySendEmailDefault = true;
+
 export const AccountsOrganizationInviteResendCreateBody = zod.object({
   invite_id: zod.guid(),
   org_level: zod
@@ -1148,6 +1151,32 @@ export const AccountsOrganizationInviteResendCreateBody = zod.object({
       zod.literal(1),
     ])
     .optional(),
+  workspace_access: zod
+    .array(
+      zod
+        .object({
+          workspace_id: zod.guid(),
+          level: zod
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
+            .optional(),
+        })
+        .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
+    )
+    .optional()
+    .describe(
+      'The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {"workspace_id": "<uuid>", "level": <int>}. Without it they stay as they are.',
+    ),
+  send_email: zod
+    .boolean()
+    .default(accountsOrganizationInviteResendCreateBodySendEmailDefault)
+    .describe(
+      "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+    ),
 });
 
 export const AccountsOrganizationInviteResendCreateResponse = zod.object({

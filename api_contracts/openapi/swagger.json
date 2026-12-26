@@ -3334,7 +3334,7 @@
         "/accounts/organization/invite/resend/": {
             "post": {
                 "operationId": "accounts_organization_invite_resend_create",
-                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email.",
+                "description": "POST /accounts/organization/invite/resend/\nResets expiration and resends the invite email. With ``send_email`` false\nno email goes out, and an invite link the members list shows is replaced.",
                 "parameters": [
                     {
                         "name": "data",
@@ -178655,6 +178655,20 @@
                         1
                     ],
                     "x-nullable": true
+                },
+                "workspace_access": {
+                    "description": "The workspaces and roles the invite offers from now on, in place of the earlier ones: a list of {\"workspace_id\": \"<uuid>\", \"level\": <int>}. Without it they stay as they are.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WorkspaceAccessInput"
+                    },
+                    "x-nullable": true
+                },
+                "send_email": {
+                    "title": "Send email",
+                    "description": "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
+                    "type": "boolean",
+                    "default": true
                 }
             }
         },
