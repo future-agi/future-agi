@@ -2638,7 +2638,7 @@ email delivery set up.
 ### Google's SDK works without naming the API version
 
 - A call of Google's API is also served under `/v1`: `POST
-  /v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
+/v1/models/<model>:generateContent`, `:streamGenerateContent`, `:countTokens`
   and `:embedContent`, with the key where Google's SDKs send it. The `google-genai`
   SDK from version 3 asks for `v1` when its user names no version. Before, such a
   call was answered 401 "No API key was sent", also with a key.
@@ -4904,6 +4904,31 @@ Proof: `TestOneUncoveredCallRunsAtATime`, `TestParallelCallsRunOneUncovered`,
 several calls at the same time, mostly with long prompts or files.
 **What to do:** send the call again after `Retry-After`, as for every `402` with
 `remedy_hint` `retry`.
+
+### Batch items wait for credit that other calls hold
+
+- An item of a batch that is refused because calls in flight hold the
+  organization's credit is kept and sent again when credit is free. Before, it
+  ended with the error `managed_credits_insufficient`. The batch runs fewer items
+  at the same time until then.
+- Every other refusal still ends the item at once. The
+  wait ends when the batch is cancelled, when the gateway stops, and when credit paid
+  for no item of the batch in the 20 minutes after a refusal.
+- An item still has one row in the request log, that of its last try. Each try counts
+  in the limit of requests per minute, and the guardrails run again for it. The
+  metrics count it as a request with an error.
+- The gateway's own log has one line for each batch with such tries, with their number.
+
+Proof: `TestBatchOnABalanceForOneCallAtATimeAnswersEveryItem`,
+`TestItemsWaitForCreditThatOtherItemsHold`,
+`TestItemsWaitForCreditHeldOutsideTheBatch`,
+`TestTheWaitForCreditEndsWhenNoItemIsAnswered`,
+`TestTheEndOfABatchEndsTheWaitForCredit`,
+`TestOnlyARefusalForHeldCreditIsTriedAgain`,
+`TestBatchItemsHaveOneRequestLogRowWhenTheirWaitEnds`.
+
+**Who notices:** callers that send batches on a small credit balance: items that
+failed before are answered now, and the batch takes longer. **What to do:** nothing.
 
 ### A credit hold covers the most that a call can cost
 
