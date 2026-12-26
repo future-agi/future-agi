@@ -2451,6 +2451,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_hr.status_code == 422, refused_hr.content
         assert refused_hr.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_hr.json())
 
         ok_hr = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",
@@ -2482,6 +2483,7 @@ class TestAuditRegressionsB1ToB10:
         )
         assert refused_txt.status_code == 422, refused_txt.content
         assert refused_txt.json()["error"] == "run_limit_unavailable"
+        assert "Text simulations cannot have a credit limit" in str(refused_txt.json())
 
         ok_txt = auth_client.post(
             f"/simulate/run-tests/{text_rt.id}/execute/",

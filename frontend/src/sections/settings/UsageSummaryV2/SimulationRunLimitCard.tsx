@@ -49,6 +49,8 @@ function formatPolicyError(err: unknown): string {
 
 /**
  * Workspace per-run simulation credit ceiling card on Settings -> Usage Summary.
+ * The server holds it for environment runs and voice simulations; the card says
+ * so, because a text simulation starts without a limit.
  * Hidden when cloud billing is off (`billing_active !== true`). Admins can set
  * or clear `max_run_credits`; members see the active limit read-only.
  */
@@ -128,8 +130,11 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at standard rates. Leave empty
-              for no workspace limit.
+              The most one environment run or voice simulation can use at
+              standard rates. Leave empty for no workspace limit.
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              Text simulations outside an environment are not limited.
             </Typography>
           </Box>
 
@@ -138,6 +143,8 @@ export default function SimulationRunLimitCard() {
               direction="row"
               alignItems="center"
               spacing={1.25}
+              useFlexGap
+              flexWrap="wrap"
               sx={{ flexShrink: 0 }}
             >
               <TextField

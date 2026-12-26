@@ -60,7 +60,13 @@ describe("SimulationRunLimitCard", () => {
     expect(await screen.findByText("Max credits per run")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /The most one simulation run can use at standard rates\./,
+        /The most one environment run or voice simulation can use at standard rates\./,
+      ),
+    ).toBeInTheDocument();
+    // The server starts these without a limit, so the card must not promise one.
+    expect(
+      screen.getByText(
+        "Text simulations outside an environment are not limited.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/list rates?/i)).toBeNull();
