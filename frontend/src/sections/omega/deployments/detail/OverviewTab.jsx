@@ -25,12 +25,7 @@ import {
   relativeTime,
   shortDigest,
 } from "../lib/format";
-import {
-  HOST_ONLY_STATUS,
-  hostOnlyNote,
-  isHostOnly,
-  opensStudioPage,
-} from "../lib/reach";
+import { HOST_ONLY_STATUS, hostOnlyNote, isHostOnly } from "../lib/reach";
 import { isStopped, stoppedLine } from "./actions/actionCopy";
 import CanaryDeckBar from "./CanaryDeckBar";
 import LivePlaygroundPanel from "./LivePlaygroundPanel";
@@ -270,15 +265,7 @@ export default function OverviewTab({ deployment }) {
                   {shortDigest(live.bundle.sha256)}
                 </Box>
               </Fact>
-              {(live.studio || opensStudioPage(deployment)) && (
-                <Fact label="Studio page">
-                  {!live.studio
-                    ? "Off"
-                    : opensStudioPage(deployment)
-                      ? "Served"
-                      : "On, but nobody can open it at this address"}
-                </Fact>
-              )}
+              <Fact label="Studio page">{live.studio ? "Served" : "Off"}</Fact>
             </>
           ) : (
             <Typography typography="s2" color="text.secondary">

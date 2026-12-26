@@ -358,11 +358,6 @@ function ServingCard({ deployment, canManage, onUpdated }) {
         ) : null}
       </Box>
 
-      {live && !opens && studio ? (
-        <Typography typography="s2" color="text.secondary">
-          {NO_STUDIO_PAGE}
-        </Typography>
-      ) : null}
       {live && (opens || studio) ? (
         <FormControlLabel
           control={
@@ -378,6 +373,11 @@ function ServingCard({ deployment, canManage, onUpdated }) {
           }
           label="Expose Studio UI on this deployment (deploys a new revision)"
         />
+      ) : null}
+      {live && !opens && studio ? (
+        <Typography typography="s2" color="text.secondary">
+          {NO_STUDIO_PAGE}
+        </Typography>
       ) : null}
       {showsReason ? (
         <Typography id={reasonId} typography="s2" color="text.secondary">

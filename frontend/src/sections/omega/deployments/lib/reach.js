@@ -64,6 +64,6 @@ export function studioPageHref(deployment, options) {
 export const opensStudioPage = (deployment) =>
   !deployment?.url || isHostOnly(deployment);
 
-/** The page is on all the same: what that means for the deployment. */
+/** The page is on all the same: what that means for the deployment. Stands under its switch. */
 export const NO_STUDIO_PAGE =
-  "Nobody can open this page here: the address of the deployment serves its API only. A replica stays on for it all the same. Turn it off if you do not need that.";
+  "Nobody can open the Studio page here: the address of the deployment serves its API only. A replica stays on for it all the same. Turn it off if you do not need that.";

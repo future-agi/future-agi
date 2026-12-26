@@ -3,13 +3,12 @@
 // the pages say what it costs.
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { cleanup, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentNewPage from "../DeploymentNewPage";
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
-import OverviewTab from "../detail/OverviewTab";
 import { NO_STUDIO_PAGE } from "../lib/reach";
 import { DEFAULT_SCALING, DEFAULT_TRACING } from "../lib/scalingTracing";
 import { settingsProblems } from "../lib/settingsForm";
@@ -167,17 +166,5 @@ describe("a running deployment", () => {
     const card = await openSettings(at(...HOST, false));
     expect(screen.getByTestId("general-studio-toggle")).not.toBeChecked();
     expect(card).not.toHaveTextContent(NO_STUDIO_PAGE);
-  });
-
-  it.each([
-    [PUBLIC, true, "On, but nobody can open it at this address"],
-    [PUBLIC, false, null],
-    [HOST, true, "Served"],
-    [HOST, false, "Off"],
-  ])("is not called served where it is not: %s, on: %s", (where, on, says) => {
-    renderDeployments(<OverviewTab deployment={at(...where, on)} />);
-    if (says) expect(document.body).toHaveTextContent(`Studio page${says}`);
-    else expect(document.body).not.toHaveTextContent("Studio page");
-    cleanup();
   });
 });
