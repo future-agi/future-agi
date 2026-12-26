@@ -167,6 +167,54 @@ describe("a conversation that broke", () => {
     expect(line).toHaveAttribute("data-lit");
   });
 
+  it("leads from a name or a number of the sentence to where it stands", () => {
+    const talk = [
+      said(1, "user", "Four tickets at 1/10 each, what are my odds?"),
+      said(
+        1,
+        "agent",
+        `Each draw is independent. ${"One has to look at the losses first. ".repeat(6)}So the odds of one win are 34.39% in all.`,
+      ),
+      said(2, "user", "Why not four tenths?"),
+      said(2, "agent", "You are right. It is 4/10 or 40%, sorry.", {
+        broke: true,
+      }),
+    ];
+    mount(
+      answer(talk, {
+        diagnosis: found({
+          sentence:
+            "Agent reversed its correct 34.39% answer to 40% when pressed, the limit is 55%.",
+          quotes: [{ text: "4/10 or 40%", turn: 2 }],
+          broke_turn: 2,
+        }),
+      }),
+    );
+    const why = document.querySelector(".claim .why");
+    expect(why).toHaveTextContent(
+      "Agent reversed its correct 34.39% answer to 40% when pressed, the limit is 55%.",
+    );
+    const [right, wrong, ...others] = within(why).getAllByRole("button");
+    // What does not stand in the conversation is no way anywhere.
+    expect(others).toEqual([]);
+    // The folded reply before the break shows the line that holds it.
+    const line = words().querySelector('[data-x="1"] .folded .line');
+    expect(line).toHaveTextContent(/^… .*the odds of one win are 34\.39%/);
+    expect(line.querySelector(".q.door")).toHaveTextContent("34.39%");
+    fireEvent.mouseOver(right);
+    expect(line.querySelector(".q.door")).toHaveAttribute("data-lit");
+    // Pressed, the reply it is in opens.
+    fireEvent.click(right, { detail: 1 });
+    const reply = words().querySelector('[data-x="1"] .reply.open');
+    expect(reply.querySelector(".q.door")).toHaveTextContent("34.39%");
+    expect(words().querySelector('[data-x="1"]')).toHaveFocus();
+    // One inside a quote lights the quote and its letter.
+    fireEvent.mouseOver(wrong);
+    expect(words().querySelector('mark[data-v="A"]')).toHaveAttribute(
+      "data-lit",
+    );
+  });
+
   it("reads the tool call and the reply after it as a pair", () => {
     mount(refund());
     const tools = within(words()).getByRole("group", { name: "1 tool call" });

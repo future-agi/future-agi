@@ -21,7 +21,7 @@ import {
   withQuotes,
 } from "./readerModel";
 import { useReader } from "./readerContext";
-import { CutTip, Letter, Press, Square } from "./ReaderParts";
+import { CutTip, Door, Letter, Press, Square } from "./ReaderParts";
 import { count, find, plain, same, sizeOf, tidy, tied } from "./readerText";
 import { dayAndClock, lasted, money } from "./readerWords";
 
@@ -32,17 +32,55 @@ import { dayAndClock, lasted, money } from "./readerWords";
 
 const WHO = { user: "User", agent: "Agent", tool: "Tool" };
 
+// The names and numbers of the sentence that stand in the conversation, each
+// a way there. A comma or a bracket beside one stays on its line.
+function Named({ text, doors }) {
+  const out = [];
+  let done = 0;
+  doors.forEach((door) => {
+    const [, lead] = /(\S*)$/.exec(text.slice(done, door.from));
+    const [tail] = /^\S*/.exec(text.slice(door.to));
+    out.push(text.slice(done, door.from - lead.length));
+    const way = <Door door={door} words={text.slice(door.from, door.to)} />;
+    const next = doors.find((one) => one.from > door.from)?.from ?? Infinity;
+    const end = Math.min(door.to + tail.length, next);
+    done = lead.length + end - door.from > 48 ? door.to : end;
+    out.push(
+      <span className="glue" key={door.from}>
+        {lead}
+        {way}
+        {text.slice(door.to, done)}
+      </span>,
+    );
+  });
+  return (
+    <>
+      {out}
+      {text.slice(done)}
+    </>
+  );
+}
+Named.propTypes = {
+  text: PropTypes.string.isRequired,
+  doors: PropTypes.array.isRequired,
+};
+
 /** The sentence, and where no list of turns stands under it the letters of
- * its quotes, tied to its last two words. */
+ * its quotes, tied to its last two words. What is underlined in it stands in
+ * the conversation and leads there. */
 export function Sentence({ id, letters = true }) {
   const { model } = useReader();
-  const [words, tail] = tied(model.why.replace(/\s+/g, " "));
   const quotes =
     letters && model.msgs.length ? model.ev.filter((v) => v.msg) : [];
   if (!model.why) return null;
+  // What is tied to the letters comes after the last name, with its comma.
+  const named = model.doors.at(-1)?.to ?? 0;
+  const last = named && named + /^\S*/.exec(model.why.slice(named))[0].length;
+  const [between, tail] = tied(model.why.slice(last));
+  const words = model.why.slice(0, last) + between;
   return (
     <p className={`why${model.unread ? " alone" : ""}`} dir="auto" id={id}>
-      {words}
+      <Named text={words} doors={model.doors} />
       {quotes.length ? (
         <span className="glue">
           {tail}
@@ -374,7 +412,7 @@ function useArrows(reading) {
       if (!to) return;
       const { go, v, at } = to.dataset;
       if (v) {
-        act.toWords(v, { focus: `[data-v="${v}"][data-to]` });
+        act.toWords(v, { focus: `.tl[data-v="${v}"]` });
       } else if (to.classList.contains("skip")) to.focus();
       else {
         const line = `[data-go="${go}"]${at ? "[data-at]" : ""}`;

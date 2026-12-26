@@ -1198,7 +1198,7 @@ export default function ConversationReader({
   const onClick = (event) => {
     const { target } = event;
     const button = target.closest("button, a");
-    const quote = !button && target.closest(".q[data-v]");
+    const quote = !button && target.closest(".q[data-v]:not(.door)");
     if (listOpen && !target.closest(".list, .nth")) closeList();
     const inClaim = target.closest(".stuck");
     if (body.current?.told && !inClaim && !quote && !button) {

@@ -27,6 +27,7 @@ import {
   titleOf,
   wantedOf,
 } from "./readerWords";
+import { doorsOf } from "./readerDoors";
 
 // What the transcript endpoint sends, as the reader shows it: the turns with
 // their messages, each quote of the reading tied to the message whose words
@@ -255,7 +256,7 @@ export function readConversation(data, { labels } = {}) {
   readUnread(model, unread ? null : dateOf(diagnosis.read_at));
 
   model.title = titleOf(diagnosis, data.outcome, labels);
-  model.why = sentenceOf(diagnosis, one);
+  model.why = sentenceOf(diagnosis, one).replace(/\s+/g, " ");
   model.want = unread ? "" : wantedOf(diagnosis);
   model.missed = missedOf(diagnosis);
   model.evals = evalsOf(diagnosis);
@@ -321,6 +322,8 @@ export function readConversation(data, { labels } = {}) {
   }
   model.agents = agents;
   model.compared = new Map();
+  // The names and numbers of the sentence that stand in the conversation.
+  model.doors = doorsOf(model);
   // Resolved or partly so, although it broke earlier: the end of the
   // conversation is where that shows.
   model.mended =
@@ -368,7 +371,8 @@ export function aboutQuote(model, v) {
 }
 
 /** The marks a message carries: `[{q, n, red}]`; what the user repeats of
- * the broken reply has no letter. */
+ * the broken reply has no letter, and a name or number of the sentence that
+ * stands outside of every quote is a `door`. */
 export function marksOf(model, message) {
   const marks = model.ev
     .filter((v) => v.msg === message || v.also.includes(message))
@@ -376,8 +380,19 @@ export function marksOf(model, message) {
   if (model.back && message === model.broken) {
     marks.push({ q: model.back.q, n: null, red: false });
   }
-  return marks;
+  return [...marks, ...doorsIn(model, message)];
 }
+
+/** The names and numbers of the sentence that lead to words of this message
+ * no quote holds. */
+export const doorsIn = (model, message) =>
+  model.doors
+    .filter((one) => one.msg === message && !one.v)
+    .map(({ q, id }) => ({ q, n: id, red: false, door: true }));
+
+/** What a letter or an underlined name of the sentence leads to. */
+export const placeOf = (model, id) =>
+  model.ev.find((v) => v.n === id) ?? model.doors.find((one) => one.id === id);
 
 /**
  * What a reply brings back of an earlier one, counted once: at the broken

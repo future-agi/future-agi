@@ -185,7 +185,24 @@ const marks = {
     textDecorationColor: (theme) => theme.palette.status.danger.solid,
     textDecorationThickness: "1.5px",
   },
-  "& .q[data-lit]": { bgcolor: "action.focus" },
+  // A name or a number the sentence holds: the thinnest line, no tint, here
+  // and there, until one of the two is pointed at.
+  "& .q.door": {
+    background: "none",
+    cursor: "inherit",
+    textDecorationColor: (theme) => theme.palette.border.strong,
+  },
+  "& .press.door": {
+    textDecoration: "underline",
+    textDecorationColor: (theme) => theme.palette.border.strong,
+    textUnderlineOffset: "4px",
+    borderRadius: "2px",
+    "&:hover, &[data-lit]": {
+      bgcolor: "action.selected",
+      textDecorationColor: "currentColor",
+    },
+  },
+  "& .q[data-lit], & .q.door[data-lit]": { bgcolor: "action.focus" },
   "& .q.red[data-lit]": {
     bgcolor: "status.danger.bg",
     textDecorationThickness: "2.5px",

@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { noOf, turnName } from "./readerModel";
+import { noOf, placeOf, turnName } from "./readerModel";
 import { tidy } from "./readerText";
 import { inWords } from "./readerWords";
 
@@ -182,7 +182,7 @@ export default function useReaderPlace({
       if (!label) return;
       const end = bottomOf(bubble) - 30;
       const hidden = ask.hasAttribute("data-cut")
-        ? [...bubble.querySelectorAll(".q[data-v]")].filter(
+        ? [...bubble.querySelectorAll(".q[data-v]:not(.door)")].filter(
             (el) => bottomOf(el) > end,
           )
         : [];
@@ -360,19 +360,23 @@ export default function useReaderPlace({
       return true;
     },
     quote(wait) {
-      const e = model.ev.find((v) => v.n === wait.v);
+      const e = placeOf(model, wait.v);
       const { index, x: n, role } = e.msg;
       const el = find(`[data-m="${index}"] .q[data-v="${wait.v}"]`);
       const bubble = el?.closest(".ask[data-cut]")?.querySelector(".bub");
       const hidden = bubble && bottomOf(el) > bottomOf(bubble);
-      const folded = el?.closest("[hidden]");
+      const folded = el?.closest("[hidden], .folded");
       if ((!el || hidden || folded) && !wait.tried) {
         // Its words are in a part that is folded: that part opens.
         wait.tried = true;
+        const line = Boolean(folded?.matches(".folded"));
         setView((was) => ({
           ...was,
           open: hidden ? was.open : new Set(was.open).add(n),
-          whole: hidden || folded ? new Set(was.whole).add(index) : was.whole,
+          whole:
+            hidden || (folded && !line)
+              ? new Set(was.whole).add(index)
+              : was.whole,
         }));
         return false;
       }
@@ -392,16 +396,18 @@ export default function useReaderPlace({
           top: fits ? bring(turn) : bring(el, { below: 72 }),
         };
       }
+      // A name of the sentence has no letter: its turn takes the focus.
       const letter = find(`[data-m="${index}"] .fn[data-v="${wait.v}"]`);
-      const own = wait.mouse ? turn : letter;
+      const own = wait.mouse ? turn : letter ?? turn;
       const goal = wait.focus ? find(wait.focus) : own;
       goal?.focus({ preventScroll: true });
       // In a wide table or a long line of code the words may stand to the
       // right of what is in sight.
-      const side = letter?.closest(".md-scroll, pre");
+      const end = letter ?? el;
+      const side = end.closest(".md-scroll, pre");
       if (side) {
         const s = side.getBoundingClientRect();
-        const l = letter.getBoundingClientRect();
+        const l = end.getBoundingClientRect();
         if (l.right > s.right - 8 || l.left < s.left) {
           side.scrollLeft += l.left - s.left - s.width / 2;
         }
@@ -425,7 +431,7 @@ export default function useReaderPlace({
       const letter = find(
         wait.inPlace
           ? `.told .fn[data-v="${wait.v}"]`
-          : `.claim [data-v="${wait.v}"]`,
+          : `.claim [data-v="${wait.v}"]:not(.door)`,
       )?.closest("button");
       if (wait.inPlace && from.current?.el) {
         const under =
@@ -568,7 +574,7 @@ export default function useReaderPlace({
     /** Goes to the words of a quote. The focus goes to its letter there, to
      * `focus`, or pressed with the `mouse` to the turn. */
     toWords: (v, { focus, mouse = false } = {}) => {
-      const e = model.ev.find((one) => one.n === v);
+      const e = placeOf(model, v);
       if (!e?.msg) return;
       setTold(false);
       wait({ kind: "quote", v, focus, mouse }, (was) => ({
@@ -578,7 +584,9 @@ export default function useReaderPlace({
     },
     /** Goes from a letter in the words (`el`) back to the claim. */
     toClaim: (v, el, { mouse = false } = {}) => {
-      const there = find(`.claim [data-v="${v}"]`)?.closest("button");
+      const there = find(`.claim [data-v="${v}"]:not(.door)`)?.closest(
+        "button",
+      );
       const gone =
         !wide &&
         !isLow() &&

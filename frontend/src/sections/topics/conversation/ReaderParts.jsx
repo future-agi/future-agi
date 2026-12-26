@@ -9,7 +9,7 @@ import PropTypes from "prop-types";
 import { Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { hideUntilFound, useReader } from "./readerContext";
-import { stretches } from "./readerMarks";
+import { lettered, markClass, stretches } from "./readerMarks";
 import { aboutQuote, noOf } from "./readerModel";
 import { tidy } from "./readerText";
 
@@ -80,6 +80,38 @@ Letter.propTypes = {
   red: PropTypes.bool,
 };
 
+const WHO = { user: "User", agent: "Agent", tool: "Tool" };
+
+/** A name or number of the sentence, `words`, as the way to its place in the
+ * conversation; hover and focus light both ends, the tooltip says where it
+ * is. */
+export function Door({ door, words }) {
+  const { model, act } = useReader();
+  const { n, v, id, msg } = door;
+  let where = `Turn ${noOf(model, n ?? msg.x)}`;
+  if (v) where = `Quote ${v.n}, ${aboutQuote(model, v)}`;
+  else if (msg) where = `${WHO[msg.role]}, turn ${noOf(model, msg.x)}`;
+  return (
+    <Tooltip title={where} arrow describeChild>
+      <Press
+        className="door"
+        data-v={n ? undefined : id}
+        data-to="words"
+        onClick={(event) => {
+          if (n) act.go(n, "reply");
+          else act.toWords(id, { mouse: event.detail > 0 });
+        }}
+      >
+        {words}
+      </Press>
+    </Tooltip>
+  );
+}
+Door.propTypes = {
+  door: PropTypes.object.isRequired,
+  words: PropTypes.string.isRequired,
+};
+
 const ARROW = "solar:alt-arrow-right-linear";
 
 /** Everything folded looks the same: an arrow that points at what is inside,
@@ -137,10 +169,10 @@ const GLUED = 24;
 // word of its quote.
 function Marked({ words, mark, last, letters }) {
   const props = {
-    className: `q${mark.red ? " red" : ""}`,
+    className: markClass(mark).join(" "),
     "data-v": mark.n ?? undefined,
   };
-  const ends = letters ? last.filter((one) => one.n) : [];
+  const ends = letters ? lettered(last) : [];
   if (!ends.length) return <mark {...props}>{words}</mark>;
   const shown = ends.map((one) => (
     <Letter key={one.n} v={one.v} to="claim" red={one.red} />

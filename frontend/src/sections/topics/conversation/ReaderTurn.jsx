@@ -13,7 +13,7 @@ import { Tooltip } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { MarkdownBody } from "src/sections/common/SafeMarkdown/SafeMarkdown";
-import { FOLD, LETTER, passages, rehypeReader } from "./readerMarks";
+import { FOLD, LETTER, lineOf, passages, rehypeReader } from "./readerMarks";
 import {
   brokeNotes,
   checkedWords,
@@ -522,7 +522,10 @@ function FoldedReply({ message, x }) {
       <>
         <span className="sr">Agent, in part: </span>
         <div className="around" lang={lang}>
-          {passages(text, marks).map((passage) => (
+          {passages(
+            text,
+            marks.filter((mark) => !mark.door),
+          ).map((passage) => (
             <p key={passage} dir="auto">
               <MarkedText text={passage} marks={marks} />
             </p>
@@ -549,7 +552,7 @@ function FoldedReply({ message, x }) {
       >
         <span className="sr">Agent, folded: </span>
         <span className="line" dir="auto" lang={lang}>
-          {plain(text).slice(0, 420) || "Code"}
+          <MarkedText text={lineOf(text, marks) || "Code"} marks={marks} />
         </span>
         <span className="size">{shape}</span>
       </Fold>

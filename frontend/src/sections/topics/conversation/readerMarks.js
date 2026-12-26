@@ -3,7 +3,15 @@ import {
   element,
   textOf,
 } from "src/sections/common/SafeMarkdown/markdownModel";
-import { count, find, grouped, sizeOf, widened, wordsIn } from "./readerText";
+import {
+  count,
+  find,
+  grouped,
+  plain,
+  sizeOf,
+  widened,
+  wordsIn,
+} from "./readerText";
 import { cap, inWords } from "./readerWords";
 
 // Marking and folding a message. Both work on a page's tree after it was
@@ -74,11 +82,21 @@ export function stretches(source, marks) {
   return out;
 }
 
+/** The classes of a mark: red only in the reply that broke, and of a name the
+ * sentence holds the thinnest line there is. */
+export const markClass = (mark) => [
+  "q",
+  ...(mark.red ? ["red"] : []),
+  ...(mark.door ? ["door"] : []),
+];
+/** The marks that carry a letter. */
+export const lettered = (marks) => marks.filter((one) => one.n && !one.door);
+
 const markOf = (mark, children) =>
   element(
     "mark",
     {
-      className: ["q", ...(mark.red ? ["red"] : [])],
+      className: markClass(mark),
       dataV: mark.n ?? undefined,
     },
     children,
@@ -90,23 +108,23 @@ const GLUED = 24;
 // A letter never stands alone at the start of a line: it stays with the last
 // word of its quote.
 function withLetters(mark, words, ends) {
-  const lettered = ends.filter((one) => one.n);
-  if (!lettered.length) return [markOf(mark, [text(words)])];
+  const after = lettered(ends).map(letterOf);
+  if (!after.length) return [markOf(mark, [text(words)])];
   const k = words.search(/\S+\s*$/);
   if (k <= 0 || words.length - k > GLUED) {
-    return [markOf(mark, [text(words)]), ...lettered.map(letterOf)];
+    return [markOf(mark, [text(words)]), ...after];
   }
   return [
     markOf(mark, [text(words.slice(0, k))]),
     element("span", { className: ["glue"] }, [
       markOf(mark, [text(words.slice(k))]),
-      ...lettered.map(letterOf),
+      ...after,
     ]),
   ];
 }
 
-/** Marks the quotes in a tree. A quote in a table marks its whole row, with
- * the letter in the row's first cell. */
+/** Marks the quotes in a tree, and the names the sentence leads to. A quote
+ * in a table marks its whole row, with the letter in the row's first cell. */
 export function markTree(tree, marks) {
   if (!marks.length) return;
   const { s, parts } = seen(tree);
@@ -125,7 +143,7 @@ export function markTree(tree, marks) {
       while (x < y && /\s/.test(node.value[x])) x += 1;
       while (y > x && /\s/.test(node.value[y - 1])) y -= 1;
       const ends = one.to <= end ? one.last : [];
-      if (row) {
+      if (row && !one.mark.door) {
         if (x < y || ends.length) {
           const held = rows.get(row) || { mark: one.mark, ends: [] };
           held.ends.push(...ends);
@@ -138,7 +156,7 @@ export function markTree(tree, marks) {
       pieces.push(...withLetters(one.mark, node.value.slice(x, y), ends));
       done = y;
     });
-    if (row || !pieces.length) return;
+    if (!pieces.length) return;
     // A line of code with marked words is read whole: it wraps where others
     // run on.
     if (classesOf(parent).includes("ln")) {
@@ -150,16 +168,16 @@ export function markTree(tree, marks) {
   rows.forEach(({ mark, ends }, row) => {
     row.properties = {
       ...row.properties,
-      className: ["q", ...(mark.red ? ["red"] : [])],
+      className: markClass(mark),
       dataV: mark.n ?? undefined,
     };
     const cell = row.children.find((one) => /^t[dh]$/.test(one.tagName));
-    const lettered = ends.filter((one) => one.n);
-    if (!cell || !lettered.length) return;
+    const after = lettered(ends).map(letterOf);
+    if (!cell || !after.length) return;
     if (textOf(cell).length < GLUED) {
       cell.properties = { ...cell.properties, className: ["glue"] };
     }
-    cell.children.push(...lettered.map(letterOf));
+    cell.children.push(...after);
   });
 }
 
@@ -464,6 +482,22 @@ export const rehypeReader =
   };
 
 // ---- The words of a folded reply ----
+
+const BEFORE = 36;
+const LINE = 420;
+/** The one line of a folded message: where it holds a name or a number of
+ * the sentence the words around that, else its first ones. */
+export function lineOf(source, marks) {
+  const flat = plain(source);
+  const found = marks
+    .filter((mark) => mark.door)
+    .map((mark) => find(flat, mark.q)?.a)
+    .filter((at) => at !== undefined);
+  let from = Math.max(0, Math.min(Infinity, ...found) - BEFORE);
+  if (!found.length || !from) return flat.slice(0, LINE);
+  while (/\S/.test(flat[from - 1])) from += 1;
+  return `… ${flat.slice(from, from + LINE)}`;
+}
 
 /**
  * The passages of a reply the reading quotes, each with what stands around
