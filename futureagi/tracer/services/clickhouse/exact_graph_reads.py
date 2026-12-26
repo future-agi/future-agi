@@ -54,6 +54,9 @@ from tracer.services.clickhouse.query_builders.base import (
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
+from tracer.services.clickhouse.query_builders.expressions import (
+    annotation_numeric_value,
+)
 from tracer.services.clickhouse.query_builders.filters import (
     build_numeric_filter_predicate,
 )
@@ -2494,21 +2497,9 @@ def read_exact_eval_graph(
     return _finalize_exact_graph_payload(payload, started=started)
 
 
-def _annotation_numeric_value(payload: Any) -> float | None:
-    if not isinstance(payload, dict):
-        return None
-    raw = payload.get("rating", payload.get("value"))
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
 def _annotation_value(payload: Any, output_type: str, selected: Any) -> float | None:
     if output_type == "float":
-        return _annotation_numeric_value(payload)
+        return annotation_numeric_value(payload)
     if output_type == "bool":
         if not isinstance(payload, dict):
             return None

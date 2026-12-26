@@ -1,5 +1,7 @@
 """Shared SQL expression helpers for ClickHouse query builders."""
 
+from typing import Any
+
 from tracer.services.clickhouse.v2.id_remap_sql import NIL_UUID
 
 
@@ -38,3 +40,20 @@ def annotation_numeric_value_expr(
         f"JSONExtractFloat({prefix}value, 'rating'), "
         f"JSONExtractFloat({prefix}value, 'value'))"
     )
+
+
+def annotation_numeric_value(payload: Any) -> float | None:
+    """Python form of ``annotation_numeric_value_expr``.
+
+    Reads ``rating`` if the key is present, else ``value``. Booleans,
+    non-numbers and overflowing values return None.
+    """
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("rating", payload.get("value"))
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
