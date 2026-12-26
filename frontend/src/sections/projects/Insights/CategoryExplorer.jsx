@@ -73,6 +73,10 @@ import {
 } from "./parts";
 
 const TREE_WIDTH = 280;
+// How wide a screen has room for a statement's words beside the app's menu, the
+// tree and the other columns of its row; with a column of attributes, too.
+const TWO_COLUMNS_FROM = 1200;
+const WITH_ATTRIBUTES_FROM = 1400;
 
 // ─── Tree ───────────────────────────────────────────────────────────────────
 
@@ -1090,7 +1094,7 @@ MoreMenu.propTypes = {
 /**
  * A category up close, LangSmith-style: the category tree on the left; on
  * the right its numbers, what sets it apart, its root cause and every item
- * in it as summaries or raw rows. On a phone, one column.
+ * in it as summaries or raw rows. On a phone or a small screen, one column.
  */
 export default function CategoryExplorer({
   categoryId,
@@ -1112,7 +1116,9 @@ export default function CategoryExplorer({
     : null;
   const [view, setView] = useState("summaries");
   const [offset, setOffset] = useState(0);
-  const oneColumn = useOneColumn();
+  const oneColumn = useOneColumn(
+    run.settings?.attributes?.length ? WITH_ATTRIBUTES_FROM : TWO_COLUMNS_FROM,
+  );
   const [treeOpen, setTreeOpen] = useState(false);
   const unit = run.unit;
   const plural = (UNITS[unit] || UNITS.traces).plural;

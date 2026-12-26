@@ -929,6 +929,45 @@ describe("InsightsView", () => {
     });
   });
 
+  // On 1,024 px, beside the app's menu, the words had 56 px.
+  it.each([
+    [1024, false, false],
+    [1199, false, false],
+    [1200, false, true],
+    [1280, true, false],
+    [1399, true, false],
+    [1400, true, true],
+  ])(
+    "on %i px (attributes: %s) sets a category's tree and columns side by side: %s",
+    async (width, attributes, wide) => {
+      setViewport(width);
+      mocks.enriched = true;
+      if (!attributes) {
+        const base = mocks.readQuery.getMockImplementation();
+        mocks.readQuery.mockImplementation((url, options) => {
+          if (url !== `/tracer/insights/runs/${RUN_ID}/`)
+            return base(url, options);
+          const { result } = enrichedRunFixture;
+          return ok({
+            ...result,
+            settings: { ...result.settings, attributes: [] },
+          });
+        });
+      }
+      renderAt(`?report=${CONFIG_ID}&category=3ffe0720fc9b`, { hub: true });
+      await screen.findByText(/Coastline Rain Shell's material/);
+      const heads = within(screen.getByRole("table"))
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent);
+      expect(heads[0]).toBe("Summary");
+      expect(heads.includes("Outcome")).toBe(wide);
+      expect(Boolean(screen.queryByRole("tree"))).toBe(wide);
+      expect(
+        Boolean(screen.queryByRole("button", { name: "All categories" })),
+      ).toBe(!wide);
+    },
+  );
+
   it("reads the report's latest run beside the report, not after it", async () => {
     const base = mocks.readQuery.getMockImplementation();
     const configUrl = `/tracer/insights/configs/${CONFIG_ID}/`;

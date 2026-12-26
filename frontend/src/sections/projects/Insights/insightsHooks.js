@@ -6,9 +6,10 @@ import {
   isAbort,
 } from "./insightsApi";
 
-/** Whether the screen has room for one column only (a phone). */
-export const useOneColumn = () =>
-  !useMediaQuery((theme) => theme.breakpoints.up("md"), { noSsr: true });
+/** Whether the screen has room for one column only: a phone, or one narrower
+ * than `from` (px) for a page that needs more. */
+export const useOneColumn = (from = "md") =>
+  !useMediaQuery((theme) => theme.breakpoints.up(from), { noSsr: true });
 
 export function useDebouncedValue(value, delay = 350) {
   const [debounced, setDebounced] = useState(value);
