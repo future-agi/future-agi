@@ -948,9 +948,8 @@ func (p *Processor) forgetCaller(id string) {
 
 // giveBackEnded forgets each batch that holds room here and ended without this replica:
 // another one finished it, it was never accepted, or it is no longer stored, also when a
-// later batch has its id. One that is
-// only leased keeps its room. The lease can be this replica's own from before the store
-// was away, and then the batch goes on here.
+// later batch has its id. One that is only leased keeps its room. The lease can be this
+// replica's own from before the store was away, and then the batch goes on here.
 func (p *Processor) giveBackEnded(ctx context.Context, unleased map[string]bool) {
 	p.callers.Range(func(key, v any) bool {
 		id := key.(string)
