@@ -5,12 +5,13 @@ from django.conf import settings
 from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 
+from evaluations.usage_step import single_run_event_id
+
 logger = structlog.get_logger(__name__)
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.registry import register_tool
-from evaluations.usage_step import single_run_event_id
 
 
 class EvaluateWithAgentInput(PydanticBaseModel):
