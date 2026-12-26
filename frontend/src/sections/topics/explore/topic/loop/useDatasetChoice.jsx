@@ -1,0 +1,213 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
+import { Box, Button, Tooltip, Typography } from "@mui/material";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { createTopicDataset, deleteDataset, useRefreshLoop } from "./loopApi";
+import {
+  CASES,
+  SHORT,
+  caseCounts,
+  counted,
+  datasetColumns,
+  datasetError,
+  datasetName,
+} from "./loopModel";
+import { useUndo } from "./LoopParts";
+import { SplitBar } from "./LoopVisuals";
+
+// Build tests, as a dataset (topic.js:399-430): up to 200 of the topic's
+// cases that went wrong and 50 that went right, one row for each of their
+// turns, named "<topic> · cases from <day>". A topic has one; once built,
+// the same place shows it, with Undo.
+
+const datasetPath = (id) => `/dashboard/develop/${id}?tab=data`;
+
+function Columns({ columns }) {
+  const names = columns.map((column) => column.col_name).join(", ");
+  return (
+    <Tooltip title={names} arrow describeChild>
+      <Box
+        component="span"
+        tabIndex={0}
+        sx={{
+          textDecoration: "underline dotted",
+          textUnderlineOffset: "2px",
+          cursor: "default",
+        }}
+      >
+        {columns.length} columns
+      </Box>
+    </Tooltip>
+  );
+}
+Columns.propTypes = { columns: PropTypes.array.isRequired };
+
+/** "200 of 721 that went wrong + 50 of 280 that went right". */
+function casesWords(picked, topic, lens) {
+  const all = caseCounts(topic, lens);
+  const part = (taken, of, words) =>
+    `${formatCount(taken)}${of > taken ? ` of ${formatCount(of)}` : ""} ${words}`;
+  if (lens === SHORT)
+    return part(picked.wrong.length, all.wrong, "that show it");
+  return [
+    part(picked.wrong.length, all.wrong, "that went wrong"),
+    part(picked.right.length, all.right, "that went right"),
+  ].join(" + ");
+}
+
+/** Rows while they come in: "851 of 1,351 so far". */
+function rowsWords(dataset) {
+  if (dataset.filling)
+    return `${formatCount(dataset.rows)} of ${formatCount(dataset.expected_rows)} so far`;
+  const missing = dataset.expected_rows - dataset.rows;
+  return missing > 0
+    ? `${formatCount(dataset.rows)} (${formatCount(missing)} could not be copied)`
+    : formatCount(dataset.rows);
+}
+
+/**
+ * What the drawer shows for the dataset choice: ConfirmStepDrawer's props.
+ * `cases` is the topic's cases (useTopicCases), `made` the dataset there is.
+ */
+export function useDatasetChoice({
+  projectId,
+  topic,
+  lens,
+  window,
+  unit,
+  units,
+  filterText,
+  cases,
+  made,
+  onClose,
+  onOpen,
+}) {
+  const navigate = useNavigate();
+  const refresh = useRefreshLoop(projectId, topic.id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const columns = datasetColumns(unit);
+  const picked = cases.data;
+  const count = picked ? picked.ids.length : null;
+  const name = datasetName(topic.name, window.end, Boolean(filterText));
+  const { unclear } = caseCounts(topic, lens);
+
+  const undo = useUndo({
+    where: "Datasets",
+    text: "This removes it from Datasets, with anything added to it since.",
+    onDone: onClose,
+    onUndo:
+      made &&
+      (async () => {
+        await deleteDataset(made.id);
+        await refresh();
+        enqueueSnackbar(`Undone. “${made.name}” was removed from Datasets.`, {
+          variant: "success",
+        });
+      }),
+  });
+
+  const confirm = async () => {
+    if (!count) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const built = await createTopicDataset({
+        projectId,
+        topicId: topic.id,
+        filters: filterText,
+        name,
+        ids: picked.ids,
+        unit,
+        columns,
+      });
+      onClose();
+      // It names the sessions the dataset was built from; the rows it holds
+      // (one per turn) come in after.
+      enqueueSnackbar(
+        built.existing
+          ? "This topic already has a dataset."
+          : `Dataset built: ${counted(count, units)} in “${built.name}”.`,
+        {
+          variant: built.existing ? "info" : "success",
+          action: () => (
+            <Button color="inherit" size="small" onClick={onOpen}>
+              View dataset
+            </Button>
+          ),
+        },
+      );
+    } catch (failure) {
+      setError(datasetError(failure, units.many));
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+
+  if (made)
+    return {
+      rows: [
+        { label: "Name", value: made.name },
+        { label: "Rows", value: rowsWords(made) },
+        ...(made.filters ? [{ label: "Only where", value: made.filters }] : []),
+        { label: "Columns", value: <Columns columns={columns} /> },
+      ],
+      children: undo.notice,
+      busy: undo.busy,
+      extraAction: undo.button,
+      cancelLabel: "Close",
+      confirmLabel: "Open in Datasets",
+      onConfirm: () => navigate(datasetPath(made.id)),
+    };
+
+  return {
+    loading: cases.isLoading,
+    loadError: cases.isError ? "The cases couldn't be read." : null,
+    onRetry: () => cases.refetch(),
+    visual: count ? (
+      <SplitBar
+        label={counted(count, CASES)}
+        fail={picked.wrong.length}
+        pass={picked.right.length}
+        failLabel="Wrong"
+        passLabel="Right"
+      />
+    ) : null,
+    rows: [
+      { label: "Name", value: name },
+      {
+        label: "Cases",
+        value: count ? casesWords(picked, topic, lens) : "None",
+      },
+      ...(filterText ? [{ label: "Only where", value: filterText }] : []),
+      { label: "Columns", value: <Columns columns={columns} /> },
+      // Copying stored cases reads no model.
+      { label: "Credits", value: "None" },
+    ],
+    notice:
+      picked && !count
+        ? unclear
+          ? `Nobody can tell how these ${units.many} ended, so there is no case to copy.`
+          : `No ${units.many} of this topic in this window.`
+        : null,
+    children: (
+      <Typography variant="s1" color="text.secondary">
+        {unit === "sessions"
+          ? "One row for each turn: what was asked and answered, how its session went and what went wrong, its model, cost and time."
+          : `One row for each ${units.one}: what went in and came out, how it went and what went wrong, its model, cost and time.`}
+        {unclear > 0 &&
+          count > 0 &&
+          ` ${counted(unclear, units)} with an unclear end ${unclear === 1 ? "is" : "are"} left out.`}
+      </Typography>
+    ),
+    error,
+    busy,
+    confirmLabel: "Build dataset",
+    confirmTip: `It appears in Datasets as “${name}”, ready for experiments.`,
+    confirmDisabled: !count,
+    onConfirm: confirm,
+  };
+}

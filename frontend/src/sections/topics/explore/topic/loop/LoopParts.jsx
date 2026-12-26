@@ -5,22 +5,29 @@ import {
   Box,
   Button,
   ButtonBase,
+  FormControlLabel,
   IconButton,
+  Radio,
+  RadioGroup,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
+import { useSettledClose } from "../settledClose";
 
-// The pieces every Close the loop step shares: its tile in the card and the
-// view of what it created, with Undo (topic.js:349-368, 1510-1517).
+// The pieces every Close the loop step shares: its tile in the card, the
+// choice inside a step, and the view of what it created, with Undo
+// (topic.js:349-368, 1510-1517).
 
 /**
  * One step: its number, or a check once done; its title and what it
- * creates, or "Done". A hand-off that "N/M done" does not count (Cheaper
- * model, Check in Ask) shows `icon` in place of a number. `flash` outlines
- * it for a moment when Explore or the overview sent the page here for it.
+ * creates, or what it made ("Done" unless `doneText` says it better). One
+ * that is done but `quiet` (an alert with too little to judge) keeps its
+ * text plain. A hand-off that "N/M done" does not count (Cheaper model)
+ * shows `icon` in place of a number. `flash` outlines it for a moment when
+ * Explore or the overview sent the page here for it.
  */
 export const LoopStep = forwardRef(function LoopStep(
   {
@@ -29,6 +36,8 @@ export const LoopStep = forwardRef(function LoopStep(
     title,
     meta,
     done = false,
+    doneText = "Done",
+    quiet = false,
     tip,
     onClick,
     unavailable = false,
@@ -103,11 +112,11 @@ export const LoopStep = forwardRef(function LoopStep(
           </Typography>
           <Typography
             variant="s1"
-            color={done ? "status.success.fg" : "text.tertiary"}
+            color={done && !quiet ? "status.success.fg" : "text.tertiary"}
             noWrap
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {done ? "Done" : meta}
+            {done ? doneText : meta}
           </Typography>
         </Stack>
         {!unavailable && (
@@ -129,6 +138,8 @@ LoopStep.propTypes = {
   title: PropTypes.string.isRequired,
   meta: PropTypes.string.isRequired,
   done: PropTypes.bool,
+  doneText: PropTypes.string,
+  quiet: PropTypes.bool,
   tip: PropTypes.string.isRequired,
   onClick: PropTypes.func,
   unavailable: PropTypes.bool,
@@ -136,9 +147,155 @@ LoopStep.propTypes = {
 };
 
 /**
- * What a step created, opened from its done tile or its toast's "View in …":
- * its key fields, a way to open it where it lives, and Undo, which removes
- * it there.
+ * A choice between equals inside a step: each says in one line what one
+ * gets and what it needs, and, on the right, what it costs or that it was
+ * made. Arrow keys move between them, as in any radio group.
+ */
+export function ChoiceList({ label, value, onChange, options, disabled }) {
+  return (
+    <RadioGroup
+      aria-label={label}
+      value={value}
+      onChange={(_, next) => onChange(next)}
+      sx={{ gap: 0.5, mx: -1 }}
+    >
+      {options.map((option) => (
+        <FormControlLabel
+          key={option.value}
+          value={option.value}
+          disabled={disabled}
+          control={<Radio size="small" sx={{ p: 0.5, mt: -0.25 }} />}
+          disableTypography
+          label={
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Stack direction="row" alignItems="baseline" gap={1}>
+                <Typography variant="s1" fontWeight={600} sx={{ flex: 1 }}>
+                  {option.title}
+                </Typography>
+                <Typography
+                  variant="s3"
+                  color={option.made ? "status.success.fg" : "text.secondary"}
+                  sx={{ flexShrink: 0 }}
+                >
+                  {option.state}
+                </Typography>
+              </Stack>
+              <Typography variant="s1" color="text.secondary" component="p">
+                {option.text}
+              </Typography>
+            </Box>
+          }
+          sx={{
+            m: 0,
+            px: 1,
+            py: 1,
+            gap: 1,
+            alignItems: "flex-start",
+            borderRadius: 1,
+            bgcolor: option.value === value ? "action.selected" : "transparent",
+            "&:hover": {
+              bgcolor:
+                option.value === value ? "action.selected" : "action.hover",
+            },
+            "& .MuiFormControlLabel-label": { flex: 1, minWidth: 0 },
+          }}
+        />
+      ))}
+    </RadioGroup>
+  );
+}
+
+ChoiceList.propTypes = {
+  label: PropTypes.string.isRequired,
+  value: PropTypes.string.isRequired,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+  options: PropTypes.arrayOf(
+    PropTypes.shape({
+      value: PropTypes.string.isRequired,
+      title: PropTypes.string.isRequired,
+      text: PropTypes.string.isRequired,
+      state: PropTypes.string,
+      made: PropTypes.bool,
+    }),
+  ).isRequired,
+};
+
+/**
+ * Undo, for a view of what a step made: its button and, once pressed, what
+ * it will do and Remove, for it removes the thing where it lives. `text`
+ * says exactly what goes and what stays.
+ */
+export function useUndo({ onUndo, onDone, text, where }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onUndo();
+      onDone?.();
+    } catch {
+      setError(`Could not undo. Check ${where} and try again.`);
+    } finally {
+      setBusy(false);
+      setConfirming(false);
+    }
+  };
+  if (!onUndo) return { busy: false, button: null, notice: null };
+  return {
+    busy,
+    button: (
+      <Button
+        size="small"
+        color="inherit"
+        disabled={busy || confirming}
+        onClick={() => setConfirming(true)}
+        sx={{ mr: "auto" }}
+      >
+        Undo
+      </Button>
+    ),
+    notice: (
+      <>
+        {confirming && (
+          <Alert
+            severity="warning"
+            action={
+              <Stack direction="row" spacing={0.5}>
+                <Button
+                  size="small"
+                  color="inherit"
+                  disabled={busy}
+                  onClick={() => setConfirming(false)}
+                >
+                  Keep
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="error"
+                  disabled={busy}
+                  onClick={undo}
+                >
+                  {busy ? "Removing…" : "Remove"}
+                </Button>
+              </Stack>
+            }
+          >
+            {text}
+          </Alert>
+        )}
+        {error && <Alert severity="error">{error}</Alert>}
+      </>
+    ),
+  };
+}
+
+/**
+ * What a step created, opened from its done tile or its toast: its key
+ * fields, a way to open it where it lives, and Undo, which removes it there.
  */
 export function CreatedDrawer({
   open,
@@ -147,33 +304,20 @@ export function CreatedDrawer({
   where,
   rows,
   visual = null,
+  children = null,
   openLabel,
   onOpen,
+  action = null,
   onUndo,
-  undoLabel = "Undo",
+  undoText,
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  // Undo removes it where it lives, with anything added to it since, so it
-  // asks first.
-  const [confirming, setConfirming] = useState(false);
-  const undo = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await onUndo();
-      onClose();
-    } catch {
-      setError(`Could not undo. Check ${where} and try again.`);
-    } finally {
-      setBusy(false);
-      setConfirming(false);
-    }
-  };
+  const settledClose = useSettledClose(onClose);
+  const undo = useUndo({ onUndo, onDone: onClose, text: undoText, where });
+  const { busy } = undo;
   return (
     <SideDrawer
       open={open}
-      onClose={busy ? undefined : onClose}
+      onClose={busy ? undefined : settledClose}
       size="sm"
       PaperProps={{ role: "dialog", "aria-label": title }}
     >
@@ -247,41 +391,16 @@ export function CreatedDrawer({
                 </React.Fragment>
               ))}
             </Box>
-            {confirming && (
-              <Alert
-                severity="warning"
-                action={
-                  <Stack direction="row" spacing={0.5}>
-                    <Button
-                      size="small"
-                      color="inherit"
-                      disabled={busy}
-                      onClick={() => setConfirming(false)}
-                    >
-                      Keep
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="contained"
-                      color="error"
-                      disabled={busy}
-                      onClick={undo}
-                    >
-                      {busy ? "Removing…" : "Remove"}
-                    </Button>
-                  </Stack>
-                }
-              >
-                This removes it from {where}, with anything added to it since.
-              </Alert>
-            )}
-            {error && <Alert severity="error">{error}</Alert>}
+            {children}
+            {undo.notice}
           </Stack>
         </Box>
         <Stack
           direction="row"
           alignItems="center"
-          spacing={1}
+          justifyContent="flex-end"
+          flexWrap="wrap"
+          gap={1}
           sx={{
             px: 2.5,
             py: 1.5,
@@ -289,17 +408,8 @@ export function CreatedDrawer({
             borderColor: "divider",
           }}
         >
-          {onUndo && (
-            <Button
-              size="small"
-              color="inherit"
-              disabled={busy || confirming}
-              onClick={() => setConfirming(true)}
-            >
-              {undoLabel}
-            </Button>
-          )}
-          <Box sx={{ flex: 1 }} />
+          {undo.button}
+          {action}
           {onOpen && (
             <Button
               size="small"
@@ -336,8 +446,12 @@ CreatedDrawer.propTypes = {
     }),
   ).isRequired,
   visual: PropTypes.node,
+  children: PropTypes.node,
   openLabel: PropTypes.string,
   onOpen: PropTypes.func,
+  // One more action beside Open: Resume, Change alert.
+  action: PropTypes.node,
   onUndo: PropTypes.func,
-  undoLabel: PropTypes.string,
+  // What Undo removes and what stays, asked before it does.
+  undoText: PropTypes.string,
 };

@@ -2,36 +2,74 @@ import { describe, expect, it } from "vitest";
 import {
   FAILING_CAP,
   PASSING_CAP,
+  askedStep,
+  caseCounts,
+  caseResult,
+  datasetColumns,
   datasetError,
   datasetName,
+  daysWords,
   defaultPassesWhen,
+  defaultTestFocus,
+  environmentSituation,
   evalQuestion,
+  expectedCases,
   fixLine,
   fixPlanTip,
   fixTip,
   goalLine,
   goalTip,
-  labelled,
+  isBuilding,
+  judgedDays,
+  ourAlert,
   passesWhenOf,
   perDay,
   pickCases,
   planTip,
   projectPerDay,
   seededPassesWhen,
+  shortCount,
+  simulateTip,
   stepNumbers,
   stepOrder,
+  takesCases,
+  testIds,
+  testsLine,
+  testsState,
+  tooFewWords,
   watchCondition,
   watchKind,
 } from "../loopModel";
 
-describe("Close the loop's step count and Simulate's result", () => {
+const week = { start: "2026-12-07T00:00:00Z", end: "2026-12-14T00:00:00Z" };
+
+describe("Close the loop's steps", () => {
+  it("are three, with Cheaper model first on a route", () => {
+    expect(stepOrder({ route: null })).toEqual(["eval", "tests", "watch"]);
+    expect(stepOrder({ route: { model: "m" } })).toEqual([
+      "route",
+      "tests",
+      "watch",
+    ]);
+  });
+
   it("numbers only the steps it counts, so N/M matches the tiles", () => {
     // Cheaper model is a hand-off to Gateway: no number.
-    expect(stepNumbers(["dataset", "simulate", "watch"])).toEqual({
-      dataset: 1,
-      simulate: 2,
-      watch: 3,
+    expect(stepNumbers(["tests", "watch"])).toEqual({ tests: 1, watch: 2 });
+  });
+
+  it("open by the addresses other pages use, old ones included", () => {
+    expect(askedStep("eval")).toEqual({ step: "eval" });
+    expect(askedStep("watch")).toEqual({ step: "watch" });
+    expect(askedStep("dataset")).toEqual({ step: "tests", choice: "dataset" });
+    // Simulate fix is what one does with an environment.
+    expect(askedStep("simulate")).toEqual({
+      step: "tests",
+      choice: "simulate",
     });
+    expect(askedStep("fix")).toBeNull();
+    expect(askedStep("constructor")).toBeNull();
+    expect(askedStep(null)).toBeNull();
   });
 
   it("words the Fix plan tooltip from the steps shown", () => {
@@ -58,37 +96,82 @@ describe("Close the loop's step count and Simulate's result", () => {
       route: { model: "mini", saving: 0.6, guard: 0.84 },
       silent: false,
       steps: 3,
-      watchStep: 3,
+      watchStep: 2,
     });
     expect(tip).toContain(
-      "Resolution must stay above 84% (step 3 watches it).",
+      "Resolution must stay above 84% (step 2 watches it).",
     );
   });
 });
 
-describe("Close the loop's words and numbers", () => {
-  it("orders the steps, with Cheaper model first on a route", () => {
-    expect(stepOrder({ route: null })).toEqual([
-      "eval",
-      "dataset",
-      "simulate",
-      "watch",
-    ]);
-    expect(stepOrder({ route: { model: "m" } })).toEqual([
-      "route",
-      "dataset",
-      "simulate",
-      "watch",
-    ]);
-    // No environment to replay the cases: no Simulate fix.
-    expect(stepOrder({ route: null, simulate: false })).toEqual([
-      "eval",
-      "dataset",
-      "watch",
-    ]);
+describe("which sessions went wrong", () => {
+  const topic = {
+    sessions: 100,
+    outcomes: { resolved: 50, unresolved: 20, escalated: 5, partial: 5 },
+  };
+
+  it("is how they ended, and apart where nobody can tell", () => {
+    expect(caseResult("want", "partial")).toBe("wrong");
+    expect(caseResult("want", "resolved")).toBe("right");
+    expect(caseResult("want", "unclear")).toBe("unclear");
+    expect(caseCounts(topic, "want")).toEqual({
+      wrong: 30,
+      right: 50,
+      unclear: 20,
+      total: 100,
+    });
+    expect(expectedCases(topic, "want")).toBe(80);
   });
 
-  it("says why a dataset was refused in the server's words, never permissions", () => {
+  it("is every session of a topic of what goes wrong", () => {
+    expect(caseResult("short", "resolved")).toBe("wrong");
+    expect(caseCounts(topic, "short")).toEqual({
+      wrong: 100,
+      right: 0,
+      unclear: 0,
+      total: 100,
+    });
+  });
+});
+
+describe("Build tests, as a dataset", () => {
+  it("has a row for how each turn went, and names a session only where there is one", () => {
+    const names = (unit) => datasetColumns(unit).map((one) => one.col_name);
+    expect(names("sessions")).toEqual([
+      "input",
+      "output",
+      "result",
+      "outcome",
+      "what_went_wrong",
+      "model",
+      "cost",
+      "latency_ms",
+      "session_id",
+      "trace_id",
+    ]);
+    expect(names("traces")).not.toContain("session_id");
+  });
+
+  it("is named for the window's last day, and for a filter that was on", () => {
+    expect(datasetName("Refunds", week.end)).toBe(
+      "Refunds · cases from Dec 14",
+    );
+    expect(datasetName("Refunds", week.end, true)).toBe(
+      "Refunds · cases from Dec 14 · filtered",
+    );
+  });
+
+  it("picks up to 200 that went wrong and 50 that went right, each once", () => {
+    const failing = Array.from({ length: 260 }, (_, i) => `w${i}`);
+    const passing = ["w0", ...Array.from({ length: 80 }, (_, i) => `r${i}`)];
+    const picked = pickCases({ failing: [...failing, "w1"], passing });
+    expect(picked.wrong).toHaveLength(FAILING_CAP);
+    expect(picked.right).toHaveLength(PASSING_CAP);
+    expect(picked.right).not.toContain("w0");
+    expect(new Set(picked.ids).size).toBe(picked.ids.length);
+  });
+
+  it("says why it was refused in the server's words, never permissions", () => {
     const missing = {
       response: {
         data: {
@@ -110,7 +193,155 @@ describe("Close the loop's words and numbers", () => {
     );
     expect(datasetError(missing, "runs")).toMatch(/^Some of these runs/);
   });
+});
 
+describe("Build tests, as an environment", () => {
+  const env = (fields) => ({
+    id: "e1",
+    name: "Support env",
+    status: "completed",
+    versioned: true,
+    sourceKind: "github",
+    agent: { id: "a1", name: "Support agent" },
+    ...fields,
+  });
+  const kind = (environments, rest = {}) =>
+    environmentSituation({ environments, ...rest }).kind;
+
+  it("goes to one that is ready", () => {
+    expect(takesCases(env())).toBe(true);
+    const found = environmentSituation({
+      environments: [env({ id: "new", status: "building" }), env()],
+    });
+    expect(found.kind).toBe("ready");
+    expect(found.environments.map((one) => one.id)).toEqual(["e1"]);
+  });
+
+  it("waits for one still being built, which has no version yet", () => {
+    const building = env({ status: "building", versioned: false });
+    expect(isBuilding(building)).toBe(true);
+    expect(kind([building])).toBe("building");
+    expect(kind([env({ status: "needs_input", versioned: false })])).toBe(
+      "waiting",
+    );
+  });
+
+  it("tells one whose build stopped from one that keeps no versions", () => {
+    expect(kind([env({ status: "failed", versioned: false })])).toBe("stopped");
+    expect(isBuilding(env({ status: "failed" }))).toBe(false);
+    expect(kind([env({ versioned: false })])).toBe("closed");
+  });
+
+  it("never sends sessions to a world somebody else made", () => {
+    // A ready world with this agent put in it takes no imports: build one.
+    const borrowed = env({ sourceKind: "adaptation_run" });
+    expect(takesCases(borrowed)).toBe(false);
+    expect(environmentSituation({ environments: [borrowed] })).toEqual({
+      kind: "build",
+      agent: borrowed.agent,
+    });
+  });
+
+  it("builds one for the project's agent, or asks which agent it is", () => {
+    expect(kind([], { linkedAgent: { id: "a1", name: "Agent" } })).toBe(
+      "build",
+    );
+    expect(kind([])).toBe("link");
+  });
+
+  it("says why where this installation runs none", () => {
+    expect(
+      environmentSituation({
+        environments: [env()],
+        runner: {
+          hostedRunnerReady: false,
+          hostedRunnerBlockers: [{ message: "Add a sandbox key." }],
+        },
+      }),
+    ).toEqual({ kind: "unavailable", reason: "Add a sandbox key." });
+  });
+
+  it("takes the first 50 that went wrong, by an id Simulate knows", () => {
+    const uuid = (n) =>
+      `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
+    const wrong = ["not-an-id", ...Array.from({ length: 60 }, (_, n) => uuid(n))];
+    expect(testIds(wrong)).toHaveLength(50);
+    expect(testIds(wrong)[0]).toBe(uuid(0));
+    expect(testIds(undefined)).toEqual([]);
+    expect(simulateTip({ one: "run", many: "runs" })).toBe(
+      "Adds up to 50 runs as tests in your environment, to try a fix on",
+    );
+  });
+
+  it("asks for the topic and its fix, and never quotes a conversation", () => {
+    const topic = { name: "Refunds", root_cause: { fix: "look it up first" } };
+    expect(defaultTestFocus(topic, "want")).toBe(
+      "Requests about “Refunds”, above all those it leaves unresolved. What should happen: look it up first.",
+    );
+    expect(defaultTestFocus({ name: "Made it up" }, "short")).toBe(
+      "Where the agent falls short: “Made it up”.",
+    );
+  });
+});
+
+describe("the Build tests tile", () => {
+  const tests = (fields) => [
+    {
+      sent: 10,
+      added: 0,
+      to_review: 0,
+      drafting: 0,
+      waiting: 0,
+      ...fields,
+    },
+  ];
+
+  it("is done once a dataset or a test is there, and says which", () => {
+    const dataset = { id: "d1" };
+    expect(testsState({ dataset })).toEqual({ done: true, text: "Dataset" });
+    expect(testsState({ tests: tests({ added: 10 }) })).toEqual({
+      done: true,
+      text: "Environment",
+    });
+    expect(testsState({ dataset, tests: tests({ added: 10 }) }).text).toBe(
+      "Dataset and environment",
+    );
+  });
+
+  it("is not done by drafts, which wait for a person", () => {
+    expect(testsState({ tests: tests({ to_review: 1 }) })).toEqual({
+      done: false,
+      text: "1 draft to review",
+    });
+    expect(testsState({ tests: tests({ drafting: 4 }) }).text).toBe(
+      "4 being drafted",
+    );
+    expect(
+      testsState({ dataset: { id: "d1" }, tests: tests({ to_review: 12 }) }),
+    ).toEqual({ done: true, text: "Dataset · 12 drafts to review" });
+  });
+
+  it("says nothing was started when nothing is left of what was sent", () => {
+    expect(testsState({ tests: tests({}) })).toEqual({
+      done: false,
+      text: null,
+    });
+    expect(testsState({ situation: { kind: "building" } }).text).toBe(
+      "Environment being built",
+    );
+  });
+
+  it("words what became of the sessions", () => {
+    expect(
+      testsLine({ added: 28, to_review: 12, drafting: 3, waiting: 0 }),
+    ).toBe("28 tests · 12 drafts to review · 3 being drafted");
+    expect(testsLine({ added: 1, to_review: 0, drafting: 0, waiting: 0 })).toBe(
+      "1 test",
+    );
+  });
+});
+
+describe("Close the loop's words and numbers", () => {
   it("reads the goal line from a rate, a count a day or a route", () => {
     expect(goalLine({ now: 0.61, goal: 0.9, goalWhy: "why" })).toEqual({
       kind: "rate",
@@ -147,7 +378,7 @@ describe("Close the loop's words and numbers", () => {
       "Same answers for less: Track an order on mini, about 60% lower cost.",
     );
     expect(tip).toContain("Resolution must stay above 95%");
-    expect(tip).toMatch(/Four steps in any order\./);
+    expect(tip).toMatch(/Three steps in any order\./);
   });
 
   it("writes the eval's question from Passes when, and reads it back", () => {
@@ -165,10 +396,21 @@ describe("Close the loop's words and numbers", () => {
       "Fix it.",
     );
     expect(defaultPassesWhen({})).toBe("The request is resolved.");
-    // A falls-short topic with no reported fix names its own failure.
+  });
+
+  it("asks what each grouping sorts by, in the project's own unit", () => {
     const failure = { name: "Said it was done but the tool failed" };
-    expect(defaultPassesWhen(failure, "short")).toBe(
-      "The session does not show “Said it was done but the tool failed”.",
+    expect(defaultPassesWhen(failure, "short", "call")).toBe(
+      "The call does not show “Said it was done but the tool failed”.",
+    );
+    expect(evalQuestion(failure.name, "x", "short", "call")).toBe(
+      "Did the agent avoid “Said it was done but the tool failed” in this call? It passes when: x",
+    );
+    expect(evalQuestion("Called refund", "x", "did")).toMatch(
+      /^Did the agent do this right: “Called refund”\?/,
+    );
+    expect(evalQuestion("Annoyed", "x", "feel")).toMatch(
+      /^Did the agent handle this well: a user who is “Annoyed”\?/,
     );
     expect(defaultPassesWhen(failure, "want")).toBe("The request is resolved.");
   });
@@ -185,39 +427,16 @@ describe("Close the loop's words and numbers", () => {
     expect(seeded("x".repeat(400))).toHaveLength(300);
   });
 
-  it("counts the labelled sessions and the sessions a day", () => {
-    expect(labelled({ sessions: 120, outcomes: { resolved: 73 } })).toEqual({
-      fail: 47,
-      pass: 73,
-      total: 120,
-    });
-    const week = {
-      start: "2026-12-07T00:00:00Z",
-      end: "2026-12-14T00:00:00Z",
-    };
+  it("counts the sessions a day", () => {
     expect(perDay(140, week)).toBe(20);
     expect(perDay(140, { start: "x", end: "y" })).toBeNull();
     // The project's rate, from the topic's count and share.
     expect(projectPerDay({ sessions: 140, share: 0.25 }, week)).toBe(80);
     expect(projectPerDay({ sessions: 140, share: null }, week)).toBeNull();
   });
+});
 
-  it("names the dataset for the window's last day", () => {
-    expect(datasetName("Refunds", "2026-12-14T00:00:00Z")).toBe(
-      "Refunds · cases from Dec 14",
-    );
-  });
-
-  it("picks up to 200 that went wrong and 50 that went right, each once", () => {
-    const failing = Array.from({ length: 260 }, (_, i) => `w${i}`);
-    const passing = ["w0", ...Array.from({ length: 80 }, (_, i) => `r${i}`)];
-    const picked = pickCases({ failing: [...failing, "w1"], passing });
-    expect(picked.wrong).toHaveLength(FAILING_CAP);
-    expect(picked.right).toHaveLength(PASSING_CAP);
-    expect(picked.right).not.toContain("w0");
-    expect(new Set(picked.ids).size).toBe(picked.ids.length);
-  });
-
+describe("Track", () => {
   it("words the alert as the drawer's title says it", () => {
     const kind = watchKind({ basic: false, now: 0.61, threshold: 90 });
     expect(kind).toBe("measure_above");
@@ -230,5 +449,52 @@ describe("Close the loop's words and numbers", () => {
     expect(watchCondition({ name: "Refunds", basic: true, threshold: 5 })).toBe(
       "Refunds has errors in more than 5% of sessions",
     );
+    expect(
+      watchCondition({
+        name: "Made it up",
+        kind: "volume_below",
+        threshold: 1,
+        units: { one: "call", many: "calls" },
+      }),
+    ).toBe("Made it up is back under 1 call a day");
+  });
+
+  it("knows its own alert among all on the topic", () => {
+    const growth = { id: "g", kind: "volume_jump" };
+    const latency = { id: "l", kind: "measure_above", measure: "latency" };
+    const rate = { id: "r", kind: "measure_below", measure: "resolution_rate" };
+    const count = { id: "c", kind: "volume_below" };
+    const all = [growth, latency, rate, count];
+    const wants = { counts: false, measure: "resolution_rate" };
+    expect(ourAlert(all, wants)?.id).toBe("r");
+    expect(ourAlert(all, { counts: true })?.id).toBe("c");
+    expect(ourAlert([growth, latency], wants)).toBeNull();
+    expect(ourAlert([null], wants)).toBeNull();
+  });
+
+  it("says on how many days a rate is judged, and when there are too few", () => {
+    expect(judgedDays(40)).toBe(1);
+    expect(judgedDays(10)).toBe(3);
+    expect(judgedDays(5)).toBe(7);
+    expect(judgedDays(2)).toBeNull();
+    expect(judgedDays(null)).toBeNull();
+    expect(daysWords(1)).toBe("the last 24 hours");
+    expect(daysWords(7)).toBe("the last 7 days");
+    expect(tooFewWords({ one: "run", many: "runs" })).toMatch(
+      /^A rate needs 30 runs within 14 days/,
+    );
+  });
+
+  it("counts a topic of what goes wrong, also one too small for a goal", () => {
+    const goal = { now: 231, goal: 160 };
+    expect(shortCount(goal, { sessions: 1617 }, week)).toBe(goal);
+    expect(shortCount(null, { sessions: 70 }, week)).toEqual({
+      now: 10,
+      goal: 8,
+    });
+    expect(shortCount(null, { sessions: 7 }, week)).toEqual({
+      now: 1,
+      goal: 1,
+    });
   });
 });

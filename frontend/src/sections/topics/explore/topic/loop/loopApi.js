@@ -1,90 +1,80 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { apiPath } from "src/api/contracts/api-surface";
 import { fetchTopicSessions } from "../../api/topicSessionsApi";
-import { findSessionTask } from "../sessionTasks";
 import {
   FAILING_BUCKETS,
   FAILING_CAP,
   PASSING_CAP,
-  datasetPrefix,
-  evalPrefix,
+  SHORT,
   pickCases,
 } from "./loopModel";
 
 // Close the loop's reads and writes on a live topic. A step is done when
-// what it created exists, so each read here finds it again: the eval's live
-// task by its question, the dataset by its name. Nothing is kept in the
-// page.
+// what it created exists, and the server finds that again by the topic's id
+// (GET /tracer/topics/<id>/loop/): its live eval, its dataset and the tests
+// its sessions became. Nothing is kept in the page, and nothing is ever
+// looked up by the topic's name.
 
 const KEY = "topics-live-loop";
 
-export const loopKeys = Object.freeze({
-  eval: (projectId, name) => [KEY, "eval", projectId, name],
-  dataset: (projectId, name) => [KEY, "dataset", projectId, name],
-});
+export const loopKey = (projectId, topicId) => [
+  KEY,
+  "made",
+  projectId,
+  topicId,
+];
+
+// A dataset's rows come in within seconds; drafts take minutes.
+const FILLING_MS = 2500;
+const DRAFTING_MS = 20_000;
+
+/** How often what was made is read again while it still changes. */
+export function loopPoll(state) {
+  if (state?.error) return false;
+  const made = state?.data;
+  if (made?.dataset?.filling) return FILLING_MS;
+  return (made?.tests ?? []).some((one) => one.drafting > 0)
+    ? DRAFTING_MS
+    : false;
+}
 
 /**
- * The live eval this topic's Create eval saved (a continuous task on every
- * new session, asking the topic's question), or null.
+ * What the loop made for the topic: `{eval, dataset, tests}`, each null (or
+ * empty) when there is none.
  */
-export function useTopicEvalTask({ projectId, name, enabled = true }) {
-  const { user } = useSafeAuthContext();
+export function useTopicLoop({ projectId, topicId, enabled = true }) {
   return useQuery({
-    queryKey: [...loopKeys.eval(projectId, name), user?.id],
-    enabled: Boolean(projectId && name) && enabled,
-    queryFn: ({ signal }) =>
-      findSessionTask({
-        projectId,
-        prefix: evalPrefix(name),
-        scopeFilters: [],
-        userId: user?.id,
-        signal,
-      }),
-    staleTime: 30_000,
+    queryKey: loopKey(projectId, topicId),
+    enabled: Boolean(projectId && topicId) && enabled,
+    queryFn: async ({ signal }) => {
+      const { data } = await axios.get(
+        apiPath("/tracer/topics/{topic_id}/loop/", { topic_id: topicId }),
+        { params: { project_id: projectId }, signal },
+      );
+      if (!data?.result) throw new Error("No answer");
+      return data.result;
+    },
+    staleTime: 15_000,
     retry: 1,
+    refetchInterval: (query) => loopPoll(query.state),
     meta: { errorHandled: true },
   });
 }
 
-/** The newest dataset this topic's Build dataset named, or null. */
-export async function findTopicDataset({ name, signal }) {
-  const prefix = datasetPrefix(name);
-  const { data } = await axios.get(endpoints.develop.getDatasets(), {
-    params: { search_text: prefix, page: 0, page_size: 25 },
-    signal,
-  });
-  const rows = data?.result?.datasets;
-  if (!Array.isArray(rows)) throw new Error("No dataset list");
-  const mine = rows.filter(
-    (row) =>
-      row?.id &&
-      typeof row.name === "string" &&
-      row.name.toLowerCase().startsWith(prefix.toLowerCase()),
-  );
-  mine.sort((a, b) =>
-    String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
-  );
-  return mine[0] ?? null;
-}
-
-export function useTopicDataset({ projectId, name, enabled = true }) {
-  return useQuery({
-    queryKey: loopKeys.dataset(projectId, name),
-    enabled: Boolean(projectId && name) && enabled,
-    queryFn: ({ signal }) => findTopicDataset({ name, signal }),
-    staleTime: 30_000,
-    retry: 1,
-    meta: { errorHandled: true },
-  });
+/** Reads what was made again, after a step made or removed something. */
+export function useRefreshLoop(projectId, topicId) {
+  const queryClient = useQueryClient();
+  return () =>
+    queryClient.invalidateQueries({ queryKey: loopKey(projectId, topicId) });
 }
 
 /**
- * The cases Build dataset copies from the topic in the window: up to 200
+ * The topic's cases in the window, for a dataset or for tests: up to 200
  * that went wrong (unresolved first, then escalated, then partly) and 50
- * that went right.
+ * that went right. Every session of a falls-short topic went wrong.
  */
-export async function fetchCases({ projectId, topicId, window, signal }) {
+export async function fetchCases({ projectId, topicId, lens, window, signal }) {
   const read = (outcome, limit) =>
     fetchTopicSessions(
       projectId,
@@ -92,6 +82,7 @@ export async function fetchCases({ projectId, topicId, window, signal }) {
       { ...window, kind: "ids", outcome, limit },
       signal,
     ).then((result) => result?.ids ?? []);
+  if (lens === SHORT) return pickCases({ failing: await read(null, 200) });
   const [passing, ...failing] = await Promise.all([
     read("resolved", PASSING_CAP),
     ...FAILING_BUCKETS.map((outcome) => read(outcome, FAILING_CAP)),
@@ -99,9 +90,36 @@ export async function fetchCases({ projectId, topicId, window, signal }) {
   return pickCases({ failing: failing.flat(), passing });
 }
 
-/** Saves the cases as a new dataset; its id. */
+/** The topic's cases, read while Build tests is open. */
+export function useTopicCases({ projectId, topic, lens, window, enabled }) {
+  return useQuery({
+    queryKey: [
+      KEY,
+      "cases",
+      projectId,
+      topic.id,
+      lens,
+      window.start,
+      window.end,
+      window.cohort ?? null,
+    ],
+    enabled,
+    queryFn: ({ signal }) =>
+      fetchCases({ projectId, topicId: topic.id, lens, window, signal }),
+    staleTime: 60_000,
+    retry: 1,
+    meta: { errorHandled: true },
+  });
+}
+
+/**
+ * Saves the cases as the topic's dataset: `{id, name, existing}`. A topic
+ * has one: when somebody else just built it, that one is answered.
+ */
 export async function createTopicDataset({
   projectId,
+  topicId,
+  filters = "",
   name,
   ids,
   unit,
@@ -111,12 +129,16 @@ export async function createTopicDataset({
     project: projectId,
     new_dataset_name: name,
     mapping_config: columns,
+    topic: { topic_id: topicId, filters },
     ...(unit === "sessions" ? { session_ids: ids } : { trace_ids: ids }),
   });
-  const id =
-    response?.data?.result?.dataset_id ?? response?.data?.result?.datasetId;
-  if (!id) throw new Error("No dataset");
-  return id;
+  const made = response?.data?.result;
+  if (!made?.dataset_id) throw new Error("No dataset");
+  return {
+    id: made.dataset_id,
+    name: made.dataset_name || name,
+    existing: made.status === "existing",
+  };
 }
 
 /** Undo for Build dataset: the dataset is deleted. */
@@ -125,50 +147,22 @@ export const deleteDataset = (id) =>
     data: { dataset_ids: [id] },
   });
 
-// A run still answering: not done, cancelled or failed.
-const ENDED_RUNS = new Set(["done", "cancelled", "failed"]);
-const LIVE_PREFIX = "Instant eval (live) · ";
-
 /**
- * Undo for Create eval, after the task: the run Create eval started on the
- * topic's sessions now ("Answers now") is cancelled while it still answers,
- * so it frees the organization's run slot. It is found by the live task's
- * question. A run that can't be read or cancelled is left as it is.
+ * Undo for Create eval, after the task: the run it was made with ("Answers
+ * now") stops while it still answers, so it frees the organization's run
+ * slot. A run that can't be stopped is left as it is.
  */
-export async function cancelEvalRuns(projectId, task) {
-  const name = String(task?.name ?? "");
-  if (!name.startsWith(LIVE_PREFIX)) return 0;
-  const question = name.slice(LIVE_PREFIX.length);
+export async function cancelEvalRun(projectId, runId) {
+  if (!runId) return false;
   try {
-    const { data } = await axios.get(endpoints.project.instantEvalRuns(), {
-      // The list searches run names (its prefix and the question) by at
-      // most 200 characters.
-      params: {
-        project_id: projectId,
-        search: question.slice(0, 200),
-        page_size: 20,
-      },
+    await axios.post(endpoints.project.instantEvalControl(), {
+      project_id: projectId,
+      eval_task_id: runId,
+      action: "cancel",
     });
-    const runs = (data?.result?.runs ?? []).filter(
-      (run) =>
-        run?.task_id &&
-        !ENDED_RUNS.has(run.status) &&
-        (run.questions ?? []).some((asked) =>
-          String(asked ?? "").startsWith(question),
-        ),
-    );
-    await Promise.all(
-      runs.map((run) =>
-        axios.post(endpoints.project.instantEvalControl(), {
-          project_id: projectId,
-          eval_task_id: run.task_id,
-          action: "cancel",
-        }),
-      ),
-    );
-    return runs.length;
+    return true;
   } catch {
-    return 0;
+    return false;
   }
 }
 

@@ -1,21 +1,23 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { Button, Stack, TextField, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { paths } from "src/routes/paths";
 import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import {
-  useDeleteTopicAlert,
-  useSaveTopicAlert,
-  useTopicAlerts,
-} from "../../api/alertsApi";
+import { useDeleteTopicAlert, useSaveTopicAlert } from "../../api/alertsApi";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import {
   COUNT_KIND,
   capital,
+  daysWords,
+  judgedDays,
+  perDay,
+  tooFewWords,
   watchCondition,
   watchKind,
   watchStart,
@@ -23,37 +25,46 @@ import {
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
-// Step 4, Watch after release (topic.js:453-468): an alert that tells you
-// when the topic is back above its goal, or, for one doing well, when it
-// drops, checked hourly, sent by email or to Slack. On the falls-short lens, whose goal counts units a day, it
-// tells you when the topic is back under that count. It is done while the
-// topic's alert is on; the page reads that alert back on every request.
+// Step 3, Track (topic.js:453-468): an alert that tells you when the topic is
+// back above its goal, or, for one doing well, when it drops, checked hourly,
+// sent by email or to Slack. A topic of what goes wrong is counted instead:
+// it tells you when fewer a day show it. It is done while the alert is on;
+// where the topic is too small for a rate to be judged, it says so.
 
 const HTTPS = /^https:\/\/\S+$/i;
-// The topic alerts this step saves, and so the ones it can change in place.
-// A growth alert on the topic is a different condition.
-const WATCH_KINDS = new Set(["measure_below", "measure_above", COUNT_KIND]);
+
+/** Why the alert wasn't saved, in the server's words where it has some. */
+function saveError(failure) {
+  const data = failure?.response?.data ?? failure;
+  const said = [data?.message, data?.result, data?.detail].find(
+    (text) => typeof text === "string" && text.trim() && text.length <= 200,
+  );
+  return said
+    ? `The alert wasn't saved: ${said.trim().replace(/\.?$/, ".")}`
+    : "The alert wasn't saved. Try again.";
+}
 
 export default function WatchStep({
   n,
   projectId,
   topic,
   lens,
+  window,
   units = { one: "session", many: "sessions" },
   basic = false,
   now,
   goal,
   behind,
-  countGoal = null,
-  alert,
+  count = null,
+  alert = null,
   filtered = false,
   open,
   onOpen,
   onClose,
   flash = false,
 }) {
-  // A goal of fewer units a day (the falls-short lens): the alert counts.
-  const counts = !basic && Number.isFinite(countGoal?.goal);
+  const navigate = useNavigate();
+  const counts = Boolean(count);
   const { user } = useSafeAuthContext();
   const mounted = useRef(true);
   useEffect(() => {
@@ -63,18 +74,10 @@ export default function WatchStep({
     };
   }, []);
   const targetMeasure = basic ? "error_share" : "resolution_rate";
-  const ours = counts
-    ? alert?.kind === COUNT_KIND
-    : alert?.measure === targetMeasure && alert?.kind !== COUNT_KIND;
-  const alarm = ours ? alert : null;
-  // The alert a save changes rather than adds to. Its condition may flip
-  // (an older one watched for a drop below), so it is matched by id, not
-  // by kind, or the old one would stay and keep firing.
-  const editing = alarm && WATCH_KINDS.has(alarm.kind) ? alarm : null;
   const startThreshold = () => {
-    if (counts) return String(Math.round(editing?.threshold ?? countGoal.goal));
+    if (counts) return String(Math.round(alert?.threshold ?? count.goal));
     const share =
-      editing?.threshold ?? (basic ? 0.05 : watchStart({ now, goal, behind }));
+      alert?.threshold ?? (basic ? 0.05 : watchStart({ now, goal, behind }));
     return String(Math.round(100 * share));
   };
   const [threshold, setThreshold] = useState(startThreshold);
@@ -83,30 +86,26 @@ export default function WatchStep({
   const [savedAlertId, setSavedAlertId] = useState(null);
   // The alert this step removed, until the topic reads back without it.
   const [removedAlertId, setRemovedAlertId] = useState(null);
-  const shownAlert = editing && editing.id !== removedAlertId ? editing : null;
+  // A save changes the alert there is, whose condition may flip with the
+  // threshold, so it is matched by id: the old one never stays and fires.
+  const shownAlert = alert && alert.id !== removedAlertId ? alert : null;
   const alertId = shownAlert?.id ?? savedAlertId;
-  // The goal belongs to the window it came with, so when the window moves
-  // and the goal (or whether the topic is behind) changes or goes, an
-  // unsaved threshold follows it.
-  const [goalSeen, setGoalSeen] = useState({ goal, behind });
-  if (!Object.is(goalSeen.goal, goal) || goalSeen.behind !== behind) {
-    setGoalSeen({ goal, behind });
-    if (!alertId) setThreshold(startThreshold());
+  // The threshold follows what it starts from until somebody saves it: the
+  // alert once it is read, and the goal, which belongs to its window.
+  const startsFrom = [alert?.id, alert?.threshold, goal, behind, count?.goal];
+  const [startSeen, setStartSeen] = useState(startsFrom);
+  if (startsFrom.some((value, i) => !Object.is(value, startSeen[i]))) {
+    setStartSeen(startsFrom);
+    if (!savedAlertId) setThreshold(startThreshold());
   }
   // An alert already on the topic keeps where it goes: the form shows its
   // saved recipients, and saving it untouched leaves them as they are. A
   // new alert starts with the signed-in person.
-  const saved = useTopicAlerts(projectId, topic.id, {
-    enabled: Boolean(open && shownAlert),
-  });
-  const savedTo =
-    (saved.data?.alerts ?? []).find((item) => item.id === shownAlert?.id)
-      ?.send_to ?? null;
+  const savedTo = shownAlert?.send_to ?? null;
   const [typed, setTyped] = useState(null);
   const savedEmails = (savedTo?.emails ?? []).join(", ");
   const startRecipient = shownAlert ? savedEmails : user?.email || "";
   const recipient = typed === null ? startRecipient : typed;
-  const setRecipient = (text) => setTyped(text);
   // Untouched, a saved alert's recipients (and its Slack) stay as they are.
   const keepRecipients = Boolean(shownAlert) && typed === null;
   const [slack, setSlack] = useState("");
@@ -119,7 +118,19 @@ export default function WatchStep({
   // it is not done; one this step just saved is back on.
   const alertOff =
     !savedAlertId && Boolean(shownAlert?.status) && shownAlert.status !== "on";
-  const watching = !filtered && Boolean(alertId) && !alertOff;
+  const watching = Boolean(alertId) && !alertOff;
+
+  // A rate needs enough sessions to be judged. The check says how many days
+  // it judges a saved alert on; before that, the topic's size tells.
+  const level = shownAlert?.level ?? null;
+  const judgedOn = counts
+    ? null
+    : level
+      ? level.judged
+        ? level.days
+        : null
+      : judgedDays(perDay(Number(topic.sessions), window));
+  const tooFew = !counts && judgedOn === null;
 
   const value = Number(threshold);
   const kind = counts
@@ -130,7 +141,7 @@ export default function WatchStep({
     basic,
     kind,
     threshold: value,
-    many: units.many,
+    units,
   });
   const watchNote =
     kind === COUNT_KIND
@@ -138,14 +149,13 @@ export default function WatchStep({
       : kind === "measure_above"
         ? "The alert sends once it is back above this."
         : "The alert sends if it drops below this.";
-  const countNow = counts && Number.isFinite(countGoal.now);
   const rateNow = !counts && !basic && Number.isFinite(now);
-  const nowText = countNow
-    ? `${formatCount(Math.round(countGoal.now))} a day now.`
+  const nowText = counts
+    ? `${formatCount(Math.round(count.now))} a day now.`
     : rateNow
       ? `${formatPercent(now)} resolved now.`
       : null;
-  const watchHelp = nowText ? `${nowText} ${watchNote}` : undefined;
+  const watchHelp = nowText ? `${nowText} ${watchNote}` : watchNote;
   const email = keepRecipients ? "" : recipient.trim();
   const webhook = slack.trim();
   const webhookBad = Boolean(webhook) && !HTTPS.test(webhook);
@@ -208,14 +218,13 @@ export default function WatchStep({
           variant: "success",
           action: () => (
             <Button color="inherit" size="small" onClick={openView}>
-              View in Alerts
+              View alert
             </Button>
           ),
         },
       );
-    } catch {
-      if (mounted.current)
-        setError("Could not save. Check permissions and the selected data.");
+    } catch (failure) {
+      if (mounted.current) setError(saveError(failure));
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -255,6 +264,13 @@ export default function WatchStep({
     : basic
       ? "Error share"
       : "Resolution";
+  const checks = {
+    label: "Checks",
+    value:
+      judgedOn > 1
+        ? `${measureWord}, hourly, over ${daysWords(judgedOn)}`
+        : `${measureWord}, hourly`,
+  };
   const savedValue = counts
     ? Math.round(shownAlert?.threshold ?? value)
     : Math.round(100 * (shownAlert?.threshold ?? value / 100));
@@ -263,30 +279,45 @@ export default function WatchStep({
     basic,
     kind: shownAlert?.kind ?? kind,
     threshold: savedValue,
-    many: units.many,
+    units,
   });
-  const tip = filtered
+  // The line in the picture is the goal only while the alert keeps to it.
+  const lineAt = (percent) => ({
+    goal: percent / 100,
+    goalLabel:
+      Number.isFinite(goal) && Math.round(100 * goal) === percent
+        ? "Goal"
+        : "Alert at",
+  });
+  const closed = filtered && !alertId;
+  const tip = closed
     ? "Alerts watch the whole topic. Clear filters to create one."
     : watching
-      ? "Done. Click to view it. Lands in Alerts."
+      ? tooFew
+        ? `${tooFewWords(units)} Click to view it.`
+        : "Done. Click to view it. It is in Alerts."
       : alertId
         ? "This topic’s alert is off. Save it to turn it back on."
         : `Tell me when ${condition}. Lands in Alerts.`;
-  const meta = filtered
+  const meta = closed
     ? "Whole topic only"
     : alertId && !watching
       ? "Alert off"
-      : `${measureWord}, hourly`;
+      : tooFew
+        ? `Too few ${units.many} to judge yet`
+        : `${measureWord}, hourly`;
 
   return (
     <>
       <LoopStep
         n={n}
-        title="Watch after release"
+        title="Track"
         meta={meta}
         done={watching}
+        doneText={tooFew ? "On · too few to judge yet" : "On · hourly"}
+        quiet={tooFew}
         tip={tip}
-        unavailable={filtered}
+        unavailable={closed}
         onClick={watching ? openView : onOpen}
         flash={flash}
       />
@@ -294,28 +325,22 @@ export default function WatchStep({
         <ConfirmStepDrawer
           open
           onClose={close}
-          title="Watch after release"
+          title="Track"
           subtitle={topic.name}
           projectId={projectId}
           visual={
-            !counts && !basic && Number.isFinite(now) ? (
-              <Stack spacing={0.5}>
-                <Typography variant="s1" fontWeight={500}>
-                  Tell me when {condition}
-                </Typography>
-                <GoalBullet now={now} goal={goal} behind={behind} />
-              </Stack>
-            ) : (
+            <Stack spacing={0.5}>
               <Typography variant="s1" fontWeight={500}>
                 Tell me when {condition}
               </Typography>
-            )
+              {rateNow && value > 0 && value <= 100 && (
+                <GoalBullet now={now} behind={behind} {...lineAt(value)} />
+              )}
+            </Stack>
           }
-          rows={[
-            { label: "When", value: condition },
-            { label: "Checks", value: `${measureWord}, hourly` },
-            { label: "Send to", value: sendTo || "–" },
-          ]}
+          rows={[checks, { label: "Send to", value: sendTo || "–" }]}
+          notice={tooFew ? tooFewWords(units) : null}
+          noticeSeverity="info"
           error={error}
           busy={pending}
           confirmLabel={pending ? "Saving…" : "Save alert"}
@@ -358,7 +383,7 @@ export default function WatchStep({
             type="email"
             size="small"
             value={recipient}
-            onChange={(event) => setRecipient(event.target.value)}
+            onChange={(event) => setTyped(event.target.value)}
           />
           <TextField
             label="Slack webhook URL"
@@ -388,41 +413,62 @@ export default function WatchStep({
           title={`Alert: ${savedCondition}`}
           where="Alerts"
           visual={
-            !counts && !basic && Number.isFinite(now) ? (
-              <GoalBullet now={now} goal={savedValue / 100} />
-            ) : null
+            rateNow ? <GoalBullet now={now} {...lineAt(savedValue)} /> : null
           }
           rows={[
             { label: "When", value: savedCondition },
-            { label: "Checks", value: `${measureWord}, hourly` },
+            checks,
             { label: "Status", value: alertOff ? "Off" : "On" },
           ]}
-          openLabel="Change alert"
-          onOpen={() => {
-            setView(false);
-            onOpen();
-          }}
+          openLabel="Open in Alerts"
+          onOpen={() => navigate(paths.dashboard.alerts)}
+          action={
+            filtered ? null : (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  setView(false);
+                  onOpen();
+                }}
+              >
+                Change alert
+              </Button>
+            )
+          }
           onUndo={undo}
-        />
+          undoText={`This removes it from Alerts. Nobody is told about “${topic.name}” any more.`}
+        >
+          {tooFew && (
+            <Typography variant="s1" color="text.secondary">
+              {tooFewWords(units)}
+            </Typography>
+          )}
+        </CreatedDrawer>
       )}
     </>
   );
 }
 
 WatchStep.propTypes = {
-  n: PropTypes.number.isRequired,
+  n: PropTypes.number,
   projectId: PropTypes.string.isRequired,
   topic: PropTypes.object.isRequired,
   lens: PropTypes.string.isRequired,
+  window: PropTypes.object.isRequired,
   units: PropTypes.object,
   basic: PropTypes.bool,
   now: PropTypes.number,
   goal: PropTypes.number,
   // Whether the topic is behind, as the server says; undefined when unknown.
   behind: PropTypes.bool,
-  // The falls-short lens's goal, units a day ({now, goal}): the alert
-  // tells you when the topic is back under it.
-  countGoal: PropTypes.object,
+  // A topic of what goes wrong is counted: units a day now and the goal, or
+  // null where its rate is watched.
+  count: PropTypes.shape({
+    now: PropTypes.number.isRequired,
+    goal: PropTypes.number.isRequired,
+  }),
+  // The alert this step saves and changes (`ourAlert`), or null.
   alert: PropTypes.object,
   filtered: PropTypes.bool,
   open: PropTypes.bool.isRequired,

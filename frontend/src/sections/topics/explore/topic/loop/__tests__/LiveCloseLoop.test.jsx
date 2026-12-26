@@ -16,23 +16,29 @@ import { palette } from "src/theme/palette";
 
 const h = vi.hoisted(() => ({
   canRun: true,
-  evalTask: { data: null, isLoading: false, isError: false },
-  dataset: { data: null, isLoading: false, isError: false },
-  cases: vi.fn(),
+  made: {},
+  loop: {},
+  refetch: vi.fn(),
+  refresh: vi.fn(),
+  cases: {},
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
   deleteTask: vi.fn(),
-  cancelRuns: vi.fn(),
+  cancelRun: vi.fn(),
+  resume: vi.fn(),
   estimate: vi.fn(),
   start: vi.fn(),
-  find: vi.fn(),
   create: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
   alerts: vi.fn(),
   sessions: vi.fn(),
   linked: vi.fn(),
-  handoff: vi.fn(),
+  runner: {},
+  project: {},
+  agent: {},
+  build: vi.fn(),
+  link: vi.fn(),
   setProject: vi.fn(),
   jev: { available: true, isLoading: false, reason: null },
   liveRead: vi.fn(),
@@ -54,13 +60,20 @@ vi.mock("src/pages/dashboard/error-feed/store", () => ({
 vi.mock("../../../TopicsOverview", () => ({ SampleLabel: () => null }));
 vi.mock("../loopApi", async (importOriginal) => ({
   ...(await importOriginal()),
-  useTopicEvalTask: () => ({ ...h.evalTask, refetch: vi.fn() }),
-  useTopicDataset: () => ({ ...h.dataset, refetch: vi.fn() }),
-  fetchCases: (...args) => h.cases(...args),
+  useTopicLoop: () => ({
+    isLoading: false,
+    isError: false,
+    isSuccess: true,
+    refetch: h.refetch,
+    data: { eval: null, dataset: null, tests: [], ...h.made },
+    ...h.loop,
+  }),
+  useRefreshLoop: () => h.refresh,
+  useTopicCases: () => ({ refetch: vi.fn(), ...h.cases }),
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
   deleteEvalTask: (...args) => h.deleteTask(...args),
-  cancelEvalRuns: (...args) => h.cancelRuns(...args),
+  cancelEvalRun: (...args) => h.cancelRun(...args),
 }));
 vi.mock("../../closeLoopApi", () => ({
   evalPlan: (estimate) =>
@@ -82,11 +95,11 @@ vi.mock(
     ...(await importOriginal()),
     estimateAsk: (...args) => h.estimate(...args),
     startAskRun: (...args) => h.start(...args),
+    resumeLiveTask: (...args) => h.resume(...args),
   }),
 );
 vi.mock("../../sessionTasks", () => ({
   UNIT: "sessions",
-  findSessionTask: (...args) => h.find(...args),
   createSessionTask: (...args) => h.create(...args),
 }));
 vi.mock("../../../api/alertsApi", () => ({
@@ -99,6 +112,16 @@ vi.mock("../../../api/topicSessionsApi", () => ({
 }));
 vi.mock("src/api/simulate-environments/evidenceReview", () => ({
   useLinkedEnvironments: (...args) => h.linked(...args),
+  linkedEnvironmentsKey: (id) => ["linked", id],
+}));
+vi.mock("src/api/agents/agentConnect", () => ({
+  useConnectAvailability: () => h.runner,
+}));
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentDetail: (id, { enabled }) => (enabled ? h.agent : {}),
+}));
+vi.mock("src/api/project/project-detail", () => ({
+  useGetProjectDetails: () => h.project,
 }));
 // What Simulate found when it tried each topic's fix.
 vi.mock("../../../live/liveApi", () => ({
@@ -108,13 +131,26 @@ vi.mock(
   "src/sections/projects/LLMTracing/InstantEval/useJevAvailability",
   () => ({ useJevAvailability: () => h.jev }),
 );
-vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
-  default: (props) => {
-    h.handoff(props);
-    return null;
+vi.mock(
+  "src/sections/agent-playground/connected/detail/BuildEnvironmentDialog",
+  () => ({
+    default: (props) => {
+      h.build(props);
+      return <div data-testid="build-dialog" />;
+    },
+  }),
+);
+vi.mock("src/sections/projects/ProjectAgentLink", () => ({
+  LinkAgentPickerDialog: (props) => {
+    h.link(props);
+    return <div data-testid="link-dialog" />;
   },
 }));
 
+import {
+  clearReturnToTopic,
+  readReturnToTopic,
+} from "src/sections/simulate/environments/workspace/returnToTopic";
 import LiveCloseLoop from "../LiveCloseLoop";
 
 const theme = createTheme({ palette: palette("light") });
@@ -132,7 +168,17 @@ const range = {
   start: "2026-12-07T00:00:00.000Z",
   end: "2026-12-14T00:00:00.000Z",
 };
-const TASK = "22222222-2222-4222-8222-222222222222";
+const uuid = (n) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
+const TASK = uuid(900);
+const RUN = uuid(901);
+const EVAL = {
+  id: TASK,
+  status: "running",
+  question:
+    "Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending.",
+  run_id: RUN,
+  shared: false,
+};
 const ON = {
   id: "a1",
   measure: "resolution_rate",
@@ -140,14 +186,46 @@ const ON = {
   status: "on",
 };
 const DATASET = "Refund status · cases from Dec 14";
-const STEPS = /^(Create eval|Build dataset|Simulate fix|Watch after release)$/;
+const BUILT = {
+  id: "d1",
+  name: DATASET,
+  rows: 250,
+  expected_rows: 250,
+  filling: false,
+  filters: "",
+};
+const ENV = {
+  id: "env-1",
+  name: "Support env",
+  status: "completed",
+  versioned: true,
+  sourceKind: "github",
+  agent: { id: "ag1", name: "Support agent" },
+};
+const SENT = {
+  environment_id: "env-1",
+  environment_name: "Support env",
+  import_id: "imp-1",
+  sent: 47,
+  added: 0,
+  to_review: 0,
+  drafting: 0,
+  waiting: 0,
+};
+const FILTER = {
+  column_id: "status",
+  display_name: "Status",
+  filter_config: { filter_op: "equals", filter_value: "ERROR" },
+};
+const STEPS = /^(Create eval|Cheaper model|Build tests|Track)$/;
 
 function Where() {
-  const { search, pathname } = useLocation();
+  const { search, pathname, state } = useLocation();
   const [, setParams] = useSearchParams();
   return (
     <>
       <output data-testid="where">{`${pathname}${search}`}</output>
+      <output data-testid="state">{JSON.stringify(state)}</output>
       <button type="button" onClick={() => setParams({ action: "watch" })}>
         Ask for the alert
       </button>
@@ -186,101 +264,88 @@ const tile = (title) =>
   within(card()).getByText(title).closest("[data-step-done]");
 const drawer = (name) => screen.findByRole("dialog", { name });
 const where = () => screen.getByTestId("where").textContent;
+const routerState = () => JSON.parse(screen.getByTestId("state").textContent);
 const lastToast = () => vi.mocked(enqueueSnackbar).mock.calls.at(-1);
+const click = (scope, name) =>
+  fireEvent.click(within(scope).getByRole("button", { name }));
+const environments = (...list) =>
+  h.linked.mockReturnValue({ data: list, isSuccess: true });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearReturnToTopic();
   h.canRun = true;
   h.jev = { available: true, isLoading: false, reason: null };
-  h.evalTask = { data: null, isLoading: false, isError: false };
-  h.dataset = { data: null, isLoading: false, isError: false };
+  h.made = {};
+  h.loop = {};
+  h.runner = { data: { hostedRunnerReady: true }, isLoading: false };
+  h.project = { data: { name: "Support", linked_agent: null } };
+  h.agent = { data: { id: "ag1", name: "Support agent" } };
   h.sessions.mockReturnValue({ data: undefined, isLoading: false });
-  // An environment that can replay the cases, so Simulate fix shows.
-  h.linked.mockReturnValue({
-    data: [{ id: "env-1", status: "completed" }],
-    isSuccess: true,
-  });
+  environments(ENV);
   h.liveRead.mockReturnValue({ data: undefined });
   h.estimate.mockResolvedValue({ population: 120 });
+  h.refetch.mockResolvedValue({ isError: false, data: { eval: null } });
   h.start.mockResolvedValue({
     taskId: "run-1",
     questions: [{ configId: "c1", name: "q", unit: "sessions" }],
   });
-  h.find.mockResolvedValue(null);
   h.create.mockResolvedValue({ id: TASK });
   h.save.mockResolvedValue({ alert: { id: "a1" } });
   h.remove.mockResolvedValue({ deleted: true });
   h.alerts.mockReturnValue({ data: undefined });
-  h.cases.mockResolvedValue({
-    wrong: ["w1", "w2", "w3"],
-    right: ["r1"],
-    ids: ["w1", "w2", "w3", "r1"],
+  h.cases = {
+    isLoading: false,
+    isError: false,
+    data: {
+      wrong: [uuid(1), uuid(2), uuid(3)],
+      right: [uuid(4)],
+      ids: [uuid(1), uuid(2), uuid(3), uuid(4)],
+    },
+  };
+  h.createDataset.mockResolvedValue({
+    id: "d1",
+    name: DATASET,
+    existing: false,
   });
-  h.createDataset.mockResolvedValue("d1");
   h.deleteDataset.mockResolvedValue(undefined);
   h.deleteTask.mockResolvedValue(undefined);
-  h.cancelRuns.mockResolvedValue(0);
+  h.cancelRun.mockResolvedValue(true);
+  h.resume.mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe("Close the loop's head", () => {
-  // Every step whose result Topics reads back counts, Simulate's finished
-  // run too: the card can reach "4/4 done".
-  it("reads now → goal, the steps done of those read back, and the steps in order", () => {
+  it("reads now → goal, the steps done of those read back, and three steps in order", () => {
     mount();
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "61% → goal 90%",
     );
     expect(screen.queryByTestId("close-loop-fix")).toBeNull();
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
     const titles = within(card()).getAllByText(STEPS);
     expect(titles.map((node) => node.textContent)).toEqual([
       "Create eval",
-      "Build dataset",
-      "Simulate fix",
-      "Watch after release",
+      "Build tests",
+      "Track",
     ]);
   });
 
-  // The design hides Simulate fix without an agent to run against
-  // (INTEGRATION-PLAN: "steps are hidden when their prerequisites are
-  // missing"), so the card can reach N/N done.
-  it("hides Simulate fix where no environment can replay the cases", () => {
-    h.linked.mockReturnValue({
-      data: [{ id: "env-1", status: "building" }],
-      isSuccess: true,
-    });
+  it("shows the same steps where the project has no environment", () => {
+    environments();
     mount();
-    expect(within(card()).queryByText("Simulate fix")).toBeNull();
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
-    expect(screen.queryByTestId("close-loop-no-environment")).toBeNull();
-    // Nor is Simulate's result read for a step that is not there.
+    expect(within(card()).getAllByText(STEPS)).toHaveLength(3);
+    expect(tile("Build tests")).toHaveTextContent("Dataset or environment");
+    // Nor is Simulate's result read for a project without one.
     const reads = h.liveRead.mock.calls.filter(
       ([kind]) => kind === "simulations",
     );
     expect(reads.some(([, , enabled]) => enabled)).toBe(false);
   });
 
-  it("says what Simulate fix needs when a button asked for it", async () => {
-    h.linked.mockReturnValue({ data: [], isSuccess: true });
-    mount({}, "/topic?action=simulate");
-    expect(screen.getByTestId("close-loop-no-environment")).toHaveTextContent(
-      "Simulate fix needs an environment that can replay this topic's sessions",
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.mouseOver(
-      screen.getByRole("img", { name: "About the fix plan" }),
-    );
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Three steps in any order/,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Open Simulate" }));
-    expect(where()).toBe("/dashboard/simulate/environments");
-  });
-
-  it("gives the goal's reason and opens Watch after release from it", async () => {
+  it("gives the goal's reason and opens Track from it", async () => {
     mount();
     const goal = screen.getByRole("button", { name: "goal 90%" });
     fireEvent.mouseOver(goal);
@@ -288,7 +353,7 @@ describe("Close the loop's head", () => {
       "Just under the 92% of the previous 7 days. Click to change it.",
     );
     fireEvent.click(goal);
-    expect(await drawer("Watch after release")).toBeVisible();
+    expect(await drawer("Track")).toBeVisible();
   });
 
   it("says what the plan means in the ⓘ, with a silent failure", async () => {
@@ -297,25 +362,32 @@ describe("Close the loop's head", () => {
       screen.getByRole("img", { name: "About the fix plan" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /Goal 90%: just under the 92%.*Silent failure: nothing reaches Error Feed.*Four steps in any order/,
+      /Goal 90%: just under the 92%.*Silent failure: nothing reaches Error Feed.*Three steps in any order/,
     );
   });
 
   it("counts a step done when what it made exists", () => {
-    h.evalTask = { data: { id: TASK, status: "running" }, isLoading: false };
-    h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
+    h.made = { eval: EVAL, dataset: BUILT };
     mount({ alert: ON });
-    expect(within(card()).getByText("3/4 done")).toBeVisible();
-    expect(tile("Create eval")).toHaveAttribute("data-step-done", "true");
-    expect(tile("Build dataset")).toHaveAttribute("data-step-done", "true");
-    expect(tile("Simulate fix")).toHaveAttribute("data-step-done", "false");
-    expect(tile("Watch after release")).toHaveAttribute(
-      "data-step-done",
-      "true",
+    expect(within(card()).getByText("3/3 done")).toBeVisible();
+    ["Create eval", "Build tests", "Track"].forEach((title) =>
+      expect(tile(title)).toHaveAttribute("data-step-done", "true"),
     );
   });
 
-  it("says what Simulate's finished run found, and counts the step", async () => {
+  it("does not count a paused eval, drafts or a muted alert", () => {
+    h.made = {
+      eval: { ...EVAL, status: "paused" },
+      tests: [{ ...SENT, to_review: 47 }],
+    };
+    mount({ alert: { ...ON, status: "muted" } });
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(tile("Create eval")).toHaveTextContent("Paused");
+    expect(tile("Build tests")).toHaveTextContent("47 drafts to review");
+    expect(tile("Track")).toHaveTextContent("Alert off");
+  });
+
+  it("says what Simulate's finished run found beside the goal", async () => {
     h.liveRead.mockReturnValue({
       data: {
         results: [
@@ -331,36 +403,30 @@ describe("Close the loop's head", () => {
       true,
     );
     const fix = screen.getByTestId("close-loop-fix");
-    expect(fix).toHaveTextContent("· fix 84%");
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "61% → goal 90% · fix 84%",
     );
-    expect(tile("Simulate fix")).toHaveAttribute("data-step-done", "true");
-    expect(within(card()).getByText("1/4 done")).toBeVisible();
+    // A result, not what makes the step done.
+    expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
     fireEvent.mouseOver(fix);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it.",
     );
   });
 
-  it("does not count a muted alert", () => {
-    mount({ alert: { ...ON, status: "muted" } });
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
-  });
+  const route = {
+    model: "claude-haiku-5-5",
+    cost: 0.12,
+    routed_cost: 0.05,
+    saving: 0.58,
+    resolution: 0.86,
+    model_units: 5394,
+    model_resolution: 0.86,
+    guard: 0.84,
+  };
 
-  it("puts a cheaper model first on a well-served route, with its costs", () => {
-    mount({
-      route: {
-        model: "gpt-5.1-mini",
-        cost: 0.12,
-        routed_cost: 0.05,
-        saving: 0.58,
-        resolution: 0.97,
-        model_units: 400,
-        model_resolution: 0.97,
-        guard: 0.95,
-      },
-    });
+  it("puts a cheaper model first on a well-served route, with its costs", async () => {
+    mount({ route });
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "$0.12 → goal $0.05",
     );
@@ -369,47 +435,20 @@ describe("Close the loop's head", () => {
     // A hand-off to Gateway: no number, and the count is of the numbered
     // tiles, so "N/M" matches what the card shows.
     expect(tile("Cheaper model")).not.toHaveTextContent(/^1/);
-    expect(tile("Build dataset")).toHaveTextContent(/^1Build dataset/);
-    expect(tile("Watch after release")).toHaveTextContent(/^3Watch/);
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
-  });
-
-  it("names the step that watches a route's guard, with no credits", async () => {
-    mount({
-      route: {
-        model: "claude-haiku-5-5",
-        cost: 0.02,
-        routed_cost: 0.008,
-        saving: 0.59,
-        resolution: 0.86,
-        model_units: 5394,
-        model_resolution: 0.86,
-        guard: 0.84,
-      },
-    });
+    expect(tile("Build tests")).toHaveTextContent(/^1Build tests/);
+    expect(tile("Track")).toHaveTextContent(/^2Track/);
+    expect(within(card()).getByText("0/2 done")).toBeVisible();
     fireEvent.click(tile("Cheaper model"));
     const open = await drawer("Route to a cheaper model");
     expect(
-      within(open).getByText("Resolution stays above 84% (step 3 watches it)"),
+      within(open).getByText("Resolution stays above 84% (step 2 watches it)"),
     ).toBeVisible();
-    expect(within(open).getByText("Credits")).toBeVisible();
-    expect(within(open).getByText("None")).toBeVisible();
   });
 
   it("leaves Create eval out without Instant eval", () => {
     mount({ askDenied: true });
     expect(within(card()).queryByText("Create eval")).toBeNull();
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
-  });
-
-  it("asks in Ask on a project that counts runs, as its live evals keep to sessions", () => {
-    const onAsk = vi.fn();
-    mount({ unit: "traces", onAsk });
-    expect(within(card()).queryByText("Create eval")).toBeNull();
-    // Ask keeps what it makes: not numbered or counted here.
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
-    fireEvent.click(tile("Check in Ask"));
-    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(within(card()).getByText("0/2 done")).toBeVisible();
   });
 
   it("shows nothing to a viewer", () => {
@@ -420,16 +459,21 @@ describe("Close the loop's head", () => {
     ).toBeNull();
   });
 
+  it("offers to check again when what was made can't be read", () => {
+    h.loop = { isError: true, isSuccess: false, data: undefined };
+    mount();
+    expect(tile("Create eval")).toHaveTextContent("Couldn't check");
+    expect(tile("Build tests")).toHaveTextContent("Couldn't check");
+    fireEvent.click(tile("Build tests"));
+    expect(h.refetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("reads a falls-short topic's goal a day", () => {
     mount({
       lens: "short",
       goal: null,
-      countGoal: {
-        now: 231,
-        previous: 160,
-        goal: 160,
-        why: "the level of the previous 7 days: 160 a day",
-      },
+      countGoal: { now: 231, previous: 160, goal: 160, why: "last week" },
     });
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "231 a day → goal 160 a day",
@@ -442,7 +486,7 @@ describe("Error Feed and the silent failure", () => {
     mount({ lens: "short", errors: 1250 });
     const line = screen.getByTestId("close-loop-errors");
     expect(line).toHaveTextContent("1,250 with errors");
-    fireEvent.click(within(line).getByRole("button", { name: "Error Feed" }));
+    click(line, "Error Feed");
     expect(h.setProject).toHaveBeenCalledWith("p1");
     expect(where()).toBe("/dashboard/error-feed");
   });
@@ -451,7 +495,6 @@ describe("Error Feed and the silent failure", () => {
     const link = "/sessions?topic=short%3At1%3Berrors%3Dyes";
     mount({ lens: "short", errors: 1250, errorsLink: link });
     const count = screen.getByTestId("close-loop-errors-link");
-    expect(count).toHaveTextContent("1,250 with errors");
     fireEvent.mouseOver(count);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Open the 1,250 sessions of this topic that logged an error in Sessions",
@@ -486,7 +529,17 @@ describe("Error Feed and the silent failure", () => {
 });
 
 describe("Create eval", () => {
-  it("shows the labelled sessions, Passes when from the fix and a preview", async () => {
+  const openEval = async (props, url) => {
+    mount(props, url);
+    fireEvent.click(tile("Create eval"));
+    const panel = await drawer("Create eval");
+    const create = await within(panel).findByRole("button", {
+      name: "Create eval",
+    });
+    return { panel, create };
+  };
+
+  it("shows how the sessions went, Passes when from the fix and a preview", async () => {
     h.sessions.mockReturnValue({
       data: {
         rows: [
@@ -496,37 +549,35 @@ describe("Create eval", () => {
       },
       isLoading: false,
     });
-    mount({ topic: { ...topic, share: 0.1 } });
-    fireEvent.click(tile("Create eval"));
-    const panel = await drawer("Create eval");
-    // The drawer's body shows once the count and credits are read.
+    const { panel } = await openEval({
+      topic: {
+        ...topic,
+        share: 0.1,
+        outcomes: { resolved: 73, unresolved: 40 },
+      },
+    });
     expect(
-      await within(panel).findByText("120 labelled sessions"),
+      await within(panel).findByText("120 sessions in this topic"),
     ).toBeVisible();
+    // Seven nobody can tell are apart, not failed.
     expect(
-      within(panel).getByRole("img", { name: "Fail 47, Pass 73" }),
+      within(panel).getByRole("img", { name: "Fail 40, Pass 73, Unclear 7" }),
     ).toBeVisible();
-    expect(await within(panel).findByLabelText("Passes when")).toHaveValue(
-      'Only confirm a refund after the refund tool returns "issued".',
+    expect(within(panel).getByLabelText("Passes when")).toHaveValue(
+      topic.root_cause.fix,
     );
     const preview = within(panel).getByTestId("eval-preview");
     expect(preview).toHaveTextContent("FailWhere is my refund?");
     expect(preview).toHaveTextContent("PassWas RO-1 refunded?");
-    expect(within(panel).getByText("120 sessions")).toBeVisible();
     expect(within(panel).getByText("about 60 credits")).toBeVisible();
     // It answers every new session: the project's 1,200 over 7 days.
-    expect(within(panel).getByText("Runs on ~171 sessions/day")).toBeVisible();
+    expect(within(panel).getByText("Runs on ~171 sessions a day")).toBeVisible();
   });
 
   it("asks the topic's question of its sessions, saves a live eval and toasts the way to it", async () => {
-    mount();
-    fireEvent.click(tile("Create eval"));
-    const panel = await drawer("Create eval");
-    fireEvent.change(await within(panel).findByLabelText("Passes when"), {
+    const { panel, create } = await openEval();
+    fireEvent.change(within(panel).getByLabelText("Passes when"), {
       target: { value: "Say pending when the tool says pending." },
-    });
-    const create = await within(panel).findByRole("button", {
-      name: "Create eval",
     });
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
@@ -538,6 +589,7 @@ describe("Create eval", () => {
       topic: { lens: "want", topic_id: "t1" },
       confirm: true,
       confirmedRows: 120,
+      reuseExisting: true,
     });
     expect(started.questions[0].question).toBe(
       "Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending when the tool says pending.",
@@ -545,12 +597,37 @@ describe("Create eval", () => {
     expect(h.create.mock.calls[0][0]).toMatchObject({
       projectId: "p1",
       scopeFilters: [],
+      unit: "sessions",
     });
-    const [text, options] = lastToast();
-    expect(text).toBe(
+    expect(lastToast()[0]).toBe(
       "Eval created: “Refund status”. It now answers every new session.",
     );
-    expect(options.variant).toBe("success");
+    expect(h.refresh).toHaveBeenCalled();
+  });
+
+  it("asks each trace on a project that counts runs", async () => {
+    const { panel, create } = await openEval({
+      unit: "traces",
+      units: { one: "run", many: "runs" },
+    });
+    expect(panel).toHaveTextContent("Asked of each run");
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(1));
+    expect(h.start.mock.calls[0][0].unit).toBe("traces");
+    expect(h.create.mock.calls[0][0].unit).toBe("traces");
+  });
+
+  it("reads the sessions once when only saving the eval failed", async () => {
+    h.create.mockRejectedValueOnce(new Error("offline"));
+    const { panel, create } = await openEval();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    expect(await within(panel).findByText(/nothing is read twice/)).toBeVisible();
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    await waitFor(() => expect(h.create).toHaveBeenCalledTimes(2));
+    expect(h.start).toHaveBeenCalledTimes(1);
   });
 
   it("says before Create eval that Jev needs the organization's own key", async () => {
@@ -560,32 +637,21 @@ describe("Create eval", () => {
       reason: "Jev runs on your own TypeSafe key. Add it in Settings.",
       settingsPath: "/dashboard/settings/ai-providers?provider=typesafe",
     };
-    mount();
-    fireEvent.click(tile("Create eval"));
-    const panel = await drawer("Create eval");
+    const { panel, create } = await openEval();
     expect(
       await within(panel).findByText(
         "Jev runs on your own TypeSafe key. Add it in Settings.",
       ),
     ).toBeVisible();
-    expect(
-      within(panel).getByRole("button", { name: "Create eval" }),
-    ).toBeDisabled();
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Open AI Providers" }),
-    );
+    expect(create).toBeDisabled();
+    click(panel, "Open AI Providers");
     expect(where()).toBe("/dashboard/settings/ai-providers?provider=typesafe");
     expect(h.start).not.toHaveBeenCalled();
   });
 
-  it("starts nothing when the topic already has an eval", async () => {
-    h.find.mockResolvedValueOnce({ id: TASK, status: "running" });
-    mount();
-    fireEvent.click(tile("Create eval"));
-    const panel = await drawer("Create eval");
-    const create = await within(panel).findByRole("button", {
-      name: "Create eval",
-    });
+  it("starts nothing when somebody just made the topic's eval", async () => {
+    h.refetch.mockResolvedValue({ isError: false, data: { eval: EVAL } });
+    const { create } = await openEval();
     await waitFor(() => expect(create).toBeEnabled());
     fireEvent.click(create);
     await waitFor(() =>
@@ -597,35 +663,49 @@ describe("Create eval", () => {
     expect(h.start).not.toHaveBeenCalled();
   });
 
-  it("opens what it made from the done step, and Undo removes it", async () => {
-    h.evalTask = {
-      data: {
-        id: TASK,
-        status: "running",
-        name: "Instant eval (live) · Did the agent get this right for “Refund status”? Answer Yes if the session is not about it. It passes when: Say pending.",
-      },
-      isLoading: false,
-    };
+  it("opens what it made from the done step, and Undo stops it", async () => {
+    h.made = { eval: EVAL };
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
     expect(view).toHaveTextContent("Say pending.");
-    fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
-    // Undo asks first: it removes the eval where it lives.
+    click(view, "Undo");
+    // Undo asks first, and says what stays.
+    expect(view).toHaveTextContent("Its answers so far stay in Ask");
     expect(h.deleteTask).not.toHaveBeenCalled();
-    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
+    click(view, "Remove");
     await waitFor(() =>
       expect(h.deleteTask).toHaveBeenCalledWith(
         expect.objectContaining({ id: TASK }),
       ),
     );
-    // The run it started on the topic's sessions is cancelled too.
-    await waitFor(() =>
-      expect(h.cancelRuns).toHaveBeenCalledWith(
-        "p1",
-        expect.objectContaining({ id: TASK }),
-      ),
-    );
+    // The run it was made with stops too, by its id.
+    await waitFor(() => expect(h.cancelRun).toHaveBeenCalledWith("p1", RUN));
+  });
+
+  it("offers no Undo of an eval another topic uses too", async () => {
+    h.made = { eval: { ...EVAL, shared: true } };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    expect(within(view).queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(view).toHaveTextContent("Another topic asked the same question");
+  });
+
+  it("resumes a paused eval rather than making a second one", async () => {
+    h.made = { eval: { ...EVAL, status: "paused" } };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    click(view, "Resume");
+    await waitFor(() => expect(h.resume).toHaveBeenCalledWith(TASK));
+    expect(h.start).not.toHaveBeenCalled();
+  });
+
+  it("watches the whole topic, so none is created under a filter", () => {
+    mount({ window: { ...range, cohort: "c1", filters: [FILTER] } });
+    expect(tile("Create eval")).toHaveAttribute("aria-disabled", "true");
+    expect(tile("Create eval")).toHaveTextContent("Whole topic only");
   });
 
   it("opens from Explore by address, outlined for a moment", async () => {
@@ -638,143 +718,307 @@ describe("Create eval", () => {
     });
     expect(tile("Create eval")).not.toHaveAttribute("data-flash");
   });
-
-  it("only outlines Build dataset when Explore sends the page for it", () => {
-    mount({}, "/topic?action=dataset");
-    expect(tile("Build dataset")).toHaveAttribute("data-flash", "true");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
 });
 
-describe("Build dataset", () => {
-  it("copies what went wrong and right, named for the day, in six columns", async () => {
-    mount();
-    expect(tile("Build dataset")).toHaveTextContent("97 cases");
-    fireEvent.click(tile("Build dataset"));
-    const panel = await drawer("Build dataset");
-    expect(await within(panel).findByText("4 cases")).toBeVisible();
+describe("Build tests", () => {
+  const openTests = async (props, url) => {
+    mount(props, url);
+    if (!url) fireEvent.click(tile("Build tests"));
+    return drawer("Build tests");
+  };
+  const choice = (panel, name) =>
+    within(panel).getByRole("radio", { name: new RegExp(`^${name}`) });
+
+  it("offers a dataset and an environment as equals, each with what it needs", async () => {
+    const panel = await openTests();
+    expect(choice(panel, "Dataset")).not.toBeChecked();
+    // One that is ready takes the cases, so it is offered first.
+    expect(choice(panel, "Environment")).toBeChecked();
+    const group = within(panel).getByRole("radiogroup", {
+      name: "Build tests as",
+    });
+    expect(group).toHaveTextContent(
+      "DatasetFreeThe cases as rows, for experiments and prompts.",
+    );
+    expect(group).toHaveTextContent(
+      "EnvironmentUses creditsThe cases as tests your agent is run against.",
+    );
+  });
+
+  it("starts on the dataset, which needs nothing, where no environment is ready", async () => {
+    environments();
+    const panel = await openTests();
+    expect(choice(panel, "Dataset")).toBeChecked();
     expect(
-      within(panel).getByRole("img", { name: "Wrong 3, Right 1" }),
-    ).toBeVisible();
-    expect(within(panel).getByText(DATASET)).toBeVisible();
-    expect(within(panel).getByText("6 columns")).toBeVisible();
-    fireEvent.click(
       within(panel).getByRole("button", { name: "Build dataset" }),
-    );
-    await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
-    const made = h.createDataset.mock.calls[0][0];
-    expect(made).toMatchObject({
-      projectId: "p1",
-      name: DATASET,
-      ids: ["w1", "w2", "w3", "r1"],
-      unit: "sessions",
+    ).toBeEnabled();
+  });
+
+  it.each([
+    ["dataset", "Dataset"],
+    ["simulate", "Environment"],
+  ])("opens on the choice ?action=%s asks for", async (action, name) => {
+    environments();
+    const panel = await openTests({}, `/topic?action=${action}`);
+    expect(choice(panel, name)).toBeChecked();
+    expect(tile("Build tests")).toHaveAttribute("data-flash", "true");
+    // Closing leaves the address, so it does not open again.
+    click(panel, "Close");
+    expect(where()).toBe("/topic");
+  });
+
+  describe("as a dataset", () => {
+    const openDataset = (props) =>
+      openTests(props, "/topic?action=dataset").then((panel) => panel);
+
+    it("copies what went wrong and right, and keeps the topic with it", async () => {
+      const panel = await openDataset();
+      expect(within(panel).getByText("4 cases")).toBeVisible();
+      expect(
+        within(panel).getByRole("img", { name: "Wrong 3, Right 1" }),
+      ).toBeVisible();
+      expect(within(panel).getByText(DATASET)).toBeVisible();
+      expect(
+        within(panel).getByText(
+          "3 of 47 that went wrong + 1 of 73 that went right",
+        ),
+      ).toBeVisible();
+      expect(within(panel).getByText("10 columns")).toBeVisible();
+      click(panel, "Build dataset");
+      await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
+      expect(h.createDataset.mock.calls[0][0]).toMatchObject({
+        projectId: "p1",
+        topicId: "t1",
+        filters: "",
+        name: DATASET,
+        ids: h.cases.data.ids,
+        unit: "sessions",
+      });
+      expect(lastToast()[0]).toBe(
+        `Dataset built: 4 sessions in “${DATASET}”.`,
+      );
+      expect(h.refresh).toHaveBeenCalled();
     });
-    expect(made.columns.map((column) => column.col_name)).toEqual([
-      "input",
-      "output",
-      "model",
-      "trace_id",
-      "cost",
-      "latency_ms",
-    ]);
-    expect(h.cases).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: "p1", topicId: "t1" }),
-    );
-    const [text, options] = lastToast();
-    expect(text).toBe(`Dataset built: 4 sessions in “${DATASET}”.`);
-    expect(options.variant).toBe("success");
+
+    it("says it holds only what the page's filter shows", async () => {
+      const panel = await openDataset({
+        window: { ...range, cohort: "c1", filters: [FILTER] },
+      });
+      expect(panel).toHaveTextContent(`${DATASET} · filtered`);
+      expect(within(panel).getByText("Only where")).toBeVisible();
+      click(panel, "Build dataset");
+      await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
+      expect(h.createDataset.mock.calls[0][0].filters).toMatch(/^Status .*ERROR/);
+    });
+
+    it("says so when somebody else just built it", async () => {
+      h.createDataset.mockResolvedValue({
+        id: "d1",
+        name: DATASET,
+        existing: true,
+      });
+      click(await openDataset(), "Build dataset");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe("This topic already has a dataset."),
+      );
+    });
+
+    it("shows the dataset there is, its rows still coming in, and opens it", async () => {
+      h.made = {
+        dataset: { ...BUILT, rows: 851, expected_rows: 1351, filling: true },
+      };
+      const panel = await openTests();
+      expect(choice(panel, "Dataset")).toBeChecked();
+      expect(panel).toHaveTextContent("DatasetBuilt");
+      expect(panel).toHaveTextContent("851 of 1,351 so far");
+      click(panel, "Open in Datasets");
+      expect(where()).toBe("/dashboard/develop/d1?tab=data");
+    });
+
+    it("undoes it by its id, once asked", async () => {
+      h.made = { dataset: BUILT };
+      const panel = await openTests();
+      click(panel, "Undo");
+      expect(panel).toHaveTextContent(
+        "This removes it from Datasets, with anything added to it since.",
+      );
+      click(panel, "Keep");
+      expect(h.deleteDataset).not.toHaveBeenCalled();
+      click(panel, "Undo");
+      click(panel, "Remove");
+      await waitFor(() => expect(h.deleteDataset).toHaveBeenCalledWith("d1"));
+    });
+
+    it("has nothing to copy where nobody can tell how they ended", async () => {
+      h.cases = { data: { wrong: [], right: [], ids: [] } };
+      const panel = await openDataset({
+        topic: { ...topic, sessions: 5, outcomes: { unclear: 5 } },
+      });
+      expect(panel).toHaveTextContent(
+        "Nobody can tell how these sessions ended, so there is no case to copy.",
+      );
+      expect(
+        within(panel).getByRole("button", { name: "Build dataset" }),
+      ).toBeDisabled();
+    });
   });
 
-  it("opens the dataset it made", async () => {
-    h.dataset = {
-      data: { id: "d1", name: DATASET, number_of_datapoints: 250 },
-      isLoading: false,
-    };
-    mount();
-    fireEvent.click(tile("Build dataset"));
-    const view = await drawer(`Dataset “${DATASET}”`);
-    expect(view).toHaveTextContent("250");
-    fireEvent.click(
-      within(view).getByRole("button", { name: "Open in Datasets" }),
-    );
-    expect(where()).toBe("/dashboard/develop/d1?tab=data");
-  });
+  describe("as tests in an environment", () => {
+    it("hands over those that went wrong, with the topic they are from", async () => {
+      const panel = await openTests({}, "/topic?period=7&action=simulate");
+      expect(panel).toHaveTextContent("3 of 47 that went wrong");
+      expect(panel).toHaveTextContent("Support env");
+      expect(panel).toHaveTextContent("None now; used when the tests are");
+      click(panel, "Add to environment");
+      expect(where()).toBe(
+        "/dashboard/simulate/environments/env-1?tab=scenarios&add=production&kind=session",
+      );
+      expect(routerState()).toEqual({
+        source: "observe",
+        projectId: "p1",
+        kind: "session",
+        ids: h.cases.data.wrong,
+        topic: { topic_id: "t1", name: "Refund status", filters: "" },
+        window: { start: range.start, end: range.end },
+      });
+      // The environment's page leads back to the topic.
+      expect(readReturnToTopic()).toEqual({
+        href: "/topic?period=7",
+        name: "Refund status",
+        environmentId: "env-1",
+        waits: false,
+      });
+    });
 
-  it("says a dataset with no rows yet is still building", async () => {
-    h.dataset = {
-      data: { id: "d1", name: DATASET, number_of_datapoints: 0 },
-      isLoading: false,
-    };
-    mount();
-    fireEvent.click(tile("Build dataset"));
-    const view = await drawer(`Dataset “${DATASET}”`);
-    expect(view).toHaveTextContent(
-      "Building… the rows appear when it finishes",
-    );
-  });
+    it("asks which one where several are ready", async () => {
+      environments(ENV, { ...ENV, id: "env-2", name: "Staging env" });
+      const panel = await openTests();
+      fireEvent.mouseDown(within(panel).getByLabelText("Goes to"));
+      fireEvent.click(await screen.findByRole("option", { name: "Staging env" }));
+      click(panel, "Add to environment");
+      expect(where()).toMatch(/environments\/env-2\?tab=scenarios/);
+    });
 
-  it("undoes the dataset", async () => {
-    h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
-    mount();
-    fireEvent.click(tile("Build dataset"));
-    const view = await drawer(`Dataset “${DATASET}”`);
-    fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
-    expect(view).toHaveTextContent(
-      "This removes it from Datasets, with anything added to it since.",
-    );
-    fireEvent.click(within(view).getByRole("button", { name: "Keep" }));
-    expect(h.deleteDataset).not.toHaveBeenCalled();
-    fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
-    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(h.deleteDataset).toHaveBeenCalledWith("d1"));
+    it("shows what became of them, and leads to the drafts that wait", async () => {
+      h.made = { tests: [{ ...SENT, added: 28, to_review: 12 }] };
+      const panel = await openTests();
+      expect(tile("Build tests")).toHaveTextContent(
+        "Environment · 12 drafts to review",
+      );
+      expect(choice(panel, "Environment")).toBeChecked();
+      expect(panel).toHaveTextContent(
+        "Support env · 28 tests · 12 drafts to review",
+      );
+      click(panel, "Review drafts");
+      expect(where()).toBe(
+        "/dashboard/simulate/environments/env-1?tab=scenarios&import=imp-1",
+      );
+    });
+
+    it("can add more, and come back", async () => {
+      h.made = { tests: [{ ...SENT, added: 47 }] };
+      const panel = await openTests();
+      click(panel, "Add more");
+      expect(
+        within(panel).getByRole("button", { name: "Add to environment" }),
+      ).toBeEnabled();
+      click(panel, "Back");
+      expect(panel).toHaveTextContent("Support env · 47 tests");
+    });
+
+    it("builds one for the project's agent, with the topic filled in", async () => {
+      environments();
+      h.project = { data: { linked_agent: ENV.agent } };
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent("Support agent");
+      expect(panel).toHaveTextContent("Requests about “Refund status”");
+      click(panel, "Build environment");
+      expect(await screen.findByTestId("build-dialog")).toBeInTheDocument();
+      const props = h.build.mock.calls.at(-1)[0];
+      expect(props.agent).toEqual(h.agent.data);
+      expect(props.initialTestFocus).toMatch(/^Requests about “Refund status”/);
+      // Once it is being built, its page leads back here to add them.
+      act(() => props.onBuilding("env-9"));
+      expect(readReturnToTopic()).toMatchObject({
+        environmentId: "env-9",
+        waits: true,
+      });
+    });
+
+    it("waits for an agent that is still being read", async () => {
+      environments();
+      h.project = { data: { linked_agent: ENV.agent } };
+      h.agent = { data: { id: "ag1", initialCheckStep: "reading" } };
+      const panel = await openTests({}, "/topic?action=simulate");
+      click(panel, "Build environment");
+      expect(panel).toHaveTextContent("Support agent is still being read.");
+      expect(h.build).not.toHaveBeenCalled();
+    });
+
+    it("asks which agent has the sessions where none is linked", async () => {
+      environments();
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent("no agent here is linked");
+      click(panel, "Choose the agent");
+      expect(await screen.findByTestId("link-dialog")).toBeInTheDocument();
+      expect(h.link.mock.calls.at(-1)[0]).toMatchObject({
+        projectId: "p1",
+        projectName: "Support",
+      });
+    });
+
+    it.each([
+      ["building", "is being built. You can leave"],
+      ["needs_input", "waits for an answer from you"],
+      ["failed", "stopped, so it takes no sessions yet"],
+    ])("says where one that is %s stands, and opens it", async (status, said) => {
+      environments({ ...ENV, status, versioned: false });
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent(said);
+      click(panel, "Open environment");
+      expect(where()).toBe("/dashboard/simulate/environments/env-1");
+    });
+
+    it("says why where this installation runs none, and keeps the dataset", async () => {
+      h.runner = {
+        data: {
+          hostedRunnerReady: false,
+          hostedRunnerBlockers: [{ message: "Add a sandbox key." }],
+        },
+      };
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent("Not available here");
+      expect(panel).toHaveTextContent("Add a sandbox key.");
+      fireEvent.click(choice(panel, "Dataset"));
+      expect(
+        within(panel).getByRole("button", { name: "Build dataset" }),
+      ).toBeEnabled();
+    });
+
+    it("offers a retry when the environments can't be read", async () => {
+      const refetch = vi.fn();
+      h.linked.mockReturnValue({ isError: true, refetch });
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent(
+        "This project's environments couldn't be read.",
+      );
+      click(panel, /retry|try again/i);
+      expect(refetch).toHaveBeenCalled();
+    });
   });
 });
 
-describe("Simulate fix", () => {
-  // Where no environment can take the cases the drawer says so (above).
-  it("shows the goal and what goes, and hands the cases over", async () => {
-    const failing = "11111111-1111-4111-8111-111111111111";
-    h.sessions.mockReturnValue({
-      data: {
-        rows: [
-          { unit_id: failing, outcome: "unresolved" },
-          {
-            unit_id: "33333333-3333-4333-8333-333333333333",
-            outcome: "resolved",
-          },
-        ],
-      },
-      isLoading: false,
-    });
-    mount();
-    fireEvent.click(tile("Simulate fix"));
-    const panel = await drawer("Simulate fix");
-    expect(within(panel).getByTestId("goal-bullet")).toBeVisible();
-    expect(panel).toHaveTextContent("1 sessions from this topic");
-    expect(within(panel).queryByTestId("simulate-no-environment")).toBeNull();
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Choose environment" }),
-    );
-    await waitFor(() => expect(h.handoff).toHaveBeenCalled());
-    expect(h.handoff.mock.calls.at(-1)[0]).toMatchObject({
-      projectId: "p1",
-      kind: "session",
-      ids: [failing],
-    });
-  });
-});
-
-describe("Watch after release", () => {
+describe("Track", () => {
   it("saves a back-above alert at the goal and toasts the way to it", async () => {
     mount();
-    fireEvent.click(tile("Watch after release"));
-    const panel = await drawer("Watch after release");
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
       "Tell me when Refund status is back above 90%",
     );
     expect(panel).toHaveTextContent("Resolution, hourly");
     expect(within(panel).getByTestId("goal-bullet")).toBeVisible();
-    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     expect(h.save.mock.calls[0][0]).toEqual({
       body: {
@@ -794,28 +1038,86 @@ describe("Watch after release", () => {
     expect(options.variant).toBe("success");
   });
 
-  it("keeps a saved alert's recipients when it is changed", async () => {
+  it("says before saving that a rate has too few sessions to be judged", async () => {
+    // 14 a week: 28 in the fourteen days it looks back at most.
+    mount({ topic: { ...topic, sessions: 14, outcomes: { resolved: 4 } } });
+    expect(tile("Track")).toHaveTextContent("Too few sessions to judge yet");
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    expect(panel).toHaveTextContent(
+      "A rate needs 30 sessions within 14 days to be judged.",
+    );
+    // It may be saved: it speaks up once there are enough.
+    expect(
+      within(panel).getByRole("button", { name: "Save alert" }),
+    ).toBeEnabled();
+  });
+
+  it("says on how many days a small topic is judged", async () => {
+    mount({ topic: { ...topic, sessions: 35, outcomes: { resolved: 10 } } });
+    fireEvent.click(tile("Track"));
+    expect(await drawer("Track")).toHaveTextContent(
+      "Resolution, hourly, over the last 7 days",
+    );
+  });
+
+  it("keeps saying so once saved, as the check itself reads it", () => {
     h.alerts.mockReturnValue({
       data: {
         alerts: [
           {
             ...ON,
-            threshold: 0.85,
-            send_to: { slack: true, emails: ["ops@example.com"] },
+            threshold: 0.9,
+            level: { judged: false, units: 12, needed: 30, days: 14 },
           },
         ],
       },
     });
+    mount();
+    expect(tile("Track")).toHaveAttribute("data-step-done", "true");
+    expect(tile("Track")).toHaveTextContent("On · too few to judge yet");
+  });
+
+  it("is not taken for done, or changed, by another alert on the topic", async () => {
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          { id: "g", kind: "volume_jump", status: "on" },
+          { id: "l", kind: "measure_above", measure: "latency", status: "on" },
+        ],
+      },
+    });
+    mount({ alert: { id: "l", kind: "measure_above", measure: "latency" } });
+    expect(tile("Track")).toHaveAttribute("data-step-done", "false");
+    fireEvent.click(tile("Track"));
+    click(await drawer("Track"), "Save alert");
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0]).not.toHaveProperty("alertId");
+  });
+
+  it("keeps a saved alert's recipients when it is changed", async () => {
+    const saved = {
+      ...ON,
+      threshold: 0.85,
+      send_to: { slack: true, emails: ["ops@example.com"] },
+    };
+    h.alerts.mockReturnValue({ data: { alerts: [saved] } });
     mount({ alert: { ...ON, threshold: 0.85 } });
-    fireEvent.click(tile("Watch after release"));
+    fireEvent.click(tile("Track"));
     const view = await drawer("Alert: Refund status is back above 85%");
-    fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
-    const panel = await drawer("Watch after release");
+    // Its line is where the person set it, not the goal.
+    expect(
+      within(view).getByRole("img", {
+        name: "Resolution now 61%, alert at 85%",
+      }),
+    ).toBeVisible();
+    click(view, "Change alert");
+    const panel = await drawer("Track");
     // Where it goes now, not the person signed in.
     expect(within(panel).getByLabelText("Email recipient")).toHaveValue(
       "ops@example.com",
     );
-    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     const { alertId, body } = h.save.mock.calls[0][0];
     expect(alertId).toBe("a1");
@@ -826,18 +1128,34 @@ describe("Watch after release", () => {
     );
   });
 
+  it("says in the server's words why an alert wasn't saved", async () => {
+    h.save.mockRejectedValue({
+      response: { data: { message: "That webhook is not Slack's" } },
+    });
+    mount();
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    click(panel, "Save alert");
+    expect(
+      await within(panel).findByText(
+        "The alert wasn't saved: That webhook is not Slack's.",
+      ),
+    ).toBeVisible();
+  });
+
   it("opens by address when Alert me asks for it", async () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Ask for the alert" }));
-    expect(await drawer("Watch after release")).toBeVisible();
+    expect(await drawer("Track")).toBeVisible();
   });
 
-  it("opens the alert it made from the done step, with Undo", async () => {
+  it("opens the alert it made from the done step, leads to Alerts, and undoes it", async () => {
     mount({ alert: { ...ON, threshold: 0.85 } });
-    fireEvent.click(tile("Watch after release"));
+    fireEvent.click(tile("Track"));
     const view = await drawer("Alert: Refund status is back above 85%");
-    fireEvent.click(within(view).getByRole("button", { name: "Undo" }));
-    fireEvent.click(within(view).getByRole("button", { name: "Remove" }));
+    click(view, "Undo");
+    expect(view).toHaveTextContent("This removes it from Alerts.");
+    click(view, "Remove");
     await waitFor(() =>
       expect(h.remove).toHaveBeenCalledWith({
         alertId: "a1",
@@ -846,11 +1164,20 @@ describe("Watch after release", () => {
     );
   });
 
+  it("leads from the alert to Alerts", async () => {
+    mount({ alert: { ...ON, threshold: 0.85 } });
+    fireEvent.click(tile("Track"));
+    click(
+      await drawer("Alert: Refund status is back above 85%"),
+      "Open in Alerts",
+    );
+    expect(where()).toBe("/dashboard/alerts");
+  });
+
   it("watches the whole topic only, so not with filters on", () => {
-    mount({ window: { ...range, cohort: "c1", filters: [{ id: "f" }] } });
-    const watch = tile("Watch after release");
-    expect(watch).toHaveAttribute("aria-disabled", "true");
-    expect(watch).toHaveTextContent("Whole topic only");
+    mount({ window: { ...range, cohort: "c1", filters: [FILTER] } });
+    expect(tile("Track")).toHaveAttribute("aria-disabled", "true");
+    expect(tile("Track")).toHaveTextContent("Whole topic only");
   });
 
   // A falls-short topic's goal is fewer units a day, so its alert counts.
@@ -867,7 +1194,7 @@ describe("Watch after release", () => {
   it("saves a back-under alert from a falls-short topic's count goal", async () => {
     mount(short);
     fireEvent.click(screen.getByRole("button", { name: "goal 640 a day" }));
-    const panel = await drawer("Watch after release");
+    const panel = await drawer("Track");
     expect(panel).toHaveTextContent(
       "Tell me when Refund status is back under 640 sessions a day",
     );
@@ -876,7 +1203,7 @@ describe("Watch after release", () => {
     const field = within(panel).getByLabelText("Sessions a day back under");
     expect(field).toHaveValue(640);
     expect(panel).toHaveTextContent("1,268 a day now.");
-    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     expect(h.save.mock.calls[0][0].body).toMatchObject({
       lens: "short",
@@ -885,8 +1212,18 @@ describe("Watch after release", () => {
       measure: "topic_volume",
       threshold: 640,
     });
-    expect(lastToast()[0]).toBe(
-      "Alert saved: we will tell me@example.com when Refund status is back under 640 sessions a day.",
+  });
+
+  it("counts a falls-short topic too small for a goal as well", async () => {
+    // 70 a week and no goal from the server: a fifth fewer than now.
+    mount({
+      lens: "short",
+      goal: null,
+      topic: { ...topic, sessions: 70 },
+    });
+    fireEvent.click(tile("Track"));
+    expect(await drawer("Track")).toHaveTextContent(
+      "Tell me when Refund status is back under 8 sessions a day",
     );
   });
 
@@ -895,10 +1232,7 @@ describe("Watch after release", () => {
       ...short,
       alert: { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
     });
-    expect(tile("Watch after release")).toHaveAttribute(
-      "data-step-done",
-      "true",
-    );
+    expect(tile("Track")).toHaveAttribute("data-step-done", "true");
   });
 
   it("watches a topic doing well for a drop, though its goal is ahead", async () => {
@@ -907,38 +1241,16 @@ describe("Watch after release", () => {
       topic: { ...topic, outcomes: { resolved: 102, unresolved: 18 } },
       behind: false,
     });
-    fireEvent.click(tile("Watch after release"));
-    const panel = await drawer("Watch after release");
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
     expect(
       within(panel).getByLabelText("Resolution drops below (%)"),
     ).toHaveValue(80);
-    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    click(panel, "Save alert");
     await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
     expect(h.save.mock.calls[0][0].body).toMatchObject({
       kind: "measure_below",
       threshold: 0.8,
     });
-  });
-
-  it("watches a route's guard from its goal", async () => {
-    mount({
-      // Well served: 86% resolved.
-      topic: { ...topic, outcomes: { resolved: 103, unresolved: 17 } },
-      route: {
-        model: "claude-haiku-5-5",
-        cost: 0.02,
-        routed_cost: 0.008,
-        saving: 0.59,
-        resolution: 0.86,
-        model_units: 5394,
-        model_resolution: 0.86,
-        guard: 0.84,
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "goal $0.0080" }));
-    const panel = await drawer("Watch after release");
-    expect(
-      within(panel).getByLabelText("Resolution drops below (%)"),
-    ).toHaveValue(84);
   });
 });

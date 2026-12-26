@@ -5,7 +5,6 @@ import {
 } from "src/sections/common/commands/requestSnippets";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId, isTested } from "../measures";
-import { SIMULATE_CAP } from "../topic/loop/loopModel";
 
 // The time range's presets, as the hub's other tabs offer them. Today and
 // Yesterday are calendar days (UTC, as the daily counts are). Past 14D and
@@ -939,14 +938,6 @@ export function settledDays(series, today = utcToday()) {
  */
 export const readingsOf = (point, sessions) =>
   Number.isFinite(point?.readings) ? point.readings : sessions;
-
-/**
- * Simulate fix's hover: as many cases as the topic's simulate step replays
- * (`SIMULATE_CAP`), in the project's unit, so the card and the step it
- * opens give one number.
- */
-export const simulateTip = (units) =>
-  `Replays up to ${SIMULATE_CAP} of this topic's failing ${units?.many || "sessions"} in Simulate`;
 
 /**
  * A daily count series without today (UTC): today is still filling up, so

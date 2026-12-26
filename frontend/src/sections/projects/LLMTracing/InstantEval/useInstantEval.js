@@ -374,7 +374,8 @@ export function askError(error) {
  * handed over by id, and start the run. The view's date option and label
  * are kept with the run, so it can be asked again over a window moved to
  * now. With `topic` ({lens, topic_id}) the server reads every unit of the
- * topic in the window, a sample of them or all.
+ * topic in the window, a sample of them or all; with `reuseExisting` it
+ * hands back a run that just started with the same question instead.
  */
 export async function startAskRun({
   projectId,
@@ -392,6 +393,7 @@ export async function startAskRun({
   datePreset,
   label,
   origin,
+  reuseExisting = false,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -424,6 +426,9 @@ export async function startAskRun({
       // Where the question came from: the run's way back, its split by
       // version and what it checks.
       ...(origin ? { origin } : {}),
+      // On a topic: the run another tab just started with this question is
+      // handed back, so the topic is read (and charged) once.
+      ...(reuseExisting ? { reuse_existing: true } : {}),
     });
   } catch (error) {
     const known = askError(error);
@@ -434,7 +439,13 @@ export async function startAskRun({
   if (!started?.task_id) throw new Error("The run could not be started.");
   return {
     taskId: started.task_id,
-    questions: saved,
+    // A run handed back asks the evaluators its own start saved.
+    questions: started.reused
+      ? saved.map((item, i) => ({
+          ...item,
+          configId: started.config_ids?.[i] ?? item.configId,
+        }))
+      : saved,
     rows: started.rows_requested,
     population: started.population,
     isSample: Boolean(started.is_sample),

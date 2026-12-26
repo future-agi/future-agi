@@ -30,7 +30,6 @@ import {
   scopeParams,
   shownChange,
   shownChips,
-  simulateTip,
   smoothPath,
   splitOrder,
   splitTone,
@@ -801,15 +800,6 @@ describe("attention side cards", () => {
     // A window that ended before today keeps every day.
     expect(wholeDays(series, "2026-12-21")).toEqual(series);
     expect(wholeDays(null)).toEqual([]);
-  });
-
-  it("says Simulate fix replays as many cases as its step does", () => {
-    expect(simulateTip({ one: "run", many: "runs" })).toBe(
-      "Replays up to 50 of this topic's failing runs in Simulate",
-    );
-    expect(simulateTip(null)).toBe(
-      "Replays up to 50 of this topic's failing sessions in Simulate",
-    );
   });
 
   it("reads a new topic's last day and its days since it appeared", () => {

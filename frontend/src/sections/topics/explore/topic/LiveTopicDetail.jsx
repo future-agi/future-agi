@@ -770,9 +770,7 @@ function ScopedTopic({
   const loopSteps = useLoopSteps({
     projectId,
     route: data?.route ?? null,
-    unit: data?.unit || undefined,
     askDenied: denied,
-    canAsk: true,
   });
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
@@ -1628,7 +1626,6 @@ function ScopedTopic({
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}
-        onAsk={() => handoff(true)}
       />
     ),
     cause: !cohort && (

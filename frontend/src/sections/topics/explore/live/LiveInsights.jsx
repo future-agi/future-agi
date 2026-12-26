@@ -65,6 +65,7 @@ import {
 import { UNTESTED_CHANGE } from "../measures";
 import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
+import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import { useLiveRead } from "./liveApi";
 import {
@@ -83,7 +84,6 @@ import {
   featureRequest,
   filterRefusal,
   mayRetry,
-  simulateTip,
 } from "./liveModel";
 
 const row = {
