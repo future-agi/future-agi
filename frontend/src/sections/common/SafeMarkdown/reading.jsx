@@ -227,6 +227,8 @@ const READING_SX = {
     px: "6px",
     borderRadius: "4px",
     typography: "label_md",
+    // A button does not take over the letters around it.
+    fontFamily: "inherit",
     color: "text.secondary",
     "&:hover": { color: "text.primary", bgcolor: "action.hover" },
   },
