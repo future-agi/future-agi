@@ -48,8 +48,8 @@ type SharedStore interface {
 	// Renew extends owner's lease on the batch: held is false once the lease
 	// is gone. cancel reports a cancel request from any replica.
 	Renew(ctx context.Context, id, orgID, owner string, lease, ttl time.Duration) (held, cancel bool, err error)
-	// Load reads one batch with its results; found is false when there is
-	// none.
+	// Load reads one batch; found is false when there is none. A store that
+	// leaves the results out sets ResultsFrom.
 	Load(ctx context.Context, id string) (stored StoredBatch, found bool, err error)
 	// RequestCancel asks the batch's owner to cancel it.
 	RequestCancel(ctx context.Context, id string, ttl time.Duration) error
@@ -78,6 +78,9 @@ type StoredBatch struct {
 	Record []byte
 	// Results are the item results by index (Load only).
 	Results map[int][]byte
+	// ResultsFrom reads the results that Load left out in steps (see
+	// ReadResults); nil when Load read them.
+	ResultsFrom func(ctx context.Context, from, total int) (map[int][]byte, int, error)
 	// LeaseHeld reports that the owner still holds its lease.
 	LeaseHeld bool
 }
@@ -293,23 +296,50 @@ func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
 	}
 	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, ExpiresAt: rec.ExpiresAt, Results: make([]*Result, rec.Total), requestHash: rec.RequestHash, keyPrint: rec.KeyPrint, cancel: func() {}}
 	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
-	for i := range b.Results {
-		b.Results[i] = &Result{Index: i, Status: "pending"}
-		raw, ok := stored.Results[i]
-		if !ok {
-			continue
-		}
-		var r Result
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, fmt.Errorf("%w: a stored result does not decode: %w", ErrStateUnavailable, err)
-		}
-		r.Index = i
-		b.Results[i] = &r
+	if err := b.decodeResults(stored.Results); err != nil {
+		return nil, err
 	}
 	b.completed.Store(int32(rec.Counts.Completed))
 	b.failed.Store(int32(rec.Counts.Failed))
 	b.cancelled.Store(int32(rec.Counts.Cancelled))
 	return b, nil
+}
+
+// decodeResults sets b's results from the stored ones; an item without one is
+// pending.
+func (b *Batch) decodeResults(stored map[int][]byte) error {
+	for i := range b.Results {
+		b.Results[i] = &Result{Index: i, Status: "pending"}
+		raw, ok := stored[i]
+		if !ok {
+			continue
+		}
+		var r Result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return fmt.Errorf("%w: a stored result does not decode: %w", ErrStateUnavailable, err)
+		}
+		r.Index = i
+		b.Results[i] = &r
+	}
+	return nil
+}
+
+// tally counts b's items from their results.
+func (b *Batch) tally() {
+	var completed, failed, cancelled int32
+	for _, r := range b.Results {
+		switch r.Status {
+		case "success":
+			completed++
+		case "error":
+			failed++
+		case "cancelled":
+			cancelled++
+		}
+	}
+	b.completed.Store(completed)
+	b.failed.Store(failed)
+	b.cancelled.Store(cancelled)
 }
 
 // listRowOf is a stored batch's listing row, if keep accepts its org, read
@@ -348,8 +378,20 @@ func issuedBatchID(id string) bool {
 // replica reads it so (settledView); otherwise, and for another replica's
 // batch, from the shared store.
 func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
+	return p.GetForContext(context.Background(), batchID, orgID)
+}
+
+// GetForContext is GetFor for a caller that may leave: the read of the
+// results ends with ctx.
+func (p *Processor) GetForContext(ctx context.Context, batchID, orgID string) (*Batch, error) {
+	return p.get(ctx, batchID, orgID, true)
+}
+
+// get is GetForContext. Without results it reads the stored state alone, so it
+// never waits for a place among the large reads.
+func (p *Processor) get(ctx context.Context, batchID, orgID string, results bool) (*Batch, error) {
 	if p.replicated != nil {
-		b, err := p.Lookup(context.Background(), orgID, batchID)
+		b, err := p.lookup(ctx, orgID, batchID, results)
 		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
 			return b, err
 		}
@@ -370,16 +412,28 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 	} else if p.shared == nil {
 		return nil, ErrNotFound
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	loadCtx, cancel := context.WithTimeout(ctx, sharedStoreTimeout)
 	defer cancel()
-	stored, found, err := p.shared.Load(ctx, batchID)
+	stored, found, err := p.shared.Load(loadCtx, batchID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
 	if !found {
 		return nil, ErrNotFound
 	}
-	return sharedView(stored, orgID)
+	b, err := sharedView(stored, orgID)
+	if err != nil || !results || stored.ResultsFrom == nil || b.Status == "processing" {
+		return b, err
+	}
+	raw, err := readResults(ctx, &p.reads, orgID, b.Total, stored.ResultsFrom)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	if err := b.decodeResults(raw); err != nil {
+		return nil, err
+	}
+	b.tally() // the record may be older than the results
+	return b, nil
 }
 
 // CancelFor is CancelForOrg with GetFor's errors. A batch this replica runs
@@ -403,9 +457,9 @@ func (p *Processor) CancelFor(batchID, orgID string) (*Batch, error) {
 			return nil, ErrNotFound
 		}
 		p.stop(b, "cancelled", "")
-		return p.GetFor(batchID, orgID)
+		return p.get(context.Background(), batchID, orgID, false)
 	}
-	b, err := p.GetFor(batchID, orgID)
+	b, err := p.get(context.Background(), batchID, orgID, false)
 	if err != nil || b.GetStatus() != "processing" {
 		return b, err
 	}
@@ -432,7 +486,7 @@ func (p *Processor) awaitOwner(b *Batch, orgID string) (*Batch, error) {
 			return b, nil
 		case <-poll.C:
 		}
-		read, err := p.GetFor(b.ID, orgID)
+		read, err := p.get(context.Background(), b.ID, orgID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -455,14 +509,18 @@ func (p *Processor) ListFor(orgID string) ([]ListRow, error) {
 
 // GetForKey returns a batch only when key submitted it, in the key's org.
 // Batches belonging to another org or another key return ErrNotFound.
-func (p *Processor) GetForKey(batchID string, key auth.Identity) (*Batch, error) {
+func (p *Processor) GetForKey(ctx context.Context, batchID string, key auth.Identity) (*Batch, error) {
+	return p.getForKey(ctx, batchID, key, true)
+}
+
+func (p *Processor) getForKey(ctx context.Context, batchID string, key auth.Identity, results bool) (*Batch, error) {
 	if key.KeyID == "" {
 		return nil, ErrNotFound
 	}
-	b, err := p.GetFor(batchID, key.OrgID)
+	b, err := p.get(ctx, batchID, key.OrgID, results)
 	if key.OrgID == "" && errors.Is(err, ErrNotFound) {
 		// SubmitWithKeyAs owns the batch of a key with no org by the key's id.
-		b, err = p.GetFor(batchID, key.KeyID)
+		b, err = p.get(ctx, batchID, key.KeyID, results)
 	}
 	if err != nil {
 		return nil, err
@@ -494,7 +552,7 @@ func (p *Processor) CancelForKey(batchID string, key auth.Identity) (*Batch, err
 		// A batch in the replicated store (one submitted with an idempotency
 		// key) is cancelled there, as CancelFor does, once it is keyID's.
 		owner := keyOwner(orgID, keyID)
-		b, err := p.Lookup(context.Background(), owner, batchID)
+		b, err := p.lookup(context.Background(), owner, batchID, false)
 		switch {
 		case err == nil && !submittedBy(key, b.KeyID, b.keyPrint):
 			return nil, ErrNotFound
@@ -512,9 +570,9 @@ func (p *Processor) CancelForKey(batchID string, key auth.Identity) (*Batch, err
 			return nil, ErrNotFound
 		}
 		p.stop(b, "cancelled", "")
-		return p.GetForKey(batchID, key)
+		return p.getForKey(context.Background(), batchID, key, false)
 	}
-	b, err := p.GetForKey(batchID, key)
+	b, err := p.getForKey(context.Background(), batchID, key, false)
 	if err != nil || b.GetStatus() != "processing" {
 		return b, err
 	}

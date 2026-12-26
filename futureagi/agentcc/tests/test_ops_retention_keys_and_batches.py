@@ -22,6 +22,7 @@ from agentcc.models import (
     AgentccDelegatedGrant,
     AgentccOrgConfig,
     AgentccRequestLog,
+    AgentccSavedLogRetention,
 )
 from agentcc.services import (
     auth_bridge,
@@ -83,6 +84,9 @@ class TestRetentionOps:
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
         )
+        AgentccSavedLogRetention.objects.create(
+            organization=organization, request_log_days=7
+        )
         old_log = AgentccRequestLog.objects.create(
             organization=organization,
             request_id="req-ret-old",
@@ -114,6 +118,9 @@ class TestRetentionOps:
             version=1,
             is_active=True,
             privacy={"retention": {"request_log_days": 7}},
+        )
+        AgentccSavedLogRetention.objects.create(
+            organization=other_org, request_log_days=7
         )
         seen = []
 

@@ -49,7 +49,7 @@ func triggerReply(w http.ResponseWriter, status int, body any, err error) {
 		var e *ct.Error
 		known := map[string]int{
 			"trigger_unavailable": 503, "trigger_queue_full": 503, "trigger_not_found": 404, "trigger_not_available": 404,
-			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409,
+			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409, "delivery_not_kept": 409,
 			"invalid_body": 400, "event_unknown": 400, "filter_invalid": 400, "event_invalid": 400, "cursor_invalid": 400, "invalid_json": 400,
 			"body_too_large": 413, "content_encoding_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
 		}
@@ -238,7 +238,7 @@ func (s *Server) triggerVendorURL(v ct.Vendor) ct.Vendor {
 func (s *Server) registerConnectorTriggerRoutes(router *Router) {
 	router.Handle("POST", "/v1/connectors/triggers/{endpointId}", s.connectorTriggerIngress)
 	base := "/-/orgs/{orgId}/agents/{agentId}/triggers"
-	for _, route := range []struct{ method, suffix, action string }{{"GET", "", "list"}, {"POST", "", "create"}, {"GET", "/{id}", "get"}, {"PATCH", "/{id}", "patch"}, {"DELETE", "/{id}", "delete"}, {"GET", "/{id}/deliveries", "deliveries"}, {"POST", "/{id}/test", "test"}} {
+	for _, route := range []struct{ method, suffix, action string }{{"GET", "", "list"}, {"POST", "", "create"}, {"GET", "/{id}", "get"}, {"PATCH", "/{id}", "patch"}, {"DELETE", "/{id}", "delete"}, {"GET", "/{id}/deliveries", "deliveries"}, {"POST", "/{id}/deliveries/{deliveryId}/redrive", "redrive"}, {"POST", "/{id}/test", "test"}} {
 		router.Handle(route.method, base+route.suffix, s.connectorTriggerAdmin(route.action))
 	}
 	router.Handle("GET", "/-/orgs/{orgId}/connectors/{connectorId}/trigger-events", s.connectorTriggerAdmin("events"))
@@ -341,6 +341,22 @@ func (s *Server) connectorTriggerAdmin(action string) http.HandlerFunc {
 			}
 			var deliveryID string
 			deliveryID, err = service.Test(ctx, scope, id)
+			status, body = 202, map[string]string{"deliveryId": deliveryID}
+		case "redrive":
+			// The control plane says for whom it asks; nobody else can call this.
+			var request struct {
+				By string `json:"by"`
+			}
+			if text := strings.TrimSpace(string(raw)); text != "" {
+				d := json.NewDecoder(strings.NewReader(text))
+				d.DisallowUnknownFields()
+				if d.Decode(&request) != nil || d.More() {
+					triggerRefusal(w, 400, "invalid_body")
+					return
+				}
+			}
+			deliveryID := q.Get("deliveryId")
+			err = service.SendAgain(ctx, scope, id, deliveryID, request.By)
 			status, body = 202, map[string]string{"deliveryId": deliveryID}
 		}
 		triggerReply(w, status, body, err)

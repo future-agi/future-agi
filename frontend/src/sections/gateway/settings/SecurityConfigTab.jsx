@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -21,6 +21,7 @@ import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import GatewayLogStorage from "./GatewayLogStorage";
+import LogRetentionField from "./LogRetentionField";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -30,7 +31,7 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
-import { NOTHING_TYPED } from "./typedEntries";
+import { useTyped } from "./typedEntries";
 import { OPEN_IP_LIST_NOTE, isOpenIpList } from "./orgConfigSections";
 
 const CAPTURE_DISCLOSURE =
@@ -47,6 +48,9 @@ const SecurityConfigTab = ({
   gatewayConfigQuery = undefined,
   onFindGateway = undefined,
   logStorageRef = undefined,
+  savedPrivacy = undefined,
+  startsLogDeletion = false,
+  onStartsLogDeletionChange = undefined,
   // What is typed and not added yet (typedEntries.js), kept by the editor.
   typed: editorTyped = undefined,
   onTypedChange = undefined,
@@ -58,10 +62,7 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  const [ownTyped, setOwnTyped] = useState(NOTHING_TYPED);
-  const typed = editorTyped ?? ownTyped;
-  const type = (values) =>
-    (onTypedChange ?? setOwnTyped)({ ...typed, ...values });
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
   const newAllowIP = typed.allowIP ?? "";
   const newDenyIP = typed.denyIP ?? "";
   const newPatternName = typed.patternName ?? "";
@@ -477,41 +478,15 @@ const SecurityConfigTab = ({
           </Stack>
         )}
 
-        <Box sx={{ mt: 2 }}>
-          <TextField
-            size="small"
-            type="number"
-            label="Request log retention (days)"
-            value={
-              privacyConfig.retention?.request_log_days ??
-              privacyConfig.retention?.requestLogDays ??
-              ""
-            }
-            disabled={!canEdit}
-            inputProps={{ min: 1, max: 36500 }}
-            InputLabelProps={{ shrink: true }}
-            helperText="Keep forever by default; must cover your longest budget period."
-            onChange={(event) => {
-              if (!canEdit) return;
-              const raw = event.target.value;
-              const nextRetention = { ...(privacyConfig.retention || {}) };
-              delete nextRetention.requestLogDays;
-              if (raw === "") {
-                nextRetention.request_log_days = null;
-              } else {
-                const parsed = Number(raw);
-                if (!Number.isFinite(parsed)) return;
-                nextRetention.request_log_days = parsed;
-              }
-              onPrivacyChange({
-                ...privacyConfig,
-                retention: nextRetention,
-              });
-            }}
-            // Width on the box, so the helper runs its full length.
-            sx={{ "& .MuiInputBase-root": { width: 260 } }}
-          />
-        </Box>
+        <LogRetentionField
+          privacy={privacyConfig}
+          savedPrivacy={savedPrivacy}
+          state={gatewayConfigQuery?.data?.log_retention}
+          canEdit={canEdit}
+          starts={startsLogDeletion}
+          onChange={onPrivacyChange}
+          onStartsChange={onStartsLogDeletionChange}
+        />
       </Box>
 
       {/* ===== TOOL POLICY ===== */}

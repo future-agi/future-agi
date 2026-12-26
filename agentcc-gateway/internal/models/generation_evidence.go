@@ -50,3 +50,23 @@ type ProviderBillingEvidence struct {
 	Generation GenerationEvidence
 	Usage      *Usage
 }
+
+// WithUsage is e with what the provider tells that the call used until it failed. Without
+// a single count the call stays one whose use is not known.
+func (e *APIError) WithUsage(id string, usage *Usage) *APIError {
+	if usage.HasPromptTokens() || usage.HasCompletionTokens() {
+		e.BillingEvidence = &ProviderBillingEvidence{Generation: GenerationEvidence{ID: id}, Usage: usage}
+	}
+	return e
+}
+
+// CarriesAnswer reports whether the chunk holds a part of the answer: text, or a part of
+// a call.
+func (c StreamChunk) CarriesAnswer() bool {
+	for _, choice := range c.Choices {
+		if text := choice.Delta.Content; text != nil && *text != "" || choice.Delta.CallBytes() > 0 {
+			return true
+		}
+	}
+	return false
+}

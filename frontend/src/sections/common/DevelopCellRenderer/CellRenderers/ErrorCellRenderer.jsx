@@ -28,6 +28,9 @@ import {
   SELF_HOST_USAGE_LIMIT_MESSAGE,
 } from "src/constants/usageCopy";
 
+// What these two need is on the Billing page: the budgets, the open invoices.
+const HELPED_ON_BILLING = new Set(["BUDGET_PAUSED", "PAYMENT_REQUIRED"]);
+
 // Error codes emitted by backend's usage pre-check (see CheckResult.error_code).
 const USAGE_LIMIT_CTA = {
   FREE_TIER_LIMIT: "Upgrade for more usage",
@@ -35,7 +38,7 @@ const USAGE_LIMIT_CTA = {
   ENTITLEMENT_LIMIT: "Upgrade to increase limits",
   ENTITLEMENT_DENIED: "Upgrade plan to unlock",
   BUDGET_PAUSED: "Increase budget to resume",
-  PAYMENT_REQUIRED: "Add payment method to continue",
+  PAYMENT_REQUIRED: "Pay the invoice to continue",
   ACCOUNT_SUSPENDED: "Clear dues to reactivate",
   LICENSE_EXPIRED: "Renew license to continue",
   LICENSE_FEATURE_DENIED: "Contact sales to unlock",
@@ -118,12 +121,16 @@ const ErrorCellRendererBody = ({
     valueInfos?.reason ||
     (typeof cellData?.value === "string" ? cellData.value : "Limit reached");
 
+  const helpedOnBilling = HELPED_ON_BILLING.has(errorCode);
+  const cloudButtonText = helpedOnBilling ? "Open billing" : "Upgrade";
+  const buttonText = isCloud ? cloudButtonText : OPEN_SETTINGS_LABEL;
+
   const handleUpgrade = (e) => {
     e.stopPropagation();
     navigate(
       !isCloud
         ? paths.dashboard.settings.root
-        : errorCode === "BUDGET_PAUSED"
+        : helpedOnBilling
           ? paths.dashboard.settings.billing
           : paths.dashboard.settings.pricing,
     );
@@ -172,7 +179,7 @@ const ErrorCellRendererBody = ({
               },
             }}
           >
-            {isCloud ? "Upgrade" : OPEN_SETTINGS_LABEL}
+            {buttonText}
           </Button>
         </Box>
       </CustomTooltip>

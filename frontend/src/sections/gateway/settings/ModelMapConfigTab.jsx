@@ -1,6 +1,6 @@
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React, { useEffect } from "react";
 import {
   Box,
   Stack,
@@ -12,20 +12,29 @@ import {
   Chip,
   Button,
   IconButton,
-  Autocomplete,
   MenuItem,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { FIELD_ROW_KEEP, fieldRowSx } from "../components/frame/fieldRow";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
+import ModelNameField from "./ModelNameField";
+import { useTyped } from "./typedEntries";
 
-const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
+const ModelMapConfigTab = ({
+  modelMap,
+  onChange,
+  gatewayId,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const map = modelMap || {};
-  const [newModelName, setNewModelName] = useState("");
-  const [newProviderId, setNewProviderId] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newModelName = typed.mapModel ?? "";
+  const newProviderId = typed.mapProvider ?? "";
   const providerQuery = useProviderHealth(gatewayId);
   const providers = Array.isArray(providerQuery.data?.providers)
     ? providerQuery.data.providers
@@ -35,6 +44,13 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
   const selectedProvider = providers.find(
     (provider) => provider.id === newProviderId,
   );
+  // A chosen provider that is no longer offered must not be saved unseen.
+  const providerGone =
+    Boolean(newProviderId && providerQuery.data) &&
+    (!selectedProvider || selectedProvider.pushed === false);
+  useEffect(() => {
+    if (providerGone) type({ mapProvider: "" });
+  });
   const canAdd = Boolean(
     gatewayId &&
       newModelName.trim() &&
@@ -52,8 +68,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
     const provider = newProviderId.trim();
     if (!canAdd) return;
     onChange({ ...map, [model]: provider });
-    setNewModelName("");
-    setNewProviderId("");
+    type({ mapModel: "", mapProvider: "" });
   };
 
   const removeMapping = (modelName) => {
@@ -157,31 +172,16 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
           alignItems={{ xs: "stretch", sm: "center" }}
           sx={(theme) => ({ [theme.breakpoints.up("sm")]: fieldRowSx })}
         >
-          <Autocomplete
+          <ModelNameField
             className={FIELD_ROW_KEEP}
-            freeSolo
             options={availableModels.filter((m) => !map[m])}
-            inputValue={newModelName}
-            onInputChange={(_, val) => setNewModelName(val)}
-            onChange={(_, val) => {
-              if (val) {
-                setNewModelName(val);
-              }
+            value={newModelName}
+            onChange={(mapModel) => type({ mapModel })}
+            onEnter={addMapping}
+            fieldProps={{
+              label: "Model name",
+              placeholder: "Model name (e.g. gpt-5-mini)",
             }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                size="small"
-                label="Model name"
-                placeholder="Model name (e.g. gpt-5-mini)"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addMapping();
-                  }
-                }}
-              />
-            )}
             sx={{ width: 220 }}
           />
           <Icon icon="solar:arrow-right-linear" width={14} />
@@ -196,9 +196,10 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
               providerQuery.isLoading ||
               providers.length === 0
             }
-            onChange={(e) => setNewProviderId(e.target.value)}
+            onChange={(e) => type({ mapProvider: e.target.value })}
             sx={{ minWidth: 220, flex: 1 }}
           >
+            <MenuItem value="">None</MenuItem>
             {providers.map((provider) => (
               <MenuItem
                 key={provider.id}
