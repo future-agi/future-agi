@@ -244,11 +244,11 @@ func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *mode
 	if st.pol.maxCallMicros < 0 || isManaged(rc) {
 		return nil
 	}
-	return p.fitFor(rc, st, e, modelOf(rc))
+	return p.fitFor(rc, st, e, rc.Provider, modelOf(rc))
 }
 
-// fitFor is fit for an attempt that is sent to model.
-func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, model string) *models.APIError {
+// fitFor is fit for an attempt that is sent to model at provider.
+func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, provider, model string) *models.APIError {
 	capMicros := st.pol.maxCallMicros
 	if !e.priced {
 		if st.pol.allowUnpriced {
@@ -263,7 +263,7 @@ func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, mo
 		}
 		return nil
 	}
-	if out, micros, ok := clampOutput(rc.Request, e, capMicros); ok {
+	if out, micros, ok := clampOutput(rc.FirstForm(provider, model), e, capMicros); ok {
 		sendMaxTokens(rc, out)
 		rc.SetResponseHeader(HeaderMaxTokensClamped, strconv.Itoa(out))
 		e.micros = micros
@@ -310,7 +310,7 @@ func (p *Plugin) HoldAttempt(_ context.Context, rc *models.RequestContext, kind 
 // fitAttempt is fitFor for an attempt that CapAttempt has checked.
 func (p *Plugin) fitAttempt(rc *models.RequestContext, st *runState, est *estimate, kind models.AttemptKind, provider, model string) *models.APIError {
 	m, req := rc.Billing.Maximum, rc.Request
-	before, refusal := billing.OutputCap(req, 0), p.fitFor(rc, st, est, model)
+	before, refusal := billing.OutputCap(req, 0), p.fitFor(rc, st, est, provider, model)
 	call := *m
 	if refusal == nil && billing.OutputCap(req, 0) != before {
 		// CapAttempt again, from the lower limit: the attempt can cost less now.
@@ -346,7 +346,7 @@ func (e *estimate) lowerTokensFit(rc *models.RequestContext, capMicros int64) bo
 		return true
 	}
 	one := 1
-	probe := *rc.Request
+	probe := *rc.FirstForm(rc.Provider, modelOf(rc))
 	probe.MaxTokens, probe.MaxCompletionTokens = &one, nil
 	card := func(string, string, string) (models.PriceCard, bool) { return e.card, true }
 	least := admission.WorstCaseOf(rc, &probe, rc.Provider, modelOf(rc), card, e.markupBps, e.maxOut)

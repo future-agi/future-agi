@@ -256,7 +256,7 @@ func TestAnswerSchemaGoesToAModelThatIsListedUnderItsProvider(t *testing.T) {
 		req := &models.ChatCompletionRequest{Model: "vendor/new-model", TranslatedFrom: "anthropic", ResponseFormat: &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"object"}}`)}}
 		rc := models.AcquireRequestContext()
 		rc.Model, rc.Provider, rc.Request = req.Model, provider, req
-		if sent := (&Handlers{modelDB: db}).takesSchema(rc, nil, req); sent != want {
+		if sent := (&Handlers{modelDB: db}).takesSchema(rc, hopOf(rc), nil, req); sent != want {
 			t.Errorf("%s: sent = %v, want %v", provider, sent, want)
 		}
 		rc.Release()

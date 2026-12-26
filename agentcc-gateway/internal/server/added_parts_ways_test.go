@@ -369,15 +369,15 @@ func TestWhatIsRememberedOfATimeOut(t *testing.T) {
 	forms := func(within, took time.Duration) attemptForms {
 		return attemptForms{asked: first, schema: true, within: within, started: time.Now().Add(-took)}
 	}
-	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond))
+	h.tookTooLong(forms(30*time.Millisecond, 30*time.Millisecond), schemaKept)
 	if !h.schemas.refused(first, 29*time.Millisecond) || h.schemas.refused(first, time.Minute) {
 		t.Error("one caller's limit of 30 ms decides for the others, or not for itself")
 	}
-	h.tookTooLong(forms(time.Minute, time.Minute))
+	h.tookTooLong(forms(time.Minute, time.Minute), schemaKept)
 	if !h.schemas.refused(first, 61*time.Second) || h.schemas.refused(first, 10*time.Minute) {
 		t.Error("a minute without an answer")
 	}
-	h.tookTooLong(forms(10*time.Minute, 30*time.Second)) // the provider's own limit
+	h.tookTooLong(forms(10*time.Minute, 30*time.Second), schemaKept) // the provider's own limit
 	if !h.schemas.refused(first, unlimited) {
 		t.Error("a provider that gives up by itself after 30 seconds is asked again")
 	}
