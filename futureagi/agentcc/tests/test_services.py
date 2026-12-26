@@ -333,6 +333,7 @@ class TestGatewayClient:
             created_at=None,
             expires_at=None,
             organization_id="org-1",
+            workspace_id="ws-1",
             user_id="user-1",
             previous_key_hash="",
             previous_key_expires_at=None,
