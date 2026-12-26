@@ -109,8 +109,9 @@ def _unicode_class(pattern: str, i: int) -> int:
         )
     if wanted in REFUSED_CLASSES:
         raise _Mistake(
-            "pattern names a script that the gateway cannot read by its name. "
-            "Write its characters as a range, such as [\\x{103A0}-\\x{103D5}]"
+            f"pattern names the script {name.removeprefix('^')[:40]}, which the gateway "
+            "cannot read by its name. Write its characters as a range. For Old_Persian "
+            "that is [\\x{103A0}-\\x{103D5}]"
         )
     return end + 1
 

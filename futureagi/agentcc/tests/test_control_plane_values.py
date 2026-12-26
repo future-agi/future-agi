@@ -656,6 +656,46 @@ def test_a_stored_pattern_that_cannot_compile_stays_and_is_named(
     assert "repeats a repetition, together more than 1000 times" in note
 
 
+@pytest.mark.parametrize("route", [UPDATE_CONFIG, ORG_CONFIGS])
+@pytest.mark.parametrize("beside", [{"rules": []}, {}])
+def test_a_policy_in_the_settings_is_judged_only_where_a_push_takes_it_along(
+    auth_client, user, key, route, beside
+):
+    _store(user)
+    patterns = ("night", r"\p{Old_Persian}")
+    policy = _inline(_input_validation("deny_patterns", *patterns, enabled=True))
+    policy["key_policies"][0]["key_ids"] = ["gk-1"]
+    answer = auth_client.post(
+        route, {"guardrails": {**beside, **policy}}, format="json"
+    )
+    if beside:
+        assert answer.status_code == 200, answer.json()
+    else:
+        _refused(answer, "cannot run in a policy on a key", "the script Old_Persian")
+
+
+def test_a_blocklist_on_a_key_is_refused_for_a_pattern_that_stops_it(
+    auth_client, user, key
+):
+    _store(user)
+    check = {"name": "keyword-blocklist", "action": "block"}
+    for pattern in (HARD, r"\p{Linear_B}"):
+        check["config"] = {"patterns": ["night", pattern]}
+        answer = PATTERN_SAVES["key policy"](auth_client, check, key)
+        _refused(answer, "cannot run in a policy on a key", "patterns[1] cannot run")
+
+
+def test_a_policy_goes_back_to_a_key_with_its_own_pattern(auth_client, user, key):
+    _store(user)
+    check = {**_input_validation("deny_patterns", "night", HARD), "enabled": True}
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization, name="moved", scope="global", checks=[check]
+    )
+    back = {"scope": "key", "applied_keys": [str(key.id)], "checks": [check]}
+    answer = auth_client.patch(f"{POLICIES}{policy.pk}/", back, format="json")
+    assert answer.status_code == 200, answer.json()
+
+
 def test_on_a_key_a_good_pattern_beside_a_bad_one_does_not_work_either(
     auth_client, user, key
 ):

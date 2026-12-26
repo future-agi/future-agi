@@ -71,8 +71,8 @@ them. Once the baseline is pinned, the default policy holds any new tool or
 changed definition (such as a changed description or schema) for an Owner or
 Admin to review.
 
-In **AI Gateway > Providers, tools and keys > MCP tools > Tool revisions**,
-look under **Accepted pins** to see which revision is pinned for each tool.
+In **Connectors & MCP > Security & approvals > Tool trust**, look under
+**Accepted pins** to see which revision is pinned for each tool.
 **Reviewed definitions** shows accepted definitions when available. Under
 **Pending review**, compare a proposed definition and approve or reject it.
 

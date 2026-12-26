@@ -280,6 +280,17 @@ def test_a_name_that_is_not_one_tool_of_the_organization_is_not_sent(
     assert not recorded(user.organization).exists()
 
 
+def test_two_tools_of_one_server_cannot_be_told_apart_by_its_name(
+    auth_client, config, gateway
+):
+    twice = {"name": "docs__read_page", "server_id": "docs"}
+    gateway.tools = {"tools": [twice, {**twice}]}
+    body = refused(run(auth_client, "docs__read_page"), 409, "mcp_tool_ambiguous")
+    assert "The server has to give one of them another name." in body["message"]
+    assert "Rename one of the MCP servers" not in body["message"]
+    assert gateway.runs == []
+
+
 def test_a_connectors_tool_runs_through_its_own_virtual_server(
     auth_client, config, gateway
 ):
@@ -418,7 +429,12 @@ def test_an_unknown_outcome_is_not_a_failure_and_is_sent_once(
         ("members", "{where} doesn't have this tool's server"),
         ("tools", "{where} leaves this tool out"),
         ("hidden", "through the API, as hidden in the virtual server's overrides"),
-        ("renamed", "{where} gives this tool another name"),
+        ("own_name", "{where} gives this tool another name"),
+        ("name_given", "{where} gives this tool's name to another tool"),
+        # Of an older gateway, which says it for flat names and an account too, and a
+        # reason that only a newer one knows.
+        ("renamed", "{where} doesn't serve this tool under this name"),
+        ("of_a_newer_gateway", "{where} doesn't serve this tool under this name"),
         ("name_taken", "a name that another tool has, or that the gateway keeps"),
         ("flat_names", "It can run here once Tool names is set to Prefixed"),
         ("account", "{where} has this tool's server only under an account"),
@@ -459,7 +475,10 @@ def test_a_tool_that_is_held_for_review_names_the_page_where_it_is_accepted(
         "error": "secret-detail",
     }
     body = refused(run(auth_client), 409, "mcp_tool_not_served")
-    assert "Gateway > MCP > Tool revisions" in body["message"]
+    page = "Connectors & MCP > Security & approvals > Tool trust"
+    assert f"An Owner or Admin can accept it in {page}." in body["message"]
+    # Also true of a tool that nobody ever accepted.
+    assert "no admin has accepted it as it is now" in body["message"]
     # An older gateway does not say which of the two it is.
     del gateway.run["rule"]
     body = refused(run(auth_client), 409, "mcp_run_refused")

@@ -285,6 +285,10 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
   ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
   under `refused_classes`). They are named, too. Write their characters as a range.
+- `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
+  read the same way. The gateway passes over a pattern that it cannot read, and the
+  answer names it now. MCP security has patterns and limits of its own, so it is always
+  saved.
 - In a policy on a key one such pattern stops the whole check, and calls with the key are
   refused while the policy is enforced and the check blocks, unless guardrails fail
   open. The note says so, and a new pattern of this kind is refused there.
@@ -296,6 +300,11 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   checked before. Nothing about it changes.
 - For a policy on a key only what stands in a policy on a key counts as stored. Elsewhere
   the rest of a check with such a pattern works, and there it would stop every call.
+- Saves that were accepted before and get status 400 now: a new organization-wide check
+  whose only pattern is one of the 46 names, and a policy on a key that a program deletes
+  and makes again with such a pattern, also one that only warns or monitors. A policy that
+  goes back to a key takes its own patterns along, and one inside the settings is refused
+  only where the gateway gets it.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
   call, that the rest works, or that it may let through or block other calls than you
@@ -518,13 +527,17 @@ server's details. **What to do:** nothing.
   another tool has its name. It is said for the tools of a connector as well, about the
   connector's own virtual server.
 - A tool that is held for review said "The gateway refused this call (tool_quarantined)".
-  The answer names Gateway > MCP > Tool revisions now, where it is accepted.
+  The answer names Connectors & MCP > Security & approvals > Tool trust now, where it is
+  accepted.
 - When the virtual server gave the name of the chosen tool to another tool, that one ran
-  in its place. Nothing runs then, and the answer says that the chosen tool has another
-  name.
+  in its place. Nothing runs then, and the answer says who has the name.
+- Two tools of one server whose names are the same for the gateway were answered with
+  "Rename one of the MCP servers". The answer says now that the server has to give one of
+  them another name.
 - What is set through the API alone, and what the pages can change, is told apart.
-- Such a tool does not run, as before. What agents and other MCP clients are answered
-  has not changed.
+- Such a tool does not run, as before. Agents and other MCP clients get the same answers,
+  but for a tool that no admin ever accepted: it no longer says that the server added it
+  after the others were accepted.
 
 Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
 `TestAdminTryToolRunsNoOtherTool`,
