@@ -4517,6 +4517,17 @@ Proof: `TestAccountPoolCooldownIsOnlyForTheAccountsOwnFailure`,
 `TestCallerDeadlineOnRequestStoresDoesNotOpenTheSharedBreaker`,
 `TestHungRedisOpensTheBreakerForRequestStores`.
 
+### Rerank calls count the search units that the provider bills
+
+A provider counts a long document as several, and says in its answer how many search
+units it billed. The gateway did not read that and counted one unit for up to 100
+documents. It counts the billed units now. Without them it counts as before.
+
+Proof: `TestImageSpeechTranscriptionRerankCost`.
+
+**Who notices:** callers of rerank models with long documents: the recorded cost, and the
+charge on managed credits, can rise to what the provider bills. **What to do:** nothing.
+
 ### Streams on `/v1/completions` that end early are counted as on chat
 
 - A stream on `/v1/completions` that ends before the provider has sent its usage
