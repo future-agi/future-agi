@@ -64,6 +64,8 @@ export const LoopStep = forwardRef(function LoopStep(
           py: 1,
           borderRadius: 1,
           textAlign: "left",
+          // A button brings the browser's own font along.
+          fontFamily: "inherit",
           cursor: unavailable ? "default" : "pointer",
           outline: flash ? "2px solid" : "none",
           outlineColor: "primary.main",
