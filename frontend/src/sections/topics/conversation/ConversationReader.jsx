@@ -916,8 +916,27 @@ Gone.propTypes = { message: PropTypes.string, one: PropTypes.string };
 
 // ---- The reader ----
 
-/** Whether a tooltip of the reader is open: Escape closes that first. */
-const tipOpen = () => Boolean(document.querySelector(".MuiTooltip-popper"));
+/** Whether a tooltip stands open because the keyboard is on what it belongs
+ * to: Escape closes that first. One the mouse opened is nothing one has to
+ * leave: it goes with whatever Escape closes. */
+const tipOfFocus = () => {
+  const el = document.activeElement;
+  return (
+    Boolean(el?.closest(".reader")) &&
+    Boolean(document.querySelector(".MuiTooltip-popper")) &&
+    el.matches("button, a, span[tabindex]") &&
+    el.matches(":focus-visible")
+  );
+};
+// A tooltip listens for Escape on the document, which a key taken for
+// something else, or by the dialog, never reaches: it is told by itself.
+let telling = false;
+const closeTips = () => {
+  if (!document.querySelector(".MuiTooltip-popper")) return;
+  telling = true;
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  telling = false;
+};
 const typing = (el) =>
   /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName) || el?.isContentEditable;
 
@@ -1045,6 +1064,7 @@ export default function ConversationReader({
   // The keys, for as long as the drawer is in front. They are taken before
   // the drawer sees them: Escape closes what lies over the words first.
   const onKey = (event) => {
+    if (telling) return;
     const { target } = event;
     const inside = root.current?.contains(target);
     if (!inside && target !== document.body && !target.contains?.(root.current))
@@ -1066,12 +1086,16 @@ export default function ConversationReader({
         // Back to the conversation the list was opened from; Enter or a
         // click takes the one in sight.
         take();
+        closeTips();
         closeList({ back: true, undo: true });
-      } else if (tipOpen()) {
-        event.stopPropagation();
-        document.activeElement?.blur?.();
-        body.current?.focusWords();
-      } else if (body.current?.escape()) take();
+      } else if (tipOfFocus()) {
+        // The focus stays on its line.
+        take();
+        closeTips();
+      } else if (body.current?.escape()) {
+        take();
+        closeTips();
+      }
       return;
     }
     if (key === "j" || key === "k") {

@@ -1,5 +1,12 @@
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -481,6 +488,41 @@ describe("the keyboard", () => {
     key("Escape", words());
     document.removeEventListener("keydown", seen);
     expect(seen).toHaveBeenCalled();
+  });
+
+  it("leaves Escape to the drawer while the mouse rests on a tooltip", async () => {
+    mount(refund());
+    const close = screen.getByRole("button", { name: "Close (Esc)" });
+    fireEvent.mouseOver(close);
+    expect(await screen.findByRole("tooltip")).toBeVisible();
+    const seen = vi.fn();
+    document.addEventListener("keydown", seen);
+    key("Escape", words());
+    document.removeEventListener("keydown", seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the tooltip of the line the keyboard is on, and stays there", async () => {
+    mount(refund());
+    // What a person sees of the focus, which this page has no way to know.
+    const { matches } = Element.prototype;
+    const spy = vi.spyOn(Element.prototype, "matches");
+    spy.mockImplementation(function seenFocus(selector) {
+      return selector === ":focus-visible"
+        ? this === document.activeElement
+        : matches.call(this, selector);
+    });
+    try {
+      const next = screen.getByRole("button", { name: "Copy link" });
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => next.focus());
+      expect(await screen.findByRole("tooltip")).toBeVisible();
+      key("Escape", next);
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+      expect(next).toHaveFocus();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("gives the focus back to the words after a press of the mouse, not of a key", () => {
