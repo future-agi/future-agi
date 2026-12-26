@@ -1356,8 +1356,11 @@ export default function ModelTryIt({
                 </Button>
               </>
             )}
+            {/* Two buttons, not one that changes its type: a click on Stop would
+                end as a click on Stream live and send the request again. */}
             {isRunning ? (
               <Button
+                key="stop"
                 type="button"
                 size="small"
                 variant="outlined"
@@ -1369,6 +1372,7 @@ export default function ModelTryIt({
               </Button>
             ) : (
               <Button
+                key="run"
                 type="submit"
                 size="small"
                 variant="contained"

@@ -1,7 +1,8 @@
-"""Tests for CODE_EXECUTOR_API_TOKEN auto-fill in deploy/setup.sh on existing env files."""
+"""Tests for the CODE_EXECUTOR_API_TOKEN and GATEWAY_POOL_MASTER_KEY auto-fill in deploy/setup.sh on existing env files."""
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 import subprocess
@@ -69,7 +70,20 @@ class SetupExecutorTokenTests(unittest.TestCase):
     def test_existing_env_with_operator_executor_token_stays_unchanged(self):
         pepper = "operator-pepper-" + "a" * 32
         token = "operator-executor-token-" + "b" * 24
-        initial = f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={pepper}\nCODE_EXECUTOR_API_TOKEN={token}\n"
+        initial = f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={pepper}\nCODE_EXECUTOR_API_TOKEN={token}\nGATEWAY_POOL_MASTER_KEY=operator-pool-key\n"
         result, after = self._run_setup(initial)
         self.assertIn("Keeping existing", result.stdout + result.stderr)
         self.assertEqual(after, initial)
+
+    def test_existing_env_missing_gateway_pool_key_gets_one_that_stays(self):
+        retained = f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={'p' * 40}\nCODE_EXECUTOR_API_TOKEN={'t' * 40}\n"
+        for empty in ("", "GATEWAY_POOL_MASTER_KEY=\n"):
+            result, after = self._run_setup(retained + empty)
+            said = result.stdout + result.stderr
+            self.assertIn("Added the missing GATEWAY_POOL_MASTER_KEY", said)
+            self.assertTrue(after.startswith(retained + empty), after)
+            key = re.search(r'^GATEWAY_POOL_MASTER_KEY="([^"]+)"$', after, re.MULTILINE)
+            self.assertIsNotNone(key, after)
+            self.assertEqual(len(base64.urlsafe_b64decode(key.group(1))), 32)
+            self.assertNotIn(key.group(1), said)
+            self.assertEqual(self._run_setup(after)[1], after)

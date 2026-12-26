@@ -74,7 +74,8 @@ elif args[:2] == ["compose", "config"]:
     entry = re.compile(r"(?:export )?(\\w+)(?:=|: )(.*)")
     said = dict(m.groups() for m in map(entry.match, open(".env")) if m)
     def setting(name, default=""):
-        value = said.get(name, "").split(" #")[0].strip()
+        value = said.get(name, "").strip()
+        value = value if value[:1] == '"' else value.split(" #")[0].strip()
         # It fills in variables of .env, not those of a value from the shell.
         if value[:1] == '"':
             value = value[1:-1].replace("\\\\\\\\", "\\\\")
@@ -517,13 +518,19 @@ class WithOmegaTests(unittest.TestCase):
             ("DB_PASSWORD=hunter-22", "invalid hostPort: (the value of DB_PASSWORD)"),
             ("export DB_PASSWORD='hunter-22' # old", "(the value of DB_PASSWORD)"),
             ("MINE=hunter-22-hunter-22", "invalid hostPort: (the value of MINE)"),
-            ("WEB_PORT=http", "invalid hostPort (its value is not shown here)"),
+            (
+                "WEB_PORT=http",
+                "invalid hostPort (its value is not shown here, "
+                "`docker compose config --quiet` shows it)",
+            ),
+            ('DB_PASSWORD="hunter #two"', "(the value of DB_PASSWORD)"),
             ('DB_PASSWORD="hunter  two"', "(the value of DB_PASSWORD)"),
             ('DB_PASSWORD="hunter\\\\two"', "(the value of DB_PASSWORD)"),
             ("DB_PASSWORD: hunter-22", "(the value of DB_PASSWORD)"),
             # Only a piece of it, and one that only the shell has.
-            ("DB_PASSWORD=aa:hunter:bb", "IP address (its value is not shown here)"),
+            ("DB_PASSWORD=aa:hunter:bb", "IP address (its value is not shown here"),
             ("export SHELL_TOKEN=", "(the value of SHELL_TOKEN)"),
+            ("export SHELL_NAME=", "invalid hostPort: (the value of SHELL_NAME)"),
         ):
             with self.subTest(line=line):
                 name = re.split("[=:]", line.removeprefix("export "))[0]
@@ -531,7 +538,9 @@ class WithOmegaTests(unittest.TestCase):
                 override.write_text(f"# {kind} ${{{name}}}\n")
                 self.env_file.write_text(f"{line}\n")
                 before = set(self.checkout.glob("install-*.log"))
-                shell = {} if not line.startswith("export") else {name: "hunter-22"}
+                # A long value is hidden whatever its setting is called.
+                value = "hunter-22-hunter-22" if name == "SHELL_NAME" else "hunter-22"
+                shell = {name: value} if line.startswith("export") else {}
                 result = self.install(
                     "--no-up", images=(EE_IMAGE, CONSOLE_IMAGE), shell=shell
                 )
@@ -629,6 +638,16 @@ class WithOmegaTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, self.output)
                 self.assertIn("not an RSA private key without a password", self.output)
                 self.assertEqual(self.env_file.read_text(), made.stdout)
+
+    def test_an_openssl_that_cannot_answer_does_not_stop_the_run(self) -> None:
+        images = (EE_IMAGE, CONSOLE_IMAGE)
+        self.assertEqual(self.install("--no-up", images=images).returncode, 0)
+        (self.shims / "openssl").write_text("#!/bin/sh\nexit 127\n")
+        (self.shims / "openssl").chmod(0o700)
+        result = self.install("--no-up", images=images)
+        self.assertEqual(result.returncode, 0, self.output)
+        self.assertIn("so the installer cannot check the key", self.output)
+        self.assertNotIn("not an RSA private key", self.output)
 
     def test_a_key_file_with_escaped_signs_goes_on(self) -> None:
         script = "services/omega-gateway/scripts/init-keys.sh"

@@ -1485,7 +1485,10 @@ class RunTestExecutionView(APIView):
                     return Response(
                         HostedHarnessError(
                             "run_limit_unavailable",
-                            "Run credit limits are not enforced on this execution path.",
+                            "This voice simulation cannot have a credit limit."
+                            if is_voice_agent
+                            else "Text simulations cannot have a credit limit. "
+                            "Limits hold for environment runs and voice simulations.",
                             status_code=422,
                         ).as_dict(),
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,

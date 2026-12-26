@@ -55,3 +55,15 @@ export function studioPageHref(deployment, options) {
   if (isHostOnly(deployment) && options?.tokenOnScreen !== true) return null;
   return deployment?.studioUrl || null;
 }
+
+/**
+ * Whether a browser can open the Studio page of this deployment. Behind a public
+ * address it cannot: only the API is served there. A server says the same of
+ * all its deployments before one is made (`studioPage` in its limits).
+ */
+export const opensStudioPage = (deployment) =>
+  !deployment?.url || isHostOnly(deployment);
+
+/** The page is on all the same: what that means for the deployment. Stands under its switch. */
+export const NO_STUDIO_PAGE =
+  "Nobody can open the Studio page here: the address of the deployment serves its API only. A replica stays on for it all the same. Turn it off if you do not need that.";

@@ -193,9 +193,12 @@ func TestSecretDetection_ToolsThatDoNotFitIntoTheTime(t *testing.T) {
 	defer slog.SetDefault(previous)
 
 	one := []string{"use " + definitionSecret, strings.Repeat(nearMiss, 40_000) + definitionSecret}
+	// Each of these fits into the time by its size, and together they take many times
+	// the time on any machine. They are larger than what the check waits for to its
+	// end, so on a slow machine it gives the search up and is still in time.
 	many := []string{"use " + definitionSecret}
-	for range 1500 {
-		many = append(many, strings.Repeat(nearMiss, 250))
+	for range 300 {
+		many = append(many, strings.Repeat("z", 5000))
 	}
 	for _, m := range definitionModes {
 		for _, where := range []string{"rule", "organization", "key policy"} {
@@ -210,7 +213,11 @@ func TestSecretDetection_ToolsThatDoNotFitIntoTheTime(t *testing.T) {
 							text, masked = "hi", "hi" // a match in a message refuses the request
 						}
 						t.Run(fmt.Sprintf("%s/%s/%s/%v/%s", m.name, where, route, failOpen, name), func(t *testing.T) {
-							g := secretLimitGateway(t, where, m.action, m.cfg, time.Second, failOpen)
+							check := secrets.New(m.cfg)
+							if name == "many texts" {
+								check = slowSecrets(1)
+							}
+							g := secretLimitGateway(t, where, m.action, m.cfg, time.Second, failOpen, check)
 							path, body := toolBody(route, text, tools...)
 							logs.take()
 							code, reply := g.send(t, postBlockKey, otherAPISurface{path: path, body: func(string) string { return body }}, "", nil)
@@ -248,12 +255,12 @@ func TestSecretDetection_ToolsThatDoNotFitIntoTheTime(t *testing.T) {
 // A check that has no time for the messages themselves is unavailable, and
 // fail_open decides about it, or it refuses the request, by the kind of rewrite.
 func TestSecretDetection_MessagesThatDoNotFitIntoTheTime(t *testing.T) {
-	text := strings.Repeat(nearMiss, 100_000)
+	text := strings.Repeat(nearMiss, 100_000) // more than 100 ms on a fast machine
 	for _, m := range definitionModes[:2] {
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			for _, route := range []string{"chat", "messages"} {
 				for _, failOpen := range []bool{false, true} {
-					g := secretLimitGateway(t, where, m.action, m.cfg, 20*time.Millisecond, failOpen)
+					g := secretLimitGateway(t, where, m.action, m.cfg, time.Millisecond, failOpen)
 					path, body := toolBody(route, text, "a tool")
 					code, reply := g.send(t, postBlockKey, otherAPISurface{path: path, body: func(string) string { return body }}, "", nil)
 					want := http.StatusServiceUnavailable
