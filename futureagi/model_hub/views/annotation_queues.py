@@ -3995,9 +3995,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         else:
             queryset = super().get_queryset()
 
-        queue_labels = AnnotationQueueLabel.objects.select_related("label").filter(
-            label__deleted=False
-        )
+        queue_labels = AnnotationQueueLabel.objects.select_related("label")
+        if getattr(self, "action", None) in {"list", "retrieve"}:
+            queue_labels = queue_labels.filter(label__deleted=False)
         queryset = queryset.select_related(
             "created_by", "organization", "workspace"
         ).prefetch_related(
