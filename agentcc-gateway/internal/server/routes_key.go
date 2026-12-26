@@ -8,6 +8,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	ratelimitplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -118,10 +119,6 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		DeniedTools:      key.DeniedTools,
 		MCPAllowedTools:  mcpAllowed,
 		MCPDeniedTools:   mcpDenied,
-		RateLimits: callerKeyRateLimit{
-			RPM: key.RateLimitRPM,
-			TPM: key.RateLimitTPM,
-		},
 	}
 
 	if key.IsManaged() {
@@ -131,8 +128,13 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var orgLimits *tenant.RateLimitConfig
 	if s.TenantStore != nil && id.OrgID != "" {
-		if orgCfg := s.TenantStore.Get(id.OrgID); orgCfg != nil && orgCfg.Budgets != nil {
+		orgCfg := s.TenantStore.Get(id.OrgID)
+		if orgCfg != nil {
+			orgLimits = orgCfg.RateLimiting
+		}
+		if orgCfg != nil && orgCfg.Budgets != nil {
 			if budgetKey, keyBudget := lookupOrgKeyBudget(orgCfg.Budgets, key); keyBudget != nil {
 				period := keyBudget.Period
 				if period == "" {
@@ -169,6 +171,8 @@ func (s *Server) getCallerKeyHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	info.RateLimits.RPM, info.RateLimits.TPM = ratelimitplugin.LimitsOfKey(s.cfg.RateLimiting, orgLimits, key)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

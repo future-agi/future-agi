@@ -88,14 +88,29 @@ def test_gateway_view_read_mcp_resource_and_get_prompt_org_scoped():
             "org-42", "greet", {"who": "Bob"}
         )
 
-        mock_client.mcp_read_resource.side_effect = GatewayClientError(
-            "resource not found"
-        )
-        with patch(
-            "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+        # As the lists answer: no internal address, and the status says what it is.
+        away = "Cannot connect to gateway at http://gateway-host:8080/-/mcp: refused"
+        for error, status in (
+            (GatewayClientError(away), 503),
+            (GatewayClientError(away, status_code=500), 503),
+            (GatewayClientError(away, status_code=400), 502),
+            (GatewayClientError(away, status_code=404), 404),
+            (
+                GatewayClientError(away, status_code=404, error_code="org_not_found"),
+                404,
+            ),
         ):
-            err_resp = view.read_mcp_resource(req_read, pk="gw-1")
-        assert err_resp.status_code == 400
+            mock_client.mcp_read_resource.side_effect = error
+            mock_client.mcp_get_prompt.side_effect = error
+            with patch(
+                "agentcc.views.gateway.get_gateway_client", return_value=mock_client
+            ):
+                for answer in (
+                    view.read_mcp_resource(req_read, pk="gw-1"),
+                    view.get_mcp_prompt(req_prompt, pk="gw-1"),
+                ):
+                    assert answer.status_code == status
+                    assert "gateway-host" not in str(answer.data)
 
         with patch("agentcc.views.gateway.get_gateway_client") as mock_get_client:
             assert view.read_mcp_resource(blank_uri_req, pk="gw-1").status_code == 400

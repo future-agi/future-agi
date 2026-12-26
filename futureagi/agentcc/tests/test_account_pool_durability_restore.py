@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.apps import apps as django_apps
+from django.db import connection
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization
@@ -14,10 +17,14 @@ from agentcc.models.account_pool import (
     AgentccAccountPoolPolicy,
     AgentccAccountPoolRecord,
 )
+from agentcc.services import account_pool_persistence as persistence
 from agentcc.services.account_pool_persistence import (
     _decrypt_payload,
     export_internal_rehydration_state,
+    persist_account_record,
     persist_pool_policy,
+    soft_delete_persisted_account,
+    update_persisted_account,
 )
 from agentcc.views import account_pools as pool_views
 from tfc.constants.levels import Level
@@ -331,3 +338,132 @@ def test_internal_endpoints_reject_published_or_weak_admin_token_without_insecur
         resp = pool_views.account_pools_internal_state(state_req)
         assert resp.status_code == 200
         assert resp["Cache-Control"] == "no-store"
+
+
+# Disconnected rows too: the usual manager leaves them out.
+EVERY_ROW = AgentccAccountPoolRecord._base_manager
+
+
+def _connect(org, account_id, owner="user-1", token="tok-first"):
+    return persist_account_record(
+        org.id,
+        account_id,
+        owner_user_id=owner,
+        provider="anthropic",
+        label=account_id,
+        credentials={"access_token": token, "refresh_token": f"ref-{token}"},
+        user_models=["model-a"],
+    )
+
+
+def _stored(org, account_id):
+    """What the table holds: whether it is disconnected, and its sign-in."""
+    row = EVERY_ROW.filter(
+        organization_id=org.id, gateway_account_id=account_id
+    ).values_list("deleted", "encrypted_credentials")
+    return [(deleted, _decrypt_payload(blob)) for deleted, blob in row]
+
+
+@pytest.mark.django_db
+def test_a_disconnected_account_keeps_no_sign_in(organization):
+    _connect(organization, "acc-goes")
+    _connect(organization, "acc-stays", token="tok-stays")
+
+    # Somebody else's account is not theirs to disconnect, and keeps its sign-in.
+    assert (
+        soft_delete_persisted_account(
+            organization.id, "acc-goes", caller_user_id="user-2", role="member"
+        )
+        == 0
+    )
+    assert _stored(organization, "acc-goes")[0][1]["access_token"] == "tok-first"
+
+    assert (
+        soft_delete_persisted_account(
+            organization.id, "acc-goes", caller_user_id="user-1", role="member"
+        )
+        == 1
+    )
+    row = EVERY_ROW.get(gateway_account_id="acc-goes")
+    assert (row.deleted, bytes(row.encrypted_credentials)) == (True, b"")
+    assert _stored(organization, "acc-stays") == [
+        (False, {"access_token": "tok-stays", "refresh_token": "ref-tok-stays"})
+    ]
+
+    # What an older server beside this one left goes with the next disconnect of
+    # the same company, and nothing of another company does.
+    other = Organization.objects.create(name="org-pool-other")
+    for org in (organization, other):
+        _connect(org, f"acc-left-{org.id}")
+        EVERY_ROW.filter(gateway_account_id=f"acc-left-{org.id}").update(deleted=True)
+    _connect(organization, "acc-next")
+    assert soft_delete_persisted_account(organization.id, "acc-next") == 1
+    assert _stored(organization, f"acc-left-{organization.id}") == [(True, {})]
+    assert _stored(other, f"acc-left-{other.id}")[0][1] != {}
+    assert _stored(organization, "acc-stays")[0][1]["access_token"] == "tok-stays"
+
+    # The same account can be connected again, with its new sign-in only.
+    _connect(organization, "acc-goes", token="tok-second")
+    assert sorted(
+        (deleted, creds.get("access_token"))
+        for deleted, creds in _stored(organization, "acc-goes")
+    ) == [(False, "tok-second"), (True, None)]
+
+
+@pytest.mark.django_db
+def test_a_renewed_sign_in_does_not_connect_a_disconnected_account_again(organization):
+    _connect(organization, "acc-race")
+    renewed = {"credentials": {"access_token": "tok-renewed"}, "label": "Renewed"}
+    encrypt = persistence._encrypt_payload
+
+    def disconnected_meanwhile(payload):
+        soft_delete_persisted_account(organization.id, "acc-race")
+        return encrypt(payload)
+
+    with patch.object(persistence, "_encrypt_payload", disconnected_meanwhile):
+        assert update_persisted_account(organization.id, "acc-race", renewed) is None
+    assert _stored(organization, "acc-race") == [(True, {})]
+    # One that comes later finds nothing to renew.
+    assert update_persisted_account(organization.id, "acc-race", renewed) is None
+    assert _stored(organization, "acc-race") == [(True, {})]
+
+
+@pytest.mark.django_db
+def test_a_change_of_a_connected_account_is_stored_and_moves_its_time(organization):
+    before = _connect(organization, "acc-change").updated_at
+    rec = update_persisted_account(
+        organization.id,
+        "acc-change",
+        {
+            "label": "New name",
+            "paused": True,
+            "discovered_models": ["model-b"],
+            "credentials": {"access_token": "tok-renewed"},
+        },
+    )
+    row = EVERY_ROW.get(gateway_account_id="acc-change")
+    assert rec.label == row.label == "New name"
+    assert row.paused is True
+    assert (row.user_models, row.discovered_models) == (["model-a"], ["model-b"])
+    assert (row.models_list, row.models_verified) == (["model-a", "model-b"], True)
+    assert _decrypt_payload(row.encrypted_credentials) == {
+        "access_token": "tok-renewed"
+    }
+    assert row.updated_at > before
+
+
+@pytest.mark.django_db
+def test_the_migration_empties_only_accounts_that_are_disconnected(organization):
+    migration = importlib.import_module(
+        "agentcc.migrations.0065_empty_sign_ins_of_disconnected_accounts"
+    )
+    _connect(organization, "acc-old")
+    # Disconnected before that rule.
+    EVERY_ROW.filter(gateway_account_id="acc-old").update(deleted=True)
+    _connect(organization, "acc-live")
+    assert _stored(organization, "acc-old")[0][1] != {}
+    with connection.schema_editor() as schema_editor:
+        for _ in range(2):
+            migration.empty_sign_ins(django_apps, schema_editor)
+    assert _stored(organization, "acc-old") == [(True, {})]
+    assert _stored(organization, "acc-live")[0][1]["access_token"] == "tok-first"

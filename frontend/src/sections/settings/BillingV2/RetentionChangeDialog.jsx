@@ -44,6 +44,8 @@ import {
   canonicalDataType,
   getBillingV2Endpoint,
   normalizeLogStorageMode,
+  leavesLogModeForGood,
+  offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
 
@@ -119,8 +121,9 @@ export default function RetentionChangeDialog({
   const currentLogMode = normalizeLogStorageMode(
     row?.gateway_log_storage_mode ?? row?.log_storage_mode,
   );
-  const logStorageOptions = resolveGatewayLogStorageOptions(
-    gatewayLogStorageModes,
+  const logStorageOptions = offeredLogStorageOptions(
+    resolveGatewayLogStorageOptions(gatewayLogStorageModes),
+    currentLogMode,
   );
   const allowCustomDays = Boolean(row?.allow_custom_days);
   const pendingChange =
@@ -525,6 +528,11 @@ export default function RetentionChangeDialog({
                   })}
                 </Stack>
               </RadioGroup>
+              {leavesLogModeForGood(currentLogMode, selectedLogMode) && (
+                <Typography typography="s3" color="warning.main" mt={1}>
+                  {`You cannot choose ${logStorageOptions.find((opt) => opt.key === currentLogMode)?.label} again for now.`}
+                </Typography>
+              )}
             </FormControl>
           )}
 
