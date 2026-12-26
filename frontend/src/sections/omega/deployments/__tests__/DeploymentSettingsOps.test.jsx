@@ -178,7 +178,11 @@ afterEach(() => {
 
 describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
   it("configures resources: volumes, run limits, log retention, model spend limit, build cache, and exec", async () => {
-    const dep = detailView({ metadataVersion: 4, size: "small" });
+    const dep = detailView({
+      metadataVersion: 4,
+      size: "small",
+      exec: { available: true },
+    });
     const api = opsFakeApi();
 
     renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
@@ -210,6 +214,245 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await userEvent.type(screen.getByTestId("exec-cmd-input"), "node -v");
     await userEvent.click(screen.getByTestId("exec-run-btn"));
     expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
+  });
+
+  const openResources = (more, overrides = {}) =>
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, ...more })}
+      />,
+      {
+        api: opsFakeApi(overrides),
+        route: `/dashboard/deployments/${ID}/settings?section=resources`,
+      },
+    );
+
+  it("says how many runs a replica takes until its next restart, and only while that is fewer than what was saved", async () => {
+    const said = /takes 32 runs at once until the next restart or new version/;
+    const { unmount } = openResources({
+      runLimits: { perReplica: 60, queueDepth: 100 },
+      callsPerCopy: 32,
+    });
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    unmount();
+    // Enough already, and a server that does not say it.
+    for (const callsPerCopy of [60, undefined]) {
+      const { unmount: close } = openResources({
+        runLimits: { perReplica: 60, queueDepth: 100 },
+        callsPerCopy,
+      });
+      expect(await screen.findByTestId("run-limits-save")).toBeInTheDocument();
+      expect(screen.queryByText(/runs at once until/)).not.toBeInTheDocument();
+      close();
+    }
+  });
+
+  it("shows no form for a command when the server does not offer one", async () => {
+    openResources({});
+    const card = await screen.findByTestId("settings-build-exec");
+    expect(within(card).getByText("Build & private registry")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/command to run|one-off|diagnostic/i);
+    expect(screen.queryByTestId("exec-cmd-input")).not.toBeInTheDocument();
+    // The rest of the card is there as before.
+    expect(screen.getByTestId("build-cache-clear-btn")).toBeInTheDocument();
+  });
+
+  it("says that a command needs a sign-in to the server itself, and does not send an owner to an owner", async () => {
+    openResources(
+      { exec: { available: true } },
+      {
+        runCommand: vi.fn(async () => {
+          throw Object.assign(new Error("Ask a workspace owner or admin."), {
+            status: 403,
+            code: "reauth_required",
+          });
+        }),
+      },
+    );
+    await userEvent.type(await screen.findByTestId("exec-cmd-input"), "ls");
+    await userEvent.click(screen.getByTestId("exec-run-btn"));
+    expect(
+      await screen.findByText(/only for somebody who signed in to it directly/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Ask a workspace owner/)).not.toBeInTheDocument();
+  });
+
+  const openHealth = (healthCheck, overrides = {}) => {
+    const api = opsFakeApi(overrides);
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, healthCheck })}
+      />,
+      { api, route: `/dashboard/deployments/${ID}/settings?section=health` },
+    );
+    return api;
+  };
+  const values = async () =>
+    [
+      await screen.findByTestId("health-check-path"),
+      screen.getByTestId("health-check-interval"),
+      screen.getByTestId("health-check-timeout"),
+    ].map((field) => field.value);
+
+  it("fills in the health check that holds without a setting, and saving it changes nothing", async () => {
+    const api = openHealth(null);
+    // An older server does not say what it does; the usual values are shown.
+    expect(await values()).toEqual(["/health", "1", "120"]);
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText("These are the usual values; nothing was saved."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  /** A server that says what it does without a setting, and with it its own limit. */
+  const saying = (timeoutSeconds) => ({
+    limits: vi.fn(async () => ({
+      healthCheck: { path: "/health", intervalSeconds: 1, timeoutSeconds },
+    })),
+  });
+  const type = async (field, value) => {
+    const box = screen.getByTestId(`health-check-${field}`);
+    await userEvent.clear(box);
+    await userEvent.type(box, value);
+  };
+  const save = () => userEvent.click(screen.getByTestId("health-check-save"));
+
+  it("takes the server's own word for it", async () => {
+    const api = openHealth(null, saying(600));
+    await waitFor(async () =>
+      expect(await values()).toEqual(["/health", "1", "600"]),
+    );
+    await save();
+    expect(
+      await screen.findByText("Nothing to save: these values hold already."),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("keeps what somebody typed when the server's word arrives later", async () => {
+    let arrive;
+    const api = openHealth(null, {
+      limits: vi.fn(
+        () =>
+          new Promise((resolve) => {
+            arrive = () =>
+              resolve({
+                healthCheck: {
+                  path: "/health",
+                  intervalSeconds: 1,
+                  timeoutSeconds: 600,
+                },
+              });
+          }),
+      ),
+    });
+    await values();
+    await type("path", "/typed");
+    await type("timeout", "90");
+    arrive();
+    await screen.findByLabelText("Longest wait for a start (60–600s)");
+    expect(await values()).toEqual(["/typed", "1", "90"]);
+    await save();
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/typed",
+            intervalSeconds: 1,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("takes no longer wait than the server keeps to, and takes back an earlier word when it refuses", async () => {
+    const api = openHealth(null, saying(120));
+    await screen.findByLabelText("Longest wait for a start (60–120s)");
+    await save();
+    expect(await screen.findByText(/^Nothing to save/)).toBeInTheDocument();
+    await type("timeout", "600");
+    await save();
+    expect(await screen.findByTestId("health-check-error")).toHaveTextContent(
+      "The longest wait for a start is 120 seconds on this server.",
+    );
+    expect(screen.queryByText(/^Nothing to save/)).toBeNull();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+  });
+
+  it("says what a longer wait that is saved comes to, and lets the rest be changed beside it", async () => {
+    const api = openHealth(
+      { path: "/health", intervalSeconds: 5, timeoutSeconds: 600 },
+      saying(120),
+    );
+    expect(await screen.findByTestId("health-check-long")).toHaveTextContent(
+      "This server waits 120 seconds at most, also with the saved 600.",
+    );
+    await type("path", "/ready");
+    await save();
+    await waitFor(() => expect(api.updateHealthCheck).toHaveBeenCalled());
+    expect(api.updateHealthCheck.mock.calls[0][1].healthCheck).toEqual({
+      path: "/ready",
+      intervalSeconds: 5,
+      timeoutSeconds: 600,
+    });
+  });
+
+  it.each([
+    [
+      "a server that gives every start a minute",
+      saying(120),
+      "The saved wait of 5 seconds is too short for a start. This server waits 60 seconds all the same. Raise it, or reset to the defaults.",
+    ],
+    [
+      "an older one, which keeps to it",
+      {},
+      "The saved wait of 5 seconds is too short for a start. A new version, and an agent that wakes up, may fail with it. Raise it, or reset to the defaults.",
+    ],
+  ])("does not promise more than is true on %s", async (_name, server, said) => {
+    openHealth(
+      { path: "/health", intervalSeconds: 15, timeoutSeconds: 5 },
+      server,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("health-check-short")).toHaveTextContent(said),
+    );
+  });
+
+  it("does not save a wait in which no agent can start, and says what a saved one does", async () => {
+    const api = openHealth({
+      path: "/health",
+      intervalSeconds: 15,
+      timeoutSeconds: 5,
+    });
+    expect(await screen.findByTestId("health-check-short")).toHaveTextContent(
+      "The saved wait of 5 seconds is too short for a start.",
+    );
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    expect(
+      await screen.findByText(/never comes up/),
+    ).toBeInTheDocument();
+    expect(api.updateHealthCheck).not.toHaveBeenCalled();
+    const wait = screen.getByTestId("health-check-timeout");
+    await userEvent.clear(wait);
+    await userEvent.type(wait, "90");
+    await userEvent.click(screen.getByTestId("health-check-save"));
+    await waitFor(() =>
+      expect(api.updateHealthCheck).toHaveBeenCalledWith(
+        ID,
+        {
+          healthCheck: {
+            path: "/health",
+            intervalSeconds: 15,
+            timeoutSeconds: 90,
+          },
+        },
+        expect.anything(),
+      ),
+    );
   });
 
   it("configures health checks, auto-rollback, verified images, vulnerability gate, and alerts", async () => {
@@ -432,6 +675,35 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     );
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
+
+  it.each([
+    [0, 0, 40, "Tokens: not reported"],
+    [1500, 1, 3, "Tokens: 1,500 (not reported by 3 of 4 runs)"],
+    [1500, 4, 0, "Tokens: 1,500"],
+    // No run at all used none.
+    [0, 0, 0, "Tokens: 0"],
+  ])(
+    "shows %i tokens of %i runs that reported theirs and %i that did not as %s",
+    async (totalTokens, runsReporting, runsReportingNone, words) => {
+      const total = runsReporting + runsReportingNone;
+      const api = opsFakeApi({
+        getUsage: vi.fn(async () => ({
+          runs: { total, succeeded: total, failed: 0 },
+          reported: { totalTokens, runsReporting, runsReportingNone },
+        })),
+      });
+      renderDeployments(
+        <DeploymentEnvSecretsPane
+          deployment={detailView({ liveRevision: 2 })}
+        />,
+        {
+          api,
+          route: `/dashboard/deployments/${ID}/settings?section=activity`,
+        },
+      );
+      expect(await screen.findByText(words)).toBeInTheDocument();
+    },
+  );
 
   it("manages cron jobs (create, run now, history), deploy hooks, run webhooks, and notifications", async () => {
     const dep = detailView({ liveRevision: 2 });

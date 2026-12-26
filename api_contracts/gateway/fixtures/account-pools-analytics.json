@@ -1,0 +1,160 @@
+{
+  "range": "7d",
+  "scope": "all",
+  "summary": {
+    "total_requests": 4,
+    "total_tokens": 4000,
+    "cached_tokens": 1000,
+    "total_cost_usd": 0.08,
+    "error_count": 2,
+    "error_rate_pct": 50.0,
+    "avg_latency_ms": 250.0,
+    "unique_users": 1,
+    "unique_api_keys": 1,
+    "active_accounts": 2
+  },
+  "by_account": [
+    {
+      "account_pool_id": "acct-claude",
+      "label": "Team Claude",
+      "provider": "anthropic-oauth",
+      "scope": "workspace_pool",
+      "requests": 2,
+      "tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "error_count": 2,
+      "error_rate_pct": 100.0,
+      "last_used_at": "2026-12-26T11:20:00Z",
+      "top_model": "claude-sonnet-5-6"
+    },
+    {
+      "account_pool_id": "acct-codex",
+      "label": "Team Codex",
+      "provider": "openai-codex",
+      "scope": "workspace_pool",
+      "requests": 2,
+      "tokens": 4000,
+      "cached_tokens": 1000,
+      "cost_usd": 0.08,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "last_used_at": "2026-12-26T11:40:00Z",
+      "top_model": "gpt-6-luna"
+    }
+  ],
+  "by_user": [
+    {
+      "user_id": "00000000-0000-4000-8000-0000000000a1",
+      "email": "mina@example.com",
+      "name": "Mina Park",
+      "requests": 3,
+      "tokens": 1000,
+      "cached_tokens": 400,
+      "cost_usd": 0.02,
+      "error_count": 2,
+      "error_rate_pct": 66.67,
+      "last_used_at": "2026-12-26T11:30:00Z",
+      "account_count": 2
+    },
+    {
+      "user_id": "unattributed",
+      "email": "",
+      "name": "Unattributed",
+      "requests": 1,
+      "tokens": 3000,
+      "cached_tokens": 600,
+      "cost_usd": 0.06,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "last_used_at": "2026-12-26T11:40:00Z",
+      "account_count": 1
+    }
+  ],
+  "by_api_key": [
+    {
+      "api_key_id": "unattributed",
+      "name": "Unattributed",
+      "key_prefix": "",
+      "requests": 3,
+      "tokens": 1000,
+      "cached_tokens": 400,
+      "cost_usd": 0.02,
+      "error_count": 2,
+      "error_rate_pct": 66.67,
+      "last_used_at": "2026-12-26T11:30:00Z",
+      "account_count": 2
+    },
+    {
+      "api_key_id": "gw_key_backend",
+      "name": "Backend key",
+      "key_prefix": "sk-agentcc-ab12",
+      "requests": 1,
+      "tokens": 3000,
+      "cached_tokens": 600,
+      "cost_usd": 0.06,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "last_used_at": "2026-12-26T11:40:00Z",
+      "account_count": 1
+    }
+  ],
+  "recent_logs": [
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "timestamp": "2026-12-26T11:40:00Z",
+      "account_pool_id": "acct-codex",
+      "account_label": "Team Codex",
+      "provider": "openai-codex",
+      "model": "gpt-6-luna",
+      "user_id": "",
+      "api_key_id": "gw_key_backend",
+      "status_code": 200,
+      "total_tokens": 3000,
+      "cost_usd": 0.06,
+      "latency_ms": 400
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "timestamp": "2026-12-26T11:30:00Z",
+      "account_pool_id": "acct-codex",
+      "account_label": "Team Codex",
+      "provider": "openai-codex",
+      "model": "gpt-6-luna",
+      "user_id": "00000000-0000-4000-8000-0000000000a1",
+      "api_key_id": "",
+      "status_code": 200,
+      "total_tokens": 1000,
+      "cost_usd": 0.02,
+      "latency_ms": 300
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "timestamp": "2026-12-26T11:20:00Z",
+      "account_pool_id": "acct-claude",
+      "account_label": "Team Claude",
+      "provider": "anthropic-oauth",
+      "model": "claude-sonnet-5-6",
+      "user_id": "00000000-0000-4000-8000-0000000000a1",
+      "api_key_id": "",
+      "status_code": 401,
+      "total_tokens": 0,
+      "cost_usd": 0.0,
+      "latency_ms": 200
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000000",
+      "timestamp": "2026-12-26T11:10:00Z",
+      "account_pool_id": "acct-claude",
+      "account_label": "Team Claude",
+      "provider": "anthropic-oauth",
+      "model": "claude-sonnet-5-6",
+      "user_id": "00000000-0000-4000-8000-0000000000a1",
+      "api_key_id": "",
+      "status_code": 401,
+      "total_tokens": 0,
+      "cost_usd": 0.0,
+      "latency_ms": 100
+    }
+  ]
+}

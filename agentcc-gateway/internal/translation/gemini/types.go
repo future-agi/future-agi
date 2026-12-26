@@ -66,12 +66,33 @@ type geminiFileData struct {
 	ProtoFileURI  string `json:"file_uri,omitempty"`
 }
 
+// givenID is the id that a client gives a call. It is a string. A number counts as its
+// text, and any other value as no id: a client that sends one was answered before ids
+// were read.
+type givenID string
+
+func (id *givenID) UnmarshalJSON(data []byte) error {
+	var text string
+	var number json.Number
+	if json.Unmarshal(data, &text) != nil && json.Unmarshal(data, &number) == nil {
+		text = number.String()
+	}
+	*id = givenID(text)
+	return nil
+}
+
 type geminiFunctionCall struct {
+	// ID is optional. A functionResponse with the same id answers this call.
+	ID   givenID         `json:"id,omitempty"`
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args"`
 }
 
 type geminiFuncResponse struct {
+	// together is how many responses with this name and id come from this one on, before
+	// the next such call (countTogether).
+	together int
+	ID       givenID         `json:"id,omitempty"`
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
 	Parts    []geminiPart    `json:"parts,omitempty"`
@@ -377,9 +398,21 @@ type geminiCandidate struct {
 }
 
 type geminiUsageMetadata struct {
-	PromptTokenCount     int `json:"promptTokenCount"`
-	CandidatesTokenCount int `json:"candidatesTokenCount"`
-	TotalTokenCount      int `json:"totalTokenCount"`
+	PromptTokenCount        int `json:"promptTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
+	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+}
+
+// usageMetadata tells a Gemini client what the answer used. As in Gemini's own
+// answers, the prompt count includes what came from the provider's cache.
+func usageMetadata(u *models.Usage) *geminiUsageMetadata {
+	return &geminiUsageMetadata{
+		PromptTokenCount:        u.PromptTokens,
+		CachedContentTokenCount: max(u.CachedTokens(), u.PromptDetails.CachedTokens),
+		CandidatesTokenCount:    u.CompletionTokens,
+		TotalTokenCount:         u.TotalTokens,
+	}
 }
 
 type geminiErrorResponse struct {

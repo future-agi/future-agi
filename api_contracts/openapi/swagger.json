@@ -16233,7 +16233,8 @@
         "/agentcc/gateways/{id}/update-mcp-server/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_server",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Add a server, or replace the one with this ID.",
+                "description": "With ``add_only`` it only adds: an ID that is in use answers 409 and\nnothing is saved.",
                 "parameters": [
                     {
                         "name": "data",
@@ -16252,6 +16253,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -25162,7 +25169,7 @@
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
-                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.",
+                "description": "Returns aggregated spend data so the gateway can seed budget counters\non startup.  Authenticated by admin token (not user JWT).\n\nGET /agentcc/spend-summary/?period=monthly\n\nWith page_size=N an answer has at most N organizations, and next_cursor:\nsend it as cursor to get the next page, until it is empty. Every\norganization is on one page. With org_id=ID it has that organization only.\n\nWith since=T, until=T or both it counts the requests of the period that\nstarted in [since, until), and names both. What is known by the day only\ncounts in the window that the day begins in. The answers for windows that\ncover the period add up to the one for all of it, so a caller can read a\nperiod that is too long for one answer in pieces.",
                 "parameters": [
                     {
                         "name": "period",
@@ -25183,6 +25190,22 @@
                         "required": false,
                         "type": "string",
                         "format": "uuid"
+                    },
+                    {
+                        "name": "since",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started at this time or later.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "until",
+                        "in": "query",
+                        "description": "Count only the requests of the period that started before this time.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
                     },
                     {
                         "name": "page_size",
@@ -98428,6 +98451,13 @@
                                 "removedAt": {
                                     "description": "The time in the tombstone the maintainer read; 409 when the entry has changed since",
                                     "type": "string"
+                                },
+                                "blockedVersions": {
+                                    "description": "The versions that the tombstone named; they stay off the Hub, and it is 409 when there are others",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }
@@ -99647,11 +99677,15 @@
                     {
                         "name": "data",
                         "in": "body",
-                        "required": false,
+                        "required": true,
                         "schema": {
-                            "description": "No body: send nothing, or {}.",
                             "type": "object",
-                            "properties": {}
+                            "properties": {
+                                "seenStatus": {
+                                    "description": "The state the person saw; 409 when checks failed or changes were asked for since then",
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 ],
@@ -184064,7 +184098,8 @@
                 "error_rate_pct",
                 "avg_latency_ms",
                 "unique_users",
-                "unique_api_keys"
+                "unique_api_keys",
+                "active_accounts"
             ],
             "type": "object",
             "properties": {
@@ -184103,6 +184138,10 @@
                 "unique_api_keys": {
                     "title": "Unique api keys",
                     "type": "integer"
+                },
+                "active_accounts": {
+                    "title": "Active accounts",
+                    "type": "integer"
                 }
             }
         },
@@ -184114,8 +184153,11 @@
                 "scope",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "top_model"
             ],
             "type": "object",
@@ -184145,13 +184187,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "top_model": {
                     "title": "Top model",
@@ -184166,8 +184222,11 @@
                 "name",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184193,13 +184252,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -184214,8 +184287,11 @@
                 "key_prefix",
                 "requests",
                 "tokens",
+                "cached_tokens",
                 "cost_usd",
+                "error_count",
                 "error_rate_pct",
+                "last_used_at",
                 "account_count"
             ],
             "type": "object",
@@ -184241,13 +184317,27 @@
                     "title": "Tokens",
                     "type": "integer"
                 },
+                "cached_tokens": {
+                    "title": "Cached tokens",
+                    "type": "integer"
+                },
                 "cost_usd": {
                     "title": "Cost usd",
                     "type": "number"
                 },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate_pct": {
                     "title": "Error rate pct",
                     "type": "number"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "account_count": {
                     "title": "Account count",
@@ -191866,6 +191956,11 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "add_only": {
+                    "title": "Add only",
+                    "description": "True for a new server: the save is refused with 409 when a server with this ID exists. Otherwise the server is added, or replaced.",
+                    "type": "boolean"
                 }
             }
         },
@@ -198776,6 +198871,29 @@
             },
             "x-nullable": true
         },
+        "OrgConfigGuardrailChange": {
+            "description": "The last time a guardrail policy changed the checks of the version while it was in use, which saves no new one. Null when none did.",
+            "required": [
+                "at",
+                "by"
+            ],
+            "type": "object",
+            "properties": {
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "title": "By",
+                    "description": "Who it was, by the same rule as last_activation.by.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "OrgConfigVersion": {
             "type": "object",
             "properties": {
@@ -198906,6 +199024,9 @@
                 },
                 "last_activation": {
                     "$ref": "#/definitions/OrgConfigActivation"
+                },
+                "last_guardrail_change": {
+                    "$ref": "#/definitions/OrgConfigGuardrailChange"
                 }
             }
         },
@@ -201417,6 +201538,18 @@
                 },
                 "period_start": {
                     "title": "Period start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "since": {
+                    "title": "Since",
+                    "description": "As in the query, when it was sent.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "until": {
+                    "title": "Until",
+                    "description": "As in the query, when it was sent.",
                     "type": "string",
                     "format": "date-time"
                 },
@@ -341013,6 +341146,7 @@
                 "trainer_key",
                 "rl_available",
                 "reason",
+                "unavailable_reason",
                 "sessions"
             ],
             "type": "object",
@@ -341050,6 +341184,21 @@
                     "title": "Reason",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "unavailable_reason": {
+                    "title": "Unavailable reason",
+                    "description": "The code of ``reason``; null when rl_available is true. ``other`` is a refusal with no code of its own: show ``reason``.",
+                    "type": "string",
+                    "enum": [
+                        "voice",
+                        "live_site",
+                        "cua_uncertified",
+                        "not_locked",
+                        "not_built",
+                        "compose_unsupported",
+                        "other"
+                    ],
                     "x-nullable": true
                 },
                 "sessions": {
@@ -341587,7 +341736,8 @@
                 "run_ref",
                 "name",
                 "held_out",
-                "training_pass_rate"
+                "training_pass_rate",
+                "reward_versions"
             ],
             "type": "object",
             "properties": {
@@ -341608,6 +341758,14 @@
                     "title": "Training pass rate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored held-out and training attempts name; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -341615,7 +341773,8 @@
             "description": "The training change and its own call, whichever basis the headline takes.",
             "required": [
                 "delta",
-                "verdict"
+                "verdict",
+                "verdict_reason"
             ],
             "type": "object",
             "properties": {
@@ -341627,13 +341786,25 @@
                 },
                 "verdict": {
                     "title": "Verdict",
-                    "description": "A change of 10 points or more with 3 or more scored on each side is a call.",
+                    "description": "A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
                     "type": "string",
                     "enum": [
                         "improved",
                         "worse",
                         "not enough to tell"
-                    ]
+                    ],
+                    "x-nullable": true
+                },
+                "verdict_reason": {
+                    "title": "Verdict reason",
+                    "description": "Why no call was made; null when verdict is improved or worse.",
+                    "type": "string",
+                    "enum": [
+                        "too_few_scored",
+                        "change_too_small",
+                        "reward_versions_differ"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -341643,6 +341814,7 @@
                 "baseline",
                 "delta",
                 "verdict",
+                "verdict_reason",
                 "training"
             ],
             "type": "object",
@@ -341664,9 +341836,22 @@
                 },
                 "verdict": {
                     "title": "Verdict",
-                    "description": "The call on ``delta``: \"no_held_out\" when the basis is training.",
+                    "description": "The call on ``delta``: \"no_held_out\" when the basis is training; null when reward_versions_differ.",
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "verdict_reason": {
+                    "title": "Verdict reason",
+                    "description": "Why no call was made; null when verdict is improved or worse.",
+                    "type": "string",
+                    "enum": [
+                        "too_few_scored",
+                        "change_too_small",
+                        "no_held_out",
+                        "reward_versions_differ"
+                    ],
+                    "x-nullable": true
                 },
                 "training": {
                     "$ref": "#/definitions/RlUiCompareTraining"
@@ -341753,6 +341938,7 @@
         "RlUiCompare": {
             "required": [
                 "runs",
+                "reward_versions_differ",
                 "headline",
                 "counts",
                 "scenarios"
@@ -341764,6 +341950,11 @@
                     "items": {
                         "$ref": "#/definitions/RlUiCompareRun"
                     }
+                },
+                "reward_versions_differ": {
+                    "title": "Reward versions differ",
+                    "description": "Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training.",
+                    "type": "boolean"
                 },
                 "headline": {
                     "$ref": "#/definitions/RlUiCompareHeadline"
@@ -342288,6 +342479,7 @@
                 "credits",
                 "credits_partial",
                 "held_out",
+                "reward_versions",
                 "started_at",
                 "ended_at"
             ],
@@ -342370,6 +342562,14 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSummary"
+                },
+                "reward_versions": {
+                    "description": "The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 },
                 "started_at": {
                     "title": "Started at",
@@ -343232,6 +343432,12 @@
                 },
                 "harness": {
                     "$ref": "#/definitions/RlHarness"
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
                 }
             }
         },
@@ -344473,7 +344679,8 @@
                 "max_run_credits",
                 "updated_at",
                 "can_edit",
-                "billing_active"
+                "billing_active",
+                "limited_runs"
             ],
             "type": "object",
             "properties": {
@@ -344498,6 +344705,18 @@
                 "billing_active": {
                     "title": "Billing active",
                     "type": "boolean"
+                },
+                "limited_runs": {
+                    "description": "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "environment",
+                            "voice",
+                            "text"
+                        ]
+                    }
                 }
             }
         },

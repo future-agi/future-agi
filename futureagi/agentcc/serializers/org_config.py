@@ -1117,6 +1117,13 @@ class OrgConfigActivationSerializer(serializers.Serializer):
     )
 
 
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
 class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
     """A version as the history lists it (org_config_history.with_history)."""
 
@@ -1131,12 +1138,19 @@ class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
         help_text="The last time the version was put back into use, null when it "
         "never was.",
     )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
 
     class Meta(AgentccOrgConfigSerializer.Meta):
         fields = [
             *AgentccOrgConfigSerializer.Meta.fields,
             "created_by_name",
             "last_activation",
+            "last_guardrail_change",
         ]
 
 
@@ -2308,6 +2322,28 @@ def refuse_misplaced_oauth_kind(value, stored=None):
             "an active account: remove its stored key, or sign its account out, first.",
             code=MCP_CREDENTIAL_KIND_INVALID,
         )
+
+
+def changed_mcp_server_error(value, stored) -> str | None:
+    """Why a server that ``value`` (an mcp section) adds or changes would, once
+    it is stored, block every save of the others, or None. update-config and
+    POST org-configs/ ask this, because they do not run enforce_mcp_write, which
+    checks the whole section on each save of one server. A bad one that is
+    stored already is left alone, so a request can still change or remove
+    another one."""
+    held = _section_servers(stored if isinstance(stored, Mapping) else {})
+    for server_id, entry in _section_servers(value).items():
+        if server_id in held and entry == held[server_id]:
+            continue
+        section = {"servers": {server_id: entry}}
+        try:
+            refuse_misplaced_oauth_kind(section)
+            # Against itself: as the next save of another server finds it.
+            _checked_mcp(section, section)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            return str(detail[0] if isinstance(detail, list) else detail)
+    return None
 
 
 def _credential_entries(mcp) -> dict:

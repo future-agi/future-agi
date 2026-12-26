@@ -14,12 +14,14 @@ type streamState struct {
 	model             string
 	chunkID           string
 	created           int64
-	toolCallIdx       int                   // tracks incrementing index for tool calls across chunks
-	sawToolCall       bool                  // any tool call emitted so far in this stream
-	sawPart           bool                  // any usable candidate part emitted so far in this stream
-	pendingThoughtSig string                // signature seen on a preceding non-call part
-	media             *models.MediaEvidence // of every chunk so far
-	begun             bool                  // the model has begun, if only to think, which can give no chunk
+	toolCallIdx       int                     // tracks incrementing index for tool calls across chunks
+	sawToolCall       bool                    // any tool call emitted so far in this stream
+	sawPart           bool                    // any usable candidate part emitted so far in this stream
+	pendingThoughtSig string                  // signature seen on a preceding non-call part
+	media             *models.MediaEvidence   // of every chunk so far
+	begun             bool                    // the model has begun, if only to think, which can give no chunk
+	roleSent          bool                    // a chunk has said whose message this is
+	serverToolUse     *models.ServerToolUsage // grounding usage seen in any chunk so far
 }
 
 func newStreamState(model string) *streamState {
@@ -65,6 +67,16 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 
 	if resp.UsageMetadata != nil {
 		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
+	if stu := groundingUsage(resp.Candidates); stu != nil {
+		s.serverToolUse = stu
+	}
+	if s.serverToolUse != nil {
+		if chunk.Usage == nil {
+			chunk.Usage = &models.Usage{}
+		}
+		stu := *s.serverToolUse
+		chunk.Usage.ServerToolUse = &stu
 	}
 
 	attachMedia(&chunk.Usage, &resp, true)
@@ -132,7 +144,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 					Type:  "function",
 					Function: &models.FunctionCallDelta{
 						Name:      part.FunctionCall.Name,
-						Arguments: string(part.FunctionCall.Args),
+						Arguments: part.FunctionCall.arguments(),
 					},
 				})
 				s.toolCallIdx++
@@ -180,6 +192,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		// is metered and the stream closes as a finished, empty answer.
 		reason := promptBlockedFinish
 		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason, NativeFinishReason: &rawReason}}
+	}
+	// As in OpenAI's own stream, the first delta names the role. A client that
+	// builds the message from the deltas has none without it, and its next
+	// request sends a message without a role.
+	if len(chunk.Choices) > 0 && !s.roleSent {
+		chunk.Choices[0].Delta.Role, s.roleSent = "assistant", true
 	}
 
 	return chunk, nil

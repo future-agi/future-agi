@@ -7,6 +7,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -50,6 +51,19 @@ func (p *Plugin) effective(rc *models.RequestContext) effectivePolicy {
 func (p *Plugin) denied(e effectivePolicy, ref toolRef) bool {
 	return (p.enabled && p.deny.has(ref)) || e.orgDeny.has(ref) || e.keyDeny.has(ref) || (p.enabled && !p.allow.empty() && !p.allow.has(ref)) || (!e.orgAllow.empty() && !e.orgAllow.has(ref)) || (!e.keyAllow.empty() && !e.keyAllow.has(ref))
 }
+
+// namedDenied is denied for a tool on an MCP server that the request names. Only a list
+// of denied tools names one: a list of allowed tools names the server. It is true for
+// a name that the gateway cannot see when there is such a list.
+func (p *Plugin) namedDenied(e effectivePolicy, name string) bool {
+	lists := []policyNames{e.orgDeny, e.keyDeny}
+	if p.enabled {
+		lists = append(lists, p.deny)
+	}
+	return slices.ContainsFunc(lists, func(deny policyNames) bool {
+		return deny.exact[name] || (name == "" && !deny.empty())
+	})
+}
 func policyList(p policyNames) []string {
 	out := make([]string, 0, len(p.exact))
 	for k := range p.exact {
@@ -85,11 +99,27 @@ func nativePolicyError() *models.APIError {
 	return models.ErrBadRequest("native_tool_policy_unavailable", "native tool policy cannot be enforced")
 }
 
+func nativeContextError(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	if ctx == nil {
+		return nativePolicyError()
+	}
+	if err := ctx.Err(); err != nil {
+		if rc != nil && models.ShutdownError(ctx, err) == nil {
+			rc.Flags.Timeout = true
+		}
+		return models.ErrEndedBeforeCall(ctx)
+	}
+	return nil
+}
+
 // PrepareNative runs before a native quote at 40 and verifies the same prepared
 // body and policy at 60. No mutation or re-quote is allowed on the second call.
 func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	if rc == nil || ctx.Err() != nil {
+	if rc == nil || ctx == nil {
 		return nativePolicyError()
+	}
+	if err := nativeContextError(ctx, rc); err != nil {
+		return err
 	}
 	previous, prepared := p.native.Load(rc)
 	if rc.Request != nil {
@@ -119,6 +149,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			return nativePolicyError()
 		}
 		if state.checked && view.ApplyToolFilter(ctx, state.snapshot, state.keep) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		return nil
@@ -129,6 +162,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			ValidateComputerUse(context.Context, models.ComputerUseRequirement) error
 		})
 		if !ok || validator.ValidateComputerUse(ctx, required) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 	}
@@ -136,6 +172,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 	if e.enabled || required.Required {
 		snapshot, err := view.ToolSnapshot(ctx)
 		if err != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		if e.enabled && e.max > 0 && snapshot.Len() > e.max {
@@ -147,7 +186,7 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			if d.Kind() == toolview.Unknown {
 				return nativePolicyError()
 			}
-			ref := toolRef{name: d.PolicyName(), builtin: d.Kind() != toolview.Function}
+			ref := toolRef{name: d.PolicyName(), builtin: d.Kind() != toolview.Function, group: d.Group()}
 			if e.enabled && p.denied(e, ref) {
 				if e.action == "reject" || required.Required {
 					return models.ErrForbidden("native tool is not allowed by policy")
@@ -156,11 +195,26 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 			}
 			keep = append(keep, d.ID())
 		}
+		for _, n := range snapshot.Named() {
+			if e.enabled && p.namedDenied(e, n.Name()) {
+				if n.Name() != "" && (e.action == "reject" || required.Required) {
+					return models.ErrForbidden("native tool is not allowed by policy")
+				}
+				continue
+			}
+			keep = append(keep, n.ID())
+		}
 		if view.ApplyToolFilter(ctx, snapshot, keep) != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		prepared, err := view.ToolSnapshot(ctx)
 		if err != nil {
+			if apiErr := nativeContextError(ctx, rc); apiErr != nil {
+				return apiErr
+			}
 			return nativePolicyError()
 		}
 		state.snapshot = prepared
@@ -168,6 +222,9 @@ func (p *Plugin) PrepareNative(ctx context.Context, rc *models.RequestContext) *
 		for i := 0; i < prepared.Len(); i++ {
 			d, _ := prepared.Tool(i)
 			state.keep = append(state.keep, d.ID())
+		}
+		for _, n := range prepared.Named() {
+			state.keep = append(state.keep, n.ID())
 		}
 		rc.Metadata["tools_requested"] = strconv.Itoa(snapshot.Len())
 		if removed := snapshot.Len() - prepared.Len(); removed > 0 {

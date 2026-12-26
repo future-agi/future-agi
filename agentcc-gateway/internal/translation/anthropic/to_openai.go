@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -264,18 +265,16 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 	// Separate tool_result blocks from regular content.
 	toolResultsByID := map[string][]ContentBlock{}
 	toolResultOrder := []string{} // preserve ordering
-	var regularBlocks []ContentBlock
-
 	for _, b := range blocks {
 		if b.Type == "tool_result" {
 			if _, seen := toolResultsByID[b.ToolUseID]; !seen {
 				toolResultOrder = append(toolResultOrder, b.ToolUseID)
 			}
 			toolResultsByID[b.ToolUseID] = append(toolResultsByID[b.ToolUseID], b)
-		} else {
-			regularBlocks = append(regularBlocks, b)
 		}
 	}
+	// The blocks are this call's own, so the rest stays in their list.
+	regularBlocks := slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "tool_result" })
 
 	var msgs []models.Message
 

@@ -38,6 +38,7 @@ import { ConfirmDangerDialog } from "./detail/settings/SettingsPrimitives";
 import { deploymentNameFrom } from "./lib/bundle";
 import { deploymentPath, deploymentsPath } from "./lib/links";
 import { lowerMaximumQuestion } from "./lib/lowerMaximum";
+import { tracesAreSent } from "./lib/observeState";
 import {
   deployInput,
   formSettings,
@@ -46,7 +47,7 @@ import {
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
-import { replicaCapOf } from "./lib/scalingTracing";
+import { replicaCapOf, saysReplicaLimit } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
 import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
@@ -127,10 +128,16 @@ function Wizard({ linked = null, initialBundle = null }) {
   } = useRedeployTarget(linked, edits.name);
   // What the deployment's own detail says counts first, limit by limit.
   const serverLimits = { ...newLimits, ...current?.limits };
-  const replicaLimit = serverLimits.maxReplicas;
+  // Its number of replicas counts only with the word whose limit it is, and
+  // then the plan that the page reads adds nothing.
+  const isOwnLimit = saysReplicaLimit(current?.limits);
+  const { maxReplicas: replicaLimit, limitedBy } = isOwnLimit
+    ? current.limits
+    : newLimits;
+  const plan = isOwnLimit ? null : workspacePlan;
   const currentCap = useMemo(
-    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
-    [replicaLimit, workspacePlan],
+    () => replicaCapOf({ limit: replicaLimit, limitedBy, plan }),
+    [replicaLimit, limitedBy, plan],
   );
   // The review shows, and Deploy sends, the settings and the server's limits as
   // they were read when the review opened; a version that appears meanwhile is
@@ -169,6 +176,9 @@ function Wizard({ linked = null, initialBundle = null }) {
   );
   const [key, renewKey] = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
+  const tracesSent = tracesAreSent(newLimits, base?.observe);
+  // Undefined on an older server: then the page is offered as before.
+  const studioPage = newLimits.studioPage;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -264,6 +274,12 @@ function Wizard({ linked = null, initialBundle = null }) {
           </Step>
         ))}
       </Stepper>
+      {!canManage && (
+        <Alert severity="info" data-testid="deploy-needs-admin">
+          Only owners and admins of the organization can deploy. Ask one of them
+          to deploy this project.
+        </Alert>
+      )}
       <Box data-testid={`wizard-step-${STEPS[step].toLowerCase()}`}>
         {step === 0 && (
           <>
@@ -272,7 +288,10 @@ function Wizard({ linked = null, initialBundle = null }) {
               bundle={bundle}
               onBundle={chooseBundle}
               tracingEnabled={Boolean(settings.tracing?.enabled)}
+              tracingSavedOn={base?.observe?.enabled === true}
               onToggleTracing={togglePreflightTracing}
+              tracesSent={tracesSent}
+              installsPackages={newLimits.installsPackages}
             />
           </>
         )}
@@ -280,10 +299,13 @@ function Wizard({ linked = null, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
-            plan={workspacePlan}
+            plan={plan}
             replicaLimit={replicaLimit}
+            limitedBy={limitedBy}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            tracesSent={tracesSent}
+            studioPage={studioPage}
             hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
@@ -311,6 +333,8 @@ function Wizard({ linked = null, initialBundle = null }) {
                 settings={settings}
                 checks={checks}
                 replicaFiles={replicaFiles}
+                tracesSent={tracesSent}
+                studioPage={studioPage}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">
@@ -381,7 +405,7 @@ function Wizard({ linked = null, initialBundle = null }) {
           blockedText={
             canManage
               ? "Choose a project and valid settings to see the request Deploy would send."
-              : "Only workspace owners and admins can deploy, so there is no request to show. Ask one of them to deploy this project."
+              : "Only owners and admins of the organization can deploy, so there is no request to show. Ask one of them to deploy this project."
           }
           testId="deploy-show-as-code"
         />

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/statedir"
@@ -21,9 +23,9 @@ import (
 
 // newStateDirServer gives the folder to a server as main does: nothing else
 // refers to it.
-func newStateDirServer(t *testing.T, upstreamURL, path string, maxBytes int64) (srv *Server, stop func()) {
+func newStateDirServer(t *testing.T, upstreamURL, path string, maxBytes int64, configure ...func(*config.Config)) (srv *Server, stop func()) {
 	t.Helper()
-	srv, shutdown := newSharedStoreReplica(t, upstreamURL, nil, "test:state-dir:")
+	srv, shutdown := newSharedStoreReplica(t, upstreamURL, nil, "test:state-dir:", configure...)
 	root, err := statedir.Open(path, maxBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +83,117 @@ func TestStateDirKeepsFilesAndResponsesOverARestart(t *testing.T) {
 	}
 	if w := doReplicaHTTP(after, http.MethodPost, "/v1/responses", replicaOwnerToken, strings.NewReader(`{"model":"gpt-4o","input":"go on","previous_response_id":"resp_1"}`), jsonBody); w.Code != http.StatusOK {
 		t.Errorf("continue the response after the restart: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestStateDirKeepsBatchesOverARestart(t *testing.T) {
+	up := startHookUpstream(t, 0)
+	path := t.TempDir()
+	batches := func(srv *Server, want string) string {
+		t.Helper()
+		w := doReplicaHTTP(srv, http.MethodGet, want, replicaOwnerToken, nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", want, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+
+	before, stop := newStateDirServer(t, up.URL, path, 1<<20)
+	code, id := callerIdemSubmit(t, before, replicaOwnerToken, callerIdemBody, "retry-1")
+	if code != http.StatusAccepted {
+		t.Fatalf("submit = %d", code)
+	}
+	callerIdemAwait(t, before, replicaOwnerToken, id, func(s string) bool { return s == "completed" })
+	want := batches(before, "/v1/batches/"+id)
+	stop()
+	calls := up.calls.Load()
+
+	after, _ := newStateDirServer(t, up.URL, path, 1<<20)
+	if got := batches(after, "/v1/batches/"+id); got != want {
+		t.Errorf("after the restart:\n%s\nbefore:\n%s", got, want)
+	}
+	if got := batches(after, "/v1/batches"); !strings.Contains(got, id) {
+		t.Errorf("the listing after the restart: %s", got)
+	}
+	if w := doReplicaHTTP(after, http.MethodGet, "/v1/batches/"+id, replicaForeignToken, nil, nil); w.Code != http.StatusNotFound {
+		t.Errorf("another organization: %d %s", w.Code, w.Body)
+	}
+	if code, again := callerIdemSubmit(t, after, replicaOwnerToken, callerIdemBody, "retry-1"); code != http.StatusAccepted || again != id {
+		t.Errorf("a retry under the same key: %d %s, want the batch %s", code, again, id)
+	}
+	if got := batches(after, "/v1/batches/"+id); got != want {
+		t.Errorf("the retry ran the batch again:\n%s\nbefore:\n%s", got, want)
+	}
+	config := doReplicaHTTP(after, http.MethodGet, "/-/config", replicaAdminToken, nil, nil).Body.String()
+	for _, want := range []string{`"storage":"disk"`, `"result_retention_s":86400`} {
+		if !strings.Contains(config, want) {
+			t.Errorf("/-/config does not say %s", want)
+		}
+	}
+	if got := up.calls.Load(); got != calls {
+		t.Errorf("the model was called %d more times after the restart", got-calls)
+	}
+}
+
+func TestStateDirBatchStaysWithItsKeyInTheConfigFile(t *testing.T) {
+	up := startHookUpstream(t, 0)
+	path := t.TempDir()
+	keys := func(values ...string) func(*config.Config) {
+		return func(cfg *config.Config) {
+			cfg.Auth.Keys = nil
+			for _, value := range values {
+				cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{Key: value, KeyType: "internal"})
+			}
+		}
+	}
+	before, stop := newStateDirServer(t, up.URL, path, 1<<20, keys("first-token"))
+	code, id := callerIdemSubmit(t, before, "first-token", callerIdemBody, "retry-1")
+	if code != http.StatusAccepted {
+		t.Fatalf("submit = %d", code)
+	}
+	callerIdemAwait(t, before, "first-token", id, func(s string) bool { return s == "completed" })
+	stop()
+
+	after, _ := newStateDirServer(t, up.URL, path, 1<<20, keys("next-token", "first-token"))
+	for token, want := range map[string]int{"first-token": http.StatusOK, "next-token": http.StatusNotFound} {
+		if w := doReplicaHTTP(after, http.MethodGet, "/v1/batches/"+id, token, nil, nil); w.Code != want {
+			t.Errorf("%s reads the batch of first-token: %d, want %d", token, w.Code, want)
+		}
+	}
+	if code, again := callerIdemSubmit(t, after, "first-token", callerIdemBody, "retry-1"); code != http.StatusAccepted || again != id {
+		t.Errorf("a retry of first-token: %d %s, want the batch %s", code, again, id)
+	}
+	if code, fresh := callerIdemSubmit(t, after, "next-token", callerIdemBody, "retry-1"); code != http.StatusAccepted || fresh == id {
+		t.Errorf("next-token under the same idempotency key: %d %s", code, fresh)
+	}
+}
+
+func TestABatchThatTheGatewayCutOffSaysSo(t *testing.T) {
+	for code, want := range map[string]any{batch.OwnerLost: batchOwnerLostText, "": nil} {
+		if got := batchGetResponse(&batch.Batch{Status: "failed", ErrorCode: code})["error"]; got != want {
+			t.Errorf("error code %q: %v, want %v", code, got, want)
+		}
+	}
+}
+
+// What is wrong with the folder of the batches is not the files' problem.
+func TestStateDirKeepsFilesWithoutItsBatchFolder(t *testing.T) {
+	path := t.TempDir()
+	before, stop := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	id := uploadedID(t, uploadFile(t, before, replicaOwnerToken, []byte("rows")))
+	stop()
+	if err := os.Remove(filepath.Join(path, "batches")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "batches"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := newStateDirServer(t, "http://127.0.0.1:1", path, 1<<20)
+	if w := doReplicaHTTP(after, http.MethodGet, "/v1/files/"+id, replicaOwnerToken, nil, nil); w.Code != http.StatusOK {
+		t.Errorf("the file: %d %s", w.Code, w.Body)
+	}
+	if after.batchProcessor.OnDisk() {
+		t.Error("batches count as stored")
 	}
 }
 

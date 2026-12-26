@@ -92,6 +92,10 @@ class RlUiRunRowSerializer(serializers.Serializer):
     credits = serializers.CharField(allow_null=True)
     credits_partial = serializers.BooleanField()
     held_out = RlUiHeldOutSummarySerializer(allow_null=True)
+    reward_versions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+    )
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
 
@@ -231,6 +235,10 @@ class RlUiCompareRunSerializer(serializers.Serializer):
     name = serializers.CharField()
     held_out = RlUiCompareHeldOutSerializer(allow_null=True)
     training_pass_rate = serializers.FloatField(allow_null=True)
+    reward_versions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The reward definitions its scored held-out and training attempts name; empty when none names one.",
+    )
 
 
 class RlUiCompareTrainingSerializer(serializers.Serializer):
@@ -240,7 +248,13 @@ class RlUiCompareTrainingSerializer(serializers.Serializer):
     )
     verdict = serializers.ChoiceField(
         choices=("improved", "worse", "not enough to tell"),
-        help_text="A change of 10 points or more with 3 or more scored on each side is a call.",
+        allow_null=True,
+        help_text="A change of 10 points or more with 3 or more scored on each side is a call; null when reward_versions_differ.",
+    )
+    verdict_reason = serializers.ChoiceField(
+        choices=("too_few_scored", "change_too_small", "reward_versions_differ"),
+        allow_null=True,
+        help_text="Why no call was made; null when verdict is improved or worse.",
     )
 
 
@@ -249,7 +263,18 @@ class RlUiCompareHeadlineSerializer(serializers.Serializer):
     baseline = serializers.CharField()
     delta = serializers.FloatField(allow_null=True)
     verdict = serializers.CharField(
-        help_text='The call on ``delta``: "no_held_out" when the basis is training.'
+        allow_null=True,
+        help_text='The call on ``delta``: "no_held_out" when the basis is training; null when reward_versions_differ.',
+    )
+    verdict_reason = serializers.ChoiceField(
+        choices=(
+            "too_few_scored",
+            "change_too_small",
+            "no_held_out",
+            "reward_versions_differ",
+        ),
+        allow_null=True,
+        help_text="Why no call was made; null when verdict is improved or worse.",
     )
     training = RlUiCompareTrainingSerializer(
         help_text="The training change and its own call, whichever basis the headline takes."
@@ -277,6 +302,9 @@ class RlUiCompareScenarioSerializer(serializers.Serializer):
 
 class RlUiCompareSerializer(serializers.Serializer):
     runs = RlUiCompareRunSerializer(many=True)
+    reward_versions_differ = serializers.BooleanField(
+        help_text="Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training."
+    )
     headline = RlUiCompareHeadlineSerializer()
     counts = RlUiCompareCountsSerializer()
     scenarios = RlUiCompareScenarioSerializer(many=True)

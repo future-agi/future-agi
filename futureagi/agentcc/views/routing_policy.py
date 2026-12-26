@@ -113,7 +113,7 @@ class AgentccRoutingPolicyViewSet(
                 )
 
             # Sync to gateway
-            synced = self._sync_routing_to_gateway(org)
+            synced = self._sync_routing_to_gateway(org, request.user)
 
             data = AgentccRoutingPolicySerializer(policy).data
             data.update(self._sync_fields(synced))
@@ -134,7 +134,7 @@ class AgentccRoutingPolicyViewSet(
             with transaction.atomic():
                 lock_org_payload(instance.organization_id)
                 instance.delete()
-            synced = self._sync_routing_to_gateway(instance.organization)
+            synced = self._sync_routing_to_gateway(instance.organization, request.user)
             data = {"deleted": True, **self._sync_fields(synced)}
             return self._gm.success_response(data)
         except Exception as e:
@@ -160,7 +160,7 @@ class AgentccRoutingPolicyViewSet(
                 instance.is_active = True
                 instance.save(update_fields=["is_active", "updated_at"])
 
-            synced = self._sync_routing_to_gateway(org)
+            synced = self._sync_routing_to_gateway(org, request.user)
 
             data = AgentccRoutingPolicySerializer(instance).data
             data.update(self._sync_fields(synced))
@@ -179,7 +179,7 @@ class AgentccRoutingPolicyViewSet(
             if org is None:
                 return self._gm.bad_request("Organization context is required")
             # Strict: a rejected policy or config is a 400 naming it.
-            synced = self._sync_routing_to_gateway(org, reject=True)
+            synced = self._sync_routing_to_gateway(org, request.user, reject=True)
             data = {"synced": True, **self._sync_fields(synced)}
             return self._gm.success_response(data)
         except (OrgConfigRejected, RoutingPolicyRejected) as e:
@@ -218,8 +218,10 @@ class AgentccRoutingPolicyViewSet(
             warning = _GATEWAY_SYNC_WARNING
         return {"gateway_synced": False, "gateway_warning": warning}
 
-    def _sync_routing_to_gateway(self, org, reject=False):
+    def _sync_routing_to_gateway(self, org, user, reject=False):
         """Push the org config with the active routing policies laid over it.
+
+        It is a new version, which ``user`` saved.
 
         Returns True on successful gateway push, False on failure or skip.
         Why nothing was sent, when nothing was, is kept on the view for
@@ -279,6 +281,7 @@ class AgentccRoutingPolicyViewSet(
                     tools=config.tools,
                     identity=config.identity,
                     is_active=True,
+                    created_by=user,
                     change_description="Routing policy sync",
                 )
                 # Fail closed: a version the gateway contract rejects must not

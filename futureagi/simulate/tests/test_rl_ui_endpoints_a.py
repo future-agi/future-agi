@@ -602,10 +602,10 @@ def test_scenarios_pass_rules_attempts_and_leak_prevention(
     assert sc_rows[sc_a]["attempts"] == 3
     assert sc_rows[sc_a]["scored"] == 2
     assert sc_rows[sc_a]["passed"] == 1
-    assert sc_rows[sc_a]["not_scored"] == 1
+    assert sc_rows[sc_a]["not_scored"] == 0
     assert sc_rows[sc_a]["pass_rate"] == 0.5
-    # last_20 newest first: running (null), failed (0), passed (1).
-    assert sc_rows[sc_a]["last_20"] == [None, 0, 1]
+    # last_20 newest first: failed (0), passed (1); the running attempt has no dot yet.
+    assert sc_rows[sc_a]["last_20"] == [0, 1]
     # Tie between rule_alpha (1) and rule_beta (1) breaks alphabetically -> rule_alpha.
     assert sc_rows[sc_a]["most_common_failure"] == {
         "rule": "rule_alpha",

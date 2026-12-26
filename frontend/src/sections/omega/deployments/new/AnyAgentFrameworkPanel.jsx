@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -9,6 +9,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+
+import { TRACES_NOT_SENT } from "../lib/observeState";
 
 /**
  * What the engine builds: a project with omega.studio.json, omega.workflow.json
@@ -147,9 +149,13 @@ function answerTo(detected, offered, langgraphReleased) {
 export default function AnyAgentFrameworkPanel({
   tracingEnabled: controlledTracing,
   onToggleTracing,
+  tracesSent,
+  tracingSavedOn = false,
+  installsPackages,
   cliReleased = false,
   langgraphReleased = false,
 }) {
+  const notSentId = useId();
   const [detectInput, setDetectInput] = useState("");
   const [showLimits, setShowLimits] = useState(false);
   const [internalTracing, setInternalTracing] = useState(false);
@@ -208,6 +214,16 @@ export default function AnyAgentFrameworkPanel({
               A project folder with its project file at the top level. Paste a
               project file to check it first.
             </Typography>
+            {installsPackages === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-packages-note"
+              >
+                This server adds no packages to a project: one whose
+                package.json names some that it needs cannot be deployed here.
+              </Typography>
+            )}
           </Box>
           {cliReleased && (
             <Typography
@@ -334,8 +350,15 @@ export default function AnyAgentFrameworkPanel({
               <Checkbox
                 size="small"
                 checked={tracingEnabled}
+                disabled={
+                  tracesSent === false && !tracingEnabled && !tracingSavedOn
+                }
                 onChange={(e) => handleTracingChange(e.target.checked)}
-                inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
+                inputProps={{
+                  "data-testid": "preflight-tracing-checkbox",
+                  "aria-describedby":
+                    tracesSent === false ? notSentId : undefined,
+                }}
               />
             }
             label="Send a trace of every run to Observe"
@@ -350,6 +373,16 @@ export default function AnyAgentFrameworkPanel({
             {showLimits ? "Hide plan limits" : "View plan limits"}
           </Button>
         </Box>
+        {tracesSent === false && (
+          <Typography
+            id={notSentId}
+            typography="s2"
+            color="text.secondary"
+            data-testid="preflight-tracing-not-sent"
+          >
+            {TRACES_NOT_SENT}
+          </Typography>
+        )}
 
         {showLimits && (
           <Box
@@ -420,6 +453,12 @@ export default function AnyAgentFrameworkPanel({
 AnyAgentFrameworkPanel.propTypes = {
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment this is a new version of has tracing on. */
+  tracingSavedOn: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
   cliReleased: PropTypes.bool,
   /** LangGraph.js projects deploy here (OMEGA_PART.DEPLOY_LANGGRAPH_JS). */
   langgraphReleased: PropTypes.bool,

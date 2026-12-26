@@ -20,7 +20,8 @@ import {
   optionsSummary,
   runPayload,
   folderLookup,
-  folderMissing,
+  isFolderGone,
+  UNDER_A_FILE,
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
@@ -110,10 +111,12 @@ export default function RunTab({ sandbox }) {
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
   const shownErrors =
-    !optionErrors.cwd && missing !== null && missing === cwd
+    !optionErrors.cwd && missing !== null && missing.cwd === cwd
       ? {
           ...optionErrors,
-          cwd: `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
+          cwd: missing.isUnderFile
+            ? `No folder ${workdirLabel(cwd)} in this sandbox: a part of that path is a file.`
+            : `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
         }
       : optionErrors;
 
@@ -185,13 +188,15 @@ export default function RunTab({ sandbox }) {
     // failed lookup leaves the command to EE. A hibernated sandbox's files
     // can't be listed (a read never wakes it), so there the folder is left to
     // EE, which resumes the sandbox first.
-    const lookup = waking ? null : folderLookup(cwd);
-    if (lookup) {
+    if (!waking && folderLookup(cwd)) {
       setChecking(true);
       try {
-        const listing = await api.listFiles(sandbox.id, lookup.parent);
-        if (folderMissing(cwd, listing)) {
-          setMissing(cwd);
+        const gone = await isFolderGone(
+          (at) => api.listFiles(sandbox.id, at),
+          cwd,
+        );
+        if (gone) {
+          setMissing({ cwd, isUnderFile: gone === UNDER_A_FILE });
           setShowOptions(true);
           return;
         }
@@ -282,8 +287,11 @@ export default function RunTab({ sandbox }) {
               "data-testid": "run-command",
             }}
           />
+          {/* Two buttons, not one that changes its type: a click on Cancel as
+              the command ends would run it again. */}
           {live ? (
             <LoadingButton
+              key="cancel"
               variant="outlined"
               color="inherit"
               loading={exec.cancelling}
@@ -297,6 +305,7 @@ export default function RunTab({ sandbox }) {
             </LoadingButton>
           ) : (
             <LoadingButton
+              key="run"
               type="submit"
               variant="contained"
               color="primary"

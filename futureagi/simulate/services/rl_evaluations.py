@@ -94,6 +94,16 @@ class _Target:
     # Test keys a built sandbox said it cannot serve: ungraded without a session.
     unserved: frozenset[str] = field(default_factory=frozenset)
 
+    @property
+    def run_target_key(self) -> str:
+        """The key its training runs are saved under."""
+        from simulate.services.rl_training_runs import run_target_key
+
+        return run_target_key(
+            environment_id=getattr(self.lock, "environment_id", None),
+            suite_release_id=getattr(self.suite_release, "id", None),
+        )
+
 
 def _hosted_target(
     request, env_name: str | None, *, harness: Mapping[str, Any] | None = None
@@ -169,6 +179,19 @@ def _policy_target(request, env_name: str | None) -> _Target:
 
 
 # --- POST /rl/v1/evaluations -----------------------------------------------------------------
+
+
+def _require_run_kind(training_run, mode: str) -> None:
+    """Refuse an evaluation of the other kind as a run's held-out test."""
+    if training_run is not None and (training_run.trains == "agent") != (
+        mode == HOSTED_AGENT
+    ):
+        raise _refuse(
+            "training_run_kind_mismatch",
+            f"Training run '{training_run.name}' trains {training_run.trains}; a {mode}"
+            " evaluation is not its held-out test.",
+            409,
+        )
 
 
 def _digest(
@@ -378,10 +401,21 @@ def start_evaluation(
             headers={},
         )
     )
+    # A run finish or the run page resolved: its kind is refused before its environment is.
+    _require_run_kind(training_run, mode)
     if mode == HOSTED_AGENT:
         target = _hosted_target(target_request, resolved_env_name, harness=harness)
     else:
         target = _policy_target(target_request, resolved_env_name)
+    run_name = body.get("training_run")
+    if training_run is None and run_name:
+        from simulate.services.rl_training_runs import training_run_of
+
+        # Looked up on the resolved target, so both modes find the run on its environment.
+        training_run = training_run_of(
+            target_request, run_name, target_key=target.run_target_key
+        )
+        _require_run_kind(training_run, mode)
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",
@@ -438,16 +472,20 @@ def start_evaluation(
                 return repeat, False
         # Natural dedupe compares harnesses too so evaluating another harness set does not
         # return a prior evaluation; lifetime caps still key on target_key alone.
+        repeats = evaluations.filter(
+            target_key=target.target_key,
+            checkpoint_id=body["checkpoint_id"],
+            harnesses=harnesses,
+            state__in=_LIVE_STATES,
+        )
+        # A run gets its own evaluation; a call for no run takes any, as before.
+        if training_run is not None:
+            repeats = repeats.filter(training_run=training_run)
+        elif source_run is not None:
+            repeats = repeats.filter(source_run=source_run)
         existing = (
             rl_sessions.rl_scope(
-                target_request,
-                evaluations.filter(
-                    target_key=target.target_key,
-                    checkpoint_id=body["checkpoint_id"],
-                    harnesses=harnesses,
-                    state__in=_LIVE_STATES,
-                ),
-                "locked_version__environment_id",
+                target_request, repeats, "locked_version__environment_id"
             )
             .order_by("-created_at")
             .first()

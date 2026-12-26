@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import process from "node:process";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import FiltersBar from "../components/FiltersBar";
@@ -92,6 +92,26 @@ it("uses the same failure role in the submission chip, check step and finding", 
     expect(sourceOf(file)).toMatch(
       /import\s+\{[^}]*checkTone[^}]*\}\s+from\s+["']\.\.\/lib\/status["']/,
     );
+});
+
+it("keeps the lines of a test's output in a finding", () => {
+  const message = "the keyless test failed:\n+ actual - expected\n+ 2\n- 3";
+  renderAt(
+    <CheckReport
+      report={{
+        steps: [
+          {
+            id: "sandbox-run",
+            status: "fail",
+            findings: [{ id: "f", severity: "block", rule: "R14", message }],
+          },
+        ],
+      }}
+    />,
+  );
+  const shown = screen.getByText(/the keyless test failed/);
+  expect(shown.textContent).toBe(message);
+  expect(getComputedStyle(shown).whiteSpace).toBe("pre-wrap");
 });
 
 it("uses secondary text for the selected filter count with AA contrast over the alpha fill", () => {

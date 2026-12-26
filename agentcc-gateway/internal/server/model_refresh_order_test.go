@@ -104,20 +104,20 @@ func TestNothingWaitsForARunningPriceFetch(t *testing.T) {
 	fetching, answer := make(chan struct{}, 1), make(chan struct{})
 	letGo := sync.OnceFunc(func() { close(answer) })
 	defer letGo()
-	catalogRoutes := g.upstream.Config.Handler
-	g.upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	first := func(w http.ResponseWriter, r *http.Request) bool {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, `{"id":"1","object":"chat.completion","model":"`+catalogTestModel+`","choices":[{"index":0,`+
 				`"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
-			return
+			return true
 		case r.URL.Path == "/api/v1/models" && hold.CompareAndSwap(true, false):
 			fetching <- struct{}{}
 			<-answer
 		}
-		catalogRoutes.ServeHTTP(w, r)
-	})
+		return false
+	}
+	g.upstream.first.Store(&first)
 	g.refreshAndWait(t, 1)
 
 	want := func(code int, method, path, body string) func() {

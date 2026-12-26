@@ -147,6 +147,7 @@ describe("HeldOutPanel & CompareCard", () => {
             credits: null,
             credits_partial: false,
             held_out: null,
+            reward_versions: [],
             started_at: "2026-12-16T00:00:00Z",
             ended_at: "2026-12-16T00:10:00Z",
           },

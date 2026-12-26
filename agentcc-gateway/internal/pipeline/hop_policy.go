@@ -10,10 +10,12 @@ import (
 // judge in ProcessRequest: a hop the request moves to after its first target
 // (a gateway failover pick, a request or config model fallback). The hop must
 // pass the same checks the first target passed (OME-1057): CheckHop refuses
-// the request's move to model on providerID, or returns nil. It must not take
-// holds, counters or slots: a refused hop is skipped, never dispatched, and
-// an allowed hop's spend is booked by the plugins' response stage as the
-// request's is.
+// the request's move to model on providerID, or returns nil. A refused hop is
+// skipped, never dispatched, and an allowed hop's spend is booked by the
+// plugins' response stage as the request's is. One hop can be checked more than
+// once, under several names or again for another provider, and also when it is
+// not dispatched after all: CheckHop must not take counters or slots. A hold it
+// takes must count once per request and model, and end with the request.
 type HopPolicy interface {
 	CheckHop(ctx context.Context, rc *models.RequestContext, providerID, model string) *models.APIError
 }

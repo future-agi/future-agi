@@ -18,6 +18,11 @@ import CopyIdButton from "../components/CopyIdButton";
 import RelativeTime from "../components/RelativeTime";
 import { RuntimeChip, StateChip, QuietTag } from "../components/SandboxStatus";
 import {
+  AGENT_COMPUTER_TAG,
+  chatOfComputer,
+  isAgentComputer,
+} from "../lib/agentComputer";
+import {
   EMPTY,
   formatExactTime,
   formatLimits,
@@ -125,6 +130,7 @@ function LabelPills({ sandbox }) {
 LabelPills.propTypes = { sandbox: PropTypes.object.isRequired };
 
 function NameCell({ sandbox, copy = true }) {
+  const chat = chatOfComputer(sandbox)?.title;
   return (
     <Box sx={{ minWidth: 0 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
@@ -138,8 +144,20 @@ function NameCell({ sandbox, copy = true }) {
           {sandbox.name}
         </Typography>
         {sandbox.origin === "agent_run" && <QuietTag>Agent run</QuietTag>}
+        {isAgentComputer(sandbox) && <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>}
         {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
       </Box>
+      {chat && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          noWrap
+          title={chat}
+          data-testid="sandbox-row-chat"
+        >
+          Works for the chat {chat}
+        </Typography>
+      )}
       <Box
         sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}
       >

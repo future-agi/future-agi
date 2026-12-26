@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -60,6 +60,9 @@ const openList = async (sandboxes, caps) => {
 };
 const line = () => screen.queryByTestId("sandboxes-active-count")?.textContent;
 
+const member = { settings: { canEdit: false } };
+const owner = { settings: { canEdit: true } };
+
 describe("How many sandboxes can run at once", () => {
   it("is said before the form is opened, also when there is none", async () => {
     expect(await openList([], capsOf(10, "server"))).toBeEnabled();
@@ -78,17 +81,20 @@ describe("How many sandboxes can run at once", () => {
   });
 
   it.each([
-    ["a member", { role: "Member" }],
-    ["a server of one's own", { isCloud: false }],
-  ])("offers no way to the plans to %s", async (_who, change) => {
+    ["a member", { role: "Member" }, member],
+    ["the owner of a server of one's own", { isCloud: false }, owner],
+  ])("offers no way to the plans to %s", async (_who, change, may) => {
     Object.assign(viewer, change);
-    await openList(running(5), capsOf(5, "plan"));
+    await openList(running(5), capsOf(5, "plan", may));
     expect(line()).toMatch(/Your plan allows 5 at once/);
     expect(screen.queryByTestId("sandboxes-see-plans")).toBeNull();
     expect(screen.queryByTestId("sandboxes-at-cap-plans")).toBeNull();
-    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
-      "An owner or admin can change the plan.",
-    );
+    // An owner is not told to look for one.
+    expect(
+      /An owner or admin can change the plan\./.test(
+        screen.getByTestId("sandboxes-at-cap").textContent,
+      ),
+    ).toBe(may === member);
   });
 
   it("offers no way to a page that refuses its reader", async () => {
@@ -113,6 +119,104 @@ describe("How many sandboxes can run at once", () => {
     await openList(running(1), capsOf(3, "workspace"));
     expect(line()).toBe(
       "You can see 1 running sandbox. This workspace can run 3 at once, by its own setting.",
+    );
+  });
+
+  it("tells a member that others fill the workspace, before the form is opened", async () => {
+    const full = capsOf(10, "server", { activeSandboxes: 10, ...member });
+    const button = await openList(running(1), full);
+    expect(line()).toBe(
+      "You can see 1 running sandbox. This workspace can run 10 at once. 10 are running now.",
+    );
+    expect(button).toBeDisabled();
+    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
+      "This workspace is at its limit of 10 running sandboxes. Hibernate or delete one of yours, or ask an owner or admin to stop another.",
+    );
+  });
+
+  it("does not send a member who runs none to hibernate one", async () => {
+    await openList(
+      [],
+      capsOf(2, "workspace", { activeSandboxes: 2, ...member }),
+    );
+    expect(screen.getByTestId("new-sandbox")).toBeDisabled();
+    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
+      "This workspace is at its limit of 2 running sandboxes. None of them is yours: ask an owner or admin to stop one.",
+    );
+  });
+
+  const inPlan = "in all workspaces of your organization together.";
+  it.each([
+    [
+      "an owner with some here",
+      2,
+      owner,
+      "Some of them run in other workspaces of your organization. Hibernate or delete one there or here.",
+    ],
+    [
+      "an owner with none here",
+      0,
+      owner,
+      "They run in other workspaces of your organization. Hibernate or delete one there.",
+    ],
+    [
+      "a member",
+      1,
+      member,
+      "Some of them can run in other workspaces of your organization. Hibernate or delete one there or here, or ask an owner or admin to stop one.",
+    ],
+  ])(
+    "does not say whose they are when a plan counts other workspaces too: %s",
+    async (_who, here, may, then) => {
+      await openList(
+        running(here),
+        capsOf(5, "plan", { activeSandboxes: 5, ...may }),
+      );
+      const notice = screen.getByTestId("sandboxes-at-cap");
+      expect(notice).toHaveTextContent(
+        `You are at the limit of your plan: 5 running sandboxes, ${inPlan} ${then}`,
+      );
+      expect(notice).not.toHaveTextContent(/yours/);
+      if (may === owner) expect(notice).not.toHaveTextContent(/ask an owner/);
+    },
+  );
+
+  it("sends no owner to an owner while another one is just starting", async () => {
+    await openList(
+      running(1),
+      capsOf(2, "server", { activeSandboxes: 2, ...owner }),
+    );
+    expect(screen.getByTestId("sandboxes-at-cap")).toHaveTextContent(
+      "This workspace is at its limit of 2 running sandboxes. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    );
+  });
+
+  it("tells whoever may only look about the role, not to hibernate one", async () => {
+    const role =
+      "Your role in this workspace is viewer. A viewer can look at sandboxes, but not create, use or change them. Ask an owner or admin for another role.";
+    await openList(
+      [],
+      capsOf(2, "workspace", {
+        activeSandboxes: 2,
+        ...member,
+        createRefusal: { field: "role", code: "role_forbidden", reason: role },
+      }),
+    );
+    const notice = screen.getByTestId("sandboxes-at-cap");
+    expect(notice.textContent).toBe(
+      `This workspace is at its limit of 2 running sandboxes. ${role}`,
+    );
+  });
+
+  it("says how many run while there is room, and nothing new when all can be seen", async () => {
+    expect(
+      await openList(running(1), capsOf(10, "server", { activeSandboxes: 4 })),
+    ).toBeEnabled();
+    expect(line()).toMatch(/at once\. 4 are running now\.$/);
+    cleanup();
+    await openList(running(4), capsOf(10, "server", { activeSandboxes: 4 }));
+    expect(line()).toBe(
+      "You can see 4 running sandboxes. This workspace can run 10 at once.",
     );
   });
 

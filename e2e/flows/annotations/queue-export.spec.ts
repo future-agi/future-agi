@@ -56,6 +56,7 @@ test('ANNOT-E2E-006: large queues download all annotations and source content', 
   const large = (await actor.api.post<{ id: string }>(QUEUES, {
     name: `${prefix}-large`, label_ids: [labelId],
   })).id;
+  await actor.api.post(`${QUEUES}${large}/update-status/`, { status: 'active' });
   const small = (await actor.api.post<{ id: string }>(QUEUES, {
     name: `${prefix}-small`, label_ids: [labelId],
   })).id;

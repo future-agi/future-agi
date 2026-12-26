@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 )
 
 // BatchHandler processes a single chat completion request through the pipeline.
@@ -46,6 +47,13 @@ type Processor struct {
 	lease      time.Duration
 	renewEvery time.Duration
 	clock      ownerClock
+	// disk is shared when that is a DiskStore (WithDiskStore). keyed holds the
+	// batch ids that lockKeyed has locked.
+	disk  *DiskStore
+	keyed sync.Map
+	// refused are the organizations whose content was removed (RefuseOrg).
+	refusedMu sync.Mutex
+	refused   statedir.Refused
 
 	// Replicated batch store mode (NewSharedProcessor).
 	replicated    ReplicatedStore
@@ -58,7 +66,7 @@ type Processor struct {
 	finishReserve time.Duration
 	deadlineGrace time.Duration
 	local         sync.Map
-	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
+	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted, until forgetCaller
 	admissionMu   sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
@@ -67,6 +75,7 @@ type Processor struct {
 	// unheldSince is when this replica first found each such batch unleased.
 	unheldGrace time.Duration
 	unheldSince sync.Map
+	creditWait  creditWait // defaultCreditWait when zero
 }
 
 // Batch represents a group of requests processed together.
@@ -89,6 +98,7 @@ type Batch struct {
 	// Owner is the account the batch was submitted for (replicated mode).
 	Owner       string `json:"-"`
 	requestHash string
+	keyPrint    string // see submittedBy
 
 	cancel    context.CancelFunc
 	mu        sync.Mutex
@@ -98,11 +108,16 @@ type Batch struct {
 	// finished is closed once a batch this replica runs with a shared store
 	// has finished (nil for any other batch). publishMu orders its writes to
 	// the store, and finalStored ends them. storedStatus (under mu) is the
-	// status the store last took for it.
+	// status the store last took for it, and written wakes whoever waits for
+	// that (settledView).
 	finished     chan struct{}
 	publishMu    sync.Mutex
 	finalStored  bool
 	storedStatus string
+	written      sync.Cond
+	// unstored (under mu) says that the DiskStore has no room for the batch:
+	// this copy of it is the only one.
+	unstored bool
 }
 
 // Result is the outcome of a single sub-request.
@@ -165,6 +180,7 @@ func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 		lease:      defaultOwnerLease,
 		renewEvery: defaultLeaseRenew,
 		clock:      realClock{},
+		refused:    make(statedir.Refused),
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -181,7 +197,7 @@ func (p *Processor) Stop() {
 		p.admissionMu.Lock()
 		close(p.stopCh)
 		p.admissionMu.Unlock()
-		if p.replicated != nil {
+		if p.drained != nil {
 			go func() {
 				p.work.Wait()
 				close(p.drained)
@@ -229,13 +245,25 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 	p.batches.Range(func(key, val any) bool {
 		b := val.(*Batch)
 		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > keep {
-			if b.requestHash != "" {
+			defer p.lockKeyed(b.ID)()
+			if stored := p.onDisk(b); !stored && b.requestHash != "" {
 				p.expiredKeys.Store(b.ID, now)
 			}
 			p.batches.Delete(key)
 		}
 		return true
 	})
+	if p.disk != nil {
+		for id, keyed := range p.disk.Expired(now) {
+			unlock := p.lockKeyed(id)
+			if keyed {
+				p.expiredKeys.Store(id, now)
+			}
+			p.disk.Remove(id)
+			unlock()
+		}
+		p.disk.Sweep(now)
+	}
 
 	ttl := p.expiredKeyTTL()
 	kept := 0
@@ -278,16 +306,16 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // ErrStateUnavailable. Without one it never fails. A processor with only a
 // replicated store (NewSharedProcessor without WithSharedStore) submits it as
 // SubmitWithKeyAs does, with no idempotency key.
-func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
+func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (_ *Batch, err error) {
 	if p.KeepsUnkeyedInReplicatedStore() {
 		return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
+	defer func() {
+		if err != nil {
+			caller.giveRoomBack()
+		}
+	}()
+	maxConc = AtOnce(maxConc, len(requests))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	if traceID != "" {
@@ -305,6 +333,7 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 		MaxConc:   maxConc,
 		CreatedAt: time.Now(),
 		cancel:    cancel,
+		keyPrint:  caller.keyPrint,
 	}
 
 	// Pre-initialize results.
@@ -313,22 +342,59 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 	}
 
 	leased := p.clock.Now()
-	if p.shared != nil {
-		if err := p.createShared(b); err != nil {
+	if err := p.admit(b); err != nil {
+		cancel()
+		return nil, err
+	}
+
+	if p.disk == nil { // admitToDisk has done it
+		p.batches.Store(b.ID, b)
+		if p.refuses(b.OrgID) {
+			p.batches.Delete(b.ID)
 			cancel()
-			return nil, err
+			return nil, errOrgRemoved
 		}
-		b.finished = make(chan struct{})
 	}
-
-	p.batches.Store(b.ID, b)
-
-	go p.processBatch(ctx, b, requests)
-	if b.finished != nil {
-		go p.ownBatch(b, leased)
-	}
-
+	p.launch(ctx, b, requests, leased)
 	return b, nil
+}
+
+// AtOnce is how many of its items a batch with this max_concurrency runs at once.
+func AtOnce(maxConc, items int) int {
+	if maxConc <= 0 {
+		maxConc = 10
+	}
+	return min(maxConc, items)
+}
+
+// admit writes b to the shared store, if there is one, before any of its items
+// runs.
+func (p *Processor) admit(b *Batch) error {
+	switch {
+	case p.shared == nil:
+		return nil
+	case p.disk != nil:
+		return p.admitToDisk(b)
+	}
+	if err := p.createShared(b); err != nil {
+		return err
+	}
+	b.finished = make(chan struct{})
+	return nil
+}
+
+// launch runs b, which admit has accepted.
+func (p *Processor) launch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest, leased time.Time) {
+	go p.processBatch(ctx, b, requests)
+	if b.finished == nil {
+		return
+	}
+	go func() {
+		if p.disk != nil {
+			defer p.work.Done()
+		}
+		p.ownBatch(b, leased)
+	}()
 }
 
 // Get returns a batch this replica runs, by ID.
@@ -394,7 +460,10 @@ func (p *Processor) stop(b *Batch, status, code string) {
 }
 
 func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest) {
-	sem := make(chan struct{}, b.MaxConc)
+	if caller, ok := callerFrom(ctx); ok {
+		defer caller.giveRoomBack()
+	}
+	free := newPlaces(b.MaxConc, p.creditWait)
 	var wg sync.WaitGroup
 
 	for i, req := range requests {
@@ -402,36 +471,42 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		go func(idx int, r *models.ChatCompletionRequest) {
 			defer wg.Done()
 
-			// Acquire semaphore.
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			// Check after acquiring capacity, not when the item was enqueued.
-			// A dropped cancel RPC cannot let revoked or expired people keep
-			// starting items. A stale/missing sync is also fail-closed.
-			if ctx.Err() == nil {
-				if reason := p.callerRejection(ctx); reason != "" {
-					p.cancelWithReason(b.ID, string(reason))
+			row := &itemLog{}
+			defer row.end()
+			itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
+			var resp *models.ChatCompletionResponse
+			var metadata map[string]string
+			var err error
+			var stop <-chan struct{} // ends the wait of a refused item only
+			for {
+				placed := free.take(ctx, stop)
+				// Check after acquiring capacity, not when the item was enqueued.
+				// A dropped cancel RPC cannot let revoked or expired people keep
+				// starting items. A stale/missing sync is also fail-closed.
+				if placed {
+					if reason := p.callerRejection(ctx); reason != "" {
+						p.cancelWithReason(b.ID, string(reason))
+					}
 				}
+				if ctx.Err() != nil {
+					b.mu.Lock()
+					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
+					b.mu.Unlock()
+					b.cancelled.Add(1)
+					return
+				}
+				if !placed {
+					break // the gateway stops: the refusal is the result
+				}
+				row.drop()
+				resp, metadata, err = p.handler(itemCtx, r)
+				if metadata[metaCreditHeld] == "" || !free.refused() {
+					defer free.release(metadata[metaCreditPaid] != "")
+					break
+				}
+				row.wait()
+				stop = p.stopCh
 			}
-			if ctx.Err() != nil {
-				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-				b.mu.Unlock()
-				b.cancelled.Add(1)
-				return
-			}
-
-			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
-			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
 			if costStr, ok := metadata["cost"]; ok {
@@ -468,6 +543,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 	}
 
 	wg.Wait()
+	free.logTries(b.ID)
 
 	b.mu.Lock()
 	if b.Status == "processing" {
@@ -478,12 +554,20 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 		}
 	}
 	now := time.Now()
-	expires := now.Add(p.retention).UTC()
-	b.CompletedAt, b.ExpiresAt = &now, &expires
+	b.endsAt(now, p.retention)
 	b.mu.Unlock()
 	if b.finished != nil {
 		close(b.finished)
 	}
+}
+
+// endsAt records when b finished and until when it is kept. b.mu is held.
+func (b *Batch) endsAt(now time.Time, retention time.Duration) {
+	if b.unstored {
+		retention = min(retention, maxLocalCopyAge)
+	}
+	expires := now.Add(retention).UTC()
+	b.CompletedAt, b.ExpiresAt = &now, &expires
 }
 
 // Summary returns aggregated metrics for the batch.

@@ -70,6 +70,7 @@ from agentcc.permissions import (
     IsOrgGatewayAdmin,
     is_gateway_admin,
 )
+from agentcc.request_log_scope import reads_organization_request_logs
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -117,6 +118,7 @@ from agentcc.serializers.org_config import (
     MissingEvalId,
     MissingGuardrailCredentials,
     allow_server_removal,
+    changed_mcp_server_error,
     connector_server_removal,
     futureagi_checks,
     ip_acl_error,
@@ -338,6 +340,10 @@ GUARDRAIL_SETTINGS_REFUSED = (
 
 class _ServerNotFound(SettingsRefused):
     """remove-mcp-server names a server the active config does not hold."""
+
+
+class _ServerIdTaken(SettingsRefused):
+    """update-mcp-server is to add a server under an ID that is in use."""
 
 
 # Each AWS credential's names in the encrypted credentials, contract name
@@ -817,19 +823,33 @@ def _providers_in_scope(request, providers):
 
 
 def _request_logs_in_scope(request, org, since):
-    """24h request logs ``request`` may read, matching ``AgentccRequestLogViewSet``."""
+    """24h request logs ``request`` may read, for the numbers of a provider."""
     queryset = AgentccRequestLog.no_workspace_objects.filter(
         organization=org,
         deleted=False,
         started_at__gte=since,
     )
+    return _rows_in_scope(request, org, queryset)
+
+
+def _rows_in_scope(request, org, queryset):
+    """``queryset``, rows of ``org`` with a workspace or none, as ``request`` reads them.
+
+    The gateway stores the logs and the counters with no workspace. An Owner or Admin
+    reads such rows whichever workspace is selected, as on the Logs page
+    (``reads_organization_request_logs``), and with them those of that workspace.
+    Anyone else reads the selected workspace; the default one has the others too.
+    """
     if reads_no_workspace_rows(request):
         return queryset.none()
     workspace = getattr(request, "workspace", None)
     if workspace is not None:
         if getattr(workspace, "organization_id", None) not in (None, org.id):
             return queryset.none()
-        return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+        rows = workspace_q(workspace, "workspace", queryset.model)
+        if reads_organization_request_logs(request):
+            rows |= Q(workspace__isnull=True)
+        return queryset.filter(rows)
     return queryset
 
 
@@ -840,16 +860,7 @@ def _metric_buckets_in_scope(request, org, since):
         deleted=False,
         bucket_start__gte=since,
     )
-    if reads_no_workspace_rows(request):
-        return queryset.none()
-    workspace = getattr(request, "workspace", None)
-    if workspace is not None:
-        if getattr(workspace, "organization_id", None) not in (None, org.id):
-            return queryset.none()
-        return queryset.filter(
-            workspace_q(workspace, "workspace", AgentccRequestMetricBucket)
-        )
-    return queryset
+    return _rows_in_scope(request, org, queryset)
 
 
 def _provider_bucket_stats_rows(request, org, since, recent) -> list[dict[str, Any]]:
@@ -933,10 +944,10 @@ def _summarize_provider_stats(
 ) -> dict[str, Any]:
     """Aggregate 24h request-log buckets belonging to one provider row.
 
-    A workspace-owned provider counts only its own workspace's requests (plus
-    legacy null-workspace requests when that workspace is a default workspace).
-    An organization-level provider counts every in-scope request the caller may
-    read.
+    A workspace-owned provider counts its own workspace's requests and those stored
+    with no workspace, as the gateway stores them all: a provider's name is unique in
+    its organization, so a request that names it was its own. An organization-level
+    provider counts every in-scope request the caller may read.
     """
     req_count = 0
     latency_sum = 0
@@ -950,9 +961,8 @@ def _summarize_provider_stats(
     for row in buckets:
         row_ws_id = row["workspace_id"]
         if cred_workspace_id is not None:
-            matches_cred_ws = row_ws_id == cred_workspace_id or (
-                cred_is_default
-                and (row_ws_id is None or row_ws_id in default_workspace_ids)
+            matches_cred_ws = row_ws_id in (None, cred_workspace_id) or (
+                cred_is_default and row_ws_id in default_workspace_ids
             )
             if not matches_cred_ws:
                 continue
@@ -1802,6 +1812,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                             shown=shown,
                             actor=request.user,
                         )
+                        if reason := changed_mcp_server_error(value, existing):
+                            raise SettingsRefused(reason)
                         # As remove-mcp-server does.
                         for server_id in sent_servers(existing):
                             if mcp_servers.get(server_id, "") is None:
@@ -3809,20 +3821,32 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-server")
     def update_mcp_server(self, request, pk=None):
+        """Add a server, or replace the one with this ID.
+
+        With ``add_only`` it only adds: an ID that is in use answers 409 and
+        nothing is saved.
+        """
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
+            add_only = request.validated_data.get("add_only") is True
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
+                if add_only and server_id in (mcp_cfg.get("servers") or {}):
+                    raise _ServerIdTaken(
+                        f'A server with the ID "{server_id}" exists already. '
+                        "Choose another ID, or edit that server."
+                    )
                 if reason := mcp_server_id_error(
                     {"servers": {server_id: server_config}}, stored_mcp=mcp_cfg
                 ):
@@ -3853,12 +3877,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 )
                 cfg.mcp = {**mcp_cfg, "servers": servers}
 
-            new_config, synced = self._update_mcp_servers(
-                org,
-                updater,
-                user=request.user,
-                desc=f"Update MCP server {server_id}",
-            )
+            try:
+                new_config, synced = self._update_mcp_servers(
+                    org,
+                    updater,
+                    user=request.user,
+                    desc=f"{'Add' if add_only else 'Update'} MCP server {server_id}",
+                )
+            except _ServerIdTaken as taken:
+                return self._gm.custom_error_response(
+                    409, str(taken), code="mcp_server_exists"
+                )
             data = {
                 "server": server_id,
                 "action": "updated",

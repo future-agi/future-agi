@@ -47,7 +47,7 @@ export const LOG_STATE = Object.freeze({
 
 export function useLogStream(
   id,
-  { source = "build", revision, enabled = true } = {},
+  { source = "build", revision, replica, enabled = true } = {},
 ) {
   const api = useDeploymentsApi();
   const [lines, setLines] = useState([]);
@@ -91,6 +91,7 @@ export function useLogStream(
         current = api.logs(id, {
           source,
           revision,
+          replica,
           tail: source === "runtime" ? (first ? RUNTIME_TAIL : 0) : undefined,
           lastEventId:
             source === "build" && lastSeq !== null ? String(lastSeq) : null,
@@ -200,7 +201,7 @@ export function useLogStream(
       stopped = true;
       current?.close();
     };
-  }, [api, id, source, revision, enabled, attempt]);
+  }, [api, id, source, revision, replica, enabled, attempt]);
 
   const restart = useCallback(() => setAttempt((n) => n + 1), []);
 

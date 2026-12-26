@@ -12,7 +12,12 @@ import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import { copyText } from "src/sections/omega/code/clipboard";
-import { KEY_ENV, KEY_MODE, toCurl } from "src/sections/omega/code/curl";
+import {
+  KEY_ENV,
+  KEY_MODE,
+  NEW_KEY_EACH_RUN,
+  toCurl,
+} from "src/sections/omega/code/curl";
 import {
   sandboxListRequests,
   sandboxRequest,
@@ -22,9 +27,6 @@ import { currentScope, gatewayBaseUrl } from "src/sections/omega/code/target";
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const PLACEHOLDER_ID = "SANDBOX_ID";
-
-const newIdempotencyKey = () =>
-  globalThis.crypto?.randomUUID?.() ?? `quickstart-${Date.now().toString(36)}`;
 
 /**
  * The HTTP tab: curl against this stack's gateway (absolute URL, personal API
@@ -69,7 +71,7 @@ export function buildRestSnippet(
     ...tab,
     code: [
       "# Create a sandbox with this deployment's defaults",
-      toCurl(create, { ...options, idempotencyKey: newIdempotencyKey() }),
+      toCurl(create, { ...options, idempotencyKey: NEW_KEY_EACH_RUN }),
       "",
       `# Run a command in it (replace ${PLACEHOLDER_ID} with sandbox.id from the reply)`,
       exec,

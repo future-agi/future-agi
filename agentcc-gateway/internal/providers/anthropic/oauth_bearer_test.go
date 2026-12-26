@@ -107,12 +107,12 @@ func TestOAuthBearerHeadersAcrossAllMethods(t *testing.T) {
 	}
 
 	// 3. CreateAnthropicMessage
-	if _, status, err := p.CreateAnthropicMessage(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.CreateAnthropicMessage(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
 		t.Fatalf("CreateAnthropicMessage status=%d err=%v", status, err)
 	}
 
 	// 4. CountAnthropicTokens
-	if _, status, err := p.CountAnthropicTokens(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
+	if _, status, _, err := p.CountAnthropicTokens(context.Background(), nativeBody, nativeHeaders); err != nil || status != http.StatusOK {
 		t.Fatalf("CountAnthropicTokens status=%d err=%v", status, err)
 	}
 

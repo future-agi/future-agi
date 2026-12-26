@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -25,7 +26,6 @@ type Tracker struct {
 	warnThreshold float64
 	defaultPeriod string
 	reserveMu     sync.Mutex
-	holdSeq       atomic.Uint64
 	maxCallTime   time.Duration // SetMaxCallTime
 
 	org   *levelBudget
@@ -59,6 +59,7 @@ type counter struct {
 	heldModel   map[string]float64
 	periodStart time.Time
 	requests    int64
+	doubts      Doubts // SeedDoubt
 }
 
 // Reservation represents an active in-flight pre-flight hold across one or more
@@ -68,15 +69,28 @@ type Reservation struct {
 	holds        []heldLevel
 	durable      GlobalBudgetHoldBackend
 	durableHolds []durableHoldSpec
-	amount       float64
 	modelOnly    bool
 }
 
 type heldLevel struct {
-	lb    *levelBudget
-	level string
-	key   string
-	model string // the model the level will book the call under
+	lb     *levelBudget
+	level  string
+	key    string
+	model  string // the model the level will book the call under
+	amount float64
+}
+
+// heldBy is what reservations hold at lb under model.
+func heldBy(reservations []*Reservation, lb *levelBudget, model string) float64 {
+	var held float64
+	for _, r := range reservations {
+		for _, h := range r.holds {
+			if h.lb == lb && h.model == model {
+				held += h.amount
+			}
+		}
+	}
+	return held
 }
 
 type durableHoldSpec struct {
@@ -96,13 +110,13 @@ func (r *Reservation) Release() {
 		for _, h := range r.holds {
 			h.lb.counter.mu.Lock()
 			if !r.modelOnly {
-				h.lb.counter.heldTotal -= r.amount
+				h.lb.counter.heldTotal -= h.amount
 				if h.lb.counter.heldTotal < 1e-12 {
 					h.lb.counter.heldTotal = 0
 				}
 			}
 			if h.model != "" && h.lb.counter.heldModel != nil {
-				h.lb.counter.heldModel[h.model] -= r.amount
+				h.lb.counter.heldModel[h.model] -= h.amount
 				if h.lb.counter.heldModel[h.model] < 1e-12 {
 					delete(h.lb.counter.heldModel, h.model)
 				}
@@ -318,7 +332,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 		}
 		t.evaluateLevel(lb, tgt.level, tgt.key, callModels, now, total, modelSpend, estimatedCost, &result)
 		if lb.hard {
-			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: lb.bookingModel(requested, routed)})
+			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: lb.bookingModel(requested, routed), amount: estimatedCost})
 		}
 	}
 
@@ -332,7 +346,7 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 	var durableHolds []durableHoldSpec
 	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
 		durableHolder = dh
-		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
+		holdID := "bh-" + rand.Text() // no other gateway on this ledger may have it
 		ttl := HoldTTL(ctx, t.maxCallTime)
 		for _, h := range holds {
 			k := h.key
@@ -392,15 +406,17 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 		holds:        holds,
 		durable:      durableHolder,
 		durableHolds: durableHolds,
-		amount:       estimatedCost,
 	}
 }
 
 // ReserveModelHoldUsers checks all matching budget levels for a fallback/hop
 // model and places a per-model in-flight hold on hard levels that define a
 // per-model limit for model, without double-counting the level's overall hold
-// already taken when the request started.
-func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+// already taken when the request started. own are the reservations the request
+// has: what they hold of model does not count against it, and only what
+// estimatedCost adds to that is held.
+func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, model string, tags map[string]string, estimatedCost float64, own []*Reservation) (CheckResult, *Reservation) {
+	model = NodeModel(model)
 	if math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0 {
 		estimatedCost = 0
 	}
@@ -464,21 +480,18 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 		if unavailable {
 			result.StoreUnavailable = true
 		}
+		ownHeld := heldBy(own, lb, model)
+		modelSpend[model] -= ownHeld
 		// Check overall and already-spent per-model limits without re-adding
 		// estimatedCost to the overall level hold (already held at request start).
 		t.evaluateLevel(lb, tgt.level, tgt.key, distinctModels(model), now, total, modelSpend, 0, &result)
 		if !result.Allowed {
 			continue
 		}
-		if lb.hard && model != "" && estimatedCost > 0 {
+		if lb.hard && model != "" && estimatedCost > ownHeld {
 			if modelLimit, ok := lb.perModel[model]; ok && modelLimit > 0 {
-				lb.counter.mu.Lock()
-				lb.counter.maybeReset(lb.period, now)
-				heldM := lb.counter.heldModel[model]
-				lb.counter.mu.Unlock()
-				effectiveModel := modelSpend[model] + heldM
-				if effectiveModel+estimatedCost > modelLimit {
-					left := modelLimit - effectiveModel
+				if modelSpend[model]+estimatedCost > modelLimit+1e-12 { // the sums round
+					left := modelLimit - modelSpend[model]
 					if left < 0 {
 						left = 0
 					}
@@ -491,7 +504,7 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 					result.setBlockedLevel(tgt.level, tgt.key, lb.period, now)
 					continue
 				}
-				holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: model})
+				holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: model, amount: estimatedCost - ownHeld})
 			}
 		}
 	}
@@ -506,13 +519,12 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 		if h.lb.counter.heldModel == nil {
 			h.lb.counter.heldModel = make(map[string]float64)
 		}
-		h.lb.counter.heldModel[model] += estimatedCost
+		h.lb.counter.heldModel[model] += h.amount
 		h.lb.counter.mu.Unlock()
 	}
 
 	return result, &Reservation{
 		holds:     holds,
-		amount:    estimatedCost,
 		modelOnly: true,
 	}
 }
@@ -700,8 +712,10 @@ func BookingModel(perModel map[string]float64, requested, routed string) string 
 	return routC
 }
 
-// bookingModel is the name (NodeModel) this level holds and books a request
-// under: BookingModel's choice with one name per model. Where the names with
+// bookingModel is the name (NodeModel) this level books a request under and
+// holds it under at the start, beside which a fallback or an alias can hold the
+// limit of the model that serves (ReserveModelHoldUsers): BookingModel's choice
+// with one name per model. Where the names with
 // only their provider stripped choose requested, that choice stays, so its cap
 // still fills when routed is also capped and one of the two has a longer path.
 func (lb *levelBudget) bookingModel(requested, routed string) string {
@@ -773,6 +787,7 @@ func (c *counter) maybeReset(period string, now time.Time) {
 		c.totalSpend = 0
 		c.modelSpend = make(map[string]float64)
 		c.requests = 0
+		c.doubts = Doubts{}
 		c.periodStart = start
 	}
 }
