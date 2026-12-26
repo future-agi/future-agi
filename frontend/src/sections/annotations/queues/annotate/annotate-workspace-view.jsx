@@ -685,6 +685,11 @@ export default function AnnotateWorkspaceView() {
   });
   // Backwards-compatible flag passed to header for disabling Skip.
   const isAssignedToOther = !isReviewWorkspaceMode && cannotAnnotate;
+  const isReservationConflict =
+    detailError?.statusCode === 409 ||
+    detailError?.response?.status === 409 ||
+    detailError?.code === "item_reserved" ||
+    detailError?.response?.data?.code === "item_reserved";
   const effectiveQueueStatus = detail?.queue?.status || queueDetail?.status;
   const canUseCompletedControls = canUseCompletedNavigation({
     isReviewMode: isReviewWorkspaceMode,
@@ -1079,13 +1084,16 @@ export default function AnnotateWorkspaceView() {
     ],
   );
 
+  const isSkipBlocked =
+    isReviewWorkspaceMode ||
+    !canAnnotate ||
+    isAssignedToOther ||
+    isReservationConflict ||
+    isAnnotateLockedForReview ||
+    isChangingCompletedVisibility;
+
   const handleSkip = useCallback(() => {
-    if (
-      !currentItemId ||
-      isAnnotateLockedForReview ||
-      isChangingCompletedVisibility
-    )
-      return;
+    if (!currentItemId || isSkipBlocked) return;
     skipItem(
       {
         queueId,
@@ -1112,8 +1120,7 @@ export default function AnnotateWorkspaceView() {
     itemHistory,
     skipItem,
     requiresReview,
-    isAnnotateLockedForReview,
-    isChangingCompletedVisibility,
+    isSkipBlocked,
     includeCompletedItems,
   ]);
 
@@ -1433,12 +1440,7 @@ export default function AnnotateWorkspaceView() {
   }
 
   // Reservation conflict
-  if (
-    detailError?.statusCode === 409 ||
-    detailError?.response?.status === 409 ||
-    detailError?.code === "item_reserved" ||
-    detailError?.response?.data?.code === "item_reserved"
-  ) {
+  if (isReservationConflict) {
     const msg =
       detailError?.detail ||
       detailError?.response?.data?.detail ||
@@ -1459,7 +1461,11 @@ export default function AnnotateWorkspaceView() {
         <Alert severity="warning" sx={{ maxWidth: 480 }}>
           {msg}
         </Alert>
-        <Button variant="outlined" onClick={handleSkip}>
+        <Button
+          variant="outlined"
+          onClick={handleNext}
+          disabled={isFetchingNext}
+        >
           Skip to Next Item
         </Button>
         <Button onClick={handleBack}>Back to Queue</Button>
@@ -1623,9 +1629,7 @@ export default function AnnotateWorkspaceView() {
         isSkipping={isSkipping}
         isReviewMode={isReviewWorkspaceMode}
         isAssignedToOther={isAssignedToOther}
-        isSkipDisabled={
-          isAnnotateLockedForReview || isChangingCompletedVisibility
-        }
+        isSkipDisabled={isSkipBlocked}
         showCompletedToggle={canUseCompletedControls}
         includeCompleted={includeCompletedItems}
         onIncludeCompletedChange={handleIncludeCompletedChange}

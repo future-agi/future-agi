@@ -7990,7 +7990,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         """Mark item as skipped and return next pending item."""
         data = request.validated_data
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
                 organization=request.organization,
@@ -8024,6 +8024,28 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "Only queue members can skip items in this queue."
             )
 
+        if _queue_item_has_assignments(item) and not _queue_item_is_assigned_to_user(
+            item, request.user
+        ):
+            return self._gm.forbidden_response(
+                "This item is assigned to another annotator."
+            )
+
+        now = timezone.now()
+        if (
+            item.reserved_by_id
+            and item.reserved_by_id != request.user.pk
+            and (
+                item.reservation_expires_at is None
+                or item.reservation_expires_at > now
+            )
+        ):
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
+
         if item.status == QueueItemStatus.COMPLETED.value:
             return self._gm.bad_request("Completed items cannot be skipped.")
 
@@ -8032,17 +8054,32 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item is waiting for review and cannot be skipped."
             )
 
-        item.status = QueueItemStatus.SKIPPED.value
-        self._clear_reservation(item)
-        item.save(
-            update_fields=[
-                "status",
-                "reserved_by",
-                "reserved_at",
-                "reservation_expires_at",
-                "updated_at",
-            ]
+        updated = (
+            QueueItem.no_workspace_objects.filter(
+                pk=item.pk,
+                queue_id=item.queue_id,
+                organization_id=item.organization_id,
+                deleted=False,
+            )
+            .filter(
+                Q(reserved_by__isnull=True)
+                | Q(reserved_by=request.user)
+                | Q(reservation_expires_at__lte=now)
+            )
+            .update(
+                status=QueueItemStatus.SKIPPED.value,
+                reserved_by=None,
+                reserved_at=None,
+                reservation_expires_at=None,
+                updated_at=now,
+            )
         )
+        if not updated:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
 
         exclude_ids = self._parse_exclude_ids(data.get("exclude", []), current_pk=pk)
 
@@ -9868,7 +9905,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.not_found("Queue not found.")
 
         try:
-            item = QueueItem.objects.get(
+            item = QueueItem.objects.select_related("queue").get(
                 pk=pk,
                 queue_id=queue_id,
                 organization=request.organization,
