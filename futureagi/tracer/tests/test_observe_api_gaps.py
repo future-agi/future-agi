@@ -670,3 +670,76 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
     assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()
+
+
+def test_public_model_price_post_refuses_org_level_model_from_workspace_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, ws, member, _project = _make_tenant("mp", role=OrganizationRoles.MEMBER)
+    other_org, _other_ws, _other_user, _other_project = _make_tenant("mp-other")
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    ws_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id="ws-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    other_org_model = CustomAIModel.no_workspace_objects.create(
+        organization=other_org,
+        workspace=None,
+        user_model_id="other-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    key, secret = _mint_api_key(org, member, scope="full", workspace=ws)
+    client = _api_key_client(key, secret)
+
+    def _post(name):
+        return client.post(
+            "/tracer/public/v1/model-prices/",
+            {
+                "model_name": name,
+                "input_price_per_million": 0,
+                "output_price_per_million": 0,
+            },
+            format="json",
+        )
+
+    def _price_rows(model):
+        return CustomAIModelPrice.objects.filter(custom_model=model).count()
+
+    org_rows = _price_rows(org_model)
+    other_org_rows = _price_rows(other_org_model)
+    ws_rows = _price_rows(ws_model)
+
+    refused = _post("org-gpt")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in refused.content.decode()
+    assert _price_rows(org_model) == org_rows
+    org_model.refresh_from_db()
+    assert (org_model.input_token_cost, org_model.output_token_cost) == (1.0, 2.0)
+
+    cross_org = _post("other-gpt")
+    assert cross_org.status_code == status.HTTP_404_NOT_FOUND, cross_org.content
+    assert _price_rows(other_org_model) == other_org_rows
+
+    allowed = _post("ws-gpt")
+    assert allowed.status_code == status.HTTP_201_CREATED, allowed.content
+    assert _price_rows(ws_model) == ws_rows + 1
+
+    listed = client.get("/tracer/public/v1/model-prices/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    names = {row["model_name"] for row in listed.json()["data"]}
+    assert {"org-gpt", "ws-gpt"} <= names
+    assert "other-gpt" not in names
