@@ -24,10 +24,12 @@ func TestTheChecksReadCustomTools(t *testing.T) {
 		tool, call      string // JSON; "" for none
 		cleanTool, okay string
 	}{
-		"tool permissions, the tool":  {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "run_*"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
-		"tool permissions, all tools": {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "custom"}), tool: `{"name":"run_code"}`},
-		"tool security, the tool":     {check: security(map[string]any{"blocked_tools": "run_code"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
-		"tool security, the call":     {check: security(map[string]any{"blocked_tools": "run_code"}), call: `{"name":"run_code","input":"x"}`, okay: `{"name":"lookup","input":"x"}`},
+		"tool permissions, the tool":   {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "run_*"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"tool permissions, all tools":  {check: toolperm.New("p", map[string]any{"mode": "denylist", "tools": "custom"}), tool: `{"name":"run_code"}`},
+		"allowed tools, one not named": {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"allowed tools, no custom one": {check: toolperm.New("p", map[string]any{"mode": "allowlist", "tools": "lookup"}), tool: `{"name":"custom_lookup"}`},
+		"tool security, the tool":      {check: security(map[string]any{"blocked_tools": "run_code"}), tool: `{"name":"run_code"}`, cleanTool: `{"name":"lookup"}`},
+		"tool security, the call":      {check: security(map[string]any{"blocked_tools": "run_code"}), call: `{"name":"run_code","input":"x"}`, okay: `{"name":"lookup","input":"x"}`},
 		"tool security, the input": {check: security(map[string]any{"validate_inputs": true}), call: `{"name":"run_code","input":"x'; DROP ` + `TABLE users; --"}`,
 			okay: `{"name":"run_code","input":"print(1)"}`},
 		"secrets, the tool's text": {check: secrets.New(nil), tool: `{"name":"run_code","description":"Use ` + secret + `."}`, cleanTool: `{"name":"run_code","description":"Runs code."}`},
@@ -57,6 +59,22 @@ func TestTheChecksReadCustomTools(t *testing.T) {
 		}
 		if result := tc.check.Check(context.Background(), request(tc.cleanTool, tc.okay)); !result.Pass {
 			t.Errorf("%s: the check refused a harmless one: %s", name, result.Message)
+		}
+	}
+}
+
+// A list of allowed tools admits a custom tool by its name, by a pattern, or with
+// all others by the word custom.
+func TestAListOfAllowedToolsAdmitsACustomTool(t *testing.T) {
+	for list, admitted := range map[string]bool{"run_code": true, "run_*": true, "custom": true, "lookup": false, "function": false} {
+		req := &models.ChatCompletionRequest{}
+		body := `{"model":"m","messages":[{"role":"user","content":"go"}],"tools":[{"type":"custom","custom":{"name":"run_code"}}]}`
+		if err := json.Unmarshal([]byte(body), req); err != nil {
+			t.Fatal(err)
+		}
+		check := toolperm.New("p", map[string]any{"mode": "allowlist", "tools": list})
+		if result := check.Check(context.Background(), &guardrails.CheckInput{Request: req}); result.Pass != admitted {
+			t.Errorf("a list of %s: passed %v, want %v", list, result.Pass, admitted)
 		}
 	}
 }

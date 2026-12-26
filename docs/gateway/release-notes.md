@@ -4006,7 +4006,8 @@ and the limits of keys that make such calls; they are used up faster than before
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
 `TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
-`TestACustomToolGoesOverTheResponsesAPI`, `TestACustomCallComesBackFromTheResponsesAPI`,
+`TestAListOfAllowedToolsAdmitsACustomTool`, `TestACustomToolGoesOverTheResponsesAPI`,
+`TestACustomCallComesBackFromTheResponsesAPI`,
 `TestCustomToolsFollowTheRouteOfTheModel`.
 
 **Who notices:** callers with custom tools; and owners of a tool permission: a
