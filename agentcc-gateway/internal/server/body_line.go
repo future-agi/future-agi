@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
-	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -35,23 +34,8 @@ func newBodyLine(cfg config.ServerConfig) *middleware.BodyLine {
 	return middleware.NewBodyLine(places, cfg.MaxWaitingBodies, cfg.MaxInFlightCeiling())
 }
 
-// listsOf names the API whose lists the body of r has, see middleware.RoomForEntries.
-// It is "" for a call that is no model call and no batch of them.
-func listsOf(r *http.Request) string {
-	switch path := r.URL.Path; {
-	case r.Method != http.MethodPost || r.Body == nil:
-		return ""
-	case isModelCallPath(path), path == "/v1/batches":
-		return path
-	case strings.HasPrefix(path, middleware.GenAIRoot+"/") && strings.HasSuffix(strings.ToLower(path), "generatecontent"):
-		return middleware.GenAIRoot
-	default:
-		return ""
-	}
-}
-
-// waitToDecode reads the body of a model call, gets the room that its list entries
-// need, and holds it until its turn in line comes. It goes in front of the metadata
+// waitToDecode reads a body with lists that are decoded, gets the room that their
+// entries need, and holds it until its turn in line comes. It goes in front of the metadata
 // checks and the handlers, which decode it, and behind KeyAuth and
 // MaxInFlightBodyBytes: a caller without a valid key takes no turn, and a body has
 // its room before it is read. A nil line lets every body through. What a handler or a
@@ -59,8 +43,8 @@ func listsOf(r *http.Request) string {
 func waitToDecode(line *middleware.BodyLine, maxBodySize int64, checks func(*http.Request) middleware.CallerChecks) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			lists := listsOf(r)
-			if lists == "" {
+			lists := middleware.EntryLists(r.URL.Path)
+			if lists == "" || r.Method != http.MethodPost || r.Body == nil {
 				next.ServeHTTP(w, r)
 				return
 			}

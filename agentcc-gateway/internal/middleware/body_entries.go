@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"strings"
 )
@@ -52,38 +53,105 @@ var (
 		stopTexts,
 	}
 
-	// entryLists are the lists of each route's body, by the names of their keys.
+	// embedded are texts that become a chat request each for the checks.
+	embedded = [3]int64{500, 705, 1575}
+	// readTexts are the same on a route whose body a limit of tokens per minute reads.
+	readTexts = [3]int64{720, 720, 1575}
+	// partTexts are the texts in a content part of a type that the gateway does not know.
+	partTexts = entryList{name: "text", object: always(470), str: always(470)}
+
+	// entryLists are the lists of each route's body, by the names of their keys. A limit
+	// of tokens per minute reads a body as a check does, so what is decoded only to be
+	// read costs the same without a check.
 	entryLists = map[string][]entryList{
 		"/v1/chat/completions": chatLists,
 		batchRoute:             append([]entryList{{name: "requests", object: always(batchItemMemory), decoded: true}}, chatLists...),
 		"/v1/messages": {
-			{name: "messages", object: [3]int64{690, 920, 920}},
+			{name: "messages", object: always(920)},
 			{name: "tools", object: always(460)},
-			{name: "content", object: [3]int64{470, 490, 500}, str: [3]int64{470, 490, 500}},
+			{name: "content", object: [3]int64{490, 490, 500}, str: [3]int64{490, 490, 500}},
+			partTexts,
 			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
 		"/v1/responses": {
-			{name: "input", object: [3]int64{450, 880, 1500}},
-			{name: "content", object: [3]int64{120, 350, 1020}, str: chatContent.str},
+			{name: "input", object: [3]int64{880, 880, 1500}},
+			{name: "content", object: [3]int64{350, 350, 1020}, str: chatContent.str},
+			partTexts,
 		},
 		"/v1/embeddings": {
-			{name: "input", object: always(320), str: [3]int64{500, 705, 1575}, number: always(320)},
+			{name: "input", object: always(320), str: embedded, number: always(320)},
 		},
 		"/v1/completions": {
 			{name: "prompt", object: always(510), str: [3]int64{510, 510, 1575}, number: always(320)},
 			stopTexts,
 		},
 		GenAIRoot: {
-			{name: "parts", object: [3]int64{260, 260, 630}, decoded: true},
-			{name: "contents", object: always(100), decoded: true},
+			{name: "parts", object: [3]int64{480, 480, 810}, decoded: true},
+			{name: "contents", object: [3]int64{450, 450, 1000}, decoded: true},
 			{name: "tools", object: [3]int64{700, 700, 900}, decoded: true},
-			{name: "functionDeclarations", object: [3]int64{300, 620, 900}, decoded: true},
-			{name: "function_declarations", object: [3]int64{300, 620, 900}, decoded: true},
+			{name: "functionDeclarations", object: [3]int64{620, 620, 900}, decoded: true},
+			{name: "function_declarations", object: [3]int64{620, 620, 900}, decoded: true},
 			{name: "stopSequences", object: always(340), str: always(340)},
 			{name: "stop_sequences", object: always(340), str: always(340)},
 		},
+		// It counts the tokens itself, and no check reads it.
+		"/v1/count_tokens": {
+			{name: "messages", object: always(600)},
+			{name: "tool_calls", object: always(130)},
+			{name: "content", object: always(100), str: always(90)},
+		},
+		"/v1/messages/count_tokens": {
+			{name: "messages", object: [3]int64{690, 690, 1260}},
+			{name: "content", object: [3]int64{270, 270, 630}},
+			partTexts,
+			{name: "system", object: [3]int64{300, 300, 520}},
+			{name: "tools", object: [3]int64{460, 460, 480}},
+		},
+		"/v1/rerank": {
+			{name: "documents", object: [3]int64{500, 500, 1180}, str: [3]int64{500, 500, 1180}},
+		},
+		"/v1/search": {
+			{name: "query", object: readTexts, str: readTexts},
+		},
+		// They go to the provider as they came, and are decoded only to be read.
+		assistantsAPI: {
+			{name: "messages", object: [3]int64{650, 650, 1320}},
+			{name: "additional_messages", object: [3]int64{650, 650, 1320}},
+			{name: "content", object: [3]int64{270, 270, 630}},
+			partTexts,
+			{name: "tool_outputs", object: [3]int64{560, 560, 1230}},
+			{name: "tools", object: [3]int64{90, 90, 260}},
+			{name: "query", object: readTexts, str: readTexts},
+		},
 	}
 )
+
+// assistantsAPI stands for the bodies of assistants, threads and vector stores, where a
+// field means the same in each body that has it.
+const assistantsAPI = "assistants"
+
+// EntryLists names the lists that count in the body of a POST to path, see
+// RoomForEntries. It is "" for a route whose body is not counted.
+func EntryLists(path string) string {
+	if strings.HasPrefix(path, GenAIRoot+"/") {
+		action := strings.ToLower(path)
+		for _, name := range []string{"generatecontent", "counttokens", "embedcontent"} {
+			if strings.HasSuffix(action, name) {
+				return GenAIRoot
+			}
+		}
+		return ""
+	}
+	if _, ok := entryLists[path]; ok && strings.HasPrefix(path, "/v1/") {
+		return path
+	}
+	for _, api := range []string{"/v1/assistants", "/v1/threads", "/v1/vector_stores"} {
+		if rest, ok := strings.CutPrefix(path, api); ok && (rest == "" || rest[0] == '/') {
+			return assistantsAPI
+		}
+	}
+	return ""
+}
 
 // entryCount is how many entries the lists of a body have. The place after the last
 // list is for all others.
@@ -104,7 +172,14 @@ func (c *entryCount) memory(checks CallerChecks) (total int64, most entryList, e
 		if i < len(c.lists) {
 			l = c.lists[i]
 		}
-		cost := c.objects[i]*max(l.object[checks], leastMemory) + c.strs[i]*max(l.str[checks], leastMemory) + c.number[i]*l.number[checks]
+		object, str, number := max(l.object[checks], leastMemory), l.str[checks], l.number[checks]
+		if i < len(c.lists) {
+			// A decoder makes room for an entry of the wrong type too before it refuses
+			// it, and it grows such a list as it goes.
+			other := 2 * max(object, str, number)
+			str, number = cmp.Or(str, other), cmp.Or(number, other)
+		}
+		cost := c.objects[i]*object + c.strs[i]*max(str, leastMemory) + c.number[i]*number
 		total += cost
 		if cost > highest {
 			highest, most, entries = cost, l, c.objects[i]+c.strs[i]+c.number[i]

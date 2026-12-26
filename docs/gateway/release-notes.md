@@ -873,12 +873,17 @@ wait, and some get this 503.
 - With more entries than the gateway has room for, the answer is
   `413 too_many_entries`. It names the list, its number of entries and how many are
   possible.
-- Batches and Google's `generateContent` with more than 16 KiB now also wait for
-  their turn to be decoded (`server.max_waiting_bodies`).
+- This also holds for token counts (`/v1/count_tokens`, `/v1/messages/count_tokens`
+  and Google's `countTokens`), `/v1/rerank`, `/v1/search`, Google's `embedContent`,
+  assistants, threads and vector stores.
+- These routes, batches and Google's `generateContent` now also wait for their turn
+  to be decoded when a body has more than 16 KiB (`server.max_waiting_bodies`).
 - `server.max_in_flight_body_bytes: 0` turns the count off.
   `server.max_waiting_bodies: 0` does not.
 
 Proof: `TestEntriesCountForWhatTheyKeep`,
+`TestAnEntryCountsForWhatItsCheckNeeds`,
+`TestAnEntryOfTheWrongTypeCounts`,
 `TestEntriesWaitForRoom`,
 `TestBodiesThatWaitForEntriesDoNotBlockEachOther`,
 `TestTooManyEntries`,
@@ -1055,8 +1060,7 @@ Proof: `TestClaudeCodeRequestsFailOverAsWritten`,
   caller was told what the provider asked for, up to days.
 - Retries and failover judge both kinds of request by the provider's own status. 502 is
   in the retry list when an organization names no list of its own. It no longer repeats
-  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or
-  451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
+  an unstreamed request that the provider refused with 402, 408, 409, 413, 418, 422 or 451. A provider's 408 counts as a timeout for both, so with `on_timeout` it moves to
   the next provider.
 
 Proof: `TestAProvidersRefusalReadsTheSameInEveryForm`,
