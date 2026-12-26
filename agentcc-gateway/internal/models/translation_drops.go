@@ -62,6 +62,7 @@ var chatParams = []chatParam{
 	{"input_audio", hasPart("input_audio")},
 	{"file", hasPart("file")},
 	{"image", hasPart("image_url")},
+	{"cache_control", hasCacheMarks},
 }
 
 func hasPart(kind string) func(*ChatCompletionRequest) bool {
@@ -93,19 +94,19 @@ func extraNumber(name string, neutral float64) func(*ChatCompletionRequest) bool
 // a response-cache hit, which reports about the request it answers.
 var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
-		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image"),
-	RouteChat: names("is_error", "image"),
+		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image", "cache_control"),
+	RouteChat: names("is_error", "image", "cache_control"),
 	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
 	RouteBedrock: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image"),
+		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "is_error", "image", "cache_control"),
 	RouteGemini: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
-		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image"),
+		"prediction", "web_search_options", "thinking", "verbosity", "service_tier", "is_error", "image", "cache_control"),
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
-		"parallel_tool_calls", "is_error", "input_audio", "file", "image"),
+		"parallel_tool_calls", "is_error", "input_audio", "file", "image", "cache_control"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -160,6 +161,8 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 			left = left && partsLeft(route, req, "image_url") > 0
 		case "file", "input_audio":
 			left = left || partsLeft(route, req, param.name) > 0
+		case "cache_control":
+			left = left && leavesCacheMarks(route, req)
 		}
 		if left {
 			params = append(params, param.name)

@@ -50,6 +50,14 @@ func asRead(route ChatRoute, req *ChatCompletionRequest) *ChatCompletionRequest 
 func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	req = asRead(route, req)
 	messages := withoutParts(req, addedMedia(route, req))
+	switch {
+	case TakesCacheMarks(route, req):
+		if messages = withCacheMarks(messages); route == RouteBedrock {
+			messages = withBedrockTTLs(req.Model, messages)
+		}
+	case route == RouteBedrock:
+		messages = withoutCacheMarks(messages)
+	}
 	failed := func(m Message) bool { return m.IsError }
 	if takesErrorMark(route, req) || !slices.ContainsFunc(messages, failed) {
 		return messages
@@ -71,7 +79,7 @@ func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
 		}
 	}
 	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
-	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same)
+	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same) || addsCacheMarks(route, req)
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini

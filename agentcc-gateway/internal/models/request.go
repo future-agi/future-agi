@@ -610,6 +610,9 @@ type Message struct {
 	// IsError marks the result of a tool that failed. The chat completions API
 	// has no field for it, so an OpenAI-compatible upstream is not sent it.
 	IsError bool `json:"is_error,omitempty"`
+	// CacheMarks are the marks of a Messages client on blocks of this message
+	// (cache_marks.go).
+	CacheMarks []CacheMark `json:"-"`
 	// FunctionCall is the legacy form of one call. Read calls with
 	// FunctionCalls, which lists both forms.
 	FunctionCall *FunctionCall `json:"function_call,omitempty"`
@@ -689,6 +692,8 @@ type Tool struct {
 	// as it was written, and lets a provider that does not support it answer
 	// with its own error instead of the gateway inventing one.
 	Raw json.RawMessage `json:"-"`
+	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
+	CacheMark *CacheMark `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server

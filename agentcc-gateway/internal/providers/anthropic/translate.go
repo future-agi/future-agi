@@ -76,6 +76,7 @@ type anthropicTool struct {
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
 	Strict         *bool           `json:"strict,omitempty"`
+	CacheControl   json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -255,12 +256,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
 		if t.Type == "function" {
+			var mark json.RawMessage
+			if models.TakesCacheMarks(models.RouteMessages, req) {
+				mark = t.CacheMark.Control()
+			}
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
+				CacheControl:   mark,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -315,8 +321,9 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 	if msg.Role == "tool" {
 		am.Role = "user"
 		block := anthropicContentBlock{
-			Type:      "tool_result",
-			ToolUseID: msg.ToolCallID,
+			Type:         "tool_result",
+			ToolUseID:    msg.ToolCallID,
+			CacheControl: msg.BlockMark(0).Control(),
 		}
 		blocks := slices.DeleteFunc(translateVisionContent(msg.Content), func(b anthropicContentBlock) bool { return b.Type == "text" && b.Text == "" })
 		if len(blocks) == 0 {
@@ -348,7 +355,7 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		}
 
 		// Add tool use blocks.
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			input := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
 			// Empty or malformed arguments must not discard the assistant's
 			// content when the tool use blocks are marshaled below.
@@ -361,6 +368,8 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 				ID:    tc.ID,
 				Name:  tc.Function.Name,
 				Input: input,
+
+				CacheControl: msg.BlockMark(i + 1).Control(),
 			})
 		}
 

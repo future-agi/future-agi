@@ -2,6 +2,7 @@ package admission
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
@@ -32,12 +33,20 @@ func TestAWriteForHalfADayCountsTwice(t *testing.T) {
 		{"12 hours, an escaped h", `"12\u0068"`, Hop{Cards: []models.PriceCard{write}}, 2.5e-6},
 		{"12 hours, no write price", `"12h"`, Hop{Cards: []models.PriceCard{plain}}, in},
 	} {
-		for _, place := range []string{"a field", "a part"} {
+		for _, place := range []string{"a field", "a part", "a mark beside a message", "a mark on a tool"} {
+			if strings.HasPrefix(place, "a mark") && tc.ttl != `"1h"` {
+				continue // Claude's marks: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+			}
 			req := &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
-			if place == "a field" {
+			switch place {
+			case "a field":
 				req.Extra = map[string]json.RawMessage{"prompt_cache_options": json.RawMessage(`{"ttl":` + tc.ttl + `}`)}
-			} else {
+			case "a part":
 				req.Messages[0].Content = json.RawMessage(`[{"type":"text","text":"hi","prompt_cache_breakpoint":{"ttl":` + tc.ttl + `}}]`)
+			case "a mark beside a message":
+				req.Messages[0].CacheMarks = []models.CacheMark{{End: true, TTL: "1h"}}
+			default:
+				req.Tools = []models.Tool{{Type: "function", CacheMark: &models.CacheMark{TTL: "1h"}}}
 			}
 			bound := func(hop Hop, output int) int64 {
 				hop.Row, hop.Context = row, row.ContextLength

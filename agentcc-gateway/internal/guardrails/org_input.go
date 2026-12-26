@@ -89,6 +89,9 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if owned.Request, err = input.Request.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Request != nil {
+		owned.Request.TakeCacheMarks(input.Request) // its messages become the request's
+	}
 	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
