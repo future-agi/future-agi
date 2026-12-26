@@ -336,8 +336,6 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 	switch kind {
 	case "mcp_approval_request":
 		leave(o["arguments"])
-	case "mcp_approval_response":
-		leave(o["reason"])
 	case "mcp_call_output", "mcp_list_tools":
 		if first(o["error"]) == '"' {
 			leave(o["error"])
