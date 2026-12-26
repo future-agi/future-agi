@@ -860,6 +860,12 @@ describe("Create eval", () => {
       fireEvent.click(tile("Create eval"));
       click(await drawer("Eval “Refund status”"), "Change");
       const panel = await drawer("Change eval");
+      // What becomes of the old one is said before it is changed.
+      expect(panel).toHaveTextContent(
+        shared
+          ? "Goes on for another topic"
+          : "Stays in Tasks, paused, with the 8 answers it gave to new sessions",
+      );
       const change = within(panel).getByRole("button", { name: "Change eval" });
       await waitFor(() => expect(change).toBeEnabled());
       fireEvent.click(change);

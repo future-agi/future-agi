@@ -85,13 +85,17 @@ const answersNow = (plan, units) =>
     ? `${formatCount(plan.rows)} of ${counted(plan.population, units)}`
     : counted(plan.rows, units);
 
+/** "8 answers it gave to new runs", of a live eval that gave some. */
+const givenWords = (answers, units) =>
+  `${counted(answers, { one: "answer", many: "answers" })} it gave to new ${units.many}`;
+
 /**
  * ", with the 8 answers it gave to new runs and the Error Feed issue made of
  * them (E-BFBE86BA)": what goes with a live eval that is removed.
  */
 function goesWith({ answers = 0, issues = [] }, units) {
   if (!answers) return "";
-  const given = `${counted(answers, { one: "answer", many: "answers" })} it gave to new ${units.many}`;
+  const given = givenWords(answers, units);
   const named = issues.length
     ? ` and the Error Feed ${issues.length === 1 ? "issue" : "issues"} made of them (${issues.join(", ")})`
     : "";
@@ -399,6 +403,16 @@ export default function EvalStep({
           ? `Every new ${units.one} · ${creditCount(plan.perAnswer)} each`
           : `Every new ${units.one}`,
     },
+    ...(changing
+      ? [
+          {
+            label: "The old eval",
+            value: made?.shared
+              ? "Goes on for another topic"
+              : `Stays in Tasks, paused${made?.answers > 0 ? `, with the ${givenWords(made.answers, units)}` : ""}`,
+          },
+        ]
+      : []),
   ];
 
   return (
