@@ -137,9 +137,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
-// booking names the key of a call that waits for its cost.
+// booking is what a call that waits for its cost counts on. The gateway that settles it
+// may have just started and not know the key yet.
 type booking struct {
-	KeyID string `json:"key_id"`
+	KeyID  string `json:"key_id"`
+	OrgID  string `json:"org_id"`
+	Period string `json:"period"`
 }
 
 // Booking implements finalcost.Booker.
@@ -148,30 +151,31 @@ func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
 	if key == nil {
 		return nil, nil
 	}
-	if _, ok := ks.ParseBudget(metadata); !ok {
+	b, ok := ks.ParseBudget(metadata)
+	if !ok {
 		return nil, nil
 	}
-	return json.Marshal(booking{KeyID: key.ID})
+	return json.Marshal(booking{KeyID: key.ID, OrgID: metadata["org_id"], Period: b.Period})
 }
 
 // Keep implements finalcost.Booker: a key's budget holds nothing for a call.
 func (p *Plugin) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
 
 // Book implements finalcost.Booker: it adds the cost to the spend of the key's budget
-// as that is now.
+// as that is now, or, for a key this gateway does not know, as it was at the call.
 func (p *Plugin) Book(_ context.Context, raw json.RawMessage, micros int64) error {
 	var b booking
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return err
 	}
-	key := p.keys.Get(b.KeyID)
-	if key == nil {
-		return nil // deleted while the call waited
+	budget := ks.Budget{Period: b.Period}
+	if key := p.keys.Get(b.KeyID); key != nil {
+		var ok bool
+		if budget, ok = ks.ParseBudget(p.keys.MetadataOf(key)); !ok {
+			return nil
+		}
 	}
-	metadata := p.keys.MetadataOf(key)
-	if budget, ok := ks.ParseBudget(metadata); ok {
-		p.spend.Record(metadata["org_id"], key.ID, budget, micros, p.now())
-	}
+	p.spend.Record(b.OrgID, b.KeyID, budget, micros, p.now())
 	return nil
 }
 

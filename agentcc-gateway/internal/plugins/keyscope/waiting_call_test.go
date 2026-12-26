@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -32,6 +34,42 @@ func TestWaitingCallIsBookedWithItsFinalCost(t *testing.T) {
 	}
 	if err := p.Book(context.Background(), booking, 250_000); err != nil || spent() != 250_000 {
 		t.Fatalf("spent %d, %v; want 250000", spent(), err)
+	}
+}
+
+// A gateway that has just started settles waiting calls before it knows their keys. The
+// key's budget counts them all the same. A key that it knows counts on its budget of now.
+func TestWaitingCallCountsBeforeItsKeyIsKnown(t *testing.T) {
+	for _, period := range []string{ks.PeriodDaily, ks.PeriodMonthly, ks.PeriodGrant} {
+		t.Run(period, func(t *testing.T) {
+			store, keys := newStore(t, "1.00", period)
+			key, spend := keys[rawBudgeted], ks.NewSpend(nil)
+			rc := rcFor(key)
+			defer rc.Release()
+			booking, err := New(store, spend).Booking(rc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			started := New(auth.NewKeyStore(config.AuthConfig{Enabled: true}), spend)
+			if err := started.Book(context.Background(), booking, 250_000); err != nil {
+				t.Fatal(err)
+			}
+			b, _ := ks.ParseBudget(store.MetadataOf(key))
+			if got := spend.Spent("org-1", key.ID, b, time.Now()); got != 250_000 {
+				t.Errorf("spent %d before the key is known, want 250000", got)
+			}
+
+			other := map[string]string{ks.PeriodDaily: ks.PeriodMonthly, ks.PeriodMonthly: ks.PeriodDaily, ks.PeriodGrant: ks.PeriodDaily}[period]
+			changed, _ := newStore(t, "1.00", other)
+			spend = ks.NewSpend(nil)
+			if err := New(changed, spend).Book(context.Background(), booking, 250_000); err != nil {
+				t.Fatal(err)
+			}
+			b, _ = ks.ParseBudget(changed.MetadataOf(changed.Lookup(rawBudgeted)))
+			if got := spend.Spent("org-1", key.ID, b, time.Now()); got != 250_000 {
+				t.Errorf("spent %d on the budget of now, want 250000", got)
+			}
+		})
 	}
 }
 
