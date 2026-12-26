@@ -378,7 +378,7 @@ def level_reading(
 
 
 def span_words(span: timedelta) -> str:
-    """"24 hours", "3 days"."""
+    """The days an alert was judged on, as in "24 hours" or "3 days"."""
     return "24 hours" if span <= WINDOW else f"{span.days} days"
 
 

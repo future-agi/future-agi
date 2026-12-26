@@ -173,9 +173,7 @@ class TestEval:
         self, observe_project, eval_template
     ):
         refunds = _topics.topic(observe_project, "Refunds")
-        _eval_for(
-            observe_project, eval_template, refunds, status=EvalTaskStatus.PAUSED
-        )
+        _eval_for(observe_project, eval_template, refunds, status=EvalTaskStatus.PAUSED)
         assert loop.loop_of(observe_project, refunds.id)["eval"]["status"] == "paused"
 
         _, live = _eval_for(observe_project, eval_template, refunds, text="Another?")

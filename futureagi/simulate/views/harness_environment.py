@@ -2645,9 +2645,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             source_ids=source_ids,
             user=request.user,
             settings=settings,
-            selection=self._selection_with_topic(
-                project, selection, body.get("topic")
-            ),
+            selection=self._selection_with_topic(project, selection, body.get("topic")),
         )
 
     @staticmethod

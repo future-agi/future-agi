@@ -13,7 +13,11 @@ pytestmark = [pytest.mark.unit]
 
 @pytest.mark.parametrize(
     "value",
-    ["请根据以下内容写一篇文章", {"role": "user", "content": "¿Dónde está?"}, ["naïve"]],
+    [
+        "请根据以下内容写一篇文章",
+        {"role": "user", "content": "¿Dónde está?"},
+        ["naïve"],
+    ],
 )
 def test_any_language_is_stored_as_it_was_written(value):
     stored = _serialize_cell_value(value, data_type="json", field_name="input")

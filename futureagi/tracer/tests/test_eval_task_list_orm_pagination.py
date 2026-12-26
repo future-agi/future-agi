@@ -597,7 +597,10 @@ def test_runs_of_thousands_of_rows_do_not_stop_the_list(
         project,
         custom_eval_config,
         [
-            {"name": f"Run {n}", "filters": {"instant_ids": ids, "instant_topic": topic}}
+            {
+                "name": f"Run {n}",
+                "filters": {"instant_ids": ids, "instant_topic": topic},
+            }
             for n in range(3)
         ]
         + [{"name": "Plain", "filters": {"observation_type": ["llm"]}}],
