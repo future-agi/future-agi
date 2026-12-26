@@ -307,6 +307,7 @@ func TestWhichOptionARefusalNames(t *testing.T) {
 		`{"error":"The value of aspect_ratio must be one of 1:1, 16:9"}`:               "aspect_ratio",
 		`{"error":"Do not send \"moderation\" with this model"}`:                       "moderation",
 		`{"error":"background is not supported with aspect_ratio"}`:                    "two",
+		`{"error":"This parameter is not supported with this model."}`:                 "none",
 		`{"error":"Unknown parameter."}`:                                               "none",
 		`{"error":{"message":"moderation refused it","type":"invalid_request_error"}}`: "",
 		`{"error":"the background is too dark"}`:                                       "",
