@@ -54,7 +54,7 @@ const MaxDepth = 10_000
 func Read(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
 	text, err := io.ReadAll(io.LimitReader(r, max))
 	if err != nil {
-		return text, err // nobody uses it
+		return text, err // nobody decodes it
 	}
 	InTurn(ctx, len(text), func() {
 		if _, tooMany := (&scan{}).Write(text); tooMany != nil {
