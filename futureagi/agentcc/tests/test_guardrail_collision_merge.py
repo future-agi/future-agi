@@ -733,3 +733,14 @@ def test_two_pii_rules_find_the_formats_that_one_of_them_finds(first, second, fo
         merged, unmerged = _merge_configs("pii-detection", configs)
         assert unmerged == []
         assert ("international_formats" in (merged or {})) is found
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "entities", [5, "phone", {"phone": 1}, [["phone"]], ["phone", 5]]
+)
+def test_types_that_are_no_list_of_texts_do_not_stop_the_merge(entities):
+    first = {"international_formats": True, "entities": entities}
+    for configs in ([first, {}], [{}, first]):
+        merged, _ = _merge_configs("pii-detection", configs)
+        assert "international_formats" not in (merged or {})

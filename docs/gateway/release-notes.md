@@ -2078,13 +2078,18 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
 - **A rule that exists goes on as it is**, also when something else of it is edited. A new
   rule from the page starts with the setting on, and it can be turned on for an old one.
   In the config file and the API it is `international_formats: true` in the check's
-  `config`; without it nothing changes.
+  `config`; without it nothing changes. A save with a new value that is neither true nor
+  false is refused.
 - It does not find a number without the `+` or with `00` before it, one of less than nine
-  digits, and nine digits written whole. A long amount with a `+` and spaces between its
-  thousands can have the length of a phone number, and is taken for one then.
+  digits, and nine digits written whole. A day behind a `+` (`+2026-12-26 10:20`) is no
+  phone number, and neither is a number with a decimal point and no other sign, such as a
+  place on a map (`+46.86008365`) or a phone number that is written so (`+44.2079460958`).
+  A long amount with a `+` and spaces between its thousands can have the length of a phone
+  number, and is taken for one then.
 
 Proof: `TestNumbersOfOtherCountries`, `TestNoNumberOfTheUSIsLost`,
-`TestARuleWithoutTheKeyFindsWhatItFound`, `internationalFormats.test.jsx`.
+`TestARuleWithoutTheKeyFindsWhatItFound`, `internationalFormats.test.jsx`,
+`test_a_new_setting_that_is_neither_on_nor_off_is_refused`.
 
 **Who notices:** nobody by the update alone. **What to do:** turn the setting on for a rule
 that has to find these numbers.

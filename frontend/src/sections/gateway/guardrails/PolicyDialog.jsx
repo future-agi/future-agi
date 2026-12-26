@@ -41,6 +41,12 @@ import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import { catalogEntry } from "./catalog";
+import { SwitchField } from "./rules/CheckFields";
+
+const PII_FORMATS = catalogEntry("pii-detection").fields.find(
+  ({ key }) => key === "international_formats",
+);
 
 const CONTROL_EDGE_OFFSET = "-7px";
 
@@ -524,34 +530,6 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                               )}
                             </TextField>
                           )}
-                          {item.name === "pii-detection" && (
-                            <FormControlLabel
-                              control={
-                                <Switch
-                                  size="small"
-                                  checked={
-                                    check.config?.international_formats === true
-                                  }
-                                  disabled={
-                                    check.config !== undefined &&
-                                    !isConfigObject(check.config)
-                                  }
-                                  onChange={(_, on) => {
-                                    const config = { ...check.config };
-                                    if (on) config.international_formats = true;
-                                    else delete config.international_formats;
-                                    setCheck(item.name, { config });
-                                  }}
-                                />
-                              }
-                              label={
-                                <Typography variant="s3">
-                                  Phone numbers of all countries, and IBANs with
-                                  spaces
-                                </Typography>
-                              }
-                            />
-                          )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
                             <Button
@@ -582,6 +560,27 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                         >
                           {`${MASK_ACTION_WARNING} Choose ${actionChoicesText(item.name)} to save this policy.`}
                         </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Box
+                          className={FIELD_ROW_KEEP}
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          <SwitchField
+                            field={PII_FORMATS}
+                            value={check.config?.international_formats}
+                            disabled={
+                              check.config !== undefined &&
+                              !isConfigObject(check.config)
+                            }
+                            onChange={(on) => {
+                              const config = { ...check.config };
+                              if (on) config.international_formats = true;
+                              else delete config.international_formats;
+                              setCheck(item.name, { config });
+                            }}
+                          />
+                        </Box>
                       )}
                       {enabled && item.name === "pii-detection" && (
                         <Typography

@@ -149,6 +149,9 @@ func internationalPhoneEnd(text string, start, limit int) (end int) {
 	if start > 0 && (isASCIIAlphaNum(text[start-1]) || text[start-1] == '_') {
 		return 0 // 1e+34, a version's build number
 	}
+	if beginsWithDate(text[start+1:]) {
+		return 0 // the first word of a line that a change adds
+	}
 	var number [maxPhoneDigits + 1]byte
 	digits := number[:0]
 	for i := start + 1; i < limit; {
@@ -172,6 +175,22 @@ func internationalPhoneEnd(text string, start, limit int) (end int) {
 		i += len(join)
 	}
 	return end
+}
+
+// beginsWithDate reports whether text begins with a day of this century or the last one,
+// written from the year on: 2026-12-26.
+func beginsWithDate(text string) bool {
+	if len(text) < 10 || text[:2] != "19" && text[:2] != "20" || !isDigit(text[2]) || !isDigit(text[3]) ||
+		strings.IndexByte("-./", text[4]) < 0 || text[7] != text[4] || len(text) > 10 && isDigit(text[10]) {
+		return false
+	}
+	for _, i := range []int{5, 6, 8, 9} {
+		if !isDigit(text[i]) {
+			return false
+		}
+	}
+	month, day := text[5:7], text[8:10]
+	return month >= "01" && month <= "12" && day >= "01" && day <= "31"
 }
 
 // endsNumber reports whether a number can end at i: before no letter and no digit, but
@@ -224,14 +243,12 @@ func phoneJoin(text string) string {
 }
 
 // readsAsAmount reports whether number is one that a text means as an amount, a change or a
-// place on a map: one with a single point that has one or two digits behind it, or no
-// country code before it, or seven digits at most and no other group; and one written as
-// other numbers are, whole or in groups of three, that ends in six zeros, or has nine
-// digits and no country code of three.
+// place on a map: one with a single point that has one or two digits behind it, or no other
+// sign beside it; and one written as other numbers are, whole or in groups of three, that
+// ends in six zeros, or has nine digits and no country code of three.
 func readsAsAmount(number string) bool {
 	groups := strings.FieldsFunc(number, func(r rune) bool { return r < '0' || r > '9' })
-	if last := len(groups[len(groups)-1]); strings.Count(number, ".") == 1 &&
-		(last <= 2 || len(groups) == 2 && (last <= 7 || numberLengths[groups[0]] == nil)) {
+	if strings.Count(number, ".") == 1 && (len(groups) == 2 || len(groups[len(groups)-1]) <= 2) {
 		return true
 	}
 	for _, group := range groups[1:] {

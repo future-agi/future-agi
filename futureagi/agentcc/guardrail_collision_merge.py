@@ -325,9 +325,16 @@ def _merge_allowed_topics(
 
 def _looks_for_formats(cfg: dict[str, Any]) -> bool:
     """Whether a pii-detection config looks for a type that international_formats is
-    about. A list that is empty or missing means every type."""
+    about. A list that is empty or missing means every type, and anything else than a
+    list of texts none."""
     entities = cfg.get("entities")
-    return not entities or bool({"phone", "iban"} & set(entities))
+    if entities is None or entities == []:
+        return True
+    return (
+        isinstance(entities, list)
+        and all(isinstance(item, str) for item in entities)
+        and ("phone" in entities or "iban" in entities)
+    )
 
 
 def _merge_remediation(

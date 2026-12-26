@@ -162,7 +162,9 @@ describe("PII detection of phone numbers and IBANs of all countries", () => {
         }}
       />,
     );
-    expect(screen.getByRole("checkbox", { name: LABEL })).not.toBeChecked();
+    const toggle = screen.getByRole("checkbox", { name: LABEL });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/On: also finds .* Off: /);
     await userEvent.click(
       screen.getByRole("combobox", { name: "PII Detection action" }),
     );

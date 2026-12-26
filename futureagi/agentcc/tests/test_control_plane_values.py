@@ -619,6 +619,43 @@ def test_a_new_pattern_beside_a_stored_one_is_judged_by_itself(
     _refused(answer, "deny_patterns[1] cannot run")
 
 
+def _pii(value, **extra):
+    config = {"entities": ["phone"], "international_formats": value}
+    return {"name": "pii-detection", "action": "block", "config": config, **extra}
+
+
+@pytest.mark.parametrize("value", ["true", 1, None])
+@pytest.mark.parametrize("route", PATTERN_SAVES)
+def test_a_new_setting_that_is_neither_on_nor_off_is_refused(
+    auth_client, user, key, route, value
+):
+    _store(user)
+    save = PATTERN_SAVES[route]
+    says = "international_formats must be true or false"
+    _refused(save(auth_client, _pii(value), key), "pii-detection", says)
+    for good in (True, False):
+        answer = save(auth_client, _pii(good), key)
+        assert answer.status_code == 200, answer.json()
+        assert not answer.json()["result"].get("guardrail_notes")
+        _forget_the_policy(user)
+
+
+@pytest.mark.parametrize("route", ORG_WIDE)
+def test_a_stored_setting_that_is_neither_on_nor_off_stays_and_is_named(
+    auth_client, user, key, route
+):
+    _store(user, guardrails={"rules": [_pii("true")]})
+    answer = PATTERN_SAVES[route](auth_client, _pii("true", action="warn"), key)
+    assert answer.status_code == 200, answer.json()
+    (note,) = answer.json()["result"]["guardrail_notes"]
+    assert note == (
+        "One part of check 'pii-detection' is passed over, the rest works: "
+        "international_formats must be true or false."
+    )
+    _forget_the_policy(user)
+    _refused(PATTERN_SAVES[route](auth_client, _pii("yes"), key), "wrong setting")
+
+
 HARD = r"(?:\w{1,100}\s){50}"
 
 
@@ -626,6 +663,15 @@ def _inline(check):
     """Settings that hold this check in a policy on a key of their own."""
     named = {check["name"]: {k: v for k, v in check.items() if k != "name"}}
     return {"key_policies": [{"id": "own", "key_ids": ["k"], "checks": named}]}
+
+
+def test_a_policy_on_a_key_in_the_settings_does_not_run_with_a_wrong_setting(
+    auth_client, user
+):
+    _store(user)
+    body = {"guardrails": _inline(_pii("true", enabled=True))}
+    answer = auth_client.post(UPDATE_CONFIG, body, format="json")
+    _refused(answer, "cannot run in a policy on a key", "must be true or false")
 
 
 @pytest.mark.parametrize("route", PATTERN_SAVES)
