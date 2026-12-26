@@ -7,6 +7,41 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A call on credits that ended before it was settled is charged later
+
+- A call on credits that ended before it was settled is charged later, once. When the
+  gateway has the usage that the provider told, that is the price. Otherwise the charge
+  is an estimate, and never more than was held for the call.
+- A call that the provider refused, and one that was not sent, costs nothing, as before.
+- An error answer that goes out before the charge is known has
+  `x-agentcc-charge-known: false`.
+- The request log has such a call with an error status and its cost.
+
+**Who notices:** organizations on credits. They have nothing to do. The gateway needs
+Redis for this: it keeps one entry for each call on credits while the call runs.
+Operators can set `AGENTCC_SETTLEMENT_SPOOL_DIR` to a folder that outlives the gateway.
+Without it, a gateway with Redis and a catalog of managed models says so at the start.
+
+Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlementIsCharged`,
+`TestStreamWithoutASettlementIsCharged`, `TestFreeCallWithoutASettlementStaysFree`,
+`TestStoppedGatewayLeavesNoMark`, `TestCallIsChargedByItsMark`,
+`TestAFailedEndWinsOverTheMark`, `TestTheMarkIsNeverAboveTheHold`,
+`TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway`, `TestAChargeByTheMarkIsLogged`,
+`TestStoppedStreamCountsOnEveryBudget`.
+
+### A budget counts a stopped stream once, also after a restart
+
+- A budget counts a stopped stream once, also when a gateway restarts before it has
+  counted it.
+
+**Who notices:** organizations on credits that have budgets. **What to do:** nothing.
+
+Proof: `TestALateCallBookedAgainCountsOnce`, `TestALateCallBookedAgainCountsOnceOnItsKey`,
+`TestALateCallBookedAgainCountsOnceOnItsRun`,
+`TestAGrantKeepsNoLateCallThatRedisHas`,
+`TestALateCallIsBookedForATimeAfterItsSettlement`,
+`TestTheLedgerSaysHowLongAgoACallWasSettled`.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
@@ -25,6 +60,17 @@ Proof: `TestARefusedRequestKeepsItsStatus`, `TestIsRefusedRequest`,
 **Who notices:** callers of such a model server, and monitors that count 502 answers.
 **What to do:** nothing. A program that waited for 502 here gets the provider's 400,
 413 or 422.
+
+### The gateway warns about a Redis in cluster mode
+
+- For the state that gateways share (`redis.address`), a Redis in cluster mode is not
+  supported. The gateway warns at the start when it finds one. It starts as before.
+- The response cache can use Redis Cluster as before (`mode: cluster`).
+
+**Who notices:** operators of a gateway with such a Redis. **What to do:** use a Redis
+without cluster mode for `redis.address`.
+
+Proof: `TestARedisInClusterModeGetsAWarning`.
 
 ### A cost counts once on a budget when the answer of Redis is lost
 
@@ -274,6 +320,72 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
+### A tag budget counts every request that carries its tag
+
+- A budget for the tag `season:winter` counts a request that sends it in the header
+  `x-agentcc-tags: season:winter`, in its metadata (`x-agentcc-metadata:
+  {"season": "winter"}`, or `metadata` in the body), or with a gateway key that has
+  the metadata `tag:season` = `winter`. Before, it counted only a metadata entry named
+  `tag:season`, which no guide described, so such a budget stayed at zero and blocked
+  nothing. A request that carries the tag in several ways counts once.
+- The header counts on every route, also on `/v1/messages`, `/v1/responses`, Gemini and
+  speech, which did not read it before. Chat still refuses tags that are not valid. The
+  other routes leave them out and serve the request, as before. A batch does not pass its
+  own headers on: each of its calls needs the tag in its metadata. An async job, which
+  only the operator's own keys can start, still counts by `tag:<name>` alone when jobs
+  are shared through Redis.
+- **A tag budget from before the update refuses nothing new by itself.** It counts all
+  these requests from the update on and shows the spend, but it blocks or throttles
+  them only after somebody has changed it and saved, or let it. Until then it holds what
+  it held before, and the Budgets page says so: "Blocks only tag:season". What was
+  counted since the update counts at once when it is saved. A budget that only warns
+  needs no save. Once saved, a budget stays so, also when an older version of the
+  settings is put back or brings a removed budget back.
+- **In the period of the update** a saved budget can let through more than its limit, at
+  most twice that. Requests with `tag:<name>` from before the update stand in one count
+  and the others in a second one, and each is held to the limit by itself. The page shows
+  the larger of the two. With the next period both start again from zero, so this ends
+  there. For a budget with the period "total" it does not end: set its limit with that in
+  mind.
+- Budgets shows what the gateway counted for each tag. Before, it showed no amount. With
+  Redis that is the count of the whole period; requests that were counted only since the
+  update are in it from the update on. Without Redis a gateway counts in its own memory.
+  When it was started inside the period, the page shows no amount and says from when it
+  counts. A gateway that gets a Redis for the first time counts there from then on.
+- A member who opens Budgets no longer reads "0% used" for the organization's budget.
+  In the default workspace a member reads the organization's spend, as in Analytics,
+  from the request logs that are still kept. Elsewhere the page says that only an Owner
+  or Admin sees it.
+- `GET /agentcc/gateways/default/config/` has `waiting_tag_budgets`: the tag budgets that
+  count and do not block yet. `GET /agentcc/spend-summary/` answers an Owner or Admin
+  with `tag_spend` and `tag_spend_since`, and a member of the default workspace with
+  `organization_spend`. On the gateway, `GET /-/orgs/{org_id}/budgets/tags` has the
+  spend of each tag budget.
+- **The settings can still be read by the release before**, when you go back to it or
+  while both run. Which budgets were saved is stored apart from the settings, in a new
+  table that the older app does not read. There, tag budgets hold what they held before;
+  after the next update they hold as saved. A gateway that is still the older one gets
+  the settings without the mark, and the save says so. For going back past a migration
+  see `FI_ALLOW_UNKNOWN_MIGRATIONS` in `INSTALLATION.md`; if you undo the migration
+  instead, each tag budget waits for a save again.
+- Tag budgets in the gateway's own config file (`budgets.tags`) count as before, only a
+  metadata entry named `tag:<name>`.
+
+Proof: `TestATagBudgetHoldsEveryRequestWithItsTag`,
+`TestATagInTheHeaderCountsOnEveryRoute`,
+`TestATagBudgetFromBeforeCountsThemAndRefusesWhatItDidBefore`,
+`TestARequestWithATagInSeveralWaysCountsOnce`, `TestTheSpendOfATagIsTheLargerCount`,
+`TestAGatewayWithoutASharedLedgerSaysFromWhenItCounts`,
+`test_only_a_save_of_the_budget_itself_marks_it`,
+`test_an_older_gateway_gets_the_settings_without_the_mark`,
+`test_a_member_reads_the_organizations_spend_where_analytics_shows_it`.
+
+**Who notices:** companies with a budget for a tag. **What to do:** to let a budget from
+before block, open Gateway settings, Org config, Budgets, Tag budgets, choose "Let it
+block all" and save; or send `"request_tags": true` in the budget's entry through
+`update-config`. Look at the spend first: a budget that is already past its limit blocks
+from the save on.
+
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -302,12 +414,19 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   than letters, digits and `_`, a `\x` without two hex digits, and repetitions inside
   one another that are more than 1000 together.
 - 46 scripts have a Unicode name that the gateway's Go refuses: `\p{SignWriting}` and
-  those with "_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
+  those with "\_" in it, such as `\p{Old_Persian}`, `\p{Linear_B}` and `\p{Tai_Le}`
   ([all 46](../../agentcc-gateway/internal/guardrails/expression/testdata/go_patterns.json),
-  under `refused_classes`). They are named, too. Write their characters as a range.
-- In a policy on a key one such pattern stops the whole check, and calls with the key are
-  refused while the policy is enforced and the check blocks, unless guardrails fail
-  open. The note says so, and a new pattern of this kind is refused there.
+  under `refused_classes`). They are named, too. Write their characters as a range,
+  for Old Persian `[\x{103A0}-\x{103D5}]`.
+- `patterns` of a keyword-blocklist and `custom_patterns` of an MCP security check are
+  read the same way. The gateway passes over a pattern that it cannot read, and the
+  answer names it now. MCP security has patterns and limits of its own, so it is always
+  saved. In a policy on a key inside the settings it runs only when its `config` names
+  the `provider`, as before. The note says so where it does not.
+- In a policy on a key one such pattern of input-validation or of a keyword-blocklist
+  stops the whole check, and calls with the key are refused while the policy is enforced
+  and the check blocks, unless guardrails fail open. The note says so, and a new pattern
+  of this kind is refused there.
 - A check with a mistake that a request can match is saved as before. The answer names
   the mistake in `guardrail_notes`. When only a part of a check is sent, the check
   is judged as it stands after the save.
@@ -316,6 +435,12 @@ Proof: `TestKeySelfCheckSaysWhatItsBudgetHasSpent`,
   checked before. Nothing about it changes.
 - For a policy on a key only what stands in a policy on a key counts as stored. Elsewhere
   the rest of a check with such a pattern works, and there it would stop every call.
+- Saves that were accepted before and get status 400 now: a new organization-wide check
+  whose only pattern is one of the 46 names, and a policy on a key that a program deletes
+  and makes again with such a pattern, also one that only warns or monitors. A policy that
+  goes to a key takes its own patterns along, and one inside the settings is refused only
+  where the gateway gets it. A lookaround, an open group and a range in the wrong order
+  are refused there in any case, as before.
 - The Rules and Policies pages and the answers name every saved check with a mistake,
   and say what is known of it: that it never matches a request, that it acts on every
   call, that the rest works, or that it may let through or block other calls than you
@@ -538,13 +663,17 @@ server's details. **What to do:** nothing.
   another tool has its name. It is said for the tools of a connector as well, about the
   connector's own virtual server.
 - A tool that is held for review said "The gateway refused this call (tool_quarantined)".
-  The answer names Gateway > MCP > Tool revisions now, where it is accepted.
+  The answer names Connectors & MCP > Security & approvals > Tool trust now, where it is
+  accepted.
 - When the virtual server gave the name of the chosen tool to another tool, that one ran
-  in its place. Nothing runs then, and the answer says that the chosen tool has another
-  name.
+  in its place. Nothing runs then, and the answer says that another tool has the name.
+- Two tools of one server whose names are the same for the gateway were answered with
+  "Rename one of the MCP servers". The answer says now that the server has to give one of
+  them another name.
 - What is set through the API alone, and what the pages can change, is told apart.
-- Such a tool does not run, as before. What agents and other MCP clients are answered
-  has not changed.
+- Such a tool does not run, as before. Agents and other MCP clients get the same answers,
+  but for a tool that no admin ever accepted: it no longer says that the server added it
+  after the others were accepted.
 
 Proof: `TestAdminTryToolNamesTheSettingThatKeepsAToolOut`,
 `TestAdminTryToolRunsNoOtherTool`,
@@ -672,6 +801,21 @@ the API reads `scopes_left`, and stops the run again when it is not empty.
 Proof: `catalog.test.js`, `SiemExportDrawer.test.jsx`, `GeneralTab.siem.test.jsx`.
 
 **Who notices:** Owners and Admins on the pages of tool servers. **What to do:** nothing.
+
+### A stored MCP credential shows its last use
+
+- "Last used" under Connectors & MCP > Security & approvals > Credentials stayed empty for
+  a token or key that an Owner or Admin stored. It is now the time of the newest tool call
+  that was sent with it, exact to a minute. Calls from before this version do not count.
+- When a server refused such a token, agents were told to connect their account, which
+  nobody has there. They are told now that the server refused its stored credential, that
+  it has expired, or that the gateway could not connect with it, and who can replace it.
+  The code is `auth_required`, as before.
+
+Proof: `TestStoredCredentialIsNamedAsThat`, `TestLastUseOfAStoredCredential`.
+
+**Who notices:** Owners and Admins, and people whose agents use such a server. **What to
+do:** before you revoke a credential with no last use, wait until its agents have run.
 
 ### The Webhooks page says when nothing is sent
 
@@ -874,8 +1018,10 @@ in the gateway's settings.
   second after it, or sends more than 10 MiB, it goes out as it came, without the field: a
   `charged` in it is then the provider's own word. In a stream that is held for a check it
   waits for the settlement all the same.
-- An error that is no JSON goes out as it came. So does the event of any other call, at once:
-  we charge nothing for that.
+- An error that is no JSON goes out as it came, and so does one whose `metadata` is a text or
+  a list. So does the event of any other call, at once: we charge nothing for that.
+- A stream that is held for a check goes out whole once the check has passed it. Before, one
+  that ended within some bytes of the 10 MiB that a held stream can have could arrive empty.
 - With `x-agentcc-include-metadata`, `/v1/responses` keeps at most 10 MiB of what a provider
   sends after its last event. With more, the stream goes out as it came, without the
   metadata.
@@ -885,7 +1031,8 @@ in the gateway's settings.
 Proof: `TestACallOnCreditsSaysWhetherItWasCharged`,
 `TestACallOnAnOwnKeySaysWhoseKeyItWas`, `TestARefusalBeforeACallSaysThatItIsFree`,
 `TestARefusalUnderAPolicySaysWhetherItWasCharged`,
-`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`.
+`TestACallOnAPrepaidKeySaysWhetherItsBalanceWasTaken`,
+`TestAHeldStreamIsNotCutAfterItsChecks`.
 
 **Who notices:** programs that ask again after an error. **What to do:** ask again
 without a second charge when `charged` is `false` and `own_key` is not there.
@@ -1424,6 +1571,38 @@ nothing.
 
 Proof: `TestLateSignalCallsLeaveTheKeyCheckOnRedis`.
 
+### A gateway keeps no batch result in memory that Redis or its state folder has
+
+- The gateway kept the results of its batches in memory also when Redis or the state
+  folder had them, and for some time after the end. Now a result leaves memory when Redis
+  has it. With a state folder, a batch leaves memory when it has ended.
+- A batch reads as `processing` until all of its results are stored. So `completed` can
+  come a moment later than the last item.
+- The gateway sends the results of a batch while it reads them. The answer is the same.
+  When a read fails after the first bytes, the connection ends, so that a part never
+  looks like the whole answer.
+- When Redis goes on refusing results of a batch and takes the rest of it, those items
+  become errors that say so, with their cost. Before, such a batch stayed `processing`
+  for as long as its gateway ran. A Redis that is full, slow or away costs no result.
+- Each 503 `batch_state_unavailable` has `Retry-After` now.
+- Redis is now the only place that has these results. When Redis loses its data, the
+  batch is not found, also on the gateway that runs it. When Redis loses some results
+  of a batch that has not ended, those items end with an error, and their cost stays. If
+  Redis goes on losing them, the gateway stops trying after some time, and the batch reads
+  as failed.
+
+**Who notices:** callers that read batches, on a gateway with Redis or a state folder.
+
+**What to do:** nothing. When the connection ends in the middle of the results, ask
+again.
+
+Proof: `TestMemoryHoldsNoResultThatRedisHas`, `TestNoResultIsLostWhenRedisMissesAWrite`,
+`TestTheFolderReadsResultsInSteps`, `TestABatchAnswerSentInStepsIsOneJSONDocument`,
+`TestAClientSeesThatABatchAnswerWasCut`,
+`TestAResultThatTheStoreRefusesForGoodBecomesAnError`, `TestAFullRedisCostsNoAnswer`,
+`TestABatchEndsWithAResultOfEachItem`, `TestABatchWhoseResultsRedisLostEndsWithErrors`,
+`TestABatchThatTheStoreLostStartsNoOtherItem`.
+
 ### A key check no longer waits behind large requests
 
 - The gateway decodes only a few large request bodies at once: one fewer than it
@@ -1455,6 +1634,26 @@ Proof: `TestBodyLineTurnGoesToTheLeastWork`,
 **Who notices:** callers that send many large requests at the same time: some
 wait, and some get this 503.
 **What to do:** nothing. If you see that 503 often, give the gateway more CPU.
+
+### Large answers take turns
+
+- The gateway decodes large answers one after another, as many at once as it has
+  CPUs. They share the turns with the large request bodies, and organizations take
+  turns. The gateway refuses no answer because others wait. The wait counts toward the
+  time limit of the call, as the work on the answer does.
+- Within one organization, a small body or answer no longer waits for all the larger
+  ones that came before it.
+- Streamed answers do not wait. `server.max_waiting_bodies` does not change this.
+
+Proof: `TestLargeAnswersWaitForTheirTurnOnEveryRoute`,
+`TestNoPlaceIsHeldWhileTheGatewayWaits`,
+`TestAnAnswerIsCountedWhenItsCallerLeavesTheLine`,
+`TestTenantsTakeTurnsWithTheirAnswers`,
+`TestAnswersWaitWithoutALimit`,
+`TestASmallOneGoesBeforeOlderLargeOnes`.
+
+**Who notices:** nobody has to change anything.
+**What to do:** nothing.
 
 ### Long lists count for the memory they use
 
@@ -1616,9 +1815,13 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
 - After a 429, 503 or 529 the next try goes out without them too: the organization's own
   retry, or one more call when no retry follows.
 - One case is left. When such a request finds no answer within its time limit, it ends
-  in the same 504 as before. For the next hour the requests of this organization to
-  that provider and model that have no more time go out without these pictures and marks,
-  and the answers name them.
+  in the same 504 as before, and its other tries go out as before at every provider. For
+  the next hour the requests of this organization to that provider and model that have no
+  more time go out without these pictures and marks, and the answers name them. A schema
+  beside them is still sent. So a client that raises its limit after each time-out can see
+  one 504 for each longer limit.
+- After a provider's own 408 or 504 that is so for an hour when the request was answered
+  without them, and else for 5 minutes.
 - To save refused calls, a picture that was lost before is left out and named at once
   (`image_unsupported` or `image`) where the provider's pages say that it is not
   taken: for a model that the model catalogue does not know to take pictures and
@@ -1633,7 +1836,7 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
   estimate of the cost counts them, because the provider charges for them: a budget that
   is nearly used up can refuse a request for its pictures.
 - With `admission_estimate` on, a budget counts the pictures that are sent, not those that
-  are left out.
+  are left out. So do the credit hold and the limits for the cost of a call.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
@@ -2496,8 +2699,10 @@ Proof: `TestAFieldIsReadAndSentByItsExactName`,
   model for your organization.
 - **A request can fail that did not before:** when a provider needs more time to prepare
   a new schema than the request has, the answer is the usual 504, also for the others
-  that are under way then. After that the requests to this model that have no more time go
-  out as before for an hour, whatever their schema is.
+  that are under way then. Its other tries, and for an hour the requests to this model that
+  have no more time, go out as before, whatever their schema is. That makes one 504 for each
+  longer limit that a client tries. A schema that is left out at once is in no credit hold
+  and in no limit for the cost of a call.
 - The schema of a Messages client, and `responseJsonSchema` of a Gemini client, are left
   out and named at once where the provider's pages say that they are not taken: for a
   model that the model database does not know to take one, for one where the organization
@@ -2799,6 +3004,37 @@ Proof: `TestToolCallCountsAgree`, `TestToolCallCountsWired`,
 **Who notices:** a self-hosted install without Redis that limits the tool calls
 of a run or of a virtual server. **What to do:** nothing on the Standalone image.
 Elsewhere, set it when you run one gateway, or give the gateways Redis.
+
+### The gateway takes calls only when keys and settings are both there
+
+- While a gateway starts, an organization's key is answered 503 `gateway_starting`
+  with `Retry-After` until the settings of the organization have arrived too, on every
+  route that takes a key. Before, a model call could get 404 `model_not_found` or 403
+  for a moment.
+- On a running gateway, the first call of an organization that is new to it asks the
+  control plane for the settings of this one organization, and waits up to 2 seconds for
+  them. As a rule that takes a fraction of a second. Only then it gets the same 503.
+- An organization whose saved settings cannot be used, because the control plane cannot
+  build them or this gateway cannot read them, gets 503 on every call after a start,
+  until they are corrected. The answer says that an administrator has to do it.
+- An organization without any settings is served as before. A running gateway that loses
+  the control plane goes on with the settings it has.
+
+Proof: `TestAKeyIsTakenOnlyWithItsOrganizationsSettings`, `TestSettingsReady`,
+`TestAnOrganizationNewToARunningGateway`, `TestTheFirstKeyListAfterTheSettings`,
+`TestACallIsHeldForANewOrganization`,
+`TestTheAnswerForOneOrganizationBesideOtherWriters`,
+`TestThePeriodicSyncWaitsForBothLists`,
+`TestAControlPlaneThatDoesNotAnswerForOne`, `TestAnOddAnswerForOneOrganization`,
+`TestAQuestionWithoutAnAnswerEnds`, `TestUnusableSettingsSayWhatHelps`.
+
+**Who notices:** callers of an install that starts again, for example after an update,
+and organizations with settings that cannot be used.
+**What to do:** nothing with a client that follows `Retry-After`. If one organization
+goes on getting `gateway_starting`, look in the gateway's log for "the saved settings of
+an organization cannot be used": the line has the organization's id. The control plane's
+log says why under `org_config_unbuilt`. Correct that setting and save it: the gateway
+that takes the save serves the organization at once, the others after their next load.
 
 ### A gateway loads the org configs in pages, and is ready after the first load
 
@@ -4646,6 +4882,17 @@ Redis loses its data while the gateway runs, calls on prepaid keys are still
 refused until Redis is restored or a gateway is restarted. A gateway that started
 without Redis now sets the start balances itself: see "A prepaid key keeps a
 right balance when Redis loses its data".
+
+### The log names a Redis address that is a read-only replica
+
+When the address of Redis leads to a read-only replica, writes fail and calls with an API key
+are refused. The gateway's log says so now and names the address, when it stops calling Redis
+and then at most once a minute.
+
+Proof: `TestTheLogNamesTheReplica`.
+
+**Who notices:** operators whose Redis address still leads to the old primary after a
+handover. **What to do:** let the address lead to the primary.
 
 ### A caller's own time limit no longer counts as a Redis failure
 

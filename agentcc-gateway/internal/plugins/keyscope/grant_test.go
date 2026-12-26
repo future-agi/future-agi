@@ -137,3 +137,8 @@ func TestGrantCounterHasNoTTL(t *testing.T) {
 		t.Fatalf("the grant counter %s has TTL %v (%v), want none", found[0], ttl, err)
 	}
 }
+
+func (c *clockedStore) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := c.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
+}

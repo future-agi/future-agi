@@ -26,8 +26,8 @@ func (b noteBooker) Booking(*models.RequestContext) (json.RawMessage, error) {
 	}
 	return json.RawMessage(b.note), b.err
 }
-func (noteBooker) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
-func (noteBooker) Book(context.Context, json.RawMessage, int64) error         { return nil }
+func (noteBooker) Keep(context.Context, json.RawMessage, time.Duration) error       { return nil }
+func (noteBooker) Book(context.Context, string, bool, json.RawMessage, int64) error { return nil }
 
 func TestOnlyTheLastSentAttemptWaits(t *testing.T) {
 	for name, tc := range map[string]struct {

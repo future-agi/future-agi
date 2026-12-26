@@ -40,6 +40,56 @@ def test_a_pattern_that_does_not_compile_says_why(case):
     assert pattern_mistake(case["pattern"]) == case["says"]
 
 
+GOOD, REPEATS = "night", r"(?:\w{1,100}\s){50}"
+
+
+@pytest.mark.parametrize("bad", [r"\p{Khitan_Small_Script}", REPEATS])
+@pytest.mark.parametrize(
+    ("name", "config", "note", "refused", "on_a_key"),
+    [
+        # A blocklist alone with it never acts, and in a policy on a key does not run.
+        ("keyword-blocklist", {"patterns": []}, "never matches", True, True),
+        ("keyword-blocklist", {"patterns": [GOOD]}, "the rest works", False, True),
+        (
+            "keyword-blocklist",
+            {"words": ["noon"], "patterns": []},
+            "the rest works",
+            False,
+            True,
+        ),
+        # The check of tool calls has patterns and limits of its own, on a key as well.
+        ("mcp-security", {"custom_patterns": []}, "the rest works", False, False),
+        (
+            "tools",
+            {"provider": "mcp_security", "custom_patterns": [GOOD]},
+            "the rest works",
+            False,
+            False,
+        ),
+    ],
+)
+def test_the_other_checks_with_patterns_are_judged_as_well(
+    name, config, note, refused, on_a_key, bad
+):
+    field = "patterns" if "patterns" in config else "custom_patterns"
+    config = {**config, field: [*config[field], bad]}
+    section = {"checks": [{"name": name, "enabled": True, "config": config}]}
+    (says,) = guardrail_notes(section)
+    assert note in says and f"{field}[{len(config[field]) - 1}] cannot run" in says
+    assert bool(new_check_error(section, None)) is refused
+    assert bool(new_check_error(section, None, on_a_key=True)) is on_a_key
+    fine = {**config, field: [GOOD, ""]}
+    section["checks"][0]["config"] = fine
+    assert not guardrail_notes(section) and not guardrail_notes(section, on_a_key=True)
+
+
+def test_the_tool_guards_patterns_may_be_one_text():
+    config = {"custom_patterns": r"night, \p{Tai_Le},"}
+    section = {"checks": [{"name": "mcp-security", "enabled": True, "config": config}]}
+    (says,) = guardrail_notes(section)
+    assert "custom_patterns[1] cannot run: pattern names the script Tai_Le" in says
+
+
 @pytest.mark.parametrize("part", ["(", "[a", "a{2}", r"\p{Greek}", "[[:alpha:]]", "x|"])
 def test_a_long_pattern_is_read_at_once(part):
     started = time.perf_counter()
@@ -165,3 +215,16 @@ def test_on_a_key_only_what_a_policy_on_a_key_has_counts_as_stored(user):
     for pattern, on_a_key in ((there, True), (inline, True), (elsewhere, False)):
         assert error(pattern, on_a_key) is None
     assert "would never match" in error(r"\p{G=H}", False)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["input-validation", "keyword-blocklist"])
+def test_what_the_policy_itself_has_counts_as_stored(user, name):
+    """Also while it is not on a key: it goes back there with its checks."""
+    field = "patterns" if name == "keyword-blocklist" else "deny_patterns"
+    checks = [{"name": name, "enabled": True, "config": {field: [r"\p{Tai_Le}"]}}]
+    section = {"checks": checks}
+    new = new_check_error(section, user.organization, on_a_key=True)
+    assert "cannot run in a policy on a key" in new
+    kept = new_check_error(section, user.organization, on_a_key=True, was=checks)
+    assert kept is None

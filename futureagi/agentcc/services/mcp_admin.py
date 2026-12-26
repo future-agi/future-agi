@@ -43,6 +43,15 @@ MCP_TOOL_AMBIGUOUS_MESSAGE = (
     "More than one tool of your organization has this name, so the gateway can't "
     "tell which one to run. Rename one of the MCP servers, then try again."
 )
+# The same code: both tools are of one server, so no other name of the server helps.
+_TWO_TOOLS_ALIKE = (
+    "The gateway doesn't tell capitals apart, and reads every sign but letters, digits, "
+    "'_', '.' and '-' as '_'. The server has to give one of them another name."
+)
+MCP_TOOL_TWICE_MESSAGE = (
+    "This MCP server has more than one tool of this name for the gateway, so none of "
+    "them ran. " + _TWO_TOOLS_ALIKE
+)
 MCP_OFF_FOR_ORG = "mcp_off_for_organization"
 MCP_OFF_FOR_ORG_MESSAGE = (
     "MCP is off for your organization, or it has no MCP servers. Turn MCP on and "
@@ -129,7 +138,7 @@ _TOOL_NOT_SERVED_MESSAGES = {
         "{where} hides this tool, so it did not run. "
         + _SET_BY_API.format(field="hidden")
     ),
-    "virtual_server.renamed": (
+    "virtual_server.own_name": (
         "{where} gives this tool another name, which Try a tool can't use, so it did not "
         "run. MCP clients see that name. " + _SET_BY_API.format(field="name")
     ),
@@ -137,6 +146,10 @@ _TOOL_NOT_SERVED_MESSAGES = {
         "{where} gives this tool a name that another tool has, or that the gateway keeps "
         "for itself, so it isn't served and did not run. "
         + _SET_BY_API.format(field="name")
+    ),
+    "virtual_server.name_given": (
+        "{where} gives this tool's name to another tool, so this one isn't served and did "
+        "not run. " + _SET_BY_API.format(field="name")
     ),
     "virtual_server.flat_names": (
         "{where} has flat names, so this tool has another name there, which Try a tool "
@@ -160,16 +173,19 @@ _TOOL_NOT_SERVED_MESSAGES = {
     ),
     "virtual_server.same_name": (
         "Another tool has the same name for the gateway, so this one isn't served and did "
-        "not run. The gateway doesn't tell capitals apart, and reads every sign but "
-        "letters, digits, '_', '.' and '-' as '_'. The server has to give one of them "
-        "another name."
+        "not run. " + _TWO_TOOLS_ALIKE
     ),
     "tool_revisions": (
-        "This tool is held for review, because its server added or changed it after an "
-        "admin accepted the server's tools. It did not run. An Owner or Admin can accept "
-        "it in Gateway > MCP > Tool revisions."
+        "This tool is held for review: no admin has accepted it as it is now. It did not "
+        "run. An Owner or Admin can accept it in Connectors & MCP > Security & approvals "
+        "> Tool trust."
     ),
 }
+# For a reason that this version does not know, from a gateway of another version.
+# "virtual_server.renamed" is one: some gateways said it for three causes.
+_TOOL_NOT_SERVED_MESSAGE = (
+    "{where} doesn't serve this tool under this name, so it did not run."
+)
 # Try a tool on a tool its virtual server holds for an approval (the gateway's
 # approval_required): the admin's call asks for no approval, so the tool did
 # not run and nothing waits under MCP > Approvals for it.
@@ -521,7 +537,9 @@ def _tool_server(org_id: str, name: str, servers: dict[str, Any]) -> str:
     if not owners:
         raise ToolRunRefused(404, MCP_TOOL_NOT_FOUND, MCP_TOOL_NOT_FOUND_MESSAGE)
     if len(owners) > 1:
-        raise ToolRunRefused(409, MCP_TOOL_AMBIGUOUS, MCP_TOOL_AMBIGUOUS_MESSAGE)
+        one_server = len(set(owners)) == 1
+        message = MCP_TOOL_TWICE_MESSAGE if one_server else MCP_TOOL_AMBIGUOUS_MESSAGE
+        raise ToolRunRefused(409, MCP_TOOL_AMBIGUOUS, message)
     return str(owners[0])
 
 
@@ -613,6 +631,8 @@ def _refused_by_gateway(code: str | None, rule: Any, vs: str | None) -> ToolRunR
     if code == "tool_call_blocked":
         return ToolRunRefused(403, MCP_CALL_BLOCKED, MCP_CALL_BLOCKED_MESSAGE)
     not_served = _TOOL_NOT_SERVED_MESSAGES.get(rule) if isinstance(rule, str) else None
+    if not not_served and isinstance(rule, str) and rule.startswith("virtual_server."):
+        not_served = _TOOL_NOT_SERVED_MESSAGE
     if code in ("tool_not_found", "tool_quarantined") and not_served:
         where = _CONNECTOR_VIRTUAL_SERVER if vs else _DEFAULT_VIRTUAL_SERVER
         return ToolRunRefused(409, MCP_TOOL_NOT_SERVED, not_served.format(where=where))

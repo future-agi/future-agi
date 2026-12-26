@@ -78,6 +78,10 @@ var ErrNotSent = fmt.Errorf("%w: not sent", ErrUnavailable)
 // settlement of the same hold is a no-op.
 const SettledMarkerTTL = 7 * 24 * time.Hour
 
+// LateBookingWindow is how long after a late settlement the budgets may still be told of
+// it. They remember for a little longer whom they have counted.
+const LateBookingWindow = time.Hour
+
 // SweepLimit is how many expired holds one RESERVE releases.
 const SweepLimit = 50
 
@@ -118,6 +122,8 @@ type SettleResult struct {
 	AccountMissing bool
 	// Late: not applied, because another settlement with a Settlement.LateID had ended the hold.
 	Late bool
+	// LateAge is how long ago that was.
+	LateAge time.Duration
 	// Clamped: the ledger cut a managed tool spend to the account's room; the
 	// cut is on the record's platform_loss_micros.
 	Clamped            bool

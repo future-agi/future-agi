@@ -33,6 +33,10 @@ func initCredits(d *wiringDeps) error {
 	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
 		plugin.SetSettlementStore(spool)
 	}
+	if d.redis != nil && len(d.catalogSources) > 0 && strings.TrimSpace(os.Getenv(envSettlementSpoolDir)) == "" {
+		slog.Warn("settlements that Redis did not take are kept in the temporary folder: set " + envSettlementSpoolDir +
+			" to a folder that outlives the gateway")
+	}
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
 		MarkupPercent:              m.MarkupPercent,
@@ -91,8 +95,14 @@ func lateCosts(d *wiringDeps) creditsplugin.LateCosts {
 			return d.registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
 		},
 		Payer: d.handlers.LateCostPayer, Log: d.handlers.LogLateCost,
+		Marks: redisstate.NewCallMarkStore(d.redis, ""), Connections: d.redis.PoolSize(),
 	}
 	for _, p := range d.plugins {
+		if pricer, ok := p.(interface {
+			FinalizeRequest(*models.RequestContext)
+		}); ok {
+			late.Price = pricer.FinalizeRequest
+		}
 		if b, ok := p.(finalcost.Booker); ok {
 			late.Bookers = append(late.Bookers, b)
 		}

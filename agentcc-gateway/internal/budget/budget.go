@@ -658,32 +658,53 @@ func (t *Tracker) RecordSpendUsersRouted(team string, users []string, keyName, r
 	}
 
 	now := time.Now().UTC()
-	record := func(lb *levelBudget, level, key string) {
-		if lb == nil {
-			return
-		}
+	t.eachRecorded(team, users, keyName, tags, func(lb *levelBudget, level, key string) {
 		t.recordLevel(lb, level, key, lb.bookingModel(requested, routed), cost, now)
-	}
+	})
+}
 
-	record(t.org, "org", "")
+// RecordLateSpend is RecordSpendUsersRouted for the call id, which waited for its cost.
+// With again another gateway, or this one before, may have counted it: then only the
+// shared ledger gets it, which counts it once. It reports false when that did not take it.
+func (t *Tracker) RecordLateSpend(id string, again bool, team string, users []string, keyName, requested, routed string, tags map[string]string, cost float64) bool {
+	now, all := time.Now().UTC(), true
+	cost = models.SpendUSD(cost)
+	late, shared := t.durable.(LateSpendBackend)
+	t.eachRecorded(team, users, keyName, tags, func(lb *levelBudget, level, key string) {
+		model := CanonicalModel(lb.bookingModel(requested, routed))
+		if !again {
+			lb.record(model, cost, now)
+		}
+		if shared && !late.RecordLateSpend(id, "", "global_"+level, key, lb.period, model, cost) {
+			all = false
+		}
+	})
+	return all
+}
+
+// eachRecorded calls record for each budget that counts such a call.
+func (t *Tracker) eachRecorded(team string, users []string, keyName string, tags map[string]string, record func(lb *levelBudget, level, key string)) {
+	if t.org != nil {
+		record(t.org, "org", "")
+	}
 	if team != "" {
-		if lb, ok := t.teams[team]; ok {
+		if lb := t.teams[team]; lb != nil {
 			record(lb, "team", team)
 		}
 	}
 	for _, user := range distinctUsers(users) {
-		if lb, ok := t.users[user]; ok {
+		if lb := t.users[user]; lb != nil {
 			record(lb, "user", user)
 		}
 	}
 	if keyName != "" {
-		if lb, ok := t.keys[keyName]; ok {
+		if lb := t.keys[keyName]; lb != nil {
 			record(lb, "key", keyName)
 		}
 	}
 	for k, v := range tags {
 		tag := k + ":" + v
-		if lb, ok := t.tags[tag]; ok {
+		if lb := t.tags[tag]; lb != nil {
 			record(lb, "tag", tag)
 		}
 	}
@@ -723,26 +744,29 @@ func (t *Tracker) recordLevel(lb *levelBudget, level, key, model string, cost fl
 	if lb == nil {
 		return
 	}
-	model = CanonicalModel(model)
-
-	// The local counter always records this replica's spend, so checks have a
-	// meaningful fallback whenever the shared ledger cannot be read.
-	// Recorded as the shared ledger records it, so the replicas agree.
-	cost = models.SpendUSD(cost)
-	lb.counter.mu.Lock()
-	lb.counter.maybeReset(lb.period, now)
-	lb.counter.totalSpend += cost
-	lb.counter.requests++
-	if model != "" {
-		lb.counter.modelSpend[model] += cost
-	}
-	lb.counter.mu.Unlock()
+	model, cost = CanonicalModel(model), models.SpendUSD(cost)
+	lb.record(model, cost, now)
 
 	// Write through to the shared ledger outside the level lock. As with tenant
 	// budgets, a write Redis refuses is not retried: the local counter keeps it
 	// for fallback checks, and the ledger stays the authority while readable.
 	if t.durable != nil {
 		t.durable.RecordSpend("", "global_"+level, key, lb.period, model, cost)
+	}
+}
+
+// record adds cost to this replica's own counter.
+func (lb *levelBudget) record(model string, cost float64, now time.Time) {
+	// The local counter always records this replica's spend, so checks have a
+	// meaningful fallback whenever the shared ledger cannot be read.
+	// Recorded as the shared ledger records it, so the replicas agree.
+	lb.counter.mu.Lock()
+	defer lb.counter.mu.Unlock()
+	lb.counter.maybeReset(lb.period, now)
+	lb.counter.totalSpend += cost
+	lb.counter.requests++
+	if model != "" {
+		lb.counter.modelSpend[model] += cost
 	}
 }
 
@@ -811,18 +835,69 @@ func formatUSD(v float64) string {
 	return strconv.FormatFloat(v, 'f', 2, 64)
 }
 
-// CanonicalModel strips a leading provider prefix ("openai/gpt-4o" -> "gpt-4o")
-// so provider-prefixed and bare model names share one per-model limit and counter.
+// knownModelProviders lists routing provider prefixes stripped by CanonicalModel.
+// Model-family namespaces (such as "meta-llama" or "qwen") are intentionally
+// absent so two-slash model names like "openrouter/meta-llama/llama-3" normalize
+// to "meta-llama/llama-3" and match per-model limits consistently.
+var knownModelProviders = map[string]struct{}{
+	"anthropic":        {},
+	"anyscale":         {},
+	"aws":              {},
+	"azure":            {},
+	"azure_openai":     {},
+	"bedrock":          {},
+	"bedrock_converse": {},
+	"cerebras":         {},
+	"cloudflare":       {},
+	"cohere":           {},
+	"dashscope":        {},
+	"deepinfra":        {},
+	"deepseek":         {},
+	"fireworks":        {},
+	"fireworks_ai":     {},
+	"gcp":              {},
+	"gemini":           {},
+	"google":           {},
+	"groq":             {},
+	"huggingface":      {},
+	"mistral":          {},
+	"moonshot":         {},
+	"nebius":           {},
+	"novita":           {},
+	"nvidia":           {},
+	"ollama":           {},
+	"openai":           {},
+	"openrouter":       {},
+	"perplexity":       {},
+	"replicate":        {},
+	"sambanova":        {},
+	"together":         {},
+	"together_ai":      {},
+	"vertex":           {},
+	"vertex_ai":        {},
+	"vllm":             {},
+	"xai":              {},
+}
+
+// CanonicalModel strips leading known provider prefixes ("openai/gpt-4o" ->
+// "gpt-4o", "openrouter/meta-llama/llama-3" -> "meta-llama/llama-3") so
+// provider-prefixed and canonical model names share one per-model limit.
 func CanonicalModel(model string) string {
 	// Preserve Bedrock ARNs ("bedrock/arn:..." / "arn:...") verbatim so
 	// multiple slashes in ARNs are never stripped across repeated calls.
 	if strings.Contains(model, "arn:") {
 		return model
 	}
-	if idx := strings.Index(model, "/"); idx > 0 {
-		return model[idx+1:]
+	for {
+		idx := strings.Index(model, "/")
+		if idx <= 0 {
+			return model
+		}
+		if _, ok := knownModelProviders[strings.ToLower(model[:idx])]; !ok {
+			return model
+		}
+		model = model[idx+1:]
 	}
-	return model
 }
 
 // NodeModel is the name the node's own budgets (budgets: in the config file)

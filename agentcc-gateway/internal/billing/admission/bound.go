@@ -41,7 +41,7 @@ const (
 // A price that the gateway cannot read (UnknownPrice) is not covered.
 func CreditBound(rc *models.RequestContext, providerID string, row mediabound.ModelRow, prices models.PriceLookup, markupBps int) func(est Estimate, output int) Estimate {
 	prompt := sync.OnceValue(func() promptSize {
-		size, search := mostPrompt(rc.Request, row, CountPDFs(&rc.Billing)), mediabound.SearchOf(row.ID)
+		size, search := mostPrompt(rc.FirstForm(providerID, row.ID), row, CountPDFs(&rc.Billing)), mediabound.SearchOf(row.ID)
 		size.searches = search.Requests
 		if search.WholeContext {
 			size.text = max(size.text, row.ContextLength-size.audio)
@@ -377,12 +377,13 @@ func unknownPart(part models.ContentPartSummary) mediabound.Bound {
 	case "": // its text may reach the model as it is
 		return mediabound.Bound{AudioTokens: max(unknownFileTokens, part.RawLen)}
 	case "file":
-		if part.InlineText > 0 { // a token is at least one byte
-			return mediabound.Bound{Tokens: part.InlineText}
-		}
-		if part.InlinePDF > 0 {
-			pages := (part.InlinePDF + pdfPageBytes - 1) / pdfPageBytes
-			return mediabound.Bound{Tokens: min(pages*mediabound.PageTokens, unknownFileTokens)}
+		if part.InlineText > 0 || part.InlinePDF > 0 {
+			tokens := part.InlineText // a token is at least one byte
+			if part.InlinePDF > 0 {
+				pages := (part.InlinePDF + pdfPageBytes - 1) / pdfPageBytes
+				tokens = max(tokens, min(pages*mediabound.PageTokens, unknownFileTokens))
+			}
+			return mediabound.Bound{Tokens: tokens}
 		}
 		if document.MatchString(part.MediaType) {
 			return mediabound.Bound{Tokens: unknownFileTokens}

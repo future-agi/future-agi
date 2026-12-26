@@ -1,9 +1,10 @@
 // Package answer reads what a provider or an agent sends back, within the memory
-// that one answer may take. It estimates what decoding the answer will need while
-// the bytes arrive, before anything decodes them.
+// that one answer may take. It estimates what decoding the answer will need before
+// anything decodes it.
 package answer
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -48,9 +49,19 @@ const smallEvent = MaxMemory / (topEntryMemory / 2)
 const MaxDepth = 10_000
 
 // Read reads r to its end or to max bytes, whichever comes first, as io.ReadAll
-// of a limited reader does. It stops with ErrTooManyEntries.
-func Read(r io.Reader, max int64) ([]byte, error) {
-	return io.ReadAll(io.TeeReader(io.LimitReader(r, max), &scan{}))
+// of a limited reader does. It fails with ErrTooManyEntries. The text is counted in the
+// turn of the request of ctx, before anything decodes it.
+func Read(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
+	text, err := io.ReadAll(io.LimitReader(r, max))
+	if err != nil {
+		return text, err // nobody decodes it
+	}
+	InTurn(ctx, len(text), func() {
+		if _, tooMany := (&scan{}).Write(text); tooMany != nil {
+			text, err = nil, tooMany
+		}
+	})
+	return text, err
 }
 
 // Decode decodes the first JSON value of r into v, and does not wait for what comes

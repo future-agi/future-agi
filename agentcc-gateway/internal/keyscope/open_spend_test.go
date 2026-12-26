@@ -204,3 +204,8 @@ func TestGrantCheckDuringAConfirmation(t *testing.T) {
 		t.Fatalf("a check sees %d of 100000", got)
 	}
 }
+
+func (f *forgetfulShared) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := f.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
+}
