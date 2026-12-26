@@ -48,6 +48,7 @@ import {
   offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -114,6 +115,7 @@ export default function RetentionChangeDialog({
   onSaved,
 }) {
   const queryClient = useQueryClient();
+  const { readAgain, readWhatIsSaved } = useRetentionReadAgain();
   const isGatewayLogs = row?.data_type === "gateway_logs";
   const currentDays =
     finiteNumber(row?.days) ?? finiteNumber(row?.included_days) ?? 30;
@@ -253,10 +255,18 @@ export default function RetentionChangeDialog({
     effectiveSelectedLogMode,
   ]);
 
-  const invalidateRetentionQueries = () => {
-    queryClient.invalidateQueries({ queryKey: ["v2-retention"] });
-    queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
-    queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
+  // The gateway pages show the mode from the config they keep.
+  const readGatewayAgain = () => {
+    if (logModeChanged) {
+      queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] });
+    }
+  };
+  // This dialog keeps the row it was opened with, so it closes: the table
+  // behind it shows what is saved.
+  const showWhatIsSaved = async () => {
+    readGatewayAgain();
+    await readWhatIsSaved();
+    onClose();
   };
 
   const updateMutation = useMutation({
@@ -276,11 +286,8 @@ export default function RetentionChangeDialog({
       });
     },
     onSuccess: () => {
-      invalidateRetentionQueries();
-      // The gateway pages show the mode from the config they keep.
-      if (logModeChanged) {
-        queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] });
-      }
+      readAgain();
+      readGatewayAgain();
       const message =
         logModeChanged && !daysChanged
           ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`
@@ -290,6 +297,7 @@ export default function RetentionChangeDialog({
       onClose();
     },
     onError: (err) => {
+      if (!wasRefused(err)) return showWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -301,6 +309,7 @@ export default function RetentionChangeDialog({
           : "Could not update retention policy",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 
@@ -313,12 +322,13 @@ export default function RetentionChangeDialog({
       });
     },
     onSuccess: () => {
-      invalidateRetentionQueries();
+      readAgain();
       enqueueSnackbar("Scheduled shortening cancelled", { variant: "success" });
       onSaved?.();
       onClose();
     },
     onError: (err) => {
+      if (!wasRefused(err)) return showWhatIsSaved();
       const reason =
         err?.response?.data?.result ??
         err?.result ??
@@ -330,6 +340,7 @@ export default function RetentionChangeDialog({
           : "Could not cancel scheduled shortening",
         { variant: "error" },
       );
+      return undefined;
     },
   });
 

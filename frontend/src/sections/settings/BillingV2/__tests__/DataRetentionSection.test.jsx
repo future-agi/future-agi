@@ -459,6 +459,71 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     }
   });
 
+  // The server keeps the change of the traces row, and its answer never comes.
+  const loseTheAnswer = (error, reread) => {
+    const saved = structuredClone(BUSINESS_RETENTION_REPLY);
+    saved.data.result.data_types[0].days = 365;
+    mockPost.mockImplementation((url) => {
+      if (url.includes("preview")) return Promise.resolve({ data: {} });
+      mockGet.mockImplementation(() => reread?.() ?? Promise.resolve(saved));
+      return Promise.reject(error);
+    });
+  };
+  const saveTraces365 = async () => {
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    fireEvent.click(within(dialog).getByTestId("retention-window-365"));
+    const save = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+  };
+
+  it.each([
+    ["whose answer was lost", { message: "Network Error" }],
+    ["answered by an error of the server", { statusCode: 502 }],
+  ])("shows what is saved after a change %s", async (_, error) => {
+    loseTheAnswer(error);
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No clear answer came, so it is not certain that this was saved. The table shows what is saved now.",
+        { variant: "warning" },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("retention-change-dialog")).toBeNull(),
+    );
+    expect(screen.getByTestId("retention-row-traces")).toHaveTextContent("365");
+  });
+
+  it("does not call the table right when it could not be read again either", async () => {
+    loseTheAnswer({ message: "Network Error" }, () =>
+      Promise.reject({ message: "Network Error" }),
+    );
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No clear answer came, so it is not certain that this was saved. Reload the page to see what is saved.",
+        { variant: "warning" },
+      ),
+    );
+  });
+
+  it("keeps the dialog open with the reason of a refused change", async () => {
+    loseTheAnswer({ statusCode: 400, result: "Too many days" });
+    await saveTraces365();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Too many days", {
+        variant: "error",
+      }),
+    );
+    expect(screen.getByTestId("retention-change-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("retention-row-traces")).not.toHaveTextContent(
+      "365",
+    );
+  });
+
   it("sends canonical simulation_recordings data_type when extending simulation recordings retention", async () => {
     mockPost.mockImplementation((url) => {
       if (url.includes("/retention/preview/")) {
