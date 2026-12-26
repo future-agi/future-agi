@@ -27,6 +27,7 @@ import { apiErrorMessage } from "../api";
 import { hasStoredCredential, stripSecrets } from "../utils";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 import { REGISTRY_PREFILL_STATE } from "./registryPrefill";
+import { removeServerMessage, virtualServersWith } from "./removeServer";
 import ServerCatalog from "./ServerCatalog";
 import ServerDrawer from "./ServerDrawer";
 import ToolsGrid from "./ToolsGrid";
@@ -354,6 +355,7 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
       <ServerDrawer
         runtimeOff={runtimeOff}
         row={open}
+        usedBy={open ? virtualServersWith(config?.mcp, open.id) : []}
         tools={mcpTools || []}
         toolsLoading={toolsLoading}
         toolsError={toolsError}
@@ -381,7 +383,10 @@ const ServersTab = ({ gatewayId, runtimeOff = false }) => {
         onConfirm={remove}
         title="Remove server?"
         showClose
-        message={`This removes "${removeId}" from the saved configuration and revokes its stored credentials.`}
+        message={removeServerMessage(
+          removeId,
+          virtualServersWith(config?.mcp, removeId),
+        )}
         confirmLabel="Remove server"
         confirmColor="error"
         isLoading={removeMutation.isPending}

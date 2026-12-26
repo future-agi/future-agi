@@ -78,7 +78,7 @@ func (p *Provider) GetResponse(ctx context.Context, id string) ([]byte, int, err
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, 0, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.responsesURL()+"/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, 0, models.ErrInternal(fmt.Sprintf("creating response retrieval request: %v", err))

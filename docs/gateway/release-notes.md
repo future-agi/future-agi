@@ -430,6 +430,60 @@ Proof: `LogStorageOffNotice.test.jsx`.
 **Who notices:** admins of an organization that stores no request logs. **What
 to do:** turn request logging on if you need these webhooks.
 
+### Models that OpenAI ended: gone from the lists, and named when OpenAI refuses them
+
+- The shutdown calendar now has every model of
+  [OpenAI's page](https://developers.openai.com/api/docs/deprecations) that names
+  a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
+  `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
+  14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
+  regional addresses) the lists of models leave such a model out from its day on.
+- Auto routing plans as if there were no days, since only OpenAI knows whether it
+  still serves a model. For each model of the plan that is past its day it can try
+  one more after the plan. Auto moves on from every answer that a model is gone,
+  also from a 410, or a 400 that says so. After such an answer auto tries the
+  others first for ten minutes and asks for this one last, or at once with a new
+  key or address. Until then the request log shows OpenAI's kept answer as an
+  attempt of 0 ms. A call that names the model is always sent.
+- No call is refused by the day. A request that names the model is sent, since
+  OpenAI can move a day and sells some customers access after it. When OpenAI
+  answers that the model is gone, the client gets 410 `model_expired` with the
+  day and the replacement in place of OpenAI's 404; the 404 stays in
+  `error.metadata`. So it is in every form of the API (`not_found_error` on
+  Messages, `NOT_FOUND` in the Gemini form) and in the result of a job. A fallback
+  takes over as for any model that is not there.
+- **Fixed:** the days that the calendar had before held at every address. So the
+  gateway refused `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`
+  through OpenRouter, a proxy or another `base_url` since 11 December, `o3` and
+  `o3-pro` on Azure too, and OpenAI's image models in the same way. A day now holds
+  only at the host whose page gives it. At OpenAI's own API these models are refused
+  as before.
+- No price is taken away: the cost of past requests stays as it was.
+
+Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
+`TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
+`TestAutoAsksLastForAModelThatIsGone`, `TestAGoneModelIsGoneWhereItWasSaid`,
+`TestShouldAutoFallback`, `TestChooseAutoEndedModels`,
+`TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
+`TestDeprecationsAgreeWithLiteLLM`.
+
+**Who notices:** callers of a model that OpenAI ended or will end, and those who got
+410 for such a model at another address. **What to do:** move to the replacement
+before the day. A program that catches `NotFoundError` to change the model has to
+catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
+and Anthropic have no class of their own for 410.
+
+### The models of a live or realtime API are not chat models
+
+- `GET /v1/models` gives the models of a live or realtime API, such as
+  `gpt-realtime`, Gemini Live and Nova Sonic, the `mode` `realtime` in place of
+  `chat`, and auto routing no longer sends them a chat request, which they cannot
+  answer. Prices are unchanged. A model of your own can have the word in its name.
+
+Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
+
+**Who notices:** clients that read `mode`. **What to do:** nothing.
+
 ### The gateway replaces a log body that the platform would certainly cut
 
 - The platform keeps a request or answer body of up to 65,536 characters in a
@@ -651,6 +705,29 @@ Proof: `TestPerOrgInFlightCapProtectsHealthyOrgFromFailingAndSlowProviders`,
 `TestMaxInFlightPerOrgValueWithTheOperatorsLimit`,
 `TestInFlightExtraSlotsCanAllGoToTheBackendsKey`,
 `TestMaxInFlightPerOrgRefusalShape`.
+
+### A free place at a provider goes to the organization that has the fewest calls there
+
+- A provider entry runs at most `max_concurrent` calls at once, and a further call
+  waits up to `queue_timeout` for a free place. The place now goes to the organization
+  that has the fewest calls running at that entry. When several have as few, the oldest
+  call gets it. Before, the oldest call always got it.
+- A key without an organization counts as its own organization, and a license token as
+  its customer. The platform's own calls, and calls that name no organization, count
+  together as one.
+- While an entry has a free place, nothing changes, and there is no new setting. An
+  organization that is alone at an entry can use every place there, as before.
+
+**Who notices:** an operator with several organizations on one provider entry, while all
+its places are in use, and the organization with the most calls there: its calls can
+wait longer, and get `503 provider_busy` when `queue_timeout` ends. **What to do:** send
+such a call again after `Retry-After`, or raise `max_concurrent` when the provider
+allows more.
+
+Proof: `TestAFreeProviderSlotGoesToTheOrganizationWithTheFewest`,
+`TestAFreedSlotGoesToTheCallerThatHoldsTheFewest`,
+`TestACallThatLeavesTheLineTakesNoSlot`, `TestNoSlotIsLostWhenCallsLeave`,
+`TestWhomAProviderCallCountsFor`.
 
 ### A chat request reaches a model that only the Responses API serves
 
@@ -1417,6 +1494,30 @@ that were saved with the provider in another letter case and never ran; delete t
 that you do not want.
 To send a chat request without a fallback, add the header
 `x-agentcc-config: {"fallback": {"enabled": false}}`.
+
+### A tool that Anthropic runs itself is no function of the client
+
+- A Messages client can offer tools that Anthropic runs: web search, web fetch, code
+  execution, tool search, an advisor, an MCP toolset. With a model that is not served
+  over the Messages API they went out as functions without parameters. The model could
+  call one, and nobody ran the call; Claude over Amazon Bedrock's InvokeModel refused the
+  request.
+- Such a tool is now left out, and `x-agentcc-translation-drops` and the request log name
+  it, for example `web_search_unsupported`, as they do for a Gemini client. A
+  `tool_choice` that asks for it goes with it.
+- **The model then answers without the tool.** The text of an answer to a search does not
+  say that nobody searched; the header does.
+- Nothing changes when an earlier turn has called the tool and the client has answered
+  it: then the client runs it.
+
+**Who notices:** Messages clients with a model of another provider that offer such a tool,
+for example a coding client that searches the web: it gets the model's own answer.
+Organizations with a tool policy: a tool that is left out is not judged or counted by it,
+so a `reject` of `web_search` no longer refuses such a request; the log names the tool.
+And when `strip` takes out the tool that `tool_choice` names, or the last tool, the choice
+goes with it, on chat and in translated requests. Providers refused the request before.
+**What to do:** use a Claude model over the Messages API for it, or offer the model a
+function of your own.
 
 ### Clients of the Gemini API are told how long to wait
 

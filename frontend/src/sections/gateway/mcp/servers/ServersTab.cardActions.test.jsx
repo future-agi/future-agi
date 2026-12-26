@@ -55,6 +55,9 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
             transport: "http",
           },
         },
+        virtual_servers: {
+          desk: { title: "Support desk", members: ["github@work"] },
+        },
       },
     },
     isLoading: false,
@@ -123,6 +126,16 @@ describe("ServersTab: Edit and Remove on the server card", () => {
     expect(screen.queryByRole("dialog", { name: "github" })).toBeNull();
   });
 
+  it("names the virtual servers that have the server, before it is removed", async () => {
+    const user = userEvent.setup();
+    renderMcp(<ServersTab gatewayId="gw-1" />);
+    await user.click(removeButton("github"));
+    expect(
+      await screen.findByRole("dialog", { name: "Remove server?" }),
+    ).toHaveTextContent('The virtual server "Support desk" has it and stops');
+    expect(removeMutate).not.toHaveBeenCalled();
+  });
+
   it("removes a server from its card after confirming", async () => {
     const user = userEvent.setup();
     renderMcp(<ServersTab gatewayId="gw-1" />);
@@ -131,6 +144,7 @@ describe("ServersTab: Edit and Remove on the server card", () => {
       name: "Remove server?",
     });
     expect(confirm).toHaveTextContent('removes "search"');
+    expect(confirm).not.toHaveTextContent("virtual server");
     await user.click(
       within(confirm).getByRole("button", { name: "Remove server" }),
     );
