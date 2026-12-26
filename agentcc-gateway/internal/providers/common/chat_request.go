@@ -18,7 +18,7 @@ import (
 func ChatRequestForUpstream(req *models.ChatCompletionRequest, usesOpenRouter bool) models.ChatCompletionRequest {
 	out := *req
 	if !slices.ContainsFunc(req.Messages, func(m models.Message) bool { return changesForUpstream(m, usesOpenRouter) }) {
-		return out
+		return textToolResults(out)
 	}
 	out.Messages = slices.Clone(req.Messages)
 	for i := range out.Messages {
@@ -27,6 +27,7 @@ func ChatRequestForUpstream(req *models.ChatCompletionRequest, usesOpenRouter bo
 		// Strict upstreams answer 400 to it; the OpenAI-compatible provider
 		// puts it back for one that documents it.
 		message.Prefix = false
+		message.IsError = false
 		if usesOpenRouter {
 			continue
 		}
@@ -36,13 +37,23 @@ func ChatRequestForUpstream(req *models.ChatCompletionRequest, usesOpenRouter bo
 			message.ToolCalls[j].ExtraContent = nil
 		}
 	}
-	return out
+	return textToolResults(out)
+}
+
+// textToolResults keeps a request translated from another dialect sendable: a
+// chat completions tool message takes text only. A caller's own chat request
+// goes on as it was sent.
+func textToolResults(req models.ChatCompletionRequest) models.ChatCompletionRequest {
+	if req.TranslatedFrom != "" {
+		req.Messages = PicturesAfterToolResults(models.MessagesFor(models.RouteChat, &req), nil)
+	}
+	return req
 }
 
 // changesForUpstream says whether m keeps ChatRequestForUpstream from sharing
 // the list: a field of it changes here, or it has images or audio, which a
 // later attempt can clear in req while this one is still being sent.
 func changesForUpstream(m models.Message, usesOpenRouter bool) bool {
-	return m.Prefix || m.Images != nil || m.Audio != nil || !usesOpenRouter && (m.Reasoning != "" || m.ReasoningDetails != nil ||
+	return m.Prefix || m.IsError || m.Images != nil || m.Audio != nil || !usesOpenRouter && (m.Reasoning != "" || m.ReasoningDetails != nil ||
 		slices.ContainsFunc(m.ToolCalls, func(call models.ToolCall) bool { return call.ExtraContent != nil }))
 }

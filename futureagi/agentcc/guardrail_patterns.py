@@ -21,8 +21,7 @@ from agentcc.guardrail_config_validation import (
 )
 
 # The names of \p{...} that Unicode has, as Go compares them: without "_", "-" and
-# spaces, the first letter large and the others small. Some versions of Go do not take
-# all of them. Such a pattern is not named, because the next version may take it.
+# spaces, the first letter large and the others small.
 UNICODE_CLASSES = frozenset(
     """
     Adlam Ahom Anatolianhieroglyphs Any Arabic Armenian Ascii Assigned Avestan
@@ -56,6 +55,21 @@ UNICODE_CLASSES = frozenset(
     Zanabazarsquare Zl Zp Zs
     """.split()
 )
+# Those of them that the gateway's version of Go refuses, in whatever way they are
+# written. Its own test says which ones a newer Go takes, to be taken out here.
+REFUSED_CLASSES = frozenset(
+    """
+    Anatolianhieroglyphs Bassavah Canadianaboriginal Caucasianalbanian Cyprominoan
+    Divesakuru Egyptianhieroglyphs Gunjalagondi Hanifirohingya Imperialaramaic
+    Inscriptionalpahlavi Inscriptionalparthian Kayahli Khitansmallscript Lineara
+    Linearb Masaramgondi Meeteimayek Mendekikakui Meroiticcursive
+    Meroitichieroglyphs Nagmundari Newtailue Nyiakengpuachuehmong Olchiki
+    Oldhungarian Olditalic Oldnortharabian Oldpermic Oldpersian Oldsogdian
+    Oldsoutharabian Oldturkic Olduyghur Pahawhhmong Paucinhau Phagspa Psalterpahlavi
+    Signwriting Sorasompeng Sylotinagri Taile Taitham Taiviet Warangciti
+    Zanabazarsquare
+    """.split()
+)
 NAMED_CLASSES = frozenset(
     "alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit".split()
 )
@@ -65,6 +79,8 @@ _SHORT_HEX = re.compile(r"[0-9A-Fa-f]{2}")
 _OCTAL = re.compile(r"[0-7]{1,3}")
 
 
+# At most about 125 characters: the pages show no server text over 240, and a refusal
+# has up to 115 of its own before this one (new_check_error).
 class _Mistake(Exception):
     pass
 
@@ -87,10 +103,16 @@ def _unicode_class(pattern: str, i: int) -> int:
     else:
         end = i + 2
         name = pattern[end]
-    if _canonical(name.removeprefix("^")) not in UNICODE_CLASSES:
+    wanted = _canonical(name.removeprefix("^"))
+    if wanted not in UNICODE_CLASSES:
         raise _Mistake(
             "pattern names a Unicode class that Go does not have. "
             "A script is written as \\p{Greek}, a category as \\p{Lu}"
+        )
+    if wanted in REFUSED_CLASSES:
+        raise _Mistake(
+            f"pattern names the script {name.removeprefix('^')[:24]}, which the gateway "
+            "cannot read by name. Write its characters as a range"
         )
     return end + 1
 
@@ -131,8 +153,8 @@ def _character_class(pattern: str, i: int) -> int:
         if pattern.startswith("[:", i) and (end := pattern.find(":]", i + 2)) >= 0:
             if pattern[i + 2 : end].removeprefix("^") not in NAMED_CLASSES:
                 raise _Mistake(
-                    "pattern names a [:class:] that Go does not have, "
-                    "it has " + ", ".join(sorted(NAMED_CLASSES))
+                    "pattern has an unknown [:class:]. Go has "
+                    + " ".join(sorted(NAMED_CLASSES))
                 )
             i = end + 2
             continue

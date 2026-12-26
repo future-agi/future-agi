@@ -176,17 +176,20 @@ func TestAdapterFeaturesFollowTranslation(t *testing.T) {
 	if chat("anthropic").AudioInput || chat("bedrock").AudioInput || !chat("gemini").AudioInput {
 		t.Errorf("audio_input: anthropic %v, bedrock %v, gemini %v", chat("anthropic").AudioInput, chat("bedrock").AudioInput, chat("gemini").AudioInput)
 	}
-	// Cohere degrades json_schema to json_object and translates no images.
-	if c := chat("cohere"); c.JSONSchema || c.Vision || !c.Tools {
+	// Cohere takes a schema of the answer and no images.
+	if c := chat("cohere"); !c.JSONSchema || c.Vision || !c.Tools {
 		t.Errorf("cohere chat features = %+v", c)
 	}
 	// Anthropic carries cache_control on both chat.completions and native Messages passthrough.
 	if !chat("anthropic").PromptCaching || !cellOf(t, m, EndpointMessages, "anthropic").Features.PromptCaching {
 		t.Error("anthropic prompt_caching must be true on both chat.completions and native messages")
 	}
-	// Messages translated for a non-Anthropic adapter keeps tools and images only.
-	if f := cellOf(t, m, EndpointMessages, "gemini").Features; f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {
+	// Messages translated for a non-Anthropic adapter keeps tools, images and the answer's schema.
+	if f := cellOf(t, m, EndpointMessages, "gemini").Features; !f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {
 		t.Errorf("translated messages features = %+v", f)
+	}
+	if f := cellOf(t, m, EndpointMessages, "bedrock").Features; f.JSONSchema || !f.Tools || !chat("bedrock").JSONSchema {
+		t.Errorf("translated messages features of Bedrock = %+v", f)
 	}
 	// Non-generation endpoints carry no generation features.
 	if f := cellOf(t, m, EndpointEmbeddings, "openai").Features; f != (Features{}) {

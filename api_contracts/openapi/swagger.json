@@ -3349,7 +3349,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RBACMessageResponse"
+                            "$ref": "#/definitions/InviteResendResponse"
                         }
                     },
                     "400": {
@@ -10795,7 +10795,7 @@
         "/agentcc/agent-keys/{parent_id}/grants/": {
             "get": {
                 "operationId": "agentcc_agent-keys_grants_list",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10814,7 +10814,7 @@
             },
             "post": {
                 "operationId": "agentcc_agent-keys_grants_create",
-                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "description": "POST mints (the key, once); GET lists the parent's grants, or only those of\none deployment (``?deployment=``) or of one exchange\n(``?exchange_idempotency_key=``).",
                 "parameters": [
                     {
                         "name": "data",
@@ -11605,7 +11605,7 @@
                     {
                         "name": "cache_savings",
                         "in": "query",
-                        "description": "Add what the answers served from the cache had cost.",
+                        "description": "Answer only what the answers served from the cache had cost, without the other figures.",
                         "required": false,
                         "type": "boolean"
                     }
@@ -178669,6 +178669,40 @@
                     "description": "False sends no email. Where the members list shows invite links, it then shows a new one and the earlier link stops working.",
                     "type": "boolean",
                     "default": true
+                }
+            }
+        },
+        "InviteResendResult": {
+            "required": [
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "can_send_email": {
+                    "title": "Can send email",
+                    "description": "Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "InviteResendResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/InviteResendResult"
                 }
             }
         },

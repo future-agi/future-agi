@@ -1163,6 +1163,18 @@ export interface InviteResendApi {
   send_email?: boolean;
 }
 
+export interface InviteResendResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** Present and true when the invite was renewed without an email, no link can be shown for this person, and an email would reach them. */
+  can_send_email?: boolean;
+}
+
+export interface InviteResendResponseApi {
+  status: boolean;
+  result: InviteResendResultApi;
+}
+
 export interface MemberWorkspaceAccessApi {
   workspace_id: string;
   /** @minLength 1 */
@@ -97497,7 +97509,7 @@ export type AgentccAnalyticsOverviewParams = {
    */
   api_key_id?: string;
   /**
-   * Add what the answers served from the cache had cost.
+   * Answer only what the answers served from the cache had cost, without the other figures.
    */
   cache_savings?: boolean;
 };

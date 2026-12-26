@@ -286,7 +286,9 @@ func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOr
 		Store  *bool  `json:"store"`
 		Status string `json:"status"`
 	}
-	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
+	var err error
+	answerInTurn(ctx, body, func() { err = json.Unmarshal(body, &parsed) })
+	if err != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
 		return nil
 	}
 	if !readable {

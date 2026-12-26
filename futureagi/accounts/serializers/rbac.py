@@ -143,6 +143,22 @@ class InviteResendSerializer(serializers.Serializer):
         return None if value is None else _workspace_access_entries(value)
 
 
+class InviteResendResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    can_send_email = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Present and true when the invite was renewed without an email, no "
+            "link can be shown for this person, and an email would reach them."
+        ),
+    )
+
+
+class InviteResendResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = InviteResendResultSerializer()
+
+
 class InviteCancelSerializer(serializers.Serializer):
     """DELETE /accounts/organization/invite/cancel/"""
 

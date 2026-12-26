@@ -285,8 +285,9 @@ describe("OverviewTab", () => {
     const servers = await screen.findByTestId("mcp-kpi-Servers");
     expect(await within(servers).findByText("1 of 2")).toBeInTheDocument();
     const tools = within(screen.getByTestId("mcp-kpi-Tools"));
-    expect(await tools.findByText("3")).toBeInTheDocument();
-    expect(tools.getByText("from 2 servers")).toBeInTheDocument();
+    // As the lines below say: the broken server serves none of its tools.
+    expect(await tools.findByText("2")).toBeInTheDocument();
+    expect(tools.getByText("from 1 server")).toBeInTheDocument();
     expect(
       within(screen.getByTestId("mcp-kpi-Virtual servers")).getByText("1"),
     ).toBeInTheDocument();
@@ -317,6 +318,22 @@ describe("OverviewTab", () => {
     expect(await screen.findByText(/ · 1 tool$/)).toBeInTheDocument();
     expect(screen.getByText(/ · 0 tools$/)).toBeInTheDocument();
     expect(screen.queryByText(/null/)).toBeNull();
+  });
+
+  it("adds up the counts that the servers' lines show", async () => {
+    api.state.status = {
+      ...STATUS,
+      servers: [
+        { id: "crm-tools", healthy: true, tool_count: 5 },
+        { id: "support-tools", healthy: true, tool_count: 2 },
+      ],
+    };
+    renderMcp(<OverviewTab gatewayId="gw-1" />);
+    const tools = within(await screen.findByTestId("mcp-kpi-Tools"));
+    expect(await tools.findByText("7")).toBeInTheDocument();
+    expect(tools.getByText("from 2 servers")).toBeInTheDocument();
+    expect(screen.getByText(/ · 5 tools$/)).toBeInTheDocument();
+    expect(screen.getByText(/ · 2 tools$/)).toBeInTheDocument();
   });
 
   it("says the tool count is unknown when the tool list cannot be read", async () => {
@@ -352,6 +369,8 @@ describe("OverviewTab", () => {
     };
     report({ id: "a", status: "configured" }, { id: "b", healthy: false });
     await tile("2", "configured, 1 unhealthy");
+    report({ id: "a", status: "configured" }, { id: "b", healthy: true });
+    await tile("2", "configured, 1 healthy");
     report({ id: "a", healthy: true }, { id: "b", healthy: false });
     await tile("1 of 2", "healthy");
     api.state.mcp = { ...DEMO_MCP, servers: { off: server("off", false) } };

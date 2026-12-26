@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -47,6 +49,8 @@ type bedrockRequest struct {
 	Tools            []bedrockTool        `json:"tools,omitempty"`
 	ToolChoice       *bedrockToolChoice   `json:"tool_choice,omitempty"`
 	OutputConfig     *bedrockOutputConfig `json:"output_config,omitempty"`
+
+	leftOut []string // of its messages
 }
 
 type bedrockOutputConfig struct {
@@ -61,6 +65,8 @@ type bedrockOutputFormat struct {
 type bedrockMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	leftOut []string // the kinds of parts that could not be sent (models.LeaveOut)
 }
 
 // messageContentHasToolResult reports whether the Content RawMessage decodes
@@ -99,6 +105,7 @@ type bedrockContentBlock struct {
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
+	IsError   bool            `json:"is_error,omitempty"`
 	Source    *imageSource    `json:"source,omitempty"`
 }
 
@@ -194,7 +201,8 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 	// Extract system messages and convert remaining messages.
 	var systemParts []string
 	merged := false // the last message holds several, and its Content is ours to extend
-	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
+	messages := models.MessagesFor(models.RouteBedrock, req)
+	for _, msg := range messages {
 		if msg.Role == "system" {
 			text := extractTextContent(msg.Content)
 			if text != "" {
@@ -204,6 +212,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*bedrockRequest, strin
 		}
 
 		bm := translateMessage(msg)
+		br.leftOut = append(br.leftOut, bm.leftOut...)
 		// Bedrock requires alternating user/assistant roles. Merge consecutive
 		// same-role messages ONLY when BOTH sides are tool results — that's
 		// the only case the API forces us to collapse (multiple OpenAI "tool"
@@ -322,9 +331,24 @@ func translateMessage(msg models.Message) bedrockMessage {
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
 		}
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			block.Content = json.RawMessage(fmt.Sprintf(`[{"type":"text","text":%s}]`, mustMarshal(text)))
+		blocks, leftOut := mediaBlocks(msg.Content)
+		bm.leftOut = leftOut
+		blocks = slices.DeleteFunc(blocks, func(b bedrockContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		if len(blocks) == 0 {
+			if text := extractTextContent(msg.Content); text != "" {
+				blocks = []bedrockContentBlock{{Type: "text", Text: text}}
+			}
+		}
+		if msg.IsError {
+			// A result with is_error has to have content, and text only.
+			media := slices.ContainsFunc(blocks, func(b bedrockContentBlock) bool { return b.Type != "text" })
+			if media || len(blocks) == 0 {
+				blocks = slices.Insert(blocks, 0, bedrockContentBlock{Type: "text", Text: "The tool reported an error."})
+			}
+			block.IsError = !media
+		}
+		if len(blocks) > 0 {
+			block.Content, _ = json.Marshal(blocks)
 		}
 		content, _ := json.Marshal([]bedrockContentBlock{block})
 		bm.Content = content
@@ -357,7 +381,9 @@ func translateMessage(msg models.Message) bedrockMessage {
 
 	// Standard message: check vision content first (handles both text + images),
 	// then fall back to text-only, then pass-through.
-	if blocks := translateVisionContent(msg.Content); blocks != nil {
+	blocks, leftOut := mediaBlocks(msg.Content)
+	bm.leftOut = leftOut
+	if blocks != nil {
 		content, _ := json.Marshal(blocks)
 		bm.Content = content
 	} else if text := extractTextContent(msg.Content); text != "" {
@@ -371,11 +397,17 @@ func translateMessage(msg models.Message) bedrockMessage {
 	return bm
 }
 
-// translateVisionContent converts OpenAI vision content parts to Bedrock (Anthropic) format.
-// Handles image_url, input_audio, and file content part types.
 func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
+	blocks, _ := mediaBlocks(content)
+	return blocks
+}
+
+// mediaBlocks converts OpenAI vision content parts to Bedrock (Anthropic) format.
+// Handles image_url, input_audio, and file content part types. leftOut names the
+// pictures and files among them that could not be read or loaded.
+func mediaBlocks(content json.RawMessage) (blocks []bedrockContentBlock, leftOut []string) {
 	if len(content) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var parts []struct {
@@ -394,7 +426,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	// Only process if we find multimodal content parts (image_url, input_audio, or file).
@@ -408,10 +440,9 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 		}
 	}
 	if !hasMultimodal {
-		return nil
+		return nil, nil
 	}
 
-	var blocks []bedrockContentBlock
 	for _, p := range parts {
 		switch p.Type {
 		case "text":
@@ -423,6 +454,8 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			block := convertImageToBedrock(p.ImageURL.URL)
 			if block != nil {
 				blocks = append(blocks, *block)
+			} else {
+				leftOut = append(leftOut, "image")
 			}
 		case "input_audio":
 			// Bedrock Claude does not support audio input — skip and warn rather
@@ -434,12 +467,14 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			continue
 		case "file":
 			if p.File == nil || p.File.FileID == "" {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
 			// Bedrock only supports base64-encoded data, so download and encode.
 			mediaType, data, err := downloadImageAsBase64(p.File.FileID)
 			if err != nil {
+				leftOut = append(leftOut, "file")
 				continue
 			}
 			// Prefer the format from the content part if provided.
@@ -456,7 +491,7 @@ func translateVisionContent(content json.RawMessage) []bedrockContentBlock {
 			})
 		}
 	}
-	return blocks
+	return blocks, leftOut
 }
 
 func convertImageToBedrock(imageURL string) *bedrockContentBlock {
@@ -767,22 +802,16 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 	}
 }
 
+// mapStopReason knows Bedrock's own reasons. The others are those of the Messages API.
 func mapStopReason(reason string) string {
 	switch reason {
-	case "end_turn":
-		return "stop"
-	case "max_tokens":
-		return "length"
-	case "stop_sequence":
-		return "stop"
-	case "tool_use":
-		return "tool_calls"
-	case "model_context_window_exceeded":
-		return "length"
-	case "refusal", "content_filtered", "guardrail_intervened":
+	case "content_filtered", "guardrail_intervened":
 		return "content_filter"
+	case "malformed_model_output", "malformed_tool_use":
+		// The answer is not whole, and there is no finish reason that says why.
+		return "length"
 	default:
-		return "stop"
+		return anthropic.FinishReason(reason)
 	}
 }
 

@@ -39,6 +39,7 @@ from accounts.serializers.rbac import (
     InviteCancelSerializer,
     InviteCreateResponseSerializer,
     InviteCreateSerializer,
+    InviteResendResponseSerializer,
     InviteResendSerializer,
     MemberListRequestSerializer,
     MemberListResponseSerializer,
@@ -100,6 +101,7 @@ from tfc.permissions.utils import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.audit import log_audit
+from tfc.utils.email import email_delivery_configured
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -1021,6 +1023,48 @@ def invite_account_from_another_org(
     return already_member
 
 
+def _renewed_without_email(message, organization):
+    """What an organization Admin or Owner is told after a renewal that sent no
+    email: where the new link is, or how the person gets in without one.
+
+    It says no more about the person than their first invite did, which came
+    with a link or without one.
+    """
+    if message is not None and message.link:
+        return {
+            "message": (
+                "Invitation renewed. Copy the new link from the members list. No "
+                "email was sent."
+            )
+        }
+    if message is not None and email_delivery_configured():
+        return {
+            "message": (
+                "Invitation renewed, but there is no link to copy for this person. "
+                "Send them the email."
+            ),
+            "can_send_email": True,
+        }
+    # Inviting again gives a link only to an account that this organization's
+    # invite makes, or made and that was never used.
+    if message is None or (
+        message.account.organization_id == organization.pk
+        and not message.account.is_active
+    ):
+        return {
+            "message": (
+                "Invitation renewed, but there is no link to copy for this person. "
+                "Cancel the invitation and invite them again."
+            )
+        }
+    return {
+        "message": (
+            "Invitation renewed, but this person can join only by email, and this "
+            "server does not send email. Set up email, then renew the invitation."
+        )
+    }
+
+
 class InviteResendAPIView(APIView):
     """
     POST /accounts/organization/invite/resend/
@@ -1036,7 +1080,7 @@ class InviteResendAPIView(APIView):
 
     @validated_request(
         request_serializer=InviteResendSerializer,
-        responses={200: RBACMessageResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
+        responses={200: InviteResendResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
     def post(self, request):
@@ -1118,13 +1162,17 @@ class InviteResendAPIView(APIView):
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
 
-        resent = "Invite resent successfully."
+        answer = {"message": "Invite resent successfully."}
         if not send_email:
-            # The same words whatever the account is: they tell nothing about it.
-            resent = (
-                "Invitation renewed. No email was sent: copy the new link from the "
-                "members list, if it shows one."
-            )
+            # Below org Admin the words are the same whatever the account is:
+            # they tell nothing about it.
+            answer = {
+                "message": (
+                    "Invitation renewed. Copy the new link from the members list, if "
+                    "it shows one. No email was sent."
+                )
+            }
+        changes = {}
 
         try:
             # An offer bound to one account is never resent to another.
@@ -1165,17 +1213,19 @@ class InviteResendAPIView(APIView):
                 ):
                     OrganizationInvite.cancel_pending_for(recipient, organization)
                     if below_admin:
-                        return gm.success_response({"message": resent})
+                        return gm.success_response(answer)
                     return gm.forbidden_response(
                         get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
-                if new_access is not None:
-                    # The offer may have changed since the check above.
-                    check_grant(invite)
+                # The offer may have changed since the check above.
+                check_grant(invite)
                 if new_org_level is not None:
+                    if invite.level != new_org_level:
+                        changes["level"] = new_org_level
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
                 if new_access is not None:
+                    changes["workspace_access"] = new_access
                     invite.workspace_access = new_access
                     invite.save(update_fields=["workspace_access"])
                 invite.refresh_expiration()
@@ -1197,6 +1247,8 @@ class InviteResendAPIView(APIView):
                     # its password ends the links made before.
                     recipient.set_unusable_password()
                     recipient.save(update_fields=["password"])
+                if not send_email and not below_admin:
+                    answer = _renewed_without_email(message, organization)
         except InviteAddressRefused as exc:
             return gm.bad_request(exc)
         except InviteGrantRefused as exc:
@@ -1207,10 +1259,10 @@ class InviteResendAPIView(APIView):
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
-            changes=None if new_access is None else {"workspace_access": new_access},
+            changes=changes or None,
         )
 
-        return gm.success_response({"message": resent})
+        return gm.success_response(answer)
 
 
 class InviteCancelAPIView(APIView):

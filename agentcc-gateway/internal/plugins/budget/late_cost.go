@@ -3,11 +3,13 @@ package budget
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -46,6 +48,10 @@ func nodeSpendOf(rc *models.RequestContext, id identity) nodeSpend {
 
 func (n nodeSpend) record(t *budgetpkg.Tracker, cost float64) {
 	t.RecordSpendUsersRouted(n.Team, n.Users, n.KeyName, n.Model, n.Routed, n.Tags, cost)
+}
+
+func (n nodeSpend) recordLate(t *budgetpkg.Tracker, id string, again bool, cost float64) bool {
+	return t.RecordLateSpend(id, again, n.Team, n.Users, n.KeyName, n.Model, n.Routed, n.Tags, cost)
 }
 
 // Booking implements finalcost.Booker. A strict cap is not in it: it refuses every
@@ -102,21 +108,44 @@ func (p *Plugin) Keep(_ context.Context, raw json.RawMessage, ttl time.Duration)
 
 // Book implements finalcost.Booker. The cost counts in the period in which it is
 // settled, as that of a call that runs into a new period does.
-func (p *Plugin) Book(_ context.Context, raw json.RawMessage, micros int64) error {
+func (p *Plugin) Book(_ context.Context, id string, again bool, raw json.RawMessage, micros int64) error {
 	var b booking
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return err
 	}
+	counted := true
 	if cost := float64(micros) / 1e6; cost > 0 {
 		if b.Node != nil && p.tracker != nil {
-			b.Node.record(p.tracker, cost)
+			counted = b.Node.recordLate(p.tracker, id, again, cost)
 		}
-		p.recordLevels(b.OrgID, b.Levels, cost)
+		counted = p.recordLateLevels(id, again, b.OrgID, b.Levels, cost) && counted
 	}
 	if ledger, ok := p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend); ok {
 		for _, h := range b.Holds {
 			ledger.ReleaseHold(b.OrgID, h.Level, redisKeyPart(h.Key), h.Period, h.Model, h.ID)
 		}
 	}
+	if again && !counted {
+		return errors.New("Redis did not take all of it")
+	}
 	return nil
+}
+
+var _ budgetpkg.LateSpendBackend = (*redisstate.BudgetStore)(nil)
+
+// recordLateLevels is recordLevels for the call id. When it is booked again, the counters
+// in this gateway's memory do not get it: it may be in them, and a budget reads the larger
+// of them and the shared one. It reports false when a shared one did not take it.
+func (p *Plugin) recordLateLevels(id string, again bool, orgID string, levels []spendLevel, cost float64) bool {
+	late, shared := p.redisBudget.(budgetpkg.LateSpendBackend)
+	hc, now, all := p.getOrgHierarchy(orgID), p.clock(), true
+	for _, l := range levels {
+		if !again {
+			p.recordToCounter(hc.getOrCreateCounter(l.Level, l.Key), l.Model, cost, l.Period, now)
+		}
+		if shared && !late.RecordLateSpend(id, orgID, l.Level, redisKeyPart(l.Key), l.Period, l.Model, cost) {
+			all = false
+		}
+	}
+	return all
 }

@@ -38,6 +38,9 @@ type Store struct {
 	// onUsageState is what OnUsageState set; guarded by syncMu.
 	onUsageState func(ctx context.Context, mark string)
 
+	// settings answers SettingsReady for an org without a config here.
+	settings settingsState
+
 	// redactors caches the per-org privacy.Redactor built from configs.
 	// It lives here rather than in the plugins that use it so that every
 	// path which changes a config also drops the stale redactor — a missed
@@ -176,12 +179,44 @@ func (s *Store) SetReturningApplied(orgID string, cfg *OrgConfig) (bool, error) 
 	if cur, ok := s.configs[orgID]; ok && cur.present && isStaleConfigPush(cur.ordinary, cfg) {
 		return false, nil
 	}
+	s.setLocked(orgID, cfg)
+	return true, nil
+}
+
+func (s *Store) setLocked(orgID string, cfg *OrgConfig) {
 	clear(s.metadataWarnings)
 	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
 	s.pushed(orgID)
-	return true, nil
+}
+
+// addFetched stores the config of one org that has none here, fetched from the
+// control plane after push number fetchedAt (Generation). What came for the org
+// since then stays as it is: a config, or a push that deleted it. It is numbered
+// like a push, so a load that began before leaves it alone (MergeFetched), and
+// fires the onChange callback like a load.
+func (s *Store) addFetched(orgID string, cfg *OrgConfig, fetchedAt uint64) error {
+	cameSince := func() bool {
+		entry := s.configs[orgID]
+		return entry != nil && entry.present || s.loadedGen > fetchedAt || s.pushedGen[orgID] > fetchedAt
+	}
+	if life := s.mutationLifecycle(); life != nil {
+		_, err := s.putNative(life, orgID, cfg, []string{orgID}, cameSince)
+		return err
+	}
+	s.mu.Lock()
+	if cameSince() {
+		s.mu.Unlock()
+		return nil
+	}
+	s.setLocked(orgID, cfg)
+	cb := s.onChange
+	s.mu.Unlock()
+	if cb != nil {
+		cb(orgID)
+	}
+	return nil
 }
 
 // Delete removes the org config for the given org ID.

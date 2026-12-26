@@ -55,6 +55,12 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"HasUnknownMessageFields": leftOut(true),
 		// The route the request came in on; the provider gets the same request.
 		"TranslatedFrom": leftOut("anthropic"),
+		// Counts for a translated request with a schema only
+		// (TestCacheKeyOfATranslatedSchema).
+		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
+		// Set on an attempt's own copy.
+		"SchemaAsBefore": leftOut(true),
+		"AsBefore":       leftOut(true),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))
@@ -75,6 +81,31 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 	}
 	for name := range fields {
 		t.Errorf("%s is not a request field", name)
+	}
+}
+
+// The answer to a translated request can have been made without its schema, so no
+// chat client with the same schema gets it.
+func TestCacheKeyOfATranslatedSchema(t *testing.T) {
+	keys := map[string]string{}
+	for name, change := range map[string]func(*models.ChatCompletionRequest){
+		"a chat client's own":  func(*models.ChatCompletionRequest) {},
+		"of a Messages client": func(r *models.ChatCompletionRequest) { r.TranslatedFrom = "anthropic" },
+		"of a Gemini client": func(r *models.ChatCompletionRequest) {
+			r.TranslatedFrom, r.FormatBefore = "google", &models.ResponseFormat{Type: "json_object"}
+		},
+		"of a Gemini client, dialect": func(r *models.ChatCompletionRequest) {
+			r.TranslatedFrom, r.FormatBefore = "google", &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"schema":{"type":"OBJECT"}}`)}
+		},
+	} {
+		req := makeReq("gpt-4o", "hello")
+		req.ResponseFormat = &models.ResponseFormat{Type: "json_schema", JSONSchema: json.RawMessage(`{"name":"response","schema":{"type":"object"},"strict":false}`)}
+		change(req)
+		key := BuildCacheKey(cache.NoOrgScope, "default", req)
+		if other, taken := keys[key]; taken {
+			t.Errorf("the schema %s and %s share a key", name, other)
+		}
+		keys[key] = name
 	}
 }
 

@@ -22,6 +22,7 @@ export function overviewCost(overview) {
   return {
     value: val(overview?.total_cost),
     unpriced: overview?.total_cost?.unpriced_requests,
+    estimated: overview?.total_cost?.estimated_cost_requests,
     requests: val(overview?.total_requests),
   };
 }

@@ -19,7 +19,7 @@ import (
 
 func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
 	served, err := h.runNonStream(ctx, rc, provider, orgCfg)
-	h.finishNonStream(w, rc, served, err)
+	h.finishNonStream(ctx, w, rc, served, err)
 }
 
 // runNonStream runs a non-streaming chat completion through the pipeline
@@ -75,7 +75,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		h.planHedge(rc, orgCfg)
 		var resp *models.ChatCompletionResponse
 		activeProvider := provider
-		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
+		err := h.retryRoutedCall(ctx, orgCfg, false, models.AttemptPrimary, nil, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 			return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, activeProvider, func() error {
 				attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, rc.Model, originalModel)
 				defer attemptCancel()
@@ -112,7 +112,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 			h.pinPromptCacheProvider(rc, rc.Model, rc.Provider)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
-			completeOutputInspection(rc)
+			inspectOutput(ctx, rc)
 			return nil
 		}
 
@@ -161,7 +161,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					return inspErr
 				}
 				var fbResp *models.ChatCompletionResponse
-				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
+				fbCallErr := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(ctx context.Context, kind models.AttemptKind, previous error) error {
 					return h.callProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProvider, func() error {
 						attemptCtx, attemptCancel, _ := h.withModelAttemptTimeout(ctx, rc, orgCfg, fbModel, resolvedModel)
 						defer attemptCancel()
@@ -179,7 +179,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = originalModel
 					rc.Metadata["fallback_model"] = resolvedModel
-					completeOutputInspection(rc)
+					inspectOutput(ctx, rc)
 					return nil
 				}
 				if refusal := policyRefusal(rc, fbCallErr); refusal != nil {
@@ -221,7 +221,7 @@ func runInPipeline(ctx context.Context, rc *models.RequestContext, call pipeline
 
 // finishNonStream writes the result of runNonStream (call-order steps 17 to
 // 20): served is the instance that served, err is what the pipeline returned.
-func (h *Handlers) finishNonStream(w http.ResponseWriter, rc *models.RequestContext, served providers.Provider, err error) {
+func (h *Handlers) finishNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, served providers.Provider, err error) {
 	if err != nil {
 		h.failChat(w, rc, h.attemptLimitError(w, rc, err)) // past the request deadline
 		return
@@ -236,7 +236,7 @@ func (h *Handlers) finishNonStream(w http.ResponseWriter, rc *models.RequestCont
 		return
 	}
 
-	h.writeChatResponse(w, rc, true, served)
+	h.writeChatResponse(ctx, w, rc, true, served)
 }
 
 // planHedge asks hedgePlan (call-order step 13) whether to race the routed
@@ -287,7 +287,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	rc.CredentialSource = credentialSourceOf(p, rc.Metadata["org_id"])
 	clearDispatchedWithoutUsage(rc)
 	clearCallEnd(rc)
-	var sent dispatchTrace
+	sent := dispatchTrace{wrote: h.beforeSend(rc)}
 	started := time.Now()
 	markScheduledDispatch(ctx)
 	handed := rc.Request
@@ -297,7 +297,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if known != nil {
 		err = known
 	} else {
-		resp, err = dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
+		resp, err = h.dispatchChatCompletion(sent.trace(attemptCtx), rc, p, handed)
 	}
 	if err != nil {
 		if routing.IsGatewayToolRefusal(err) {
@@ -334,6 +334,8 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	}
 	if unanswered {
 		markDispatchedWithoutUsage(rc, attemptID)
+	} else if resp == nil {
+		h.notCharged(rc)
 	}
 	return resp, err
 }
@@ -348,7 +350,10 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 // An adapter can send a second request after one that ran nothing
 // (models.NextRequest). The marks are the last one's: those of a refused request
 // can still come when the next one is under way.
-type dispatchTrace struct{ last atomic.Pointer[dispatchMarks] }
+type dispatchTrace struct {
+	last  atomic.Pointer[dispatchMarks]
+	wrote func() // called after each send, on the transport's goroutine; nil for none
+}
 
 type dispatchMarks struct {
 	written, reused, answered atomic.Bool
@@ -392,6 +397,9 @@ func (d *dispatchTrace) next(ctx context.Context) context.Context {
 				m.written.Store(true)
 				now := time.Now()
 				m.wroteAt.Store(&now)
+				if d.wrote != nil {
+					d.wrote()
+				}
 			}
 		},
 		GotFirstResponseByte: func() { m.answered.Store(true) },
@@ -539,7 +547,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 			recordServedBy(rc, p)
 			rc.Response = resp
 			rc.ResolvedModel = resp.Model
-			completeOutputInspection(rc)
+			inspectOutput(ctx, rc)
 			return nil
 		}
 		modelFor := func(modelOverride string) string {
@@ -642,7 +650,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 						rc.Flags.FallbackUsed = true
 						rc.Metadata["original_model"] = originalModel
 						rc.Metadata["fallback_model"] = resolvedModel
-						completeOutputInspection(rc)
+						inspectOutput(ctx, rc)
 						return nil
 					}
 					if refusal := policyRefusal(rc, fbCallErr); refusal != nil {

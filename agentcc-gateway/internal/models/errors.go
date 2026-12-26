@@ -76,7 +76,7 @@ type APIError struct {
 	// cohere adapters parse from a provider's JSON body and on the speech
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
-	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// from which routing's UpstreamStatus reads a status when this is 0.
 	// Status is what the client gets (an upstream 5xx is a 502); retry and
 	// circuit breaker status lists match either one, and a failover list
 	// judges a provider's 4xx by that status alone

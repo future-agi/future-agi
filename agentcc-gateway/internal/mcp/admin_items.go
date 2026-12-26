@@ -1,6 +1,11 @@
 package mcp
 
-import "github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
+import (
+	"slices"
+	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
+)
 
 // What an admin opens from the lists of an org (AdminResources, AdminPrompts).
 // The lists name an item by its server. A virtual server names it by its
@@ -12,10 +17,16 @@ import "github.com/futureagi/agentcc-gateway/internal/mcp/vserver"
 const (
 	ruleMembers  = "virtual_server.members"       // the item's server is no member
 	ruleLabel    = "virtual_server.account_label" // it is one, under a label that no name can carry
-	ruleNaming   = "virtual_server.naming"        // with flat names another item has its name
-	ruleSameName = "virtual_server.same_name"     // so it is without them, or the gateway has the name
-	ruleRenamed  = "virtual_server.renamed"       // a tool that is served under another name
-	ruleTools    = "virtual_server.tools"         // a tool that is hidden, excluded or not included
+	ruleNaming   = "virtual_server.naming"        // with flat names another server's item has its name
+	ruleSameName = "virtual_server.same_name"     // so it is without them, or the item is of the same server
+	ruleTaken    = "virtual_server.name_taken"    // the name that an override gives a tool is another tool's, or the gateway's
+	ruleGiven    = "virtual_server.name_given"    // an override gives a tool's name to another tool
+	ruleRenamed  = "virtual_server.own_name"      // a tool that an override gives another name
+	ruleFlat     = "virtual_server.flat_names"    // a tool that has another name because the names are flat
+	ruleAccount  = "virtual_server.account"       // so it has because its server is a member by an account
+	ruleHidden   = "virtual_server.hidden"        // a tool that an override hides
+	ruleTools    = "virtual_server.tools"         // a tool that is excluded or not included
+	ruleReview   = "tool_revisions"               // a tool whose definition waits for a review
 )
 
 // listedItem is an item's server and its own URI or name there. shared: other
@@ -162,7 +173,8 @@ func (v *callView) leftOut(item *listedItem, rejected []vserver.Rejection) strin
 		if r.Tool.Member.Server != item.server || r.Tool.Name != item.name || r.Reason == vserver.ReasonAccountLabel {
 			continue
 		}
-		if v.vs.Naming == vserver.NamingFlat {
+		// Prefixed names tell two servers apart, not two items of one.
+		if v.vs.Naming == vserver.NamingFlat && !strings.HasPrefix(r.CollidesWith, r.Tool.Member.ID+"/") {
 			return ruleNaming
 		}
 		return ruleSameName
@@ -173,13 +185,46 @@ func (v *callView) leftOut(item *listedItem, rejected []vserver.Rejection) strin
 // toolLeftOut is the setting that keeps a listed tool from being run by the
 // name of the list. It only names it: the tool stays "not found".
 func (v *callView) toolLeftOut(item *listedItem) string {
+	spec := vserver.SpecOf(v.vs)
+	// An account of the server says nothing of the server's own tool when the
+	// server is a member itself.
+	own := slices.Contains(v.vs.Members, item.server)
+	chosen := func(t vserver.Tool) bool {
+		return t.Member.Server == item.server && t.Name == item.name && (t.Member.Account == "" || !own)
+	}
 	for _, e := range v.tools.Entries {
-		if e.Member.Server == item.server && e.Name == item.name {
+		switch {
+		case !chosen(e.Tool):
+			continue
+		case spec.Renames(e.Tool):
 			return ruleRenamed
+		case e.Member.Account != "":
+			return ruleAccount
+		case v.vs.Naming == vserver.NamingFlat:
+			return ruleFlat
 		}
 	}
-	if rule := v.leftOut(item, v.tools.Rejected); rule != "" {
+	var rejected []vserver.Rejection
+	for _, r := range v.tools.Rejected {
+		switch {
+		case r.Reason == vserver.ReasonAccountLabel || !chosen(r.Tool):
+			continue
+		case r.Tool.Member.Account != "":
+			return ruleAccount // it stays, whatever becomes of the name
+		case spec.Renames(r.Tool):
+			return ruleTaken
+		case spec.RenamesRef(r.CollidesWith):
+			return ruleGiven
+		}
+		rejected = append(rejected, r)
+	}
+	if rule := v.leftOut(item, rejected); rule != "" {
 		return rule
+	}
+	for _, m := range v.members {
+		if m.Server == item.server && spec.Hides(vserver.Tool{Member: m, Name: item.name}) {
+			return ruleHidden
+		}
 	}
 	return ruleTools
 }

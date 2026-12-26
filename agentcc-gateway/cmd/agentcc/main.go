@@ -576,6 +576,9 @@ func main() {
 		}
 		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
+		if quotaPlugin != nil {
+			quotaPlugin.TakePlaces(context.Background(), cfg.Server.MaxRequestTimeout)
+		}
 		wiring.events = logFlusher.EnqueueEvent
 		go logFlusher.Run(context.Background())
 		slog.Info("log flusher enabled",
@@ -864,6 +867,9 @@ func main() {
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
+		// A key is taken only together with its organization's settings.
+		tenantStore.AwaitSettings(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken)
+		keyStore.SetOnNewOrg(tenantStore.MeetOrg)
 		go tenant.RunControlPlaneSyncWithReady(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
 			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.MarkInitialSyncDone)
 	}

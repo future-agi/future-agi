@@ -87,13 +87,7 @@ func (p *Plugin) settleHold(ctx context.Context, org, scope, holdID string, cost
 	if cost <= 0 {
 		return p.runScopes().Void(ctx, org, scope, holdID, ttl)
 	}
-	// A SETTLE that fails is retried once. It may have applied, and then
-	// counts twice: a run budget errs on the side of refusing early.
-	res, err := p.runScopes().Settle(ctx, org, scope, holdID, cost, ttl)
-	if err != nil {
-		res, err = p.runScopes().Settle(ctx, org, scope, holdID, cost, ttl)
-	}
-	return res, err
+	return p.runScopes().Settle(ctx, org, scope, holdID, cost, ttl)
 }
 
 // callCost is what the call cost its run, in micros: the sum over its

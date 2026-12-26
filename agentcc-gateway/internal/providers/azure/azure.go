@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -26,6 +27,9 @@ const (
 	// minAPIVersionMaxCompletionTokens is the first Azure api-version that accepts
 	// max_completion_tokens. Earlier ones reject it.
 	minAPIVersionMaxCompletionTokens = "2024-09-01"
+	// minAPIVersionSchemas is the first that takes the schema of an answer:
+	// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs
+	minAPIVersionSchemas = "2024-08-01-preview"
 )
 
 // Provider implements the Provider interface for Azure OpenAI.
@@ -101,6 +105,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the deployment every call names for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveDeployment(model) }
@@ -165,6 +172,12 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 	req.MaxTokens = nil
 }
 
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for Azure's own
+// hosts and an api-version that has structured outputs.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.apiVersion >= minAPIVersionSchemas && p.OutputLimitVendor() != ""
+}
+
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
 // max_completion_tokens. Azure api-versions are date-ordered strings, so a
 // lexicographic compare is sufficient; the newer non-date labels ("preview", "v1")
@@ -215,7 +228,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -225,7 +238,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
@@ -305,6 +318,9 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		if data == "[DONE]" {
 			return nil
 		}
+		if err := answer.Check(data); err != nil {
+			return common.ReadError(err, 0, "stream read")
+		}
 
 		if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
 			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
@@ -373,7 +389,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	}
 
 	var result models.ModelListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &result); err != nil {
 		return nil, err
 	}
 
@@ -419,7 +435,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -429,7 +445,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	var result models.EmbeddingResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing embedding response: %v", err))
 	}
 
@@ -468,7 +484,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -478,7 +494,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	var result models.ImageResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing image response: %v", err))
 	}
 
@@ -619,7 +635,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
@@ -628,7 +644,10 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		return nil, p.refusal(resp, respBody)
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing transcription response: %v", err))
 	}
@@ -673,6 +692,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	}
 	return e
 }
 

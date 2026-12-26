@@ -55,6 +55,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
@@ -795,6 +796,37 @@ def use_managed(org: Organization, server_id: str, actor: User | None) -> dict:
         "revoked": [str(pk) for pk in revoked],
         "gateway_synced": is_gateway_synced(warnings),
     }
+
+
+# How exact "Last used" is, and so how often a busy credential is written.
+LAST_USED_RESOLUTION = timedelta(minutes=1)
+
+
+def note_shared_use(org_id, used: dict[str, datetime]) -> None:
+    """Keep when the org's shared static credentials were last used: ``used`` has
+    the newest call sent to each server. Only a credential that the active config
+    sends counts, and no call from before it was stored. (An account that is signed
+    in is noted where its token is fetched, mcp_upstream_tokens.)"""
+    rows = AgentccMCPCredential.objects.filter(
+        organization_id=org_id,
+        server_id__in=used,
+        scope=Scope.SHARED,
+        status=Status.ACTIVE,
+        kind__in=STATIC_KINDS,
+    )
+    due = [
+        row
+        for row in rows
+        if (at := used[row.server_id]) >= row.created_at
+        and (row.last_used_at is None or at >= row.last_used_at + LAST_USED_RESOLUTION)
+    ]
+    mcp = _active_mcp(org_id) if due else {}
+    for row in due:
+        if pushes_credential(mcp, row):
+            at = used[row.server_id]
+            AgentccMCPCredential.objects.filter(
+                Q(last_used_at__isnull=True) | Q(last_used_at__lt=at), pk=row.pk
+            ).update(last_used_at=at)
 
 
 def assemble_for_push(org_id) -> dict[str, dict[str, str]]:

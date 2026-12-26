@@ -415,6 +415,25 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	var orgLoads sync.WaitGroup
 	defer orgLoads.Wait()
 
+	// Beside the loop, not in it: a load of many orgs can outlast the
+	// interval, and the key sync must keep its pace
+	// (config.KeySyncContractMaxMS). A round that finds a load still
+	// running, its own or the startup sync's, starts no other.
+	loadOrgs := func() {
+		if !loaded.orgLoad.TryLock() {
+			return
+		}
+		orgLoads.Go(func() {
+			defer loaded.orgLoad.Unlock()
+			if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
+				orgs.failed(ctx, "periodic sync failed", err)
+			} else {
+				orgs.succeeded()
+				slog.Debug("periodic sync completed", "orgs", store.Count())
+			}
+		})
+	}
+
 	slog.Info("periodic control plane sync started", "interval", interval.String())
 
 	for {
@@ -451,22 +470,13 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 					}
 				}
 			}
-			// Beside the loop, not in it: a load of many orgs can outlast the
-			// interval, and the key sync must keep its pace
-			// (config.KeySyncContractMaxMS). A tick that finds a load still
-			// running, its own or the startup sync's, starts no other.
-			if loaded.orgLoad.TryLock() {
-				orgLoads.Go(func() {
-					defer loaded.orgLoad.Unlock()
-					if err := SyncFromControlPlane(ctx, baseURL, adminToken, store); err != nil {
-						orgs.failed(ctx, "periodic sync failed", err)
-					} else {
-						orgs.succeeded()
-						slog.Debug("periodic sync completed", "orgs", store.Count())
-					}
-				})
-			}
+			loadOrgs()
 			clock.IterationDone()
+		case <-store.settingsWanted():
+			// A call waits for the settings of an organization that is new here.
+			if store.takeEarlyLoad(interval) {
+				loadOrgs()
+			}
 		}
 	}
 }
