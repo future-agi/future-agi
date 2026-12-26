@@ -1,5 +1,6 @@
 import { test, expect } from '../../lib/scope-actors';
 import type { Page } from '@playwright/test';
+import { newBackendRequest } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { E2E } from '../../lib/env';
 import { sendTrace } from '../../lib/otlp';
@@ -71,9 +72,10 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
   page.setDefaultTimeout(UI_READY);
 
   const traces = await test.step('send six traces to one project', async () => {
+    const req = await newBackendRequest();
     const sent: string[] = [];
     for (let i = 0; i < SAID.length; i += 1) {
-      const trace = await sendTrace(page.request, {
+      const trace = await sendTrace(req, {
         collectorUrl: E2E.collectorUrl, apiKey: keys.apiKey, secretKey: keys.secretKey,
         projectName, rootName: `answer-${i + 1}`,
         rootAttributes: { 'input.value': `Question ${i + 1}?` },
@@ -81,6 +83,7 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
       });
       sent.push(trace.traceId);
     }
+    await req.dispose();
     return sent;
   });
   let projects: { id: string }[] = [];
