@@ -402,9 +402,21 @@ type geminiCandidate struct {
 }
 
 type geminiUsageMetadata struct {
-	PromptTokenCount     int `json:"promptTokenCount"`
-	CandidatesTokenCount int `json:"candidatesTokenCount"`
-	TotalTokenCount      int `json:"totalTokenCount"`
+	PromptTokenCount        int `json:"promptTokenCount"`
+	CachedContentTokenCount int `json:"cachedContentTokenCount,omitempty"`
+	CandidatesTokenCount    int `json:"candidatesTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+}
+
+// usageMetadata tells a Gemini client what the answer used. As in Gemini's own
+// answers, the prompt count includes what came from the provider's cache.
+func usageMetadata(u *models.Usage) *geminiUsageMetadata {
+	return &geminiUsageMetadata{
+		PromptTokenCount:        u.PromptTokens,
+		CachedContentTokenCount: max(u.CachedTokens(), u.PromptDetails.CachedTokens),
+		CandidatesTokenCount:    u.CompletionTokens,
+		TotalTokenCount:         u.TotalTokens,
+	}
 }
 
 type geminiErrorResponse struct {

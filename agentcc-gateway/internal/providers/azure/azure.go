@@ -227,7 +227,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ChatCompletionResponse
@@ -292,7 +292,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 			return models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return p.refusal(resp, respBody)
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -431,7 +431,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.EmbeddingResponse
@@ -480,7 +480,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ImageResponse
@@ -533,7 +533,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, "", p.refusal(resp, respBody)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -631,7 +631,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
@@ -646,6 +646,14 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+// refusal is resp, an answer of Azure's with an error status, and its body as an error,
+// with the time to wait that Azure names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseProviderError(resp.StatusCode, body, p.apiKey)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }
 
 func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {

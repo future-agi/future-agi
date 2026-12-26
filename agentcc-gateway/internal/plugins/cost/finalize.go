@@ -341,8 +341,8 @@ func (p *Plugin) priceBYOKModelDBOrOrg(rc *models.RequestContext, a *models.Atte
 	if !fromCache {
 		opts.ReadTokens = usage.CachedTokens()
 		opts.WriteTokens = usage.CacheCreationInputTokens
-		if opts.WriteTokens == 0 && usage.PromptDetails.CacheWriteTokens > 0 {
-			opts.WriteTokens = usage.PromptDetails.CacheWriteTokens
+		if opts.WriteTokens == 0 && !opts.Cached {
+			opts.WriteTokens = usage.CacheWriteTokens() // a stream has them in the details only
 		}
 		if usage.CacheCreation != nil {
 			opts.HourWriteTokens = usage.CacheCreation.OneHourTokens

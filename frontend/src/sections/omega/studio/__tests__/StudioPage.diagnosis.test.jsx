@@ -149,6 +149,60 @@ describe("Studio diagnosis when the frame never says hello", () => {
     );
   });
 
+  // jsdom enforces no page rule, so the browser's report is made by hand.
+  const report = (server, overrides = {}) =>
+    act(async () => {
+      document.dispatchEvent(
+        Object.assign(new Event("securitypolicyviolation"), {
+          disposition: "enforce",
+          effectiveDirective: "frame-src",
+          blockedURI: `${server}/?embed=1`,
+          ...overrides,
+        }),
+      );
+    });
+
+  it.each(["http://[::1]:4191", "http://127.0.0.2:4191"])(
+    "says that this page cannot show Studio at %s, and how it can",
+    async (server) => {
+      globalThis.fetch = reachable();
+      planLink(server);
+      renderStudio();
+      await report(server);
+      const gate = await waitForDiagnosis();
+      expect(gate).toHaveAttribute("data-cause", "blocked-by-page");
+      expect(gate).toHaveTextContent(`This page can't show Studio at ${server}`);
+      expect(gate).toHaveTextContent("start it again without --host");
+      expect(screen.getByTestId("studio-gate-fix-text")).toHaveTextContent(
+        "omega dev --no-open --embed-origin https://app.futureagi.com",
+      );
+      expect(screen.getByText("Open local Studio directly")).toBeVisible();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends to the administrator when the page rule blocks the usual address", async () => {
+    globalThis.fetch = reachable();
+    renderStudio();
+    await report(SERVER);
+    const gate = await waitForDiagnosis();
+    expect(gate).toHaveTextContent("This page isn't allowed to show Studio");
+    expect(gate).toHaveTextContent("Ask your administrator");
+    expect(screen.queryByTestId("studio-gate-fix-text")).toBeNull();
+  });
+
+  it.each([
+    ["only watched, not enforced", SERVER, { disposition: "report" }],
+    ["about another frame", "https://other.example", {}],
+    ["about a script", SERVER, { effectiveDirective: "script-src-elem" }],
+  ])("does not blame the page for a report %s", async (_which, server, other) => {
+    globalThis.fetch = reachable();
+    renderStudio();
+    await report(server, other);
+    const gate = await waitForDiagnosis();
+    expect(gate).toHaveAttribute("data-cause", "framing-blocked");
+  });
+
   it("says nothing is answering when the server is not running, and offers local Studio", async () => {
     globalThis.fetch = unreachable();
     const open = vi.spyOn(window, "open").mockImplementation(() => null);

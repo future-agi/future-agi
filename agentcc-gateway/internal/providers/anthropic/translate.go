@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -866,6 +867,7 @@ func parseAnthropicError(status int, body []byte, secrets ...string) *models.API
 			Code:           code,
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
+			DetailCode:     anthropicfmt.DetailCode(body),
 		}
 	}
 

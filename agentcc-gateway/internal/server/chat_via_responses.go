@@ -54,6 +54,9 @@ func (h *Handlers) dispatchChatCompletion(ctx context.Context, rc *models.Reques
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
+	if chain := messagesChainFrom(ctx); chain != nil {
+		return chain.call(ctx, rc, provider, req.Model)
+	}
 	return h.sendChat(ctx, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		if translatesDialect(rc) {
 			return translatedChatCompletion(ctx, provider, req)
@@ -70,6 +73,10 @@ func (h *Handlers) dispatchStreamChatCompletion(begin, live context.Context, rc 
 		chunks, errs := make(chan models.StreamChunk), make(chan error)
 		close(chunks)
 		close(errs)
+		return wait(begin, chunks, errs)
+	}
+	if chain := messagesChainFrom(live); chain != nil {
+		chunks, errs := chain.begin(live, rc, provider, req.Model)
 		return wait(begin, chunks, errs)
 	}
 	translated := translatesDialect(rc) // read here: the stream can outlive the request

@@ -232,7 +232,7 @@ function Actions({ publisher }) {
                 typography="s2"
                 sx={{ mt: 1, overflowWrap: "anywhere" }}
               >
-                {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore ${blocked.length === 1 ? "the entry on its page" : "each on its page"} later and yank the blocked version there.`}
+                {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore ${blocked.length === 1 ? "the entry on its page" : "each on its page"} later: a blocked version stays off the Hub then.`}
               </Typography>
             )}
             {confirming === "unsuspend" && removed.length > 0 && (
@@ -265,7 +265,7 @@ function Actions({ publisher }) {
                 </Typography>
                 {bringBack && yanked.length > 0 && (
                   <Typography typography="s2" sx={{ mt: 1, overflowWrap: "anywhere" }}>
-                    {`Yanked ${yanked.length === 1 ? "version" : "versions"} with files on the blocklist: ${named(yanked)}. ${yanked.length === 1 ? "It" : "They"} can be downloaded by number again.`}
+                    {`Yanked ${yanked.length === 1 ? "version" : "versions"} with files on the blocklist: ${named(yanked)}. ${yanked.length === 1 ? "It stays" : "They stay"} off the Hub until the block is lifted.`}
                   </Typography>
                 )}
                 {bringBack && free.length > 0 && (
