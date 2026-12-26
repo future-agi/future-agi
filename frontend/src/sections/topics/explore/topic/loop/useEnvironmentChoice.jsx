@@ -4,13 +4,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button, Link, MenuItem, TextField, Typography } from "@mui/material";
 import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { useAgentDetail } from "src/api/agents/agentDetail";
+import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
 import { paths } from "src/routes/paths";
+import { connectAgentFor } from "src/sections/agent-playground/agentsTabs";
+import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { IMPORT_PARAM } from "src/sections/simulate/environments/evidence/evidence.constants";
 import { handoffTarget } from "src/sections/simulate/environments/evidence/sourcePanel";
-import { saveReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
+import {
+  CONNECTING_AGENT,
+  saveReturnToTopic,
+} from "src/sections/simulate/environments/workspace/returnToTopic";
 import { metric } from "../../exploreModel";
 import { withoutCohort } from "../../live/liveCohort";
 import {
@@ -51,6 +57,8 @@ const reviewPath = (one) =>
   `${scenariosPath(one.environment_id)}&${IMPORT_PARAM}=${one.import_id}`;
 
 const nameOf = (environment) => environment?.name || environment?.id;
+// The agent picker's own first page, so choosing one reads nothing again.
+const AGENTS_READ = { page: 0, pageSize: 100, search: "", filters: null };
 
 /**
  * Where the project stands with environments (`environmentSituation`), read
@@ -131,6 +139,11 @@ export function useEnvironmentChoice({
   const agent = situation?.agent ?? null;
   // The dialog builds from the agent's own page's read of it.
   const detail = useAgentDetail(agent?.id, { enabled: dialog === "build" });
+  // With no agent to choose from, the person is sent to connect one at once.
+  const agents = useConnectedAgents(AGENTS_READ, {
+    enabled: situation?.kind === "link",
+  });
+  const connectPath = useConnectAgentPath();
 
   const ids = testIds(cases.data?.wrong);
   const kind = unit === "sessions" ? "session" : "trace";
@@ -185,6 +198,7 @@ export function useEnvironmentChoice({
           projectId={projectId}
           projectName={state.projectName}
           onClose={() => setDialog(null)}
+          onConnect={() => leadBack(CONNECTING_AGENT, true)}
         />
       )}
       {dialog === "build" && detail.data && !detail.data.initialCheckStep && (
@@ -361,6 +375,25 @@ export function useEnvironmentChoice({
         ...open,
       };
     case "link":
+      if (agents.data?.total === 0)
+        return {
+          dialogs,
+          children: (
+            <Typography variant="s1" color="text.secondary">
+              {`An environment runs your agent, and no agent is connected here yet. Connect the one that has these ${units.many}, then come back to build its environment. You do this once for the project.`}
+            </Typography>
+          ),
+          confirmLabel: "Connect the agent",
+          onConfirm: () =>
+            openIn(
+              connectAgentFor(connectPath, {
+                projectId,
+                projectName: state.projectName,
+              }),
+              CONNECTING_AGENT,
+              true,
+            ),
+        };
       return {
         dialogs,
         children: (
@@ -368,6 +401,7 @@ export function useEnvironmentChoice({
             {`An environment runs your agent, and no agent here is linked to these ${units.many} yet. Say which one has them, or connect it. You do this once for the project.`}
           </Typography>
         ),
+        busy: agents.isLoading,
         confirmLabel: "Choose the agent",
         onConfirm: () => setDialog("link"),
       };

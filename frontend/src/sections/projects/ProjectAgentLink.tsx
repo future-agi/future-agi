@@ -29,8 +29,8 @@ import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
-  CONNECT_AGENT_PATH,
   CONNECTED_AGENTS_PATH,
+  connectAgentFor,
 } from "src/sections/agent-playground/agentsTabs";
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
@@ -52,6 +52,9 @@ interface LinkAgentPickerDialogProps {
   projectId: string;
   projectName?: string;
   onClose: () => void;
+  // Before the person leaves to connect an agent, so the opener can keep a
+  // way back.
+  onConnect?: () => void;
 }
 
 interface LinkAgentPayload {
@@ -70,6 +73,7 @@ export function LinkAgentPickerDialog({
   projectId,
   projectName,
   onClose,
+  onConnect,
 }: LinkAgentPickerDialogProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -162,10 +166,9 @@ export function LinkAgentPickerDialog({
   const handleConnectNew = () => {
     if (linkMutation.isPending) return;
     onClose();
+    onConnect?.();
     navigate(
-      connectPath === CONNECT_AGENT_PATH
-        ? `${CONNECT_AGENT_PATH}?${new URLSearchParams({ projectId }).toString()}`
-        : connectPath,
+      connectAgentFor(connectPath, { projectId, projectName: rawProjectName }),
     );
   };
 

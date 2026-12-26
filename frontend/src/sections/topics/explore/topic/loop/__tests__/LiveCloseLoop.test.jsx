@@ -32,11 +32,13 @@ const h = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   alerts: vi.fn(),
+  level: vi.fn(),
   sessions: vi.fn(),
   linked: vi.fn(),
   runner: {},
   project: {},
   agent: {},
+  agents: {},
   build: vi.fn(),
   link: vi.fn(),
   setProject: vi.fn(),
@@ -120,6 +122,11 @@ vi.mock("src/api/agents/agentConnect", () => ({
 vi.mock("src/api/agents/agentDetail", () => ({
   useAgentDetail: (id, { enabled }) => (enabled ? h.agent : {}),
 }));
+vi.mock("src/api/agents/connectedAgents", () => ({
+  useConnectedAgents: (_, { enabled }) => (enabled ? h.agents : {}),
+}));
+// A typed line asks the server once it rests; here at once.
+vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: () => h.project,
 }));
@@ -148,6 +155,7 @@ vi.mock("src/sections/projects/ProjectAgentLink", () => ({
 }));
 
 import {
+  CONNECTING_AGENT,
   clearReturnToTopic,
   readReturnToTopic,
 } from "src/sections/simulate/environments/workspace/returnToTopic";
@@ -281,6 +289,12 @@ beforeEach(() => {
   h.runner = { data: { hostedRunnerReady: true }, isLoading: false };
   h.project = { data: { name: "Support", linked_agent: null } };
   h.agent = { data: { id: "ag1", name: "Support agent" } };
+  h.agents = { data: { total: 2, items: [] }, isLoading: false };
+  // What the hourly check reads: the page's own 61%, of a day.
+  h.level.mockReturnValue({
+    value: 0.61,
+    level: { judged: true, units: 120, needed: 30, days: 1 },
+  });
   h.sessions.mockReturnValue({ data: undefined, isLoading: false });
   environments(ENV);
   h.liveRead.mockReturnValue({ data: undefined });
@@ -1003,6 +1017,28 @@ describe("Build tests", () => {
       expect(h.link.mock.calls.at(-1)[0]).toMatchObject({
         projectId: "p1",
         projectName: "Support",
+      });
+      // Leaving to connect one keeps a way back to this step.
+      act(() => h.link.mock.calls.at(-1)[0].onConnect());
+      expect(readReturnToTopic()).toMatchObject({
+        environmentId: CONNECTING_AGENT,
+        name: "Refund status",
+      });
+    });
+
+    it("sends to connect an agent at once where there is none to choose", async () => {
+      environments();
+      h.agents = { data: { total: 0, items: [] }, isLoading: false };
+      h.runner = { data: { hostedRunnerReady: true, readingEnabled: true } };
+      const panel = await openTests({}, "/topic?action=simulate");
+      expect(panel).toHaveTextContent("no agent is connected here yet");
+      click(panel, "Connect the agent");
+      expect(where()).toBe(
+        "/dashboard/agents/connect?projectId=p1&projectName=Support",
+      );
+      expect(readReturnToTopic()).toMatchObject({
+        environmentId: CONNECTING_AGENT,
+        href: "/topic",
       });
     });
 

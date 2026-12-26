@@ -331,7 +331,8 @@ describe("ProjectAgentLink", () => {
 
     expect(currentLocation).toEqual({
       pathname: "/dashboard/agents/connect",
-      search: "?projectId=proj-billing",
+      // The page names the project it is for.
+      search: "?projectId=proj-billing&projectName=billing-assistant",
     });
   });
 
