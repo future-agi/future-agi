@@ -244,8 +244,8 @@ func TestDecodeErrorsDoNotQuoteTheDocument(t *testing.T) {
 	if _, err := decodeRequests(garbage); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
 		t.Fatalf("decodeRequests error = %v", err)
 	}
-	if _, err := decodeResult(garbage); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
-		t.Fatalf("decodeResult error = %v", err)
+	if err := new(Summary).add([]byte(garbage)); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
+		t.Fatalf("Summary.add error = %v", err)
 	}
 }
 

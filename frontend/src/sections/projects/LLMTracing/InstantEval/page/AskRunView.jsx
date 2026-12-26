@@ -1503,6 +1503,10 @@ export default function AskRunView({
           : `What do ${subject} have in common?`,
         label,
         source: `Instant eval: ${question.question}`,
+        ...(summary?.window?.from &&
+          summary?.window?.to && {
+            sourceWindow: [summary.window.from, summary.window.to],
+          }),
         // In the hub the report says it came from these answers, with the
         // way back to them.
         ...(inHub && {

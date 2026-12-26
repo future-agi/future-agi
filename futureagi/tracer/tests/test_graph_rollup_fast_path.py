@@ -1493,6 +1493,12 @@ def test_filtered_graph_mid_response_eof_schedules_one_heavy_read(monkeypatch):
             datetime(2026, 5, 31),
             datetime(2026, 9, 1),
             "month",
+            "month",
+        ),
+        (
+            datetime(2026, 5, 31),
+            datetime(2026, 9, 1),
+            "day",
             "week",
         ),
     ],

@@ -787,11 +787,7 @@ func (s *Server) runMessageSendWithPipelineLeased(ctx context.Context, authHeade
 
 func (s *Server) finishTaskFromResponse(task *Task, resp *models.ChatCompletionResponse) {
 	if resp != nil && len(resp.Choices) > 0 {
-		var responseText string
-		if err := json.Unmarshal(resp.Choices[0].Message.Content, &responseText); err != nil {
-			responseText = string(resp.Choices[0].Message.Content)
-		}
-
+		responseText := models.AnswerText(resp.Choices[0].Message.Content)
 		task.Status.State = TaskStatusCompleted
 		task.Status.Message = []MessagePart{{Type: "text", Text: "Completed via pipeline"}}
 		task.Artifacts = []Artifact{{

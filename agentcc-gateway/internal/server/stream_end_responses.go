@@ -394,12 +394,13 @@ func responsesWithStreamMetadata(ev streaming.Event, meta *models.AgentccStreamM
 	return out
 }
 
-// holdResponsesTail counts n bytes the relay holds outside a held stream (the
-// terminal event x-agentcc-include-metadata waits on, and what followed it)
+// holdTail counts n bytes the relay holds outside a held stream (the terminal
+// event x-agentcc-include-metadata waits on, or a provider's error event that
+// waits for the settlement, and what followed it)
 // against the held stream's bound before its checks run, as they would have
 // counted had they been written into it: a held stream that would go over is
 // over (heldStream.beforeChecks), never cut short after the checks passed.
-func holdResponsesTail(held *heldStream, n int) {
+func holdTail(held *heldStream, n int) {
 	if held == nil || !held.holding || held.over || n == 0 {
 		return
 	}
@@ -415,7 +416,7 @@ func holdResponsesTail(held *heldStream, n int) {
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
 	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(err))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(err)))
 	}) {
 		return
 	}
@@ -423,7 +424,7 @@ func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held 
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(withErrorClass(apiErr)))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(withErrorClass(apiErr))))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

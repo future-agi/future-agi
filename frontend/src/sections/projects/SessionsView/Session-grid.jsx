@@ -147,6 +147,8 @@ const SessionGrid = React.forwardRef(
       userIdForUserMode,
       turnFieldPreferences,
       topicColumn,
+      onHideColumn,
+      hiddenColumnsRef,
     },
     gridApiRef,
   ) => {
@@ -647,6 +649,10 @@ const SessionGrid = React.forwardRef(
                   return updateObjRef.current?.[column.field] ?? true;
                 }
 
+                if (hiddenColumnsRef?.current?.has(column.field)) {
+                  return false;
+                }
+
                 const columnConfig = (newCols || []).find(
                   (config) => config.id === column.field,
                 );
@@ -935,6 +941,7 @@ const SessionGrid = React.forwardRef(
               <AgGridReact
                 key={`session-grid-${pageSize}`}
                 ref={gridApiRef}
+                context={{ onHideColumn }}
                 columnDefs={finalColumnDefs}
                 rowHeight={
                   userTraceRowHeightMapping[cellHeight]?.height ??
@@ -1042,6 +1049,8 @@ SessionGrid.propTypes = {
   turnFieldPreferences: PropTypes.object,
   // useObserveTopicColumn's answer: whether and how to show the Topic column.
   topicColumn: PropTypes.object,
+  onHideColumn: PropTypes.func,
+  hiddenColumnsRef: PropTypes.object,
 };
 
 export default SessionGrid;

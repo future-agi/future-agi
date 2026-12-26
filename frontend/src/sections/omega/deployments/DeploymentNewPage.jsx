@@ -292,6 +292,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               onToggleTracing={togglePreflightTracing}
               tracesSent={tracesSent}
               installsPackages={newLimits.installsPackages}
+              hasPython={newLimits.hasPython}
             />
           </>
         )}
@@ -309,6 +310,7 @@ function Wizard({ linked = null, initialBundle = null }) {
             hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
+            switchover={current?.switchover}
             lookup={lookup}
             onChange={change}
           />

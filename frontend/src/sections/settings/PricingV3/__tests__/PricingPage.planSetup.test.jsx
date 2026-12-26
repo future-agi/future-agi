@@ -171,6 +171,57 @@ describe("Plans page after the card page", () => {
     expect(upgradeTo("Business")).toBeDisabled();
   });
 
+  it("tells a colleague that a plan is being set up, and offers none meanwhile", async () => {
+    const reply = plansOn("developer");
+    reply.data.result.plan_being_set_up = {
+      plan: "team",
+      billing_interval: "monthly",
+    };
+    reply.data.result.pricing_v2 = {
+      plans: [{ key: "team", display_name: "Team" }],
+    };
+    plans = () => Promise.resolve(reply);
+    await openPage("");
+
+    expect(notice()).toHaveTextContent("Team is being set up");
+    expect(notice()).toHaveTextContent("Somebody in your organization");
+    expect(upgradeTo("Team")).toBeDisabled();
+    expect(upgradeTo("Business")).toBeDisabled();
+
+    plans = () => Promise.resolve(plansOn("team"));
+    await tick(15_000);
+
+    expect(notice()).not.toBeInTheDocument();
+    expect(upgradeTo("Business")).toBeEnabled();
+  });
+
+  it.each([
+    [
+      "no answer",
+      new Error("Network Error"),
+      "It is not known whether your plan was changed. Please check your plan here before you choose it again.",
+    ],
+    [
+      "the server's own words",
+      { statusCode: 503, result: "It is not known. Look again in a minute." },
+      "It is not known. Look again in a minute.",
+    ],
+  ])(
+    "does not call a change failed that can have gone through: %s",
+    async (_name, error, says) => {
+      onChoosing(() => Promise.reject(error));
+      await openPage("");
+      const reads = mockGet.mock.calls.length;
+
+      await choose("Team");
+
+      expect(messages()).toEqual([says]);
+      await tick(1000); // the window fades out
+      expect(screen.queryByText("Confirm upgrade")).not.toBeInTheDocument();
+      expect(mockGet.mock.calls.length).toBeGreaterThan(reads);
+    },
+  );
+
   it("says so while the plans are still loading", async () => {
     plans = () => new Promise(() => {});
     await comeBackFromTheCardPage();
@@ -632,6 +683,24 @@ describe("Plans page after the card page", () => {
         expect(yearlySwitch()).toBeChecked();
       },
     );
+
+    it("keeps the monthly payment that a customer who pays by the year has chosen", async () => {
+      plans = async () => {
+        const reply = await plansWithYearlyPrices();
+        Object.assign(reply.data.result, plansOn("team").data.result, {
+          billing_interval: "annual",
+          plan_minimum_usd: 1,
+        });
+        return reply;
+      };
+      const { unmount } = await openPage("");
+      expect(yearlySwitch()).toBeChecked();
+      unmount();
+      savePurchase({ plan: "business", interval: "monthly", before: "team" });
+
+      await openPage("?upgrade=cancelled");
+      expect(yearlySwitch()).not.toBeChecked();
+    });
 
     it("asks for the billing period that was bought, also after a reload", async () => {
       plans = plansWithYearlyPrices;

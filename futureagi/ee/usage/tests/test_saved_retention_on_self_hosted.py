@@ -253,8 +253,15 @@ class TestWithTheDeletionWorker:
         OrganizationRetentionPolicy.objects.create(
             organization=org, data_type="gateway_logs", retention_days=14
         )
-        with patch.object(rp, "resolve_org_plan_config", side_effect=RuntimeError):
-            assert _ages_left_after_the_night(org) == [2, 20, 400]
+        logs = _logs(org)
+        with (
+            patch.object(rp, "resolve_org_plan_config", side_effect=RuntimeError),
+            pytest.raises(gw_retention.RetentionPurgeError),
+        ):
+            gw_retention.purge_expired_request_logs()
+
+        kept = AgentccRequestLog._base_manager.filter(organization=org).count()
+        assert kept == len(logs)
 
     def test_a_window_that_was_shortened_counts_after_its_grace(self, org):
         OrganizationRetentionPolicy.objects.create(

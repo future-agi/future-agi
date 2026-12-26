@@ -107,12 +107,7 @@ func CompletionResponseFromChat(chatResp *ChatCompletionResponse) *CompletionRes
 		// Extract text content from the message.
 		text := ""
 		if c.Message.Content != nil {
-			var s string
-			if err := json.Unmarshal(c.Message.Content, &s); err == nil {
-				text = s
-			} else {
-				text = string(c.Message.Content)
-			}
+			text = AnswerText(c.Message.Content)
 		}
 
 		choices[i] = CompletionChoice{

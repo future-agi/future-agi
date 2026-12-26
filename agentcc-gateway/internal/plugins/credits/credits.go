@@ -8,6 +8,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
@@ -65,6 +66,14 @@ type Plugin struct {
 	// noFiles reports that a model takes no files, so that a PDF for it is read for
 	// a fee; nil or false is not known.
 	noFiles func(providerID, model string) bool
+	// late and lateWorker let a call wait for its cost (SetLateCosts).
+	late        *LateCosts
+	lateWorker  *finalcost.Worker
+	lateRunning sync.WaitGroup
+	lateWarned  atomic.Int64 // when warnNotWaiting last logged
+	// markWrites has a place for each mark that is being written.
+	markWrites chan struct{}
+	markWarned atomic.Int64 // when warnMark last logged
 	// unknownMax is the models whose missing maximum output was logged.
 	unknownMax sync.Map
 }
@@ -105,7 +114,7 @@ func (p *Plugin) SetOrgLedger(l *OrgLedger, requireCredits bool) {
 			MaxAge:    p.settings.holdTTL(),
 			MaxQueue:  maxWaitingVoids,
 		})
-		p.pendingSettlements = billing.NewSettlementRetryQueue(l, billing.SettlementRetryOptions{
+		p.pendingSettlements = billing.NewSettlementRetryQueue(settlementReplayer{l}, billing.SettlementRetryOptions{
 			Component: "managed_credits",
 			Store:     p.settlementStore,
 		})
@@ -287,6 +296,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 	if p.orgLedger != nil && p.finishManaged(rc) {
+		if rc.Billing.WaitsForCost {
+			withoutCost(rc)
+		}
 		return pipeline.ResultContinue()
 	}
 	if ownProviderKeyOnly(rc) {

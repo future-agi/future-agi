@@ -624,7 +624,7 @@ func TestAResponseGivesItsPlaceBack(t *testing.T) {
 		if p.acquireSemaphore(ctx) != nil {
 			return false
 		}
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return true
 	}
 	a := &azureResource{refuse: always}

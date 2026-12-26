@@ -48,7 +48,7 @@ func TestAMaskDuringAnotherAttemptLeavesItsMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 		chunks, errs := provider.StreamChatCompletion(ctx, rc.Request)
-		provider.Admission().Release()
+		provider.Admission().Release(ctx)
 		result := plugin.ProcessRequest(ctx, rc)
 		if n := strings.Count(<-sent, email); n != 200 {
 			t.Errorf("the attempt sent %d of its 200 messages as they were", n)

@@ -78,6 +78,10 @@ var ErrNotSent = fmt.Errorf("%w: not sent", ErrUnavailable)
 // settlement of the same hold is a no-op.
 const SettledMarkerTTL = 7 * 24 * time.Hour
 
+// LateBookingWindow is how long after a late settlement the budgets may still be told of
+// it. They remember for a little longer whom they have counted.
+const LateBookingWindow = time.Hour
+
 // SweepLimit is how many expired holds one RESERVE releases.
 const SweepLimit = 50
 
@@ -116,6 +120,10 @@ type ReserveResult struct {
 type SettleResult struct {
 	Applied        bool
 	AccountMissing bool
+	// Late: not applied, because another settlement with a Settlement.LateID had ended the hold.
+	Late bool
+	// LateAge is how long ago that was.
+	LateAge time.Duration
 	// Clamped: the ledger cut a managed tool spend to the account's room; the
 	// cut is on the record's platform_loss_micros.
 	Clamped            bool
@@ -154,6 +162,12 @@ type Ledger interface {
 	// Void releases holdID's hold and appends rec as a void record (zero
 	// amounts), at most once per hold id.
 	Void(ctx context.Context, org, holdID string, rec Settlement) (SettleResult, error)
+	// KeepWaiting lets the hold of a call that has ended, and waits for its cost, live
+	// for ttl from now, when that is longer than it would. If the call has the org's
+	// place for an uncovered call, it gives the place back, unless another call that
+	// gave it back still waits. It then gives the place back when that one is settled or
+	// voided. held is false when holdID holds nothing any more.
+	KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (held bool, err error)
 	// Grant applies a granted push: granted only when push.Version is newer
 	// than the stored version, and spent = max(spent, floor) always. It
 	// creates a missing account.

@@ -1,13 +1,12 @@
 /* eslint-env node */
-// Starts the BUILT `omega dev` (Omega's packages/cli/dist, from the accepted
-// studio-embed head) as a real OS process on a copy of Studio's fixture
-// project, with its own HOME/XDG/git config and no provider or tracing keys.
-// The fixture's `router` entry uses a deterministic function model, so the
-// only fake in the Studio e2e is the model.
+// Starts the BUILT `omega dev` (packages/cli/dist of an Omega checkout) as a
+// real OS process on a copy of Studio's fixture project, with its own
+// HOME/XDG/git config and no provider or tracing keys. The fixture's `router`
+// entry uses a deterministic function model, so the only fake in the Studio
+// e2e is the model.
 //
 //   STUDIO_OMEGA_REPO  the Omega checkout whose packages/cli/dist to run
-//                      (default: <worktree>/.omega/build/omega-studio-embed,
-//                      a read-only copy of the accepted head built there)
+//                      (default: <worktree>/.omega/build/omega, see README.md)
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -15,8 +14,7 @@ const path = require("node:path");
 
 const WORKTREE = path.resolve(__dirname, "../../../../../..");
 const OMEGA_REPO =
-  process.env.STUDIO_OMEGA_REPO ||
-  path.join(WORKTREE, ".omega/build/omega-studio-embed");
+  process.env.STUDIO_OMEGA_REPO || path.join(WORKTREE, ".omega/build/omega");
 const CLI = path.join(OMEGA_REPO, "packages/cli/dist/index.js");
 const FIXTURE = path.join(
   OMEGA_REPO,
@@ -26,10 +24,40 @@ const STUDIO_MODULES = path.join(OMEGA_REPO, "packages/studio/node_modules");
 const WORK =
   process.env.STUDIO_E2E_WORK || path.join(os.tmpdir(), "omega-studio-tab-e2e");
 
+// Keys, and Node's own start options: Studio refuses to run a project's code
+// under a preload that it does not know.
 const DROPPED_ENV =
-  /^(OTEL_|OMEGA_TRACE|FI_)|_API_KEY$|_TOKEN$|_SECRET|^GOOGLE_|^VERTEX|^ANTHROPIC|^OPENAI|^GEMINI|^AWS_/;
+  /^(OTEL_|OMEGA_TRACE|FI_|NODE_OPTIONS$|NODE_PRESERVE_SYMLINKS)|_API_KEY$|_TOKEN$|_SECRET|^GOOGLE_|^VERTEX|^ANTHROPIC|^OPENAI|^GEMINI|^AWS_/;
 
 const running = new Set();
+
+/**
+ * Gives `project` the packages of `from` (Omega's packages/studio/node_modules)
+ * in the only layout Studio loads: node_modules and each scope are real
+ * directories, each package is one link to its real directory. A linked
+ * node_modules is refused.
+ */
+function linkProjectModules(project, from = STUDIO_MODULES) {
+  const into = path.join(project, "node_modules");
+  const link = (name) =>
+    fs.symlinkSync(
+      fs.realpathSync(path.join(from, name)),
+      path.join(into, name),
+      "dir",
+    );
+  fs.mkdirSync(into);
+  for (const name of fs.readdirSync(from)) {
+    if (name.startsWith(".")) continue;
+    if (!name.startsWith("@")) {
+      link(name);
+      continue;
+    }
+    fs.mkdirSync(path.join(into, name));
+    for (const member of fs.readdirSync(path.join(from, name))) {
+      link(path.join(name, member));
+    }
+  }
+}
 
 function workspace(name) {
   fs.mkdirSync(WORK, { recursive: true });
@@ -38,7 +66,7 @@ function workspace(name) {
   );
   const project = path.join(dir, "project");
   fs.cpSync(FIXTURE, project, { recursive: true });
-  fs.symlinkSync(STUDIO_MODULES, path.join(project, "node_modules"), "dir");
+  linkProjectModules(project);
   const env = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !DROPPED_ENV.test(key)),
@@ -65,6 +93,29 @@ function workspace(name) {
 }
 
 /**
+ * The links in what omega dev printed, or null while it is still starting.
+ * Into a pipe omega dev prints no key: its Future AGI link says `<key>`, and
+ * the key is in the project's key file. Here it goes back into the links, so
+ * they are the ones a person sees in a terminal.
+ */
+function printedLinks(out, project) {
+  const local = /^Open (http:\/\/127\.0\.0\.1:(\d+))\/(?:#t=|$)/m.exec(out);
+  if (!local || !out.includes("Runs are kept in")) return null;
+  const [, url, port] = local;
+  const token = fs
+    .readFileSync(path.join(project, ".omega", "studio.key"), "utf8")
+    .trim();
+  const printed = /^Open in Future AGI: (\S+)$/m.exec(out)?.[1] ?? null;
+  return {
+    url,
+    port: Number(port),
+    token,
+    localLink: `${url}/#t=${token}`,
+    futureAgiLink: printed?.replace("<key>", () => token) ?? null,
+  };
+}
+
+/**
  * Starts omega dev and resolves once it printed its links.
  * @param {object} options
  * @param {string[]} [options.embedOrigins]  --embed-origin values
@@ -75,7 +126,7 @@ function workspace(name) {
 function startOmegaDev({ name, embedOrigins = [] }) {
   if (!fs.existsSync(CLI)) {
     throw new Error(
-      `omega dev is not built at ${CLI}; build the accepted studio-embed head there first (see e2e/README.md)`,
+      `omega dev is not built at ${CLI}; build it there first (see e2e/README.md)`,
     );
   }
   const ws = workspace(name);
@@ -118,15 +169,17 @@ function startOmegaDev({ name, embedOrigins = [] }) {
     );
     child.stdout.on("data", (chunk) => {
       out += String(chunk);
-      const local = out.match(
-        /Open (http:\/\/127\.0\.0\.1:(\d+))\/#t=([A-Za-z0-9_-]{43})\n/,
-      );
-      if (!local || !out.includes("Runs are kept in")) return;
+      let links = null;
+      try {
+        links = printedLinks(out, ws.project);
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+        return;
+      }
+      if (!links) return;
       clearTimeout(timer);
-      const url = local[1];
-      const token = local[3];
-      const futureAgiLink =
-        /^Open in Future AGI: (\S+)$/m.exec(out)?.[1] ?? null;
+      const { url, token } = links;
       const api = async (route) => {
         const response = await fetch(url + route, {
           headers: { authorization: `Bearer ${token}` },
@@ -138,16 +191,7 @@ function startOmegaDev({ name, embedOrigins = [] }) {
         }
         return response.json();
       };
-      resolve({
-        url,
-        port: Number(local[2]),
-        token,
-        localLink: `${url}/#t=${token}`,
-        futureAgiLink,
-        stdout: () => out,
-        api,
-        stop,
-      });
+      resolve({ ...links, stdout: () => out, api, stop });
     });
     child.stderr.on("data", (chunk) => {
       err += String(chunk);
@@ -192,6 +236,8 @@ module.exports = {
   startOmegaDev,
   killAllOmegaDev,
   deadPort,
+  linkProjectModules,
+  printedLinks,
   sanitizeDiagnostics,
   CLI,
   OMEGA_REPO,

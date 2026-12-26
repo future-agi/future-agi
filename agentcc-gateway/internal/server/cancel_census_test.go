@@ -132,6 +132,11 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+
+	// The first of the two streams of an attempt that carries a schema the gateway
+	// added: a child of the attempt's context, which the record sites read. It is
+	// ended when the provider refused it, and the attempt's error is the second's.
+	"server/added_parts.go Handlers.startStream cancel": 1,
 	// The readiness check's one read of the usage pauses: only /readyz runs
 	// it, and no request to a provider runs under it.
 	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
@@ -148,6 +153,8 @@ var cancelCensus = map[string]int{
 	// in-flight call at process shutdown must not be recorded as a provider failure.
 	"server/internal_listener.go Server.trackInFlight cancel": 1,
 	"server/server.go NewWithStartupContext cancel":           1,
+	// Reads the stored results of a batch that has ended, off every provider call.
+	"server/server.go writeBatch cancel": 1,
 	// The time limit of the close at the end of a shutdown: no request runs
 	// under it.
 	"server/internal_listener.go Server.shutdownListeners time limit": 1,

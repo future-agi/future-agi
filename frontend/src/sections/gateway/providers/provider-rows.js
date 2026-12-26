@@ -111,6 +111,8 @@ export function buildProviderRows(config, orgConfig, providerHealth) {
       timeout: cfg.default_timeout ?? cfg.defaultTimeout ?? null,
       maxConcurrent: cfg.max_concurrent ?? cfg.maxConcurrent ?? null,
       connPoolSize: cfg.conn_pool_size ?? cfg.connPoolSize ?? null,
+      passUnknownOptions:
+        (cfg.pass_unknown_options ?? cfg.passUnknownOptions) === true,
       requests,
       // No requests means no figure, never a 0 ms latency or a 0 % error rate.
       avgLatencyMs:

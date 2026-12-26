@@ -719,10 +719,13 @@ def list_grants(
     credential: AgentccEEServiceCredential,
     parent_id: str,
     exchange_idempotency_key: str | None = None,
+    deployment: str | None = None,
 ):
     """(binding, grants) of the parent, newest first. With
     ``exchange_idempotency_key`` (the raw Idempotency-Key of an exchange) only
-    the grants whose stored hash equals its SHA-256."""
+    the grants whose stored hash equals its SHA-256. With ``deployment`` only
+    the grants of that deployment, live and ended: a workspace has one for each
+    start of all its apps, and who asks about one app needs none of the others."""
     binding = parent_binding(credential.organization, parent_id, live=False)
     grants = AgentccDeploymentGrant.objects.filter(
         parent_key=binding.api_key
@@ -731,6 +734,8 @@ def list_grants(
         grants = grants.filter(
             idempotency_key_sha256=key_sha256(exchange_idempotency_key)
         )
+    if deployment is not None:
+        grants = grants.filter(deployment_id=deployment)
     rows = list(grants.order_by("-created_at"))
     spend = spend_of(rows)
     for row in rows:

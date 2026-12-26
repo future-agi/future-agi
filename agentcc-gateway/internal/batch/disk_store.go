@@ -142,25 +142,19 @@ func (s *DiskStore) open(id string) error {
 // lost is the record of a batch that was running when the last gateway
 // stopped. Its counts are those of the results it has.
 func (s *DiskStore) lost(id string, size int64, rec sharedRecord) ([]byte, sharedRecord, error) {
-	results, err := s.results(id, size)
+	var sum Summary
+	err := s.eachLine(id, size, func(_, _ int64, line diskLine) error {
+		for _, raw := range line.Results {
+			if err := sum.add(raw); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, rec, err
 	}
-	rec.Counts = Counts{}
-	for _, raw := range results {
-		var r Result
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, rec, err
-		}
-		switch r.Status {
-		case "success":
-			rec.Counts.Completed++
-		case "error":
-			rec.Counts.Failed++
-		case "cancelled":
-			rec.Counts.Cancelled++
-		}
-	}
+	rec.Counts = Counts{Completed: sum.Completed, Failed: sum.Failed, Cancelled: sum.Cancelled}
 	if rec.Status == "processing" {
 		rec.Status, rec.ErrorCode = "failed", OwnerLost
 	}
@@ -270,10 +264,11 @@ func (s *DiskStore) Save(_ context.Context, w Write) (bool, error) {
 		}
 	}
 	s.mu.Unlock()
-	lines := []diskLine{{Record: w.Record}}
-	if len(fresh) > 0 {
-		lines = []diskLine{{Results: fresh}, {Record: w.Record}}
+	var lines []diskLine
+	for i, raw := range fresh {
+		lines = append(lines, diskLine{Results: map[int]json.RawMessage{i: raw}})
 	}
+	lines = append(lines, diskLine{Record: w.Record})
 	if err := s.append(w.ID, w.Final, lines...); err != nil {
 		return false, err
 	}
@@ -383,14 +378,10 @@ func (s *DiskStore) Load(_ context.Context, id string) (StoredBatch, bool, error
 		s.mu.Unlock()
 		return StoredBatch{}, false, nil
 	}
-	stored, size := b.stored(), b.size
+	stored := b.stored()
+	stored.ResultsFrom = s.resultsFrom(id, b.size)
 	s.mu.Unlock()
-	results, err := s.results(id, size)
-	if errors.Is(err, os.ErrNotExist) {
-		return StoredBatch{}, false, nil // it has just expired
-	}
-	stored.Results = results
-	return stored, err == nil, err
+	return stored, true, nil
 }
 
 // Record is a batch without its results, from memory. It is not found when the
@@ -411,31 +402,85 @@ func (b *diskBatch) stored() StoredBatch {
 	return StoredBatch{Record: b.record, LeaseHeld: true}
 }
 
-// results reads the results in the first size bytes of a batch's file. A line
-// that a power cut has damaged is passed over.
-func (s *DiskStore) results(id string, size int64) (map[int][]byte, error) {
+// eachLine reads the first size bytes of a batch's file. A line that a power cut
+// has damaged is passed over.
+func (s *DiskStore) eachLine(id string, size int64, each func(at, length int64, line diskLine) error) error {
 	f, err := os.Open(s.file(id))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	results := make(map[int][]byte)
+	var at int64
 	for lines := bufio.NewReader(io.LimitReader(f, size)); ; {
 		raw, err := lines.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
-			return results, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var line diskLine
 		if err := json.Unmarshal(raw, &line); err != nil {
 			slog.Warn("a line of a stored batch is damaged", "batch_id", id, "error", err)
-			continue
+		} else if err := each(at, int64(len(raw)), line); err != nil {
+			return err
 		}
-		for i, result := range line.Results {
-			results[i] = result
+		at += int64(len(raw))
+	}
+}
+
+// resultsFrom reads the results in the first size bytes of a batch's file, as
+// ReadResults does. The file has them in the order in which the items ended:
+// the first step finds the line of each.
+func (s *DiskStore) resultsFrom(id string, size int64) func(ctx context.Context, from, total int) (map[int][]byte, int, error) {
+	type place struct{ at, length int64 }
+	var places map[int]place
+	var last place
+	var line diskLine // the one at last: one line can have many results
+	return func(_ context.Context, from, total int) (map[int][]byte, int, error) {
+		if places == nil {
+			places = make(map[int]place)
+			err := s.eachLine(id, size, func(at, length int64, line diskLine) error {
+				for i := range line.Results {
+					places[i] = place{at, length}
+				}
+				return nil
+			})
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, 0, ErrNotFound // it has just expired
+			}
+			if err != nil {
+				return nil, 0, err
+			}
 		}
+		f, err := os.Open(s.file(id))
+		if err != nil {
+			return nil, 0, err
+		}
+		defer f.Close()
+		results, read := make(map[int][]byte), 0
+		for i := from; i < total; i++ {
+			p, ok := places[i]
+			if !ok {
+				continue
+			}
+			if p != last {
+				raw := make([]byte, p.length)
+				if _, err := f.ReadAt(raw, p.at); err != nil {
+					return nil, 0, err
+				}
+				line = diskLine{}
+				if err := json.Unmarshal(raw, &line); err != nil {
+					return nil, 0, err
+				}
+				last = p
+			}
+			if read += len(line.Results[i]); read > readStepBytes && len(results) > 0 {
+				return results, i, nil
+			}
+			results[i] = line.Results[i]
+		}
+		return results, total, nil
 	}
 }
 

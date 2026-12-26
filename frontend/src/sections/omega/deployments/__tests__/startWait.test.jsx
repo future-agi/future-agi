@@ -33,6 +33,8 @@ const TURN = "Revision 2 waits for its turn to start again on this server.";
 const ENDED =
   "Revision 2 ended soon after it started. The server starts it again after a wait, longer each time.";
 const DOWN = "Revision 2 is down. The server keeps trying to start it again.";
+const STARTS =
+  "Revision 2 is starting again. Calls are answered as soon as it is up.";
 const TRIES = "This server keeps trying to start it.";
 const REASON = "The upstream did not answer.";
 
@@ -83,7 +85,7 @@ beforeEach(() => {
 });
 
 describe("an agent that is down and that the server starts again", () => {
-  it.each([TURN, ENDED, DOWN])("is not live: %s", (sentence) => {
+  it.each([TURN, ENDED, DOWN, STARTS])("is not live: %s", (sentence) => {
     for (const message of [sentence, `${REASON} ${sentence}`]) {
       expect(startWaitOf(waits(message))).toBe(sentence);
       expect(deriveDeploymentStatus(waits(message))).toMatchObject({
@@ -115,14 +117,19 @@ describe("an agent that is down and that the server starts again", () => {
       expect(startWaitOf({ ...waits(DOWN), ...more })).toBeNull();
   });
 
-  it.each([TURN, ENDED, DOWN])(
+  it.each([TURN, ENDED, DOWN, STARTS])(
     "says so on its page in the server's words: %s",
     async (sentence) => {
       open(waits(sentence));
       const notice = await screen.findByTestId("hold-notice");
-      expect(notice).toHaveTextContent("greeter is down");
       expect(notice).toHaveTextContent(sentence);
-      expect(notice).toHaveTextContent("Until it runs, it answers no calls.");
+      const starts = sentence === STARTS;
+      expect(notice).toHaveTextContent(
+        `greeter is ${starts ? "starting again" : "down"}`,
+      );
+      if (!starts)
+        expect(notice).toHaveTextContent("Until it runs, it answers no calls.");
+      else expect(notice).not.toHaveTextContent(/is down|Until it runs/);
       expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
         /^Waiting to start$/,
       );

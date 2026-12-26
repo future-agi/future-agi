@@ -49,6 +49,7 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.request_tag_budgets import save_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
     routing_key_warnings,
@@ -311,6 +312,9 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
+        config.budgets = save_tag_budgets(
+            org, config.budgets, _stored_section(active, "budgets")
+        )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
@@ -475,11 +479,34 @@ def restored_with_caps_off(
     restored: AgentccOrgConfig, user: User | None
 ) -> AgentccOrgConfig:
     """An unsaved next version: a copy of ``restored`` with daily caps off."""
-    config = _copy_of(restored, restored.organization)
+    config = _restored_copy(restored, user, "daily caps off")
     budgets = dict(config.budgets or {})
     budgets.pop("admissionCapsEnabled", None)
     budgets["admission_caps_enabled"] = False
     config.budgets = budgets
+    return config
+
+
+def restored_with_raw_logs(
+    restored: AgentccOrgConfig, user: User | None
+) -> AgentccOrgConfig:
+    """An unsaved next version: a copy of ``restored`` that stores raw gateway logs."""
+    config = _restored_copy(restored, user, "raw gateway logs")
+    privacy = dict(config.privacy or {})
+    privacy.pop("gatewayLogStorageMode", None)
+    privacy["gateway_log_storage_mode"] = "raw_050"
+    config.privacy = privacy
+    return config
+
+
+def _restored_copy(
+    restored: AgentccOrgConfig, user: User | None, change: str
+) -> AgentccOrgConfig:
+    if restored._state.adding:
+        # Already such a copy, with another change.
+        restored.change_description += f" and {change}"
+        return restored
+    config = _copy_of(restored, restored.organization)
     config.version = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=restored.organization_id, deleted=False
@@ -488,7 +515,7 @@ def restored_with_caps_off(
     ) + 1
     config.created_by = user
     config.change_description = (
-        f"Restored from version {restored.version} with daily caps off"
+        f"Restored from version {restored.version} with {change}"
     )
     return config
 
