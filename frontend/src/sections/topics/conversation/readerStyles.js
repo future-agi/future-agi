@@ -778,7 +778,7 @@ const folds = {
   // where others run on, and stay when those are scrolled sideways.
   "& .ln.named, & .ln.whole": {
     position: "sticky",
-    left: "12px",
+    left: 0,
     width: "calc(100cqi - 24px)",
     whiteSpace: "pre-wrap",
   },

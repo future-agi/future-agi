@@ -263,7 +263,7 @@ const READING_SX = {
     // The numbers stay while the code scrolls sideways under them, with the
     // room to their left.
     position: "sticky",
-    left: "12px",
+    left: 0,
     bgcolor: "background.subtle",
     boxShadow: (theme) => `-12px 0 ${theme.palette.background.subtle}`,
   },
