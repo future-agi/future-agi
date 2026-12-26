@@ -52,35 +52,42 @@ func withOutputLimit(rc *models.RequestContext, req *models.ChatCompletionReques
 	return &limited
 }
 
-// dispatchChatCompletion is the chat dispatch's one upstream call.
-func dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+// dispatchChatCompletion is the chat dispatch's one upstream call (sendChat can
+// make it in two forms).
+func (h *Handlers) dispatchChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
 	}
 	if chain := messagesChainFrom(ctx); chain != nil {
 		return chain.call(ctx, rc, provider, req.Model)
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedChatCompletion(ctx, provider, req)
-	}
-	return provider.ChatCompletion(ctx, req)
+	return h.sendChat(ctx, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+		if translatesDialect(rc) {
+			return translatedChatCompletion(ctx, provider, req)
+		}
+		return provider.ChatCompletion(ctx, req)
+	})
 }
 
-// dispatchStreamChatCompletion is dispatchChatCompletion for a stream.
-func dispatchStreamChatCompletion(ctx context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+// dispatchStreamChatCompletion is dispatchChatCompletion for a stream. It waits with
+// wait until the stream has begun (startStream).
+func (h *Handlers) dispatchStreamChatCompletion(begin, live context.Context, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest,
+	wait func(context.Context, <-chan models.StreamChunk, <-chan error) error) error {
 	if rc != nil && rc.Flags.AdmissionDryRun != nil {
 		chunks, errs := make(chan models.StreamChunk), make(chan error)
 		close(chunks)
 		close(errs)
-		return chunks, errs
+		return wait(begin, chunks, errs)
 	}
-	if chain := messagesChainFrom(ctx); chain != nil {
-		return chain.begin(ctx, rc, provider, req.Model)
+	if chain := messagesChainFrom(live); chain != nil {
+		chunks, errs := chain.begin(live, rc, provider, req.Model)
+		return wait(begin, chunks, errs)
 	}
-	req = withOutputLimit(rc, req)
-	if translatesDialect(rc) {
-		return translatedStreamChatCompletion(ctx, provider, req)
-	}
-	return provider.StreamChatCompletion(ctx, req)
+	translated := translatesDialect(rc) // read here: the stream can outlive the request
+	return h.startStream(begin, live, rc, provider, withOutputLimit(rc, req), func(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+		if translated {
+			return translatedStreamChatCompletion(ctx, provider, req)
+		}
+		return provider.StreamChatCompletion(ctx, req)
+	}, wait)
 }

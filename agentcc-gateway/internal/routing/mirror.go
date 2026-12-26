@@ -290,7 +290,7 @@ func (m *Mirror) ExecuteRuleAsyncWithSecrets(rule *MirrorRule, req *models.ChatC
 		defer cancel()
 
 		start := time.Now()
-		resp, err := provider.ChatCompletion(ctx, &mirrorReq)
+		resp, err := provider.ChatCompletion(ctx, models.WithoutAddedParts(&mirrorReq)) // it has no second call
 		elapsed := time.Since(start)
 
 		if err != nil {

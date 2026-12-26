@@ -356,7 +356,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute), servedModelFor(rc, rc.Response), rc.Provider)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get()), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic,
@@ -742,6 +742,15 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	// v5 keys cover the whole request; v4 and older ones only a list of fields.
 	fmt.Fprintf(h, "v5|%s|%d|%s|", scope, len(namespace), namespace)
 	h.Write(fields)
+	// The schema of a translated request can have been left out for the answer that
+	// is stored: a chat client with the same schema must not get that one.
+	if req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore) {
+		before, err := json.Marshal(req.FormatBefore)
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(h, "|translated=%s|", before)
+	}
 
 	extra := maps.Clone(req.Extra)
 	for _, name := range labelFields {
