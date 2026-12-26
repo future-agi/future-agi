@@ -417,7 +417,7 @@ func (e *responsesEvents) end() { e.giveAsks() }
 func (e *responsesEvents) read(data []byte) bool {
 	var ev struct {
 		Type      string          `json:"type"`
-		Place     *int            `json:"output_index"`
+		Place     json.RawMessage `json:"output_index"`
 		ItemID    string          `json:"item_id"`
 		Delta     json.RawMessage `json:"delta"`
 		Name      string          `json:"name"`
@@ -432,10 +432,7 @@ func (e *responsesEvents) read(data []byte) bool {
 	if json.Unmarshal(data, &ev) != nil {
 		return false
 	}
-	key := responsesItemKey{place: noPlace, id: ev.ItemID}
-	if ev.Place != nil && *ev.Place >= 0 {
-		key.place = *ev.Place
-	}
+	key := responsesItemKey{place: placeOf(ev.Place, noPlace), id: ev.ItemID}
 	switch ev.Type {
 	case "response.output_text.delta":
 		text := openai.ResponsesText(ev.Delta)
@@ -473,9 +470,9 @@ func (e *responsesEvents) read(data []byte) bool {
 			e.whole(key, models.ToolCall{Function: models.FunctionCall{Name: ev.Name, Arguments: arguments}})
 		}
 	case "response.shell_call_command.added", "response.shell_call_command.delta":
-		e.askPart(key, "commands", commandIndex(ev.CommandAt), openai.ResponsesText(ev.Command)+openai.ResponsesText(ev.Delta), false)
+		e.askPart(key, "commands", placeOf(ev.CommandAt, 0), openai.ResponsesText(ev.Command)+openai.ResponsesText(ev.Delta), false)
 	case "response.shell_call_command.done":
-		e.askPart(key, "commands", commandIndex(ev.CommandAt), openai.ResponsesText(ev.Command), true)
+		e.askPart(key, "commands", placeOf(ev.CommandAt, 0), openai.ResponsesText(ev.Command), true)
 	case "response.apply_patch_call_operation_diff.delta":
 		e.askPart(key, "diff", 0, openai.ResponsesText(ev.Delta), false)
 	case "response.apply_patch_call_operation_diff.done":
@@ -548,9 +545,9 @@ func (e *responsesEvents) remember(key responsesItemKey, call *responsesCall) {
 	if key.id == "" {
 		return
 	}
-	// Parts that name the id alone are read when one of the calls with it waits.
+	// Commands that name the id alone are read when one of the shells with it waits.
 	alone := responsesItemKey{place: noPlace, id: key.id}
-	if known := e.items[alone]; !call.providersShell || known == nil || known.ask == nil {
+	if known := e.items[alone]; !call.providersShell || known == nil || known.ask == nil || known.ask.PartsOf != "commands" {
 		e.items[alone] = call
 	}
 }
@@ -610,15 +607,20 @@ type askText struct {
 	done bool // an event had all of it
 }
 
-// commandIndex is the place of a command in its call. A server that writes it as a text
-// means the number.
-func commandIndex(raw json.RawMessage) int {
-	index, _ := strconv.Atoi(openai.ResponsesText(raw))
-	return index
+// placeOf is the place of an item, or of a command in its call. A server that writes it as
+// a text means the number.
+func placeOf(raw json.RawMessage, without int) int {
+	if place, err := strconv.Atoi(openai.ResponsesText(raw)); err == nil && place >= 0 {
+		return place
+	}
+	return without
 }
 
-// askOverhead is what a call or a part takes here beside its text.
-const askOverhead = 64
+// What an item and a part of one take here beside their texts, about.
+const (
+	itemOverhead = 350
+	partOverhead = 100
+)
 
 // keep takes the room of n more bytes. An answer that has none left is one that nobody
 // could read.
@@ -630,7 +632,7 @@ func (e *responsesEvents) keep(n int) {
 
 func (e *responsesEvents) wait(key responsesItemKey, call openai.ResponsesCall) {
 	ask := &responsesAsk{ResponsesCall: call, parts: map[int]*askText{},
-		size: askOverhead + len(call.ItemID) + len(call.ID) + len(call.Function.Name) + len(call.Function.Arguments)}
+		size: itemOverhead + len(call.ItemID) + len(call.ID) + len(call.Function.Name) + len(call.Function.Arguments)}
 	waiting := &responsesCall{name: call.Function.Name, ask: ask}
 	e.keep(ask.size)
 	if e.waiting++; e.calls+e.waiting > e.out.maxTools() {
@@ -646,13 +648,13 @@ func (e *responsesEvents) providersShell(key responsesItemKey) {
 		if known.providersShell {
 			return
 		}
-		// The item that was announced did not say whose it is. When it did, the client got
-		// both, and so do the rules.
-		if ask := e.settle(known); ask != nil && ask.Local {
+		// A shell that was announced did not say whose it is. When it did, or when it was
+		// another tool, the client got both, and so do the rules.
+		if ask := e.settle(known); ask != nil && (ask.Local || ask.PartsOf != "commands") {
 			e.start(0, ask.call())
 		}
 	}
-	e.keep(askOverhead + len(key.id))
+	e.keep(itemOverhead + len(key.id))
 	e.remember(key, &responsesCall{providersShell: true})
 }
 
@@ -689,7 +691,7 @@ func (e *responsesEvents) askPart(key responsesItemKey, field string, index int,
 	if part == nil {
 		part = &askText{}
 		ask.parts[index] = part
-		size += askOverhead
+		size += partOverhead
 	}
 	rest, more := strings.CutPrefix(text, part.String())
 	switch {
