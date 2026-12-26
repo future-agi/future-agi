@@ -79,7 +79,7 @@ func TestCacheMarksAreASetting(t *testing.T) {
 	const claude = "anthropic.claude-haiku-4-5-20251001-v1:0"
 	mark := []CacheMark{{End: true}}
 	inContent := json.RawMessage(`[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}]`)
-	picture := json.RawMessage(`[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]`)
+	picture := json.RawMessage(`[{"type":"image_url","image_url":{"url":"` + pngOf(t, 8, 8) + `"}}]`)
 	for name, tc := range map[string]struct {
 		route    ChatRoute
 		messages []Message
@@ -92,7 +92,7 @@ func TestCacheMarksAreASetting(t *testing.T) {
 		"none":                                {RouteBedrock, []Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}, AddsNothing},
 		"with a picture in a result":          {RouteBedrock, []Message{{Role: "tool", ToolCallID: "c", Content: picture, CacheMarks: mark}}, AddsPart},
 	} {
-		if got := AddsParts(tc.route, &ChatCompletionRequest{Model: claude, TranslatedFrom: "anthropic", Messages: tc.messages}); got != tc.want {
+		if got := AddsParts(tc.route, &ChatCompletionRequest{Model: claude, TranslatedFrom: "google", Messages: tc.messages}); got != tc.want {
 			t.Errorf("%s: %d, want %d", name, got, tc.want)
 		}
 	}
