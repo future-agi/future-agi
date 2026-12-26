@@ -146,7 +146,7 @@ func withInternationalPhones(text string, matches [][]int) [][]int {
 // internationalPhoneEnd is the end of the longest number that begins with the "+" at start
 // and ends with a whole group of digits before limit, or 0 when there is none.
 func internationalPhoneEnd(text string, start, limit int) (end int) {
-	if start > 0 && (isASCIIAlphaNum(text[start-1]) || text[start-1] == '_' || text[start-1] == '+') {
+	if start > 0 && (isASCIIAlphaNum(text[start-1]) || text[start-1] == '_') {
 		return 0 // 1e+34, a version's build number
 	}
 	var number [maxPhoneDigits + 1]byte
