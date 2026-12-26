@@ -151,8 +151,17 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 	for id, ov := range overrides {
 		existing, ok := models[id]
 		if !ok {
-			// New model from override.
-			existing = &ModelInfo{ID: id}
+			// New model from override: capabilities not stated in the override
+			// count as unstated (matching price-list rows), so a price-only
+			// override does not reject tools, vision, or json_schema output.
+			existing = &ModelInfo{
+				ID: id,
+				Capabilities: CapabilityFlags{
+					FunctionCallingUnstated: true,
+					VisionUnstated:          true,
+					ResponseSchemaUnstated:  true,
+				},
+			}
 			if rate := zero[id].readRate; ov.Pricing != nil && rate != nil {
 				existing.Pricing.CachedInputPerToken = *rate
 				existing.Pricing.cachedInputSet = true

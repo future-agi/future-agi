@@ -133,6 +133,87 @@ describe("Who is told about a deployment", () => {
       ).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("says beside what can be used why the rest cannot", async () => {
+    const { card } = await show({
+      targetKinds: [
+        WEBHOOK,
+        { ...off("slack"), reason: "not_connected" },
+        { ...off("email"), reason: "nobody_reachable" },
+      ],
+    });
+    expect(card.getByTestId("notification-not-offered")).toHaveTextContent(
+      /^Slack is not available: no Slack workspace is connected\. Email is not available: the server knows no email address of a member\.$/,
+    );
+  });
+
+  it("says nothing of the kind when all can be used, and whose addresses are listed", async () => {
+    const { card } = await show({ subscriptions: async () => [] });
+    expect(card.queryByTestId("notification-not-offered")).toBeNull();
+    await choose(card, "Send to", "Member email");
+    expect(
+      card.getByText(
+        "Only members whose email address the server knows are listed.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "nobody has a known address",
+      "email",
+      "nobody_reachable",
+      "Nobody gets these messages now. Email is not available: the server knows no email address of a member.",
+    ],
+    [
+      "the server sends no mail",
+      "email",
+      undefined,
+      "Nobody gets these messages now. Email is not available: the server sends no mail, or knows no email address of a member.",
+    ],
+    [
+      "Slack is not connected",
+      "slack",
+      "not_connected",
+      "Nobody gets these messages now. Slack is not available: no Slack workspace is connected.",
+    ],
+    ["only the channels did not come", "slack", "channels_not_listed", null],
+    ["it can be sent", "email", "ready", null],
+  ])(
+    "says at a rule that is there when its messages reach nobody: %s",
+    async (_, kind, reason, sentence) => {
+      const { card } = await show({
+        targetKinds: [WEBHOOK, SLACK, EMAIL].map((row) =>
+          row.kind === kind && reason !== "ready"
+            ? { ...off(kind), reason }
+            : row,
+        ),
+        rules: [
+          {
+            id: "notif-1",
+            events: ["failed"],
+            notificationSubscriptionId: "sub-1",
+          },
+          {
+            id: "notif-2",
+            kind: "slack",
+            events: ["failed"],
+            slackChannelId: "C1",
+          },
+          {
+            id: "notif-3",
+            kind: "email",
+            events: ["failed"],
+            memberAccountIds: ["acc-1"],
+          },
+        ],
+      });
+      const told = card
+        .queryAllByTestId(/^notification-not-told-/)
+        .map((row) => row.textContent);
+      expect(told).toEqual(sentence === null ? [] : [sentence]);
+    },
+  );
+
   it("starts with what can be used, and does not keep a target of another kind", async () => {
     const { api, card } = await show({ subscriptions: async () => [] });
     expect(card.getByRole("combobox", { name: "Send to" })).toHaveTextContent(
@@ -418,7 +499,7 @@ describe("Who is told about a deployment", () => {
       "nobody has a known address",
       "email",
       "nobody_reachable",
-      /^Nobody can be told yet\..* The server knows no email address of a member\./,
+      /^Nobody can be told yet\..* Email is not available: the server knows no email address of a member\./,
       /sends no mail/,
     ],
     [

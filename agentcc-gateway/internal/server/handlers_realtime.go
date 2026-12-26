@@ -283,7 +283,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		"input_tokens", usage.InputTokens,
 		"output_tokens", usage.OutputTokens,
 		"messages", usage.TotalMessages,
-		"close_reason", session.CloseReason,
+		"close_reason", session.Reason(),
 	)
 
 	rh.tracker.Release(orgID)

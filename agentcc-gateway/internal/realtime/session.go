@@ -85,16 +85,18 @@ func NewSession(id, requestID, orgID, model, provider string, clientConn, provid
 	}
 }
 
-// Close terminates the session. Safe to call from multiple goroutines.
+// Close terminates the session. Safe to call from multiple goroutines. The first reason
+// stays, and whoever calls after that finds it (Reason).
 func (s *Session) Close(reason string) {
-	if s.stopped.Swap(true) {
+	s.mu.Lock()
+	if s.stopped.Load() {
+		s.mu.Unlock()
 		return // already closed
 	}
-
-	s.mu.Lock()
 	now := time.Now()
 	s.ClosedAt = &now
 	s.CloseReason = reason
+	s.stopped.Store(true)
 	s.mu.Unlock()
 
 	close(s.stopCh)
@@ -115,6 +117,13 @@ func (s *Session) Close(reason string) {
 		s.ProviderConn.WriteControl(websocket.CloseMessage, closeMsg, deadline)
 		s.ProviderConn.Close()
 	}
+}
+
+// Reason is why the session was closed, "" while it is open.
+func (s *Session) Reason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.CloseReason
 }
 
 // IsClosed returns true if the session has been closed.
