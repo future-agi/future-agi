@@ -44,8 +44,8 @@ test(
         'click header select-all while Bookmarked is active, choose Actions -> Add to annotation queue, and confirm only the bookmarked trace is enqueued',
         'run a bulk export while Bookmarked is active, download the CSV, and open Export options and Manage schedules dialogs cleanly',
         'verify live bookmark controls render on phone width (390px)',
-        'open Annotation scores from the Evaluate menu and via the score-analytics route and verify the real score distribution',
-        'verify another account receives 403/404 for bookmark PATCH, score-analytics GET, and bulk export GET/POST without mutating the bookmark',
+        'open Annotation scores from the Evaluate menu, open the score from its row and verify the real score distribution; open the score-analytics route directly',
+        'verify another account receives 403/404 for bookmark PATCH, both score-analytics GETs, and bulk export GET/POST without mutating the bookmark',
       ],
       backendChecks: [
         'PATCH /tracer/trace/{id}/bookmark/ returns 200 and writes trace_overlay.bookmarked = true in Postgres',
@@ -54,7 +54,7 @@ test(
         'POST /tracer/bulk-exports/ carries filters.bookmarked = true and the exported CSV includes the bookmarked trace and excludes the unbookmarked trace',
         'the exported object is private: its download URL without the signature is refused with 403 by the object store',
         'GET /tracer/score-analytics/ returns 200 with distribution n=2 and mean=55',
-        'a second tenant receives 403/404 on bookmark PATCH, score-analytics GET, and bulk-exports GET/POST while trace_overlay remains unchanged',
+        'a second tenant receives 403/404 on bookmark PATCH, both score-analytics GETs, and bulk-exports GET/POST while trace_overlay remains unchanged',
       ],
       browserChecks: [
         'clicking the grid bookmark button updates aria-pressed to true without changing URL or opening the trace drawer and survives page reload',
@@ -312,19 +312,28 @@ test(
       await test.step('Annotation scores from the Evaluate menu shows the real scores', async () => {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: 'Evaluate' }).click();
+        await page.getByRole('menuitem', { name: /Annotation scores/ }).click();
+        await expect(page).toHaveURL(new RegExp(`/dashboard/observe/${pid}/score-analytics`));
+        // It opens on all scores; the one given here opens from its row.
+        const row = page.getByTestId('score-row');
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(`${suffix}-quality`);
+        await expect(row).toContainText('on average, 0 to 100');
         const sa = page.waitForResponse(
           (r) =>
             new URL(r.url()).pathname === '/tracer/score-analytics/' &&
-            new URL(r.url()).searchParams.has('label_id'),
+            new URL(r.url()).searchParams.get('label_id') === labelId,
         );
-        await page.getByRole('menuitem', { name: /Annotation scores/ }).click();
-        await expect(page).toHaveURL(new RegExp(`/dashboard/observe/${pid}/score-analytics`));
+        await row.click();
         const r = await sa;
         const j = await r.json();
         expect(r.status()).toBe(200);
         const dist = (j.result ?? j).distribution;
         expect(dist.n).toBe(2);
         expect(dist.mean).toBe(55);
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+          '55 on average on a scale of 0 to 100, from 2 scores',
+        );
         await expect(page.getByText('No scores in this project yet')).toHaveCount(0);
         await expect(page.getByText('Annotation scores could not be loaded')).toHaveCount(0);
         await expect(
@@ -349,6 +358,9 @@ test(
         const s = await other.api.request('get', '/tracer/score-analytics/', {
           params: { project_id: pid },
         });
+        const o = await other.api.request('get', '/tracer/score-analytics/overview/', {
+          params: { project_id: pid },
+        });
         const e = await other.api.request('get', `/tracer/bulk-exports/${jobId}/`);
         const l = await other.api.request('post', '/tracer/bulk-exports/', {
           data: {
@@ -358,7 +370,7 @@ test(
             format: 'csv',
           },
         });
-        for (const st of [b.status, s.status, e.status, l.status]) {
+        for (const st of [b.status, s.status, o.status, e.status, l.status]) {
           expect([403, 404]).toContain(st);
         }
         const rows = await probe.pg<{ bookmarked: boolean }>(
