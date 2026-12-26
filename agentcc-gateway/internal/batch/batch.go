@@ -512,10 +512,7 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				row.drop()
 				resp, metadata, err = p.handler(itemCtx, r)
 				if metadata[metaCreditHeld] == "" || !free.refused() {
-					// Hand the place to the next ready item of this batch right
-					// away, before marshaling/storing this item's result, so a
-					// competing batch cannot take the freed credit first.
-					free.release(metadata[metaCreditPaid] != "")
+					defer free.release(metadata[metaCreditPaid] != "")
 					break
 				}
 				row.wait()
