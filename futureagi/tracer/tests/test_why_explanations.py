@@ -1456,6 +1456,41 @@ def test_the_list_and_detail_show_the_snapshot_only_once_saved(
 
 
 @pytest.mark.django_db
+def test_the_detail_marks_which_changes_the_run_splits_traces_by(
+    auth_client, observe_project, licensed
+):
+    """Only a change that ramped up on spans is split by: a label removed
+    from a version and a speech model are marked so the page offers no
+    same-days check for them. The stored snapshot is not written to."""
+    version = str(uuid4())
+    ramp = [{"t": T0.isoformat(), "share": 0.5}]
+    found = [
+        {"id": f"prompt:{version}", "kind": "prompt", "ref": version, "ramp": ramp},
+        {"id": "prompt:label-7", "kind": "prompt", "ref": version, "ramp": None},
+        {
+            "id": "model:nova-3",
+            "kind": "model",
+            "ref": "deepgram/nova-3",
+            "ramp": ramp,
+            "diff": {"part": "stt"},
+        },
+    ]
+    saved = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={"verdict": {"headline": HEADLINE}, "events": found},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    response = auth_client.get(f"{EXPLANATIONS}{saved.id}/")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    served = response.json()["result"]["result"]["events"]
+    assert [event["splits_traces"] for event in served] == [True, False, False]
+    saved.refresh_from_db()
+    assert all("splits_traces" not in event for event in saved.result["events"])
+
+
+@pytest.mark.django_db
 def test_a_snapshot_saved_as_normal_with_nothing_measured_reads_as_no_data(
     auth_client, observe_project, licensed
 ):

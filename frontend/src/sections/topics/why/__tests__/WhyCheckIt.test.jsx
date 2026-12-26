@@ -187,6 +187,26 @@ describe("Check it", () => {
     );
     expect(screen.queryByTestId("why-check-it-result")).toBeNull();
   });
+
+  it("stays disabled for a change the run does not split traces by", () => {
+    const data = unchecked();
+    const result = {
+      ...data.result,
+      events: data.result.events.map((e) =>
+        e.id === MODEL_EVENT ? { ...e, splits_traces: false } : e,
+      ),
+    };
+    state.query = loaded({ ...data, result });
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+    );
+    const popover = screen.getByTestId("why-chip-popover");
+    const button = within(popover).getByRole("button", { name: "Check it" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(post).not.toHaveBeenCalled();
+  });
 });
 
 describe("checkItRequest", () => {
@@ -278,6 +298,30 @@ describe("checkItRequest", () => {
     expect(checkItRequest(filtered, event())).toBeNull();
     expect(checkItRequest(base, { ...event(), kind: "kb" })).toBeNull();
     expect(checkItRequest(base, null)).toBeNull();
+  });
+
+  it("runs nothing for a change the run does not split traces by", () => {
+    const base = explanation();
+    // A label removed from a version (no ramp) and a speech model: the
+    // server marks neither as one the run splits traces by.
+    const removal = {
+      ...event(),
+      kind: "prompt",
+      id: "prompt:label-7",
+      ref: "3f1c9a52-0000-4000-8000-000000000024",
+      ramp: null,
+      splits_traces: false,
+    };
+    const speech = {
+      ...event(),
+      diff: { part: "stt" },
+      splits_traces: false,
+    };
+    expect(checkItRequest(base, removal)).toBeNull();
+    expect(checkItRequest(base, speech)).toBeNull();
+    // Without the server's mark nothing is assumed either.
+    const unmarked = { ...event(), splits_traces: undefined };
+    expect(checkItRequest(base, unmarked)).toBeNull();
   });
 
   it("words the answer, or says no day had both", () => {

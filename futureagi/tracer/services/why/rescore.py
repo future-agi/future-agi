@@ -80,6 +80,7 @@ SAMPLE_LIMIT = "sample_limit"
 JEV_KEY_MISSING = "jev_key_missing"
 UNPRICED = "unpriced_evaluator"
 TOO_LARGE = "instant_eval_too_large"
+ALREADY_RESCORED = "already_rescored"
 MESSAGES = {
     EMPTY_SAMPLE: "There are no eligible scored rows in this window.",
     SAMPLE_LIMIT: "Choose a shorter window to sample these rows.",
@@ -99,6 +100,7 @@ MESSAGES = {
     SAME_VERSION: "Choose two different versions.",
     PIN_UNAVAILABLE: "This eval can't run a chosen version.",
     UNIT_NOT_SUPPORTED: "This eval's rows can't be re-scored.",
+    ALREADY_RESCORED: "This change already has a re-score running or finished.",
 }
 START_ERROR = "The re-score couldn't start. Try again."
 
@@ -219,6 +221,15 @@ def _unit(config, explanation, run) -> str:
     if len(targets) != 1 or unit not in RESCORE_ROW_COLUMNS:
         raise Refused(UNIT_NOT_SUPPORTED)
     return unit
+
+
+def check_startable(explanation: WhyExplanation) -> None:
+    """Refuse when the explanation already has a re-score running or
+    finished."""
+    from tracer.services.why import rescore_results
+
+    if not rescore_results.allowed(rescore_results.latest(explanation)):
+        raise Refused(ALREADY_RESCORED)
 
 
 def versions_for(explanation: WhyExplanation) -> tuple[str, str]:
@@ -523,6 +534,7 @@ def start(
         # Two starts at once both passed a count; the organization's row lock
         # serializes them, as it does Instant eval's own starts.
         Organization.objects.select_for_update(no_key=True).filter(id=org.id).first()
+        check_startable(explanation)
         active = _active_runs(org)
         if len(active) >= max_active():
             raise Busy(active)

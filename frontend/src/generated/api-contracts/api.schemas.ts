@@ -93783,6 +93783,7 @@ export interface WhyExplanationDetailApi {
   change_context?: WhyExplanationDetailApiChangeContextItem[];
   prompt_restore?: WhyPromptRestoreApi;
   rescore?: WhyExplanationDetailApiRescore;
+  rescore_allowed?: boolean;
 }
 
 export interface WhyExplanationDetailResponseApi {

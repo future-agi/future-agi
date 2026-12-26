@@ -414921,6 +414921,10 @@
                     "title": "Rescore",
                     "type": "object",
                     "x-nullable": true
+                },
+                "rescore_allowed": {
+                    "title": "Rescore allowed",
+                    "type": "boolean"
                 }
             }
         },

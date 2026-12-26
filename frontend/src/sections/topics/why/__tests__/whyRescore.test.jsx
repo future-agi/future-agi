@@ -158,6 +158,19 @@ describe("The re-score's offer and request", () => {
     expect(rescoreOffer({ ...measured(), status: "running" })).toBeNull();
   });
 
+  it("offers no new re-score while the server refuses one", () => {
+    // A re-score is running or finished: the server says no new one may
+    // start, so the menu does not offer it.
+    expect(rescoreOffer(measured({ rescore_allowed: false }))).toBeNull();
+    expect(rescoreOffer(measured({ rescore_allowed: true }))).toEqual({
+      label: "Re-score with v4",
+      newLabel: "Tone v4",
+    });
+    // A finished re-score still gets its toggle.
+    const done = measured({ rescore: RESCORE, rescore_allowed: false });
+    expect(rescoreToggle(done)).toMatchObject({ label: "Re-score with v4" });
+  });
+
   it("turns the item into a toggle back to the original scores once a re-score finished", () => {
     // None while no re-score is saved, or while it runs: the item offers
     // the re-score itself.
