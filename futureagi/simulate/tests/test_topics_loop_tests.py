@@ -99,6 +99,20 @@ def _sent(environment, project, topic, statuses, *, sources=None, repeats=()):
     return made
 
 
+def _unsaved(monkeypatch, made, position):
+    """The case at ``position`` is added to the suite, which nobody saved."""
+    made.cases.filter(position=position).update(scenario_key="not-saved-yet")
+    keys = (KEYS[0], "not-saved-yet")
+    suite = SimpleNamespace(
+        documents={"scenarios": [{"scenario_key": key} for key in keys]}
+    )
+    monkeypatch.setattr(
+        drafts,
+        "fresh_draft",
+        lambda environment, piece: suite if piece == "suite" else None,
+    )
+
+
 def _sorted_into(topic, session_id, outcome=FactOutcome.UNRESOLVED):
     """A reading of the session that puts it in the topic."""
     fact = TopicSessionFact.objects.create(
@@ -161,25 +175,18 @@ class TestTopicTests:
         saved suite, so it is no test before."""
         refunds = _topic(project)
         made = _sent(environment, project, refunds, [Status.ADDED, Status.ADDED])
-        made.cases.filter(position=1).update(scenario_key="not-saved-yet")
-        unsaved = SimpleNamespace(
-            documents={
-                "scenarios": [
-                    {"scenario_key": KEYS[0]},
-                    {"scenario_key": "not-saved-yet"},
-                ]
-            }
-        )
-        monkeypatch.setattr(
-            drafts,
-            "fresh_draft",
-            lambda environment, piece: unsaved if piece == "suite" else None,
-        )
+        _unsaved(monkeypatch, made, 1)
+        # Another topic that shares both of them.
+        billing = _topic(project, "Billing", lens="short")
+        for source_id in made.cases.values_list("source_id", flat=True):
+            _sorted_into(billing, source_id)
 
         [found] = loop.loop_of(project, refunds.id)["tests"]
-
         assert (found["added"], found["to_save"]) == (1, 1)
         assert len(found["held_ids"]) == 2
+
+        [shared] = loop.loop_of(project, billing.id)["shared"]
+        assert (len(shared["session_ids"]), shared["tests"]) == (2, 1)
 
     def test_a_session_already_a_test_there_counts_as_one(self, environment, project):
         # Added from Observe, or from another topic, before this one sent it.
