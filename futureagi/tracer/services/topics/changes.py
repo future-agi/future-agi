@@ -641,6 +641,7 @@ def cards(
     unit_ids,
     filters: list[dict],
     _stamp: str | None = None,
+    _before_of: Callable[[], int] | None = None,
 ) -> dict:
     """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
 
@@ -654,7 +655,9 @@ def cards(
 
     ``_stamp`` is the lens's ``analytics.data_stamp`` when the caller has
     read it for the rows it shows these cards beside (All projects): the
-    cards are then of the same grouped reads, though reads land meanwhile."""
+    cards are then of the same grouped reads, though reads land meanwhile.
+    ``_before_of`` gives the units of the compare window, where that caller
+    reads them too (``analytics.topic_rows``)."""
     # The cards test their changes with scipy: imported beside these reads.
     stats.warm()
     measure_id = measures.parse_id(measure_id)
@@ -701,6 +704,7 @@ def cards(
             filters=filters,
             why_rows=why_rows,
             stamp=stamp,
+            before_of=_before_of,
         )
         made = freshness.entry(result=result, why_rows=why_rows)
         built.append(made)
@@ -865,10 +869,12 @@ def _cards_body(
     filters: list[dict],
     why_rows: list[dict],
     stamp: str | None = None,
+    before_of: Callable[[], int] | None = None,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
     lookup reads, so a copy can look their links up again. ``stamp`` shares
-    the grouped reads with the Topics list (``analytics.shared_read``)."""
+    the grouped reads with the Topics list (``analytics.shared_read``);
+    ``before_of`` is ``cards``' own."""
     from tracer.models.topics import Topic, TopicConfig
     from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
 
@@ -917,6 +923,7 @@ def _cards_body(
         # window, as the Topics list reads them.
         "base_rates": analytics.window_signal_rates(totals, lens),
         "lean": True,
+        "before_of": before_of,
     }
     rows = analytics.topic_rows(
         project,

@@ -1008,6 +1008,7 @@ def _topic_reads(
     mods,
     want_context=None,
     totals_of=None,
+    before_of=None,
 ) -> tuple[dict, Callable]:
     """The row's Topics reads (What users want, Where it falls short and the
     hero card) as calls to run beside its counts, and the card's call. The
@@ -1016,7 +1017,9 @@ def _topic_reads(
     card read for filters whose units Topics never read is dropped once the
     counts say so. ``want_context`` is What users want's (``_lens_context``)
     when read already; ``totals_of`` (``_totals_of``) gives both lists the
-    window's units. Both lists, and the card's own list, are read without
+    window's units, and ``before_of`` them and the card the compare window's:
+    each would else pass over those the filters keep once more. Both lists,
+    and the card's own list, are read without
     the users and the daily series (``_context["lean"]``): neither the row
     nor the card shows them, and the users are a pass over every unit of
     the window (the 14 days' series the card and the sparklines draw is
@@ -1033,6 +1036,9 @@ def _topic_reads(
         narrowed["prev_unit_ids"] = previous_ids
     shared = _accepts(rows_of, "_context")
 
+    def units_before() -> int:
+        return int(before_of()["matched"])
+
     def rows(lens: str) -> Callable:
         def read() -> list:
             kwargs = dict(narrowed)
@@ -1044,6 +1050,8 @@ def _topic_reads(
                 )
                 if totals_of is not None:
                     context["matched_of"] = lambda: totals_of()["matched"]
+                if before_of is not None:
+                    context["before_of"] = units_before
                 context["lean"] = True
                 kwargs["_context"] = context
             return list(
@@ -1068,6 +1076,8 @@ def _topic_reads(
     same: dict[str, Any] = {}
     if want_context is not None and _accepts(cards_of, "_stamp"):
         same["_stamp"] = want_context.get("stamp")
+    if before_of is not None and _accepts(cards_of, "_before_of"):
+        same["_before_of"] = units_before
 
     def card():
         with freshness.fresh():
@@ -1215,6 +1225,7 @@ def _live_row(
             mods=mods,
             want_context=want_context,
             totals_of=totals_of,
+            before_of=before_of,
         )
         series = _series_ahead(mods, project, unit, filters, window, stamp, spans)
     # The longest first: a reader short of threads starts on the card.

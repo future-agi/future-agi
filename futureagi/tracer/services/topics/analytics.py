@@ -2343,10 +2343,15 @@ def topic_rows(
 
     def read_before() -> int:
         """How many units the compare window held in all, in a topic or not:
-        under the list's own filters, on a topic's page too. Not read for a
-        caller that leaves the window's own out (``matched`` 0)."""
+        under the list's own filters, on a topic's page too. A caller that
+        reads that window's units anyway says how (``before_of``): filtered,
+        the hour counts cannot, and it is a pass over them of its own. Not
+        read for one that leaves the window's own out (``matched`` 0)."""
         if prior is None or (_context or {}).get("matched") == 0:
             return 0
+        before_of = (_context or {}).get("before_of")
+        if before_of is not None:
+            return int(before_of())
         every = (_context or {}).get("list_unit_ids", prior_ids)
         counts = _prior_counts(project, lens, _unit(config), prior, every, stamp)
         return int(counts.get("_units") or 0)

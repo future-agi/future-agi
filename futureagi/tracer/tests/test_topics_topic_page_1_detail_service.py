@@ -34,6 +34,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tracer.models.monitor import UserAlertMonitor
@@ -2238,6 +2240,66 @@ def test_a_filtered_pages_row_is_set_against_the_week_before(
         row["measure"]["previous"], abs=1e-3
     )
     assert strip["sessions"]["previous"] == 40
+
+
+@pytest.mark.parametrize("measure", ["resolution_rate", "cost_per_session"])
+def test_a_filtered_page_counts_the_week_before_in_the_pass_over_the_week(
+    observe_project, config, monkeypatch, measure
+):
+    """What the topic's growth is set against: the filter's units of the week
+    before were a pass of their own, as long as the one over the week's."""
+    from tracer.services.topics import analytics, scope
+
+    page, refunds, ids, _ = _filtered_page(observe_project, monkeypatch)
+    ctx = topic_detail._Context(
+        observe_project,
+        refunds,
+        window=window(),
+        compare="prev7",
+        measure_id=measure,
+        unit_ids=scope.UnitIds(ids),
+    )
+    by_itself = topic_detail._summary(ctx.scope_now, [measure], scope=True)
+    before = analytics.unit_counts(observe_project, ctx.unit, ctx.prev_window, ids)
+
+    with CaptureQueriesContext(connection) as asked:
+        found = ctx._filtered_scope()
+
+    assert len(asked) == 1
+    assert found == {**by_itself, "before": before["_units"]}
+    assert (found["n"], found["before"]) == (67 + 41, 40)
+
+    # The page says what it did with a pass for each, and makes no second one.
+    whole = page(pick=True)
+    with monkeypatch.context() as apart:
+        apart.setattr(topic_detail._Context, "_filtered_scope", lambda self: None)
+        assert page(pick=True) == whole
+    monkeypatch.setattr(analytics, "_prior_counts", None)
+    assert page(pick=True) == whole
+
+
+def test_a_compare_that_reaches_into_the_window_is_counted_by_itself(
+    observe_project, config, monkeypatch
+):
+    """The days before a release can be days of the window too: a unit of
+    both is in both counts."""
+    from tracer.services.topics import analytics, scope
+
+    _, refunds, ids, _ = _filtered_page(observe_project, monkeypatch)
+    ctx = topic_detail._Context(
+        observe_project,
+        refunds,
+        window=window(),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=scope.UnitIds(ids),
+    )
+    start, end = ctx.window
+    ctx.prev_window = (start - timedelta(days=3), end)
+    assert ctx._filtered_scope() is None
+    assert "before" not in ctx.summary_scope
+    both = analytics.unit_counts(observe_project, ctx.unit, ctx.prev_window, ids)
+    assert ctx.n_scope == 108 and ctx.n_before == both["_units"] == 148
 
 
 def test_the_lens_own_other_topic_keeps_the_filters_units(

@@ -291,6 +291,25 @@ def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeyp
     assert first["tooltip"].endswith(", where a fix can be tested.")
 
 
+def test_cards_beside_a_row_take_the_week_befores_count_from_it(
+    observe_project, monkeypatch
+):
+    """All projects reads the units of the week before for its row. Its card,
+    which sets a topic's growth against them, does not count them again."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    login = topic(observe_project, "Login")
+    for owner, now, before in ((refunds, 90, 40), (login, 100, 100)):
+        many(observe_project, owner, now, now // 2)
+        many(observe_project, owner, before, before, started_at=LAST_WEEK)
+    counted = cards(observe_project)
+    assert counted["cards"]
+
+    cache.clear()
+    monkeypatch.setattr(changes.analytics, "_prior_counts", None)
+    assert cards(observe_project, _before_of=lambda: 140) == counted
+
+
 def test_a_short_window_still_names_the_release_its_chart_shows(
     observe_project, monkeypatch
 ):
