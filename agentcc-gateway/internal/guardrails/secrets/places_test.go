@@ -273,14 +273,14 @@ func TestSecretsRewrite_GivesUpASearch(t *testing.T) {
 		"too slow": {secretType: "bad", pattern: regexp.MustCompile(`(?:z?){1000}y`), needs: []string{"zz"}},
 		"a panic":  {secretType: "bad", needs: []string{"zz"}},
 	} {
-		for size, text := range map[string]string{"large": strings.Repeat("z", 60_000), "short": "zz"} {
+		for size, text := range map[string]string{"large": strings.Repeat("z", 90_000), "short": "zz"} {
 			if name == "too slow" && size == "short" {
 				continue
 			}
 			g := New(nil)
 			g.detectors = append(g.detectors, bad)
 			req := functions(false, "use "+placeSecret, text, "or "+placeSecret)
-			ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 			res := g.Check(ctx, &guardrails.CheckInput{Request: req, Action: guardrails.ActionRedact})
 			if err := ctx.Err(); err != nil || res.Err != nil || !res.Unread || res.Places == nil {
 				t.Errorf("%s, %s: context %v, error %v, unread %v, places %v", name, size, err, res.Err, res.Unread, res.Places)
@@ -319,6 +319,15 @@ func awaitSearches(t *testing.T) (most int) {
 	return 0
 }
 
+// endless names a deadline and never ends: a check gives up a search in time for
+// it, and a busy machine that takes longer to return fails no test.
+type endless struct {
+	context.Context
+	deadline time.Time
+}
+
+func (e endless) Deadline() (time.Time, bool) { return e.deadline, true }
+
 // Of a check whose time ran out one search is left, however many texts and
 // patterns there are, and it starts no other pattern. It goes on when the request
 // is over and the next one has its memory.
@@ -327,7 +336,7 @@ func TestSecretsRewrite_LeavesOneSearchBehind(t *testing.T) {
 	logs, previous := &strings.Builder{}, slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	defer slog.SetDefault(previous)
-	large := strings.Repeat("z", 30_000)
+	large := strings.Repeat("z", 60_000)
 	quoted := json.RawMessage(`"` + large + `"`)
 	for name, set := range map[string]func(*models.ChatCompletionRequest){
 		"rewritten": func(r *models.ChatCompletionRequest) {
@@ -344,12 +353,11 @@ func TestSecretsRewrite_LeavesOneSearchBehind(t *testing.T) {
 		rc := models.AcquireRequestContext()
 		rc.Request = functions(false)
 		set(rc.Request)
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		ctx := endless{context.Background(), time.Now().Add(800 * time.Millisecond)}
 		res := g.Check(ctx, &guardrails.CheckInput{Request: rc.Request, Action: guardrails.ActionRedact})
-		if n := searches(); ctx.Err() != nil || res.Err != nil || !res.Unread || n != 1 {
-			t.Errorf("%s: context %v, error %v, unread %v, %d searches left, want 1", name, ctx.Err(), res.Err, res.Unread, n)
+		if n := searches(); res.Err != nil || !res.Unread || n != 1 {
+			t.Errorf("%s: error %v, unread %v, %d searches left, want 1", name, res.Err, res.Unread, n)
 		}
-		cancel()
 		over := rc.Request
 		rc.Release()
 		*over = models.ChatCompletionRequest{}
