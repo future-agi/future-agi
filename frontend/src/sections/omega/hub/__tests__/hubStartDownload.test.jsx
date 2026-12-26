@@ -54,7 +54,7 @@ function open(start, parts = []) {
 }
 const STEPS = [
   "mkdir first-agent && tar -xzf first-agent-1.0.0.tar.gz -C first-agent --strip-components=1 && cd first-agent",
-  `npm install --no-package-lock "${CORE}"`,
+  `npm install --ignore-scripts --no-package-lock "${CORE}"`,
   "node main.mjs",
 ];
 
@@ -116,7 +116,7 @@ describe("the lines", () => {
   it("leave the install out when nothing is imported", () => {
     expect(startSteps("a", "1.0.0", { ...START, packages: [] }).split("\n")).toHaveLength(2);
     expect(startSteps("a", "1.0.0", { ...START, packages: [CORE, "tsx"] })).toContain(
-      `npm install --no-package-lock "${CORE}" tsx`,
+      `npm install --ignore-scripts --no-package-lock "${CORE}" tsx`,
     );
     expect(startSteps("a", "1.0.0", { ...START, chromium: true }).split("\n")[2]).toBe(
       "npx playwright install chromium &&",

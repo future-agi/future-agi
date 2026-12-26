@@ -119,6 +119,7 @@ import {
   resolvePlanIntervalQuote,
   securityPackFeatureLabels,
 } from "./pricingV2Catalog";
+import SingleSignOnNotice from "./SingleSignOnNotice";
 import YearlyChangeDialog from "./YearlyChangeDialog";
 import { yearlyChangeOffer } from "./yearlyChange";
 
@@ -3162,6 +3163,8 @@ export default function PricingPage() {
               </Typography>
             </Box>
           )}
+          {addonDialog.action === "remove" &&
+            addonDialog.plan === "security_pack" && <SingleSignOnNotice />}
           {addonDialog.action === "add" &&
             addonDialog.plan === "security_pack" && (
               <Typography
