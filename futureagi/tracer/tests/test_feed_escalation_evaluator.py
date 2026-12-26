@@ -613,3 +613,35 @@ def test_evaluation_reads_and_writes_run_under_transaction_limits(
     assert tick(cluster) in {"evaluated", "error"}
     # The occurrence count read, then the locked write.
     assert applied == [(9_000, 750), (4_000, 750)]
+
+
+def _skewed_finding(cluster, scan, recorded_at):
+    from tracer.models.trace_scan import TraceScanIssue
+
+    finding = add_scan_finding(cluster, scan, T + timedelta(days=1))
+    TraceScanIssue.no_workspace_objects.filter(pk=finding.pk).update(
+        created_at=recorded_at
+    )
+
+
+def test_future_occurrence_does_not_block_escalation(legacy_issue):
+    cluster, scan = legacy_issue
+    for _ in range(19):
+        add_scan_finding(cluster, scan, T - timedelta(minutes=20))
+    _skewed_finding(cluster, scan, T - timedelta(minutes=15))
+    request_evaluation(cluster.pk, now=T + timedelta(minutes=10))
+    for minute in (0, 5, 10, 15):
+        tick(cluster, minute)
+        assert cluster.escalation_state.get("evaluation_error") is None
+    assert cluster.status == "escalating"
+    assert cluster.escalation_state["reason"]["current_count"] == 20
+
+
+def test_future_occurrence_received_after_the_boundary_is_scheduled(legacy_issue):
+    cluster, scan = legacy_issue
+    _skewed_finding(cluster, scan, T + timedelta(minutes=5))
+    tick(cluster)
+    assert cluster.escalation_state.get("evaluation_error") is None
+    assert cluster.escalation_next_evaluation_at == T + timedelta(minutes=20)
+    tick(cluster, 10)
+    assert cluster.escalation_state["reason"]["current_count"] == 1

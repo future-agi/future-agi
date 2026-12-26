@@ -2,10 +2,15 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Typography } from "@mui/material";
 
-export function escalationReasonText(issue) {
-  if (issue.status_origin === "manual") return "Set by a user";
+const ESCALATION_ERROR_TEXT = {
+  evidence_unavailable:
+    "The latest automatic check could not count this issue's occurrences; it will retry.",
+  calculation_failed: "The latest automatic check failed; it will retry.",
+};
+
+function escalationSummary(issue) {
   const evidence = issue.escalation;
-  if (issue.status_origin !== "system" || !evidence) return "";
+  if (!evidence) return "";
   const units =
     evidence.unit === "failed_evaluations" ? "failed evaluations" : "findings";
   const number = (value) =>
@@ -18,6 +23,17 @@ export function escalationReasonText(issue) {
   return issue.status === "escalating"
     ? `${summary} Growth confirmed for ${evidence.entry_confirmation_minutes} minutes.`
     : summary;
+}
+
+export function escalationReasonText(issue) {
+  if (issue.status_origin === "manual") return "Set by a user";
+  if (issue.status_origin !== "system") return "";
+  return [
+    escalationSummary(issue),
+    ESCALATION_ERROR_TEXT[issue.escalation_error],
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export default function EscalationReason({ issue, inline = false }) {
