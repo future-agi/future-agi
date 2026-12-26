@@ -1,7 +1,6 @@
 package pii
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -46,6 +45,30 @@ func withInternationalPhones(text string, matches [][]int) [][]int {
 // ones in use have 9, and a shorter one looks like an amount: "+34 612 345".
 const minPhoneDigits, maxPhoneDigits = 9, 15
 
+// shortNumbers are the country codes of three digits whose numbers have six: the Faroe
+// Islands, Greenland, Andorra, Saint Pierre, Suriname, Australia's outer territories,
+// Wallis and Futuna, and New Caledonia.
+var shortNumbers = []string{"298", "299", "376", "508", "597", "672", "681", "687"}
+
+// readsAsAmount reports whether number, which begins with "+", is one that a text means as
+// an amount or a change: millions, or nine digits written as other numbers are, whole or
+// in groups of three, unless they are those of a country with such short numbers.
+func readsAsAmount(number string, digits int) bool {
+	zeros, group, groups := 0, 0, true
+	for _, r := range number[1:] {
+		if r < '0' || r > '9' {
+			groups, group = groups && group%3 == 0, 0
+			continue
+		}
+		if group++; r == '0' {
+			zeros++
+		} else {
+			zeros = 0
+		}
+	}
+	return zeros >= 6 || digits == minPhoneDigits && groups && !slices.Contains(shortNumbers, number[1:4])
+}
+
 // internationalPhoneEnd is the end of the number that begins with the "+" at start, or 0
 // when there is none: the longest one that a whole group of digits ends.
 func internationalPhoneEnd(text string, start int) (end int) {
@@ -68,7 +91,7 @@ func internationalPhoneEnd(text string, start int) (end int) {
 			atEnd := i == len(text) || !isASCIIAlphaNum(text[i]) && text[i] != '_'
 			// The numbers of country code 1 have 11 digits. A shorter one in a list of
 			// changes ("+1761580000") is a time.
-			if atEnd && digits >= minPhoneDigits && (country != '1' || digits == 11) {
+			if atEnd && digits >= minPhoneDigits && (country != '1' || digits == 11) && !readsAsAmount(text[start:i], digits) {
 				end = i
 			}
 			continue
@@ -91,44 +114,75 @@ func phoneSeparator(text string) int {
 	return 0
 }
 
-// spacedIBAN is an IBAN as it is printed, in groups of four, and what can stand behind it.
-var spacedIBAN = regexp.MustCompile(`\b[A-Z]{2}\d{2}(?:[ \x{00A0}\x{202F}-][A-Z0-9]{4}){2,7}(?:[ \x{00A0}\x{202F}-][A-Z0-9]{1,3})?`)
-
-// spacedIBANs are the IBANs in text that are written in groups. Words and numbers can look
-// like one, so its check digits must be right.
+// spacedIBANs are the IBANs in text as they are printed, in groups of four. Words and
+// numbers can look like one, so its check digits must be right. In a longer row of groups
+// it can begin and end with each of them.
 func spacedIBANs(text string) (matches [][]int) {
-	for _, m := range spacedIBAN.FindAllStringIndex(text, -1) {
-		for end := m[1]; end > m[0]; end = m[0] + strings.LastIndexFunc(text[m[0]:end], isIBANSeparator) {
-			if (end == len(text) || !isASCIIAlphaNum(text[end])) && ibanChecks(text[m[0]:end]) {
-				matches = append(matches, []int{m[0], end})
-				break
-			}
+	for i := 0; i+4 < len(text); {
+		if !isUpper(text[i]) || !isUpper(text[i+1]) || !isDigit(text[i+2]) || !isDigit(text[i+3]) || i > 0 && (isASCIIAlphaNum(text[i-1]) || text[i-1] == '_') {
+			i++
+			continue
+		}
+		if end := spacedIBANEnd(text, i); end > 0 {
+			matches = append(matches, []int{i, end})
+			i = end
+		} else {
+			i += 4 // the next group
 		}
 	}
 	return matches
 }
 
-func isIBANSeparator(r rune) bool { return r == ' ' || r == '-' || r == '\u00a0' || r == '\u202f' }
+// An IBAN has 15 (Norway's) to 34 characters.
+const minIBAN, maxIBAN = 15, 34
 
-// ibanChecks reports whether the check digits of iban are right (ISO 13616): with the
-// first four characters at the end and A to Z as 10 to 35, the number is 1 modulo 97.
-func ibanChecks(iban string) bool {
-	var characters []byte
-	for _, r := range iban {
-		if !isIBANSeparator(r) {
-			characters = append(characters, byte(r))
+// spacedIBANEnd is the end of the longest IBAN that begins at start, with its country and
+// its check digits, or 0 when there is none. The check digits are right (ISO 13616) when
+// the number of the characters after them, and then of these first four, with A to Z as
+// 10 to 35, is 1 modulo 97.
+func spacedIBANEnd(text string, start int) (end int) {
+	rest, characters := 0, 4
+	for i := start + 4; characters < maxIBAN; {
+		i += ibanSeparator(text[i:])
+		group := i
+		for ; i < len(text) && i < group+4 && (isUpper(text[i]) || isDigit(text[i])); i++ {
+			rest = ibanRest(rest, text[i])
+		}
+		characters += i - group
+		if i == group || i < len(text) && isASCIIAlphaNum(text[i]) {
+			break
+		}
+		if characters >= minIBAN && characters <= maxIBAN {
+			whole := rest
+			for _, c := range []byte(text[start : start+4]) {
+				whole = ibanRest(whole, c)
+			}
+			if whole == 1 {
+				end = i
+			}
+		}
+		if i < group+4 {
+			break // only the last group is shorter
 		}
 	}
-	if len(characters) < 15 { // Norway's have 15
-		return false
-	}
-	rest := 0
-	for _, c := range append(characters[4:len(characters):len(characters)], characters[:4]...) {
-		if c >= 'A' {
-			rest = (rest*100 + int(c-'A') + 10) % 97
-		} else {
-			rest = (rest*10 + int(c-'0')) % 97
-		}
-	}
-	return rest == 1
+	return end
 }
+
+func ibanRest(rest int, c byte) int {
+	if isUpper(c) {
+		return (rest*100 + int(c-'A') + 10) % 97
+	}
+	return (rest*10 + int(c-'0')) % 97
+}
+
+// ibanSeparator is the length of the separator that text begins with, or 0.
+func ibanSeparator(text string) int {
+	switch r, size := utf8.DecodeRuneInString(text); r {
+	case ' ', '-', '\u00a0', '\u202f':
+		return size
+	}
+	return 0
+}
+
+func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }

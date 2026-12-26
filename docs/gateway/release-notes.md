@@ -1518,9 +1518,10 @@ the text of `error.message`. **What to do:** match `upstream_status` instead.
 - The check found phone numbers in the forms of the US only. It finds every number that
   starts with `+` and a country code now, in any grouping: `+34 612 345 678`,
   `+44 (0)20 7946 0958`, `+4915123456789`. Without the `+`, a number of another country
-  looks like any other number and is not found. The page says so.
+  looks like any other number and is not found. The page says so. Nor is a number that reads
+  as an amount or a change: `+250 000 000`, `+123 456 789`.
 - It found an IBAN only when it was written without spaces. One in groups of four is found
-  too, when its check digits are right.
+  too, when its check digits are right, also inside a longer row of groups.
 
 Proof: `TestNumbersOfOtherCountries`.
 
