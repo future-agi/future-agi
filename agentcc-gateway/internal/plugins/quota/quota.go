@@ -83,22 +83,30 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	return credits.Val() != "" || total.Val() != "", nil
 }
 
-// readPauses runs pipe and fails when one of the pauses in it was not read, and
-// whenever the connection broke. Exec returns the first error only: redis.Nil for a
-// missing key, or what the Redis answered to another command, such as a place that it
-// may not keep. Neither says that a pause was read.
+// readPauses runs pipe and fails when one of the pauses in it was not read. Another
+// command of pipe may fail, such as a place that this Redis may not keep. Exec
+// returns the first error only: redis.Nil for a missing key, what the Redis answered
+// to one command, or why it sent none. A refused login is such an answer too, and
+// then no command has an error of its own.
 func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.StringCmd) error {
 	_, err := pipe.Exec(ctx)
-	var answered redis.Error
-	if errors.As(err, &answered) {
+	if err == redis.Nil {
 		err = nil
 	}
+	var answer redis.Error
+	if err != nil && !errors.As(err, &answer) {
+		return err
+	}
 	for _, pause := range pauses {
-		if err == nil && pause.Err() != redis.Nil {
-			err = pause.Err()
+		switch {
+		case pause.Err() == redis.Nil: // there is none
+		case pause.Err() != nil:
+			return pause.Err()
+		case pause.Val() == "" && err != nil: // it was not asked for
+			return err
 		}
 	}
-	return err
+	return nil
 }
 
 // Priority 33: after auth (20), whose org it reads, and RBAC (30); before the

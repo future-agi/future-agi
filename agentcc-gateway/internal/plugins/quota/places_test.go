@@ -563,6 +563,42 @@ func TestPlaces_WhatGoesWrongWithAPlaceHidesNoPause(t *testing.T) {
 	}
 }
 
+// unanswered fails a whole step as go-redis does when the login is refused: no command
+// was sent, and none has an error of its own.
+type unanswered struct{ err error }
+
+func (unanswered) DialHook(next redis.DialHook) redis.DialHook          { return next }
+func (unanswered) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+func (u unanswered) ProcessPipelineHook(redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(context.Context, []redis.Cmder) error { return u.err }
+}
+
+func TestQuotaPlugin_APauseThatWasNotAskedForIsNoPermission(t *testing.T) {
+	for _, err := range []error{
+		replyError("WRONGPASS invalid username-password pair or user is disabled."),
+		replyError("NOAUTH Authentication required."),
+		replyError("LOADING Redis is loading the dataset in memory"),
+		errors.New("connection reset"),
+	} {
+		rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+		rdb.AddHook(unanswered{err})
+		t.Cleanup(func() { _ = rdb.Close() })
+		for _, takesPlaces := range []bool{false, true} {
+			p := New(rdb, true)
+			if takesPlaces {
+				p.places = &places{rdb: rdb}
+			}
+			rc := &models.RequestContext{RequestID: "r", Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}}
+			if res := p.ProcessRequest(context.Background(), rc); res.Error == nil || res.Error.Code != "budget_state_unavailable" {
+				t.Errorf("%v, places %t: %+v, want budget_state_unavailable", err, takesPlaces, res.Error)
+			}
+			if _, err := p.SpendPaused(context.Background(), "org-1"); err == nil {
+				t.Errorf("%v: the spend guard takes it for no pause", err)
+			}
+		}
+	}
+}
+
 // Requests that are counted, that do not count, whose log is lost and whose gateway
 // is killed, in any order, while the limit goes up and down.
 func TestPlaces_RandomLives(t *testing.T) {
