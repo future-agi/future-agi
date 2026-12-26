@@ -63,6 +63,11 @@ export default function ErrorFeedView() {
   }, [canTriage]);
 
   const apiParams = useErrorFeedApiParams();
+  // A new query or workspace starts with no selection: bulk actions must
+  // never act on rows the user can no longer see.
+  useEffect(() => {
+    setSelected([]);
+  }, [apiParams, currentWorkspaceId]);
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
@@ -84,6 +89,14 @@ export default function ErrorFeedView() {
 
   const pageState = deriveFeedPageState({ catalog, feed });
   const rows = useMemo(() => feed.data?.data ?? [], [feed.data]);
+  // A refetch with the same query can drop rows; keep only visible ids.
+  useEffect(() => {
+    const visible = new Set(rows.map((r) => r.cluster_id));
+    setSelected((prev) => {
+      const next = prev.filter((id) => visible.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [rows]);
   const totalCount = feed.data?.total ?? 0;
   const clampPageToTotal = useErrorFeedStore((s) => s.clampPageToTotal);
   const pastEnd =
