@@ -8028,17 +8028,54 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "This item is waiting for review and cannot be skipped."
             )
 
+        denial = _manual_assignment_denial_reason(item.queue, item, request.user)
+        if denial:
+            return self._gm.forbidden_response(denial)
+
+        now = timezone.now()
+        if (
+            item.reserved_by_id
+            and item.reserved_by_id != getattr(request.user, "pk", None)
+            and (
+                item.reservation_expires_at is None or item.reservation_expires_at > now
+            )
+        ):
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
+
+        item_qs = QueueItem.no_workspace_objects.filter(
+            pk=item.pk,
+            queue_id=item.queue_id,
+            organization_id=item.organization_id,
+            deleted=False,
+        )
+        if item.workspace_id is not None:
+            item_qs = item_qs.filter(workspace_id=item.workspace_id)
+        else:
+            item_qs = item_qs.filter(workspace_id__isnull=True)
+        updated = item_qs.filter(
+            Q(reserved_by__isnull=True)
+            | Q(reserved_by=request.user)
+            | Q(reservation_expires_at__lt=now)
+        ).update(
+            status=QueueItemStatus.SKIPPED.value,
+            reserved_by=None,
+            reserved_at=None,
+            reservation_expires_at=None,
+            updated_at=now,
+        )
+        if not updated:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "Item is reserved by another annotator.",
+                code="item_reserved",
+            )
         item.status = QueueItemStatus.SKIPPED.value
         self._clear_reservation(item)
-        item.save(
-            update_fields=[
-                "status",
-                "reserved_by",
-                "reserved_at",
-                "reservation_expires_at",
-                "updated_at",
-            ]
-        )
+        item.updated_at = now
 
         exclude_ids = self._parse_exclude_ids(data.get("exclude", []), current_pk=pk)
 
