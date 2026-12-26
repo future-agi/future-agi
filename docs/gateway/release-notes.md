@@ -798,7 +798,8 @@ Proof: `TestAnOpenBatchHoldsRoom`,
 `TestABatchThatGoesOnKeepsItsRoom`,
 `TestABatchIsReadUpToItsOwnLimit`.
 
-**Who notices:** callers that submit many or large batches at the same time.
+**Who notices:** callers that submit many or large batches at the same time. A batch
+larger than 10 MiB is now always refused, also when the part over the limit is white space.
 **What to do:** after the `503`, wait for the time in `Retry-After` and send the batch
 again. After the `413`, send it as several smaller batches.
 
@@ -1333,8 +1334,8 @@ Proof: `TestRequestCheck_TextThatOnlyLooksRewrittenIsSentAsItWas`,
   address. So on `/v1/responses` and on chat, `mcp` in the list of denied tools keeps
   servers out. A server's own name keeps out only one that is called so.
 - On `/v1/responses`, a denied name that the request gives for a tool of a server does not
-  reach the provider, which calls such tools on its own. `reject` refuses the request with
-  403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
+  reach the provider, which calls such tools on its own. `reject` refuses the request
+  with 403. `strip` takes the name out of `allowed_tools`, and the whole entry when no name is
   left. It takes the name out of `require_approval` too: a `never` filter goes with its
   last name, and when no filter is left, every call needs approval. The choice of such a
   tool, and a yes to a call of it, are refused.
