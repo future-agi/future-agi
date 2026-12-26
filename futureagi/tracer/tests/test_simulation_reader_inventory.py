@@ -3835,7 +3835,6 @@ TOKEN_FILES = {
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
     "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
     "tfc/temporal/backfill/minimal_backfill.py": "the operator Vapi recording backfill resolves a recording's organization, simulation projects included",
-    "tracer/views/project.py": "checks project name uniqueness across simulation rows",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

@@ -830,20 +830,6 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 f"Error updating project config: {get_error_message('FAILED_TO_UPDATE_PROJECT_CONFIG')}"
             )
 
-    @staticmethod
-    def _has_live_project_name_conflict(project: Project, new_name: str) -> bool:
-        duplicate_qs = Project.with_simulation.filter(
-            organization_id=project.organization_id,
-            trace_type=project.trace_type,
-            name=new_name,
-            deleted=False,
-        )
-        if project.workspace_id is None:
-            duplicate_qs = duplicate_qs.filter(workspace_id__isnull=True)
-        else:
-            duplicate_qs = duplicate_qs.filter(workspace_id=project.workspace_id)
-        return duplicate_qs.exclude(pk=project.pk).exists()
-
     @action(detail=False, methods=["post"])
     @validated_request(request_serializer=ProjectNameUpdateSerializer)
     def update_project_name(self, request, *args, **kwargs):
@@ -866,7 +852,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 if (
                     isinstance(project, Project)
                     and new_name != project.name
-                    and self._has_live_project_name_conflict(project, new_name)
+                    and Project.has_live_name_conflict(project, new_name)
                 ):
                     return self._gm.bad_request(DUPLICATE_PROJECT_NAME_MESSAGE)
 
