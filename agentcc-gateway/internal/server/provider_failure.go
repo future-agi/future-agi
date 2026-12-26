@@ -100,6 +100,16 @@ func sayModelEnded(rc *models.RequestContext, e *models.APIError, name string, o
 	}
 }
 
+// endedModelFailure is err, a job's: as the client gets it when the model is gone, as it
+// came otherwise.
+func endedModelFailure(rc *models.RequestContext, err error) error {
+	var failed *models.APIError
+	if errors.As(err, &failed) && failed.ModelEnded != "" && routing.IsModelGone(failed) {
+		return providerFailure(rc, err)
+	}
+	return err
+}
+
 // shortWaitWhenNextServed sets the wait of failure, a provider's as the client
 // gets it, when it is a connected account's 429 and something else serves the
 // next call (metaAccountPoolNextServed): the provider's wait is for the

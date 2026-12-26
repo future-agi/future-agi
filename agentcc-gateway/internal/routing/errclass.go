@@ -510,10 +510,19 @@ var modelGonePhrase = regexp.MustCompile(`^(the |this )?(requested )?model:?( \S
 // IsModelGone reports whether e is a provider's answer that it does not have the
 // model, or no longer. It is narrower than isInvalidModelError, which also takes a
 // request that does not fit the model. The provider's code decides; its words count
-// only when it sent no code of its own. A 403 says that the model is there, for others.
+// only when it sent no code of its own. A key, a rate or an access that is missing, or an
+// organization that has to verify itself, says that the model is there.
 func IsModelGone(e *models.APIError) bool {
 	if e == nil || e.ProviderStatus < http.StatusBadRequest || e.ProviderStatus >= http.StatusInternalServerError ||
-		e.ProviderStatus == http.StatusForbidden || isContentFilter(e) || isContextLength(e) {
+		isContentFilter(e) || isContextLength(e) {
+		return false
+	}
+	switch e.ProviderStatus {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(e.Message))
+	if strings.Contains(msg, "verif") {
 		return false
 	}
 	switch code := strings.ToLower(strings.TrimSpace(e.Code)); {
@@ -525,7 +534,7 @@ func IsModelGone(e *models.APIError) bool {
 	if e.Param != nil && *e.Param != "" && !strings.EqualFold(*e.Param, "model") {
 		return false
 	}
-	return modelGonePhrase.MatchString(strings.ToLower(strings.TrimSpace(e.Message)))
+	return modelGonePhrase.MatchString(msg)
 }
 
 // IsContentModerationBlock reports whether e says that content moderation

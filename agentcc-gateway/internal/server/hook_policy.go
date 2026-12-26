@@ -305,8 +305,12 @@ func (h *Handlers) endedModel(orgCfg *tenant.OrgConfig, providerID, model string
 // the attempt's provider, answers that model is gone.
 func (h *Handlers) noteEndedModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string) {
 	rc.Ended = models.EndedModel{}
-	if d, ended := h.endedModel(orgCfg, providerID, model); ended {
-		rc.Ended = models.EndedModel{Provider: providerID, Reason: d.Reason()}
+	d, ended := h.endedModel(orgCfg, providerID, model)
+	if ended {
+		rc.Ended.Reason = d.Reason()
+	}
+	if ended || h.endedAtOpenAI(model) {
+		rc.Ended.Provider, rc.Ended.At = providerID, goneAt(rc, orgCfg, providerID, model)
 	}
 }
 

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -173,7 +174,13 @@ func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelO
 	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
 	for _, m := range allModels {
 		if h.isModelShutDown(orgCfg, m.OwnedBy, m.ID) {
-			continue
+			// Another provider of the name can go on.
+			others := h.registry.ProvidersFor(m.ID)
+			i := slices.IndexFunc(others, func(id string) bool { return !h.isModelShutDown(orgCfg, id, m.ID) })
+			if i < 0 {
+				continue
+			}
+			m.OwnedBy = others[i]
 		}
 		em := models.EnrichedModelObject{
 			ID:      m.ID,

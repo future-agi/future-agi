@@ -129,7 +129,7 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: v.Code})
 			continue
 		}
-		_, c.Ended = h.endedModel(orgCfg, c.ProviderID, model)
+		c.Ended = h.mayBeGone(orgCfg, c.ProviderID, model)
 		kept = append(kept, c)
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected

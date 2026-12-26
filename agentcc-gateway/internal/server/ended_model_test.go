@@ -7,16 +7,20 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -42,6 +46,11 @@ const ownOpenAIKey = "sk-agentcc-ended-fixture"
 
 // newOwnOpenAI lists listed, or some models of each kind.
 func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig, listed ...string) *ownOpenAI {
+	t.Helper()
+	return newOwnOpenAIWith(t, nil, "", routing, listed...)
+}
+
+func newOwnOpenAIWith(t *testing.T, redis *redisstate.Client, prefix string, routing *tenant.RoutingConfig, listed ...string) *ownOpenAI {
 	t.Helper()
 	g := &ownOpenAI{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +87,7 @@ func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig, listed ...string)
 	t.Cleanup(upstream.Close)
 
 	cfg := config.DefaultConfig()
+	cfg.Redis.Prefix = prefix
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "k", Key: ownOpenAIKey, Owner: "o", KeyType: "internal", Metadata: map[string]string{"org_id": "org-ended"}}}
 	if len(listed) == 0 {
@@ -94,7 +104,12 @@ func newOwnOpenAI(t *testing.T, routing *tenant.RoutingConfig, listed ...string)
 	tenants := tenant.NewStore()
 	tenants.Set("org-ended", &tenant.OrgConfig{Routing: routing})
 	keys := auth.NewKeyStore(cfg.Auth)
-	g.srv = New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true)), keys, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	engine := pipeline.NewEngine(authplugin.New(keys, true))
+	if redis != nil {
+		g.srv = New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), tenants, nil, redis)
+	} else {
+		g.srv = New(cfg, "", registry, engine, keys, nil, nil, nil, testModelDBPtr(), tenants, nil)
+	}
 	releaseTestServer(t, g.srv)
 	g.srv.ready.Store(true)
 	return g
@@ -188,9 +203,21 @@ func TestAModelPastItsDayIsStillAskedFor(t *testing.T) {
 	}
 }
 
-// A job says what an answer says.
+// A job says what an answer says, whether the gateway keeps it in memory or in Redis.
 func TestAJobForAModelThatIsGone(t *testing.T) {
-	g := newOwnOpenAI(t, nil)
+	t.Run("in memory", func(t *testing.T) { jobForAModelThatIsGone(t, newOwnOpenAI(t, nil)) })
+	t.Run("in Redis", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client, prefix := batchtest.RedisNamespace(t, addr)
+		jobForAModelThatIsGone(t, newOwnOpenAIWith(t, client, prefix, nil))
+	})
+}
+
+func jobForAModelThatIsGone(t *testing.T, g *ownOpenAI) {
+	t.Helper()
 	g.status, g.body = http.StatusNotFound, goneAtOpenAI
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(strings.Replace(chatFor, "MODEL", "gpt-4-turbo", 1)))
 	req.Header.Set("Authorization", "Bearer "+ownOpenAIKey)
@@ -258,8 +285,17 @@ func TestTheEndedModelIsTheOneThatFailed(t *testing.T) {
 	}
 }
 
-// A fallback takes over from a model that is gone as from any that is not there. Auto asks
-// for a model past its day when no other can do the request, and after every other one.
+var openAIDown = openAIRefusal{http.StatusInternalServerError, `{"error":{"message":"The server had an error","type":"server_error"}}`}
+
+func autoAmong(t *testing.T, listed string) *ownOpenAI {
+	t.Helper()
+	return newOwnOpenAI(t, &tenant.RoutingConfig{
+		FallbackEnabled: true, Failover: &tenant.FailoverConfig{Enabled: true},
+	}, strings.Fields(listed)...)
+}
+
+// A fallback takes over from a model that is gone as from any that is not there. Auto
+// plans as if there were no days: OpenAI says whether a model is gone.
 func TestAModelPastItsDayInRouting(t *testing.T) {
 	chat := func(model string) string { return strings.Replace(chatFor, "MODEL", model, 1) }
 	g := newOwnOpenAI(t, &tenant.RoutingConfig{
@@ -271,33 +307,102 @@ func TestAModelPastItsDayInRouting(t *testing.T) {
 		t.Errorf("the fallback: %d: %s", w.Code, w.Body)
 	}
 
-	down := map[string]openAIRefusal{"gpt-6-luna": {http.StatusInternalServerError, `{"error":{"message":"The server had an error","type":"server_error"}}`}}
+	gone := openAIRefusal{http.StatusNotFound, goneAtOpenAI}
 	for _, tc := range []struct {
-		name, listed, candidates, preference string
-		refusals                             map[string]openAIRefusal
-		asked                                string
+		name, listed string
+		refusals     map[string]openAIRefusal
+		asked        string
 	}{
-		{"another one can do it", "gpt-4-turbo gpt-6-luna", "", "", nil, "gpt-6-luna"},
-		{"and the ended one would suit better", "gpt-4-turbo gpt-6-luna", "", "quality", nil, "gpt-6-luna"},
-		{"the only one", "gpt-4-turbo", "", "", nil, "gpt-4-turbo"},
-		{"the other is for embeddings", "gpt-4-turbo text-embedding-3-small", "", "", nil, "gpt-4-turbo"},
-		{"the other is fine-tuned, without a price", "gpt-4-turbo ft:gpt-6-luna:acme::A1", "", "", nil, "gpt-4-turbo"},
-		{"the other is of the Realtime API", "gpt-4-turbo gpt-realtime-2.1", "", "", nil, "gpt-4-turbo"},
-		{"the same with candidates", "gpt-4-turbo gpt-6-luna text-embedding-3-small", "gpt-4-turbo text-embedding-3-small", "", nil, "gpt-4-turbo"},
-		{"the other is down", "gpt-4-turbo gpt-6-luna", "", "", down, "gpt-6-luna gpt-4-turbo"},
+		{"it is still served, and suits best", "gpt-4.1-nano gpt-6-luna", nil, "gpt-4.1-nano"},
+		{"another one suits better", "gpt-4-turbo gpt-6-luna", nil, "gpt-6-luna"},
+		{"it is gone", "gpt-4.1-nano gpt-6-luna", map[string]openAIRefusal{"gpt-4.1-nano": gone}, "gpt-4.1-nano gpt-6-luna"},
+		{"the other one is down", "gpt-4-turbo gpt-6-luna", map[string]openAIRefusal{"gpt-6-luna": openAIDown}, "gpt-6-luna gpt-4-turbo"},
+		{"the other one is for embeddings", "gpt-4-turbo text-embedding-3-small", nil, "gpt-4-turbo"},
+		{"the other one is fine-tuned, without a price", "gpt-4-turbo ft:gpt-6-luna:acme::A1", nil, "gpt-4-turbo"},
+		{"the other one is of the Realtime API", "gpt-4-turbo gpt-realtime-2.1", nil, "gpt-4-turbo"},
+		// The three of the plan are gone; a live one comes after them.
+		{"the whole plan is gone", "gpt-4.1-nano gpt-4.1-nano-2025-04-14 gpt-3.5-turbo gpt-5.6-sol",
+			map[string]openAIRefusal{"gpt-4.1-nano": gone, "gpt-4.1-nano-2025-04-14": gone, "gpt-3.5-turbo": gone},
+			"gpt-4.1-nano gpt-4.1-nano-2025-04-14 gpt-3.5-turbo gpt-5.6-sol"},
 	} {
-		t.Run("auto, "+tc.name, func(t *testing.T) {
-			g := newOwnOpenAI(t, &tenant.RoutingConfig{
-				FallbackEnabled: true, Failover: &tenant.FailoverConfig{Enabled: true},
-				Auto: &tenant.AutoRoutingConfig{Candidates: strings.Fields(tc.candidates), Preference: tc.preference},
-			}, strings.Fields(tc.listed)...)
-			g.refusals = tc.refusals
-			if w := g.ask(http.MethodPost, "/v1/chat/completions", chat("auto")); w.Code != http.StatusOK {
-				t.Errorf("%d: %s", w.Code, w.Body)
-			}
-			if asked := g.took(); asked != tc.asked {
-				t.Errorf("OpenAI was asked for %q, want %q", asked, tc.asked)
-			}
-		})
+		for form, body := range map[string]string{"": chat("auto"), ", streamed": strings.Replace(chat("auto"), "{", `{"stream":true,`, 1)} {
+			t.Run("auto, "+tc.name+form, func(t *testing.T) {
+				g := autoAmong(t, tc.listed)
+				g.refusals = tc.refusals
+				if w := g.ask(http.MethodPost, "/v1/chat/completions", body); w.Code != http.StatusOK {
+					t.Errorf("%d: %s", w.Code, w.Body)
+				}
+				if asked := g.took(); asked != tc.asked {
+					t.Errorf("OpenAI was asked for %q, want %q", asked, tc.asked)
+				}
+			})
+		}
+	}
+}
+
+// After OpenAI has said once that a model is gone, auto asks for it last for ten minutes.
+// A call that names it is always sent.
+func TestAutoAsksLastForAModelThatIsGone(t *testing.T) {
+	for form, path := range map[string]string{"chat": "/v1/chat/completions", "messages": "/v1/messages"} {
+		for _, stream := range []string{"false", "true"} {
+			t.Run(form+", stream "+stream, func(t *testing.T) {
+				g := autoAmong(t, "gpt-4.1-nano gpt-6-luna")
+				clock := &catalogClock{t: time.Now()}
+				g.srv.handlers.catalog = catalog.NewStore()
+				if err := g.srv.handlers.catalog.Configure(catalog.Options{Now: clock.Now}); err != nil {
+					t.Fatal(err)
+				}
+				gone := openAIRefusal{http.StatusNotFound, goneAtOpenAI}
+				both := map[string]openAIRefusal{"gpt-4.1-nano": gone, "gpt-6-luna": openAIDown}
+				ask := func(step, model string, refusals map[string]openAIRefusal, status int, want string) {
+					t.Helper()
+					g.refusals = refusals
+					body := strings.Replace(chatFor, "MODEL", model, 1)
+					w := g.ask(http.MethodPost, path, strings.Replace(body, "{", `{"max_tokens":50,"stream":`+stream+`,`, 1))
+					if asked := g.took(); w.Code != status || asked != want {
+						t.Fatalf("%s: asked %q, want %q; answer %d, want %d: %s", step, asked, want, w.Code, status, w.Body)
+					}
+					if status == http.StatusGone && !strings.Contains(w.Body.String(), "model gpt-4.1-nano was shut down") {
+						t.Errorf("%s: %s", step, w.Body)
+					}
+				}
+				one := map[string]openAIRefusal{"gpt-4.1-nano": gone}
+				ask("the first call", "auto", one, http.StatusOK, "gpt-4.1-nano gpt-6-luna")
+				ask("the next one", "auto", one, http.StatusOK, "gpt-6-luna")
+				ask("by name", "gpt-4.1-nano", one, http.StatusGone, "gpt-4.1-nano")
+				ask("nothing else works", "auto", both, http.StatusGone, "gpt-6-luna gpt-4.1-nano")
+				ask("only the old one works", "auto", map[string]openAIRefusal{"gpt-6-luna": openAIDown}, http.StatusOK, "gpt-6-luna gpt-4.1-nano")
+				ask("it was served, so it is there", "auto", nil, http.StatusOK, "gpt-4.1-nano")
+				ask("gone again", "auto", one, http.StatusOK, "gpt-4.1-nano gpt-6-luna")
+				clock.Advance(10*time.Minute - time.Second)
+				ask("nearly ten minutes later", "auto", one, http.StatusOK, "gpt-6-luna")
+				clock.Advance(2 * time.Second)
+				ask("ten minutes later", "auto", one, http.StatusOK, "gpt-4.1-nano gpt-6-luna")
+			})
+		}
+	}
+
+	// Alone it is always asked for.
+	g := autoAmong(t, "gpt-4.1-nano")
+	g.status, g.body = http.StatusNotFound, goneAtOpenAI
+	for range 2 {
+		if w := g.ask(http.MethodPost, "/v1/chat/completions", strings.Replace(chatFor, "MODEL", "auto", 1)); w.Code != http.StatusGone || g.took() != "gpt-4.1-nano" {
+			t.Errorf("the only model: %d: %s", w.Code, w.Body)
+		}
+	}
+}
+
+// An operator's list keeps a name that a second provider goes on serving.
+func TestTheListKeepsANameOfTwoProviders(t *testing.T) {
+	h := newOwnOpenAI(t, nil).srv.handlers
+	h.registry.RegisterProvider("proxy", unreachableProvider{id: "proxy"}, []string{"gpt-4-turbo"})
+	own, _ := h.registry.GetProvider("openai")
+	h.registry.RegisterProvider("openai", own, []string{"gpt-4-turbo"}) // the name goes to the last one
+	owners := map[string]string{}
+	for _, m := range h.unscopedModelObjects(httptest.NewRequest(http.MethodGet, "/v1/models", nil)) {
+		owners[m.ID] = m.OwnedBy
+	}
+	if owners["gpt-4-turbo"] != "proxy" || owners["gpt-6-luna"] != "openai" || owners["gpt-4-0125-preview"] != "" {
+		t.Errorf("the list: %v", owners)
 	}
 }

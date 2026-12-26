@@ -266,6 +266,11 @@ func TestIsModelGone(t *testing.T) {
 		{"content filter", models.APIError{ProviderStatus: 400, Code: "content_filter", Message: "The model does not exist"}, false},
 		{"context length", models.APIError{ProviderStatus: 400, Code: "context_length_exceeded", Message: "This model's maximum context length is 8192 tokens"}, false},
 		{"no access", models.APIError{ProviderStatus: 403, Code: "model_not_found", Message: "Project `p` does not have access to model `gpt-4-turbo`"}, false},
+		{"no key", models.APIError{ProviderStatus: 401, Code: "model_not_found", Message: "The model does not exist"}, false},
+		{"a time limit", models.APIError{ProviderStatus: 408, Message: "The model does not exist"}, false},
+		{"a conflict", models.APIError{ProviderStatus: 409, Message: "The model does not exist"}, false},
+		{"a rate limit", models.APIError{ProviderStatus: 429, Message: "The model gpt-4-turbo is no longer available at this rate"}, false},
+		{"an organization to verify", models.APIError{ProviderStatus: 404, Code: "model_not_found", Message: "Your organization must be verified to use the model `gpt-4-turbo`."}, false},
 		{"the provider is down", models.APIError{ProviderStatus: 503, Code: "model_not_found", Message: "The model does not exist"}, false},
 	} {
 		if got := IsModelGone(&tc.err); got != tc.want {

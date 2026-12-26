@@ -175,9 +175,13 @@ to do:** turn request logging on if you need these webhooks.
   a replacement: 106 that have ended (`gpt-4-turbo`, `o1-mini`,
   `gpt-4o-realtime-preview`) and 41 with a day to come (`gpt-4o` and `gpt-4.1` on
   14 January 2027). For a provider at OpenAI's own API (`api.openai.com` and its
-  regional addresses) the lists of models leave such a model out from its day on,
-  and auto routing takes it only when no other model can do the request, and tries
-  it after the others where it would have tried it before.
+  regional addresses) the lists of models leave such a model out from its day on.
+- Auto routing plans as if there were no days, since only OpenAI knows whether it
+  still serves a model. For each model of the plan that is past its day it can try
+  one more after the plan. When OpenAI has answered that a model is gone, auto
+  tries the others first for ten minutes and asks for this one last. Until then the
+  request log shows OpenAI's kept answer as an attempt of 0 ms. A call that names
+  the model is always sent.
 - No call is refused by the day. A request that names the model is sent, since
   OpenAI can move a day and sells some customers access after it. When OpenAI
   answers that the model is gone, the client gets 410 `model_expired` with the
@@ -195,12 +199,26 @@ to do:** turn request logging on if you need these webhooks.
 
 Proof: `TestAModelPastItsDayIsStillAskedFor`, `TestAModelPastItsDayInRouting`,
 `TestTheEndedModelIsTheOneThatFailed`, `TestAJobForAModelThatIsGone`, `TestIsModelGone`,
+`TestAutoAsksLastForAModelThatIsGone`, `TestChooseAutoEndedModels`,
 `TestADayHoldsAtTheHostThatGivesIt`, `TestOpenAIsOwnDaysFollowTheAddress`,
 `TestDeprecationsAgreeWithLiteLLM`.
 
 **Who notices:** callers of a model that OpenAI ended or will end, and those who got
 410 for such a model at another address. **What to do:** move to the replacement
-before the day.
+before the day. A program that catches `NotFoundError` to change the model has to
+catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
+and Anthropic have no class of their own for 410.
+
+### The Realtime API's models are not chat models
+
+- `GET /v1/models` gives `gpt-realtime` and its versions the `mode` `realtime` in
+  place of `chat`, and auto routing no longer sends them a chat request, which they
+  cannot answer. Prices are unchanged. A model of your own can have the word in its
+  name.
+
+Proof: `TestRealtimeModelsHaveAModeOfTheirOwn`, `TestChooseAutoRealtime`.
+
+**Who notices:** clients that read `mode`. **What to do:** nothing.
 
 ### The gateway replaces a log body that the platform would certainly cut
 
