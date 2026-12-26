@@ -41,7 +41,7 @@ func TestAWriteForHalfADayCountsTwice(t *testing.T) {
 			}
 			bound := func(hop Hop, output int) int64 {
 				hop.Row, hop.Context = row, row.ContextLength
-				cost, ok := SureBound(req, hop)
+				cost, _, ok := SureBound(req, hop)
 				if !ok {
 					t.Fatal("no bound")
 				}
@@ -76,7 +76,7 @@ func TestSureBoundCountsTheDearestCall(t *testing.T) {
 	row := mediabound.ModelRow{ID: "openai/gpt-4o", ContextLength: 128_000}
 	bound := func(req *models.ChatCompletionRequest, hop Hop, output int) int64 {
 		hop.Row, hop.Context = row, row.ContextLength
-		cost, ok := SureBound(req, hop)
+		cost, _, ok := SureBound(req, hop)
 		if !ok {
 			t.Fatal("no bound")
 		}

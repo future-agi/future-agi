@@ -231,8 +231,8 @@ type UnbuiltProvider struct {
 	At       time.Time
 }
 
-// MostMicros is the most that the attempt can have cost, 0 for a call without a
-// maximum.
+// MostMicros is the most that the attempt can have cost without the ListedFees of
+// its Pricing, 0 for a call without a maximum.
 func (a *Attempt) MostMicros() int64 {
 	if a.Pricing == nil {
 		return 0
@@ -248,7 +248,8 @@ type AttemptPricing struct {
 	ReservePrice        *PriceCard
 	EndpointSet         []EndpointRef
 	InclusiveHoldMicros int64
-	MostMicros          int64              // CallMaximum.AttemptMicros
+	MostMicros          int64              // CallMaximum.AttemptMicros without ListedFees
+	ListedFees          int64              // CallMaximum.ListedFees
 	CostOf              func(*Usage) int64 `json:"-"` // CallMaximum.CostOf
 }
 
@@ -282,7 +283,7 @@ func (p *AttemptPricing) withoutUsage(hold int64) int64 {
 func NewAttemptPricing(b *BillingState) *AttemptPricing {
 	p := &AttemptPricing{InclusiveHoldMicros: b.InclusiveHoldMicros, HoldMicros: b.AttemptHoldMicros, UnansweredMicros: cloneInt64(b.UnansweredMicros)}
 	if b.Maximum != nil {
-		p.MostMicros, p.CostOf = b.Maximum.AttemptMicros, b.Maximum.CostOf
+		p.MostMicros, p.ListedFees, p.CostOf = b.Maximum.AttemptMicros-b.Maximum.ListedFees, b.Maximum.ListedFees, b.Maximum.CostOf
 	}
 	if b.ReservePrice != nil {
 		card := b.ReservePrice.Clone()

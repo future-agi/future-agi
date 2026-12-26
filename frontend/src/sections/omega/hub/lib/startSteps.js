@@ -1,16 +1,17 @@
 // The lines that start the downloaded files of a version (the server's
 // `start`): unpack them into a folder of their own, install what they import,
 // run them. A line that fails stops the next ones, so nothing is installed
-// into the wrong folder. npm does not read a lock file of the entry, which
-// could name other packages. Null when there is no command: the version names none, or its
-// files need a checkout of Omega.
+// into the wrong folder. The install runs no scripts, and npm does not read a
+// lock file of the entry, which could name other packages.
+// Null when there is no command: the version names none, or its files need a
+// checkout of Omega.
 export function startSteps(name, version, start) {
   if (!start?.run) return null;
   const packages = start.packages || [];
   return [
     `mkdir ${name} && tar -xzf ${name}-${version}.tar.gz -C ${name} --strip-components=1 && cd ${name}`,
     ...(packages.length
-      ? [`npm install --no-package-lock ${packages.map((one) => (/^[a-z]+$/.test(one) ? one : `"${one}"`)).join(" ")}`]
+      ? [`npm install --ignore-scripts --no-package-lock ${packages.map((one) => (/^[a-z]+$/.test(one) ? one : `"${one}"`)).join(" ")}`]
       : []),
     ...(start.chromium ? ["npx playwright install chromium"] : []),
     start.run,

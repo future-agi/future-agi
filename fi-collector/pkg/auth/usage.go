@@ -91,11 +91,39 @@ func billingEventID(dedupKey string) string {
 	return uuid.NewSHA1(billingDedupNS, []byte(dedupKey)).String()
 }
 
-// EmitIngestion records usage for the ONE dimension the org is billed on,
+// UsageOwner is whom an event is for: the org that is billed, and the
+// workspace of the key that sent the traces. The consumer keeps the workspace
+// with the event, so that usage can be shown for each workspace; it reads it
+// from properties.workspace_id, as the Python emitter writes it.
+type UsageOwner struct {
+	OrgID       string
+	WorkspaceID string
+}
+
+// withWorkspace adds the workspace to an event's properties, a JSON object.
+// Without one the properties stay byte for byte as they are.
+func withWorkspace(properties, workspaceID string) string {
+	if workspaceID == "" {
+		return properties
+	}
+	id, err := json.Marshal(workspaceID)
+	if err != nil {
+		return properties
+	}
+	return properties[:len(properties)-1] + `,"workspace_id":` + string(id) + "}"
+}
+
+// EmitIngestion is EmitIngestionFor without a workspace.
+func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+	u.EmitIngestionFor(UsageOwner{OrgID: orgID}, numTraces, numSpans, payloadBytes, dedupKey)
+}
+
+// EmitIngestionFor records usage for the ONE dimension the org is billed on,
 // resolved from its tracing_billing_mode: storage mode → observe_add (bytes);
 // events mode → tracing_event (traces+spans). Non-empty dedupKey → deterministic
 // event_ids so re-exports bill once. Fire-and-forget; errors logged, not returned.
-func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+func (u *UsageEmitter) EmitIngestionFor(owner UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+	orgID := owner.OrgID
 	if u == nil {
 		return
 	}
@@ -121,7 +149,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 					"event_type": "observe_add",
 					"timestamp":  now,
 					"amount":     strconv.FormatInt(payloadBytes, 10),
-					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
+					"properties": withWorkspace(fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 				}
 			}
 			return nil
@@ -137,7 +165,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes),
+				"properties": withWorkspace(fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 			}
 		}
 		return nil
@@ -320,6 +348,7 @@ type StorageUsageProperties struct {
 	ItemMetaBytes     int64    `json:"item_meta_bytes"`
 	PromotedCopyBytes int64    `json:"promoted_copy_bytes"`
 	ProjectIDs        []string `json:"project_ids"`
+	WorkspaceID       string   `json:"workspace_id,omitempty"`
 }
 
 // Amount is the billed amount for the properties' basis.
@@ -526,15 +555,22 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // duplicate claim or a refused write counts nothing. The branches above that
 // take EmitIngestion count through it, as on dev.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
+	u.EmitIngestionClaimedFor(UsageOwner{OrgID: orgID}, numTraces, numSpans, payloadBytes, dedupKey, claim)
+}
+
+// EmitIngestionClaimedFor is EmitIngestionClaimed with the workspace of the
+// key, as EmitIngestionFor writes it.
+func (u *UsageEmitter) EmitIngestionClaimedFor(owner UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return
 	}
+	orgID := owner.OrgID
 	if claim == nil || dedupKey == "" {
-		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		u.EmitIngestionFor(owner, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
 	if u.ingestionBillingMode(orgID) != "storage" {
-		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		u.EmitIngestionFor(owner, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
 	if payloadBytes <= 0 {
@@ -551,7 +587,7 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 				"event_type": "observe_add",
 				"timestamp":  now,
 				"amount":     strconv.FormatInt(payloadBytes, 10),
-				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
+				"properties": withWorkspace(fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 			}
 		},
 		claimKey: claim.key(orgID, id),

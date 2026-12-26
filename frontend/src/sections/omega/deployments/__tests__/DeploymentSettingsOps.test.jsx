@@ -178,7 +178,11 @@ afterEach(() => {
 
 describe("Deployment settings ops sections (Resources, Health & Alerts, Automation & Hooks, Activity & Usage)", () => {
   it("configures resources: volumes, run limits, log retention, model spend limit, build cache, and exec", async () => {
-    const dep = detailView({ metadataVersion: 4, size: "small" });
+    const dep = detailView({
+      metadataVersion: 4,
+      size: "small",
+      exec: { available: true },
+    });
     const api = opsFakeApi();
 
     renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, {
@@ -210,6 +214,67 @@ describe("Deployment settings ops sections (Resources, Health & Alerts, Automati
     await userEvent.type(screen.getByTestId("exec-cmd-input"), "node -v");
     await userEvent.click(screen.getByTestId("exec-run-btn"));
     expect(await screen.findByTestId("exec-output")).toHaveTextContent("v20.11.0");
+  });
+
+  const openResources = (more, overrides = {}) =>
+    renderDeployments(
+      <DeploymentEnvSecretsPane
+        deployment={detailView({ liveRevision: 2, ...more })}
+      />,
+      {
+        api: opsFakeApi(overrides),
+        route: `/dashboard/deployments/${ID}/settings?section=resources`,
+      },
+    );
+
+  it("says how many runs a replica takes until its next restart, and only while that is fewer than what was saved", async () => {
+    const said = /takes 32 runs at once until the next restart or new version/;
+    const { unmount } = openResources({
+      runLimits: { perReplica: 60, queueDepth: 100 },
+      callsPerCopy: 32,
+    });
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    unmount();
+    // Enough already, and a server that does not say it.
+    for (const callsPerCopy of [60, undefined]) {
+      const { unmount: close } = openResources({
+        runLimits: { perReplica: 60, queueDepth: 100 },
+        callsPerCopy,
+      });
+      expect(await screen.findByTestId("run-limits-save")).toBeInTheDocument();
+      expect(screen.queryByText(/runs at once until/)).not.toBeInTheDocument();
+      close();
+    }
+  });
+
+  it("shows no form for a command when the server does not offer one", async () => {
+    openResources({});
+    const card = await screen.findByTestId("settings-build-exec");
+    expect(within(card).getByText("Build & private registry")).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/command to run|one-off|diagnostic/i);
+    expect(screen.queryByTestId("exec-cmd-input")).not.toBeInTheDocument();
+    // The rest of the card is there as before.
+    expect(screen.getByTestId("build-cache-clear-btn")).toBeInTheDocument();
+  });
+
+  it("says that a command needs a sign-in to the server itself, and does not send an owner to an owner", async () => {
+    openResources(
+      { exec: { available: true } },
+      {
+        runCommand: vi.fn(async () => {
+          throw Object.assign(new Error("Ask a workspace owner or admin."), {
+            status: 403,
+            code: "reauth_required",
+          });
+        }),
+      },
+    );
+    await userEvent.type(await screen.findByTestId("exec-cmd-input"), "ls");
+    await userEvent.click(screen.getByTestId("exec-run-btn"));
+    expect(
+      await screen.findByText(/only for somebody who signed in to it directly/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Ask a workspace owner/)).not.toBeInTheDocument();
   });
 
   const openHealth = (healthCheck, overrides = {}) => {
