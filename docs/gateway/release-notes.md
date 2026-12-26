@@ -891,7 +891,8 @@ Proof: `TestEveryFamilyButClaudeUsesConverse`,
 - The gateway's own checks do not count the pictures in a Gemini client's
   `functionResponse.parts`: the Vision switch and the input limit of a model, limits
   of tokens per minute, and the choice of a model by `auto` or by complexity. An
-  estimate of the cost counts them.
+  estimate of the cost counts them, because the provider charges for them: a budget that
+  is nearly used up can refuse a request for its pictures.
 - `is_error` of a tool result, and `error` in a `functionResponse`, now reach the
   providers that have a field for it: Claude, Claude and Nova on Bedrock, and
   Gemini. For the others the answer names `is_error` in
