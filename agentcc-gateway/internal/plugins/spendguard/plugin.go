@@ -2,7 +2,9 @@ package spendguard
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -106,12 +108,52 @@ func (p *Plugin) finish(rc *models.RequestContext, requestID string) {
 	if !ok {
 		return
 	}
-	ctx := context.Background()
-	if billed := rc.Billing.BilledMicros; billed > 0 && !rc.Flags.CacheHit {
-		p.guard.Settle(ctx, org.(string), requestID, billed)
+	if rc.Billing.WaitsForCost {
+		return // Book corrects it
+	}
+	billed := rc.Billing.BilledMicros
+	if rc.Flags.CacheHit {
+		billed = 0
+	}
+	p.correct(context.Background(), org.(string), requestID, billed)
+}
+
+func (p *Plugin) correct(ctx context.Context, org, requestID string, billed int64) {
+	if billed > 0 {
+		p.guard.Settle(ctx, org, requestID, billed)
 		return
 	}
-	p.guard.Void(ctx, org.(string), requestID)
+	p.guard.Void(ctx, org, requestID)
+}
+
+// booking names the estimate of a call that waits for its cost.
+type booking struct {
+	Org       string `json:"org"`
+	RequestID string `json:"request_id"`
+}
+
+// Booking implements finalcost.Booker.
+func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
+	org, ok := p.admitted.Load(rc.RequestID)
+	if !ok {
+		return nil, nil
+	}
+	return json.Marshal(booking{Org: org.(string), RequestID: rc.RequestID})
+}
+
+// Keep implements finalcost.Booker: an estimate leaves the windows by its age, also
+// while its call waits.
+func (p *Plugin) Keep(context.Context, json.RawMessage, time.Duration) error { return nil }
+
+// Book implements finalcost.Booker: the cost takes the place of the estimate, in the
+// windows of the time at which the call was admitted.
+func (p *Plugin) Book(ctx context.Context, raw json.RawMessage, micros int64) error {
+	var b booking
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return err
+	}
+	p.correct(ctx, b.Org, b.RequestID, micros)
+	return nil
 }
 
 // orgIDOf is the org a managed request bills to, as the credits plugin reads

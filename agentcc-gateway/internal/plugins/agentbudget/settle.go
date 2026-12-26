@@ -3,6 +3,7 @@ package agentbudget
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -16,6 +17,9 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 	if st.native {
 		p.finishNative(rc, st, false)
 		return
+	}
+	if waits(rc, st) {
+		return // Book settles it
 	}
 	if !st.reserved || !st.done.CompareAndSwap(false, true) {
 		return
@@ -51,14 +55,8 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 		if err != nil {
 			res, err = p.deps.Store.Complete(ctx, st.org, st.scope, st.holdID, cost, st.pol.scopeTTL)
 		}
-	} else if cost > 0 {
-		// A SETTLE that fails is retried once. It may have applied, and then
-		// counts twice: a run budget errs on the side of refusing early.
-		if res, err = p.runScopes().Settle(ctx, st.org, st.scope, st.holdID, cost, st.pol.scopeTTL); err != nil {
-			res, err = p.runScopes().Settle(ctx, st.org, st.scope, st.holdID, cost, st.pol.scopeTTL)
-		}
 	} else {
-		res, err = p.runScopes().Void(ctx, st.org, st.scope, st.holdID, st.pol.scopeTTL)
+		res, err = p.settleHold(ctx, st.org, st.scope, st.holdID, cost, st.pol.scopeTTL)
 	}
 	if err != nil {
 		if st.strict != nil {
@@ -84,6 +82,20 @@ func (p *Plugin) finish(rc *models.RequestContext, st *runState) {
 	}
 }
 
+// settleHold counts cost, what a call cost, in the scope and releases its hold.
+func (p *Plugin) settleHold(ctx context.Context, org, scope, holdID string, cost int64, ttl time.Duration) (redisstate.AgentBudgetState, error) {
+	if cost <= 0 {
+		return p.runScopes().Void(ctx, org, scope, holdID, ttl)
+	}
+	// A SETTLE that fails is retried once. It may have applied, and then
+	// counts twice: a run budget errs on the side of refusing early.
+	res, err := p.runScopes().Settle(ctx, org, scope, holdID, cost, ttl)
+	if err != nil {
+		res, err = p.runScopes().Settle(ctx, org, scope, holdID, cost, ttl)
+	}
+	return res, err
+}
+
 // callCost is what the call cost its run, in micros: the sum over its
 // billable attempts of the billed amount for a managed attempt and the
 // upstream cost for a BYOK one, else, when it recorded no attempt that was
@@ -103,15 +115,23 @@ func callCost(rc *models.RequestContext) int64 {
 		}
 		return max(rc.Billing.UpstreamMicros, 0)
 	}
-	var sum int64
+	sum := ownKeyCost(attempts)
+	for i := range attempts {
+		if a := &attempts[i]; a.Billable && a.CredentialType == models.CredentialManaged {
+			sum += max(a.BilledCostMicros, 0)
+		}
+	}
+	return sum
+}
+
+// ownKeyCost is the part of callCost of the attempts on an own key.
+func ownKeyCost(attempts []models.Attempt) (sum int64) {
 	for i := range attempts {
 		a := &attempts[i]
 		switch {
-		case a.Unanswered && a.CredentialType != models.CredentialManaged:
-			sum += max(a.MostMicros(), recordedMicros(a))
-		case !a.Billable:
 		case a.CredentialType == models.CredentialManaged:
-			sum += max(a.BilledCostMicros, 0)
+		case a.Unanswered:
+			sum += max(a.MostMicros(), recordedMicros(a))
 		default:
 			sum += recordedMicros(a)
 		}

@@ -811,6 +811,10 @@ func main() {
 	// Every afterServer callback has run: hand the injected dependencies
 	// over, once, so consumers see what the wiring set, never a default.
 	srv.Handlers().SetInjectedDeps(wiring.injected())
+	// Not earlier: its worker settles calls at once, with what the wiring set.
+	if wiring.creditsPlugin != nil {
+		wiring.creditsPlugin.StartLateCosts(syncCtxBg)
+	}
 	logUpstreamFees(cfg)
 
 	// Fetch a newer pricing catalogue in the background; boot never waits on it.

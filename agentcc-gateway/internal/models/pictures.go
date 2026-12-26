@@ -29,6 +29,17 @@ func KnownForPictures(model string) bool {
 	return TakesPictures(model) || strings.Contains(model, "vision") || strings.Contains(model, "command-a-plus")
 }
 
+// asRead is req as the translation for route reads it. Only chat completions know a
+// function_call and the role function; elsewhere they are a call and its result.
+func asRead(route ChatRoute, req *ChatCompletionRequest) *ChatCompletionRequest {
+	if route == RouteChat || !slices.ContainsFunc(req.Messages, func(m Message) bool { return m.hasLegacyCall() || m.Role == "function" }) {
+		return req
+	}
+	read := *req
+	read.Messages = NormalizeLegacyFunctionCalls(req.Messages)
+	return &read
+}
+
 // MessagesFor is req's messages as a provider on route is sent them. Pictures and
 // files that were left out without a word before the gateway sent them go only
 // where the provider is known to take such a one, and never in the second form of an
@@ -37,6 +48,7 @@ func KnownForPictures(model string) bool {
 // sent, or for which it refused the request itself, goes on, and the provider
 // decides.
 func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
+	req = asRead(route, req)
 	messages := withoutParts(req, addedMedia(route, req))
 	switch {
 	case TakesCacheMarks(route, req):

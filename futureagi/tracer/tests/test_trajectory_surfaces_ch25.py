@@ -1273,6 +1273,111 @@ def test_rca_raw_reads_take_the_newest_version_and_drop_tombstones(ch, monkeypat
         ch.native.execute("SYSTEM START MERGES spans")
 
 
+def test_rca_trace_count_by_session_counts_each_trace_once(ch, monkeypatch):
+    """Traces whose session is stamped only on the root span count once under
+    that session (never also under '(none)'), and a trace with no session on
+    any span counts once under '(none)'."""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", ch.analytics)
+    project = "7c000000-0000-4000-8000-00000000d0d6"
+    s1 = "7c5e0000-0000-4000-8000-0000000000d6"
+    s2 = "7c5e0000-0000-4000-8000-0000000000d7"
+    template = _rows(INLINE)[0][0]
+    base_time = template["start_time"]
+    tids = [f"7c100000-0000-4000-8000-00000000000{i}" for i in range(1, 6)]
+    spans = []
+    # 3 traces with session only on root and NULL on children (one ERROR child).
+    for idx, tid in enumerate(tids[:3], start=1):
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-r{idx}"),
+                "parent_id": None,
+                "trace_session_id": s1,
+                "status": "OK",
+                "start_time": base_time,
+            }
+        )
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-c{idx}a"),
+                "parent_id": _span_id(f"s1-r{idx}"),
+                "trace_session_id": None,
+                "status": "OK",
+                "start_time": base_time,
+            }
+        )
+        spans.append(
+            {
+                **template,
+                "project_id": project,
+                "trace_id": tid,
+                "id": _span_id(f"s1-c{idx}b"),
+                "parent_id": _span_id(f"s1-r{idx}"),
+                "trace_session_id": None,
+                "status": "ERROR",
+                "start_time": base_time,
+            }
+        )
+    # 1 trace with no session on any span.
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[3],
+            "id": _span_id("none-r4"),
+            "parent_id": None,
+            "trace_session_id": None,
+            "status": "ERROR",
+            "start_time": base_time,
+        }
+    )
+    # 1 trace with root stamped s1 and a child stamped s2 -> earliest wins (s1).
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[4],
+            "id": _span_id("mix-a-root"),
+            "parent_id": None,
+            "trace_session_id": s1,
+            "status": "OK",
+            "start_time": base_time,
+        }
+    )
+    spans.append(
+        {
+            **template,
+            "project_id": project,
+            "trace_id": tids[4],
+            "id": _span_id("mix-z-child"),
+            "parent_id": _span_id("mix-a-root"),
+            "trace_session_id": s2,
+            "status": "ERROR",
+            "start_time": base_time,
+        }
+    )
+    _insert(ch.http, "spans", spans)
+    buckets, total = cluster_rca_spans.aggregate_trace_field(
+        project, tids[:4], "session_id"
+    )
+    assert buckets == [{"key": s1, "count": 3}, {"key": "(none)", "count": 1}]
+    assert total == 4
+    assert sum(b["count"] for b in buckets) == total
+
+    mixed_buckets, mixed_total = cluster_rca_spans.aggregate_trace_field(
+        project, [tids[4]], "session_id"
+    )
+    assert mixed_buckets == [{"key": s1, "count": 1}]
+    assert mixed_total == 1
+
+
 # --------------------------------------------------------------------------- #
 # RD-9: instant-eval excerpt source
 # --------------------------------------------------------------------------- #

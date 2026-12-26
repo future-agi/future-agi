@@ -85,6 +85,10 @@ from agentcc.services.guardrail_sync import (
     seed_preserved_secrets_for_rotation,
     strip_internal_check_keys,
 )
+from agentcc.services.log_mode_offer import (
+    refuse_mode_not_offered,
+    turns_on_mode_not_offered,
+)
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
@@ -109,12 +113,14 @@ from agentcc.services.org_config_writer import (
     is_gateway_synced,
     lock_org,
     restored_with_caps_off,
+    restored_with_raw_logs,
 )
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
     guardrail_settings_error,
 )
+from agentcc.services.retention import save_entered_retention, without_cleared_days
 from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
@@ -625,7 +631,9 @@ class AgentccOrgConfigViewSet(
                     ),
                     ip_acl=data.get("ip_acl", {}),
                     alerting=data.get("alerting", {}),
-                    privacy=data.get("privacy", {}),
+                    privacy=without_cleared_days(
+                        data.get("privacy"), data.get("privacy", {})
+                    ),
                     tool_policy=data.get("tool_policy", {}),
                     mcp=mcp,
                     a2a=data.get("a2a", {}),
@@ -650,7 +658,18 @@ class AgentccOrgConfigViewSet(
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
+                refuse_mode_not_offered(active, config)
                 require_cap_ledger_for_activation(active, config)
+                # A program, or a page that was open during the update, posts the
+                # whole version to change something else, so the same number as
+                # before is no save of the days.
+                save_entered_retention(
+                    org,
+                    data.get("privacy"),
+                    config.privacy,
+                    request.user,
+                    before=active.privacy if active else None,
+                )
 
             try:
                 synced, pushed = push_active_org_config(
@@ -784,6 +803,9 @@ class AgentccOrgConfigViewSet(
                     # Daily caps can't be turned on in this release. The version
                     # is restored all the same, as a copy with daily caps off.
                     instance = restored_with_caps_off(instance, request.user)
+                if turns_on_mode_not_offered(active, instance):
+                    # Restored all the same, with the mode that stores the same.
+                    instance = restored_with_raw_logs(instance, request.user)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.
                 previous = active.guardrails if active else {}
@@ -809,6 +831,8 @@ class AgentccOrgConfigViewSet(
                     instance.save()
                 else:
                     instance.save(update_fields=["is_active", "updated_at"])
+                # Days that the restored version does not have are forgotten.
+                save_entered_retention(org, None, instance.privacy, request.user)
                 record_activation(org, request.user, before=active, after=instance)
 
             # Push to gateway

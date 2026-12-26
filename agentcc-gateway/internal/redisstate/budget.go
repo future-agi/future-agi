@@ -620,6 +620,46 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 	return microsToUSD(result), true, true
 }
 
+// extendBudgetHoldScript lets the hold ARGV[1] live until ARGV[2] (ms), and its keys
+// for ARGV[3] seconds more. Nothing gets shorter. It returns 0 without such a hold.
+var extendBudgetHoldScript = redis.NewScript(`
+local holds_key, holdexp_key, held_key = KEYS[1], KEYS[2], KEYS[3]
+if redis.call('HEXISTS', holds_key, ARGV[1]) == 0 then return 0 end
+if tonumber(redis.call('ZSCORE', holdexp_key, ARGV[1]) or '0') < tonumber(ARGV[2]) then
+    redis.call('ZADD', holdexp_key, ARGV[2], ARGV[1])
+end
+for _, k in ipairs({holds_key, holdexp_key, held_key}) do
+    if redis.call('TTL', k) < tonumber(ARGV[3]) then redis.call('EXPIRE', k, ARGV[3]) end
+end
+return 1
+`)
+
+// ExtendHold lets a hold live for ttl from now, when that is longer than it would. It
+// checks no limit and adds nothing. held is false when holdID holds nothing any more.
+func (s *BudgetStore) ExtendHold(org, level, key, period, holdID string, ttl time.Duration) (held, ok bool) {
+	if s.client == nil || !s.client.Available() || holdID == "" || ttl <= 0 {
+		return false, false
+	}
+	now := time.Now().UTC()
+	if !s.at.IsZero() {
+		now = s.at.UTC()
+	}
+	_, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		held, err = extendBudgetHoldScript.Run(ctx, rdb, []string{holdsKey, holdExpKey, heldKey},
+			holdID, now.Add(ttl).UnixMilli(), max(int64((ttl*2)/time.Second), 600)).Bool()
+		return err
+	})
+	if err != nil {
+		slog.Warn("redis budget extend-hold failed; the hold may end before its call is booked", "org", org, "level", level, "error", err)
+		return false, false
+	}
+	return held, true
+}
+
 // ReleaseHold idempotently releases a cross-replica budget hold.
 func (s *BudgetStore) ReleaseHold(org, level, key, period, model, holdID string) bool {
 	if s.client == nil || !s.client.Available() || holdID == "" {

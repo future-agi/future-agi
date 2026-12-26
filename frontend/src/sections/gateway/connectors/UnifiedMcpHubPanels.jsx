@@ -518,7 +518,12 @@ export default function UnifiedMcpHubPanels({
             <ToolCallsTab {...tabProps} />
           </>
         )}
-        <SiemExportDrawer open={siemOpen} onClose={() => setSiemOpen(false)} />
+        <SiemExportDrawer
+          open={siemOpen}
+          onClose={() => setSiemOpen(false)}
+          switchedOff={mcpStatus?.features?.siem_export === false}
+          hosted={hostedDeployment}
+        />
       </Box>
     );
   }

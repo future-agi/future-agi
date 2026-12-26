@@ -163,7 +163,8 @@ func requestParameters(req *models.ChatCompletionRequest, out []string) []string
 			out = append(out, name)
 		}
 	}
-	add(len(req.Tools) > 0, "tools")
+	offered, _ := req.OfferedTools()
+	add(len(offered) > 0, "tools")
 	add(len(req.ToolChoice) > 0, "tool_choice")
 	format := req.RequiredFormat()
 	add(format != nil, "response_format")

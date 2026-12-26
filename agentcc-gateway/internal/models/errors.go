@@ -107,6 +107,9 @@ type APIError struct {
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
 	Provider string
+	// ModelEnded is what the client is told when this answer of Provider says that the
+	// model is gone, "" when no day of its vendor is past for the model that was called.
+	ModelEnded string `json:"-"`
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`

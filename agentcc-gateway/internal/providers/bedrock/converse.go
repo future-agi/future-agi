@@ -628,6 +628,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
 		for {
