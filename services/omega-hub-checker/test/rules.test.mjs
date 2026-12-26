@@ -97,11 +97,15 @@ test("dependency rules D1-D3", () => {
 
 test("nothing steers what npm installs beside the dependencies", () => {
   const pkg = (value) => dependencyFindings(new Map([["package.json", Buffer.from(JSON.stringify(value))]]));
-  for (const field of ["overrides", "workspaces", "bundleDependencies", "bundledDependencies"]) {
+  for (const field of ["overrides", "resolutions", "workspaces", "bundleDependencies", "bundledDependencies", "pnpm", "packageManager"]) {
     assert.deepEqual(rulesOf(pkg({ type: "module", [field]: {} })), ["D1"], field);
   }
   assert.deepEqual(pkg({ private: true, type: "module" }), []);
-  for (const lock of ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock"]) {
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    for (const value of ["1", ["x@^1"], null, 1]) assert.deepEqual(rulesOf(pkg({ [field]: value })), ["D1"], `${field} ${JSON.stringify(value)}`);
+    assert.deepEqual(pkg({ [field]: {} }), [], field);
+  }
+  for (const lock of ["package-lock.json", "Package-Lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", ".yarnrc.yml", ".NPMRC", "pnpm-workspace.yaml"]) {
     const found = dependencyFindings(new Map([[lock, Buffer.from("https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz")]]));
     assert.deepEqual(rulesOf(found), ["D3"], lock);
   }

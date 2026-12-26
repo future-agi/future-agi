@@ -163,6 +163,15 @@ type converseUsage struct {
 	InputTokens  *int `json:"inputTokens"`
 	OutputTokens *int `json:"outputTokens"`
 	TotalTokens  int  `json:"totalTokens"`
+	// InputTokens leaves out what was read from and written to the prompt cache:
+	// https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+	CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+	CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
+	// CacheDetails splits the writes by how long they are kept.
+	CacheDetails []struct {
+		TTL         string `json:"ttl"`
+		InputTokens int    `json:"inputTokens"`
+	} `json:"cacheDetails"`
 }
 
 func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, string) {

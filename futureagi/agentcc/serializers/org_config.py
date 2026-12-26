@@ -1117,6 +1117,13 @@ class OrgConfigActivationSerializer(serializers.Serializer):
     )
 
 
+class OrgConfigGuardrailChangeSerializer(serializers.Serializer):
+    at = serializers.DateTimeField()
+    by = serializers.CharField(
+        allow_null=True, help_text="Who it was, by the same rule as last_activation.by."
+    )
+
+
 class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
     """A version as the history lists it (org_config_history.with_history)."""
 
@@ -1131,12 +1138,19 @@ class OrgConfigVersionSerializer(AgentccOrgConfigSerializer):
         help_text="The last time the version was put back into use, null when it "
         "never was.",
     )
+    last_guardrail_change = OrgConfigGuardrailChangeSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The last time a guardrail policy changed the checks of the "
+        "version while it was in use, which saves no new one. Null when none did.",
+    )
 
     class Meta(AgentccOrgConfigSerializer.Meta):
         fields = [
             *AgentccOrgConfigSerializer.Meta.fields,
             "created_by_name",
             "last_activation",
+            "last_guardrail_change",
         ]
 
 

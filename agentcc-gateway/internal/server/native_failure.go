@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -52,7 +53,7 @@ func nativeStreamOpenFailure(rc *models.RequestContext, status int, body []byte)
 // pass on as it came.
 func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	secrets := rc.ProviderSecrets()
-	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...)}
+	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...), DetailCode: anthropicfmt.DetailCode(body)}
 	var envelope struct {
 		Error struct {
 			Type   string          `json:"type"`

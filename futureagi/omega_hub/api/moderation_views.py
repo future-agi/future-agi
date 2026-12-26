@@ -177,13 +177,18 @@ class PublisherRenameView(MaintainerView):
         )
 
 
-def _block_row(row: BlockedDigest) -> dict:
+def _block_row(row: BlockedDigest, versions: dict | None = None) -> dict:
+    """`versions`: blocklist.versions_of these rows."""
+    if versions is None:
+        versions = blocklist.versions_of([row])
+    version = versions.get(row.pk)
+    entry = version.entry if version is not None else row.entry
     return {
         "id": str(row.pk),
         "digest": row.digest,
         "bundleSha256": row.bundle_sha256,
-        "entry": row.entry.ref if row.entry is not None else None,
-        "version": row.version.version if row.version is not None else None,
+        "entry": entry.ref if entry is not None else None,
+        "version": version.version if version is not None else None,
         "category": row.category,
         "note": row.note,
         "addedBy": row.added_by.email if row.added_by is not None else None,
@@ -195,21 +200,24 @@ def _block_row(row: BlockedDigest) -> dict:
 @workspace_read_only
 class ReviewBlocklistView(MaintainerView):
     def get(self, request):
-        rows = BlockedDigest.objects.select_related(
-            "entry__publisher", "version", "added_by"
-        ).all()
-        return Response([_block_row(row) for row in rows])
+        rows = list(
+            BlockedDigest.objects.select_related(
+                "entry__publisher", "version__entry__publisher", "added_by"
+            )
+        )
+        versions = blocklist.versions_of(rows)
+        return Response([_block_row(row, versions) for row in rows])
 
     def post(self, request):
         data = body(request)
-        row = blocklist.add_bare(
+        row, off = moderation.block_files(
             request.user,
             digest=data.get("digest"),
             bundle_sha256=data.get("bundleSha256"),
             category=data.get("category"),
             note=data.get("note"),
         )
-        return Response(_block_row(row), status=201)
+        return Response({**_block_row(row), "takenOff": off}, status=201)
 
 
 @workspace_read_only
@@ -378,6 +386,8 @@ class AuditView(MaintainerView):
     def get(self, request):
         rows = AuditEvent.objects.select_related("actor").all()
         params = request.query_params
+        if any("\x00" in value for value in params.values()):
+            raise HubError("OMEGA_HUB_INVALID", 400, "a filter has a zero character")
         for param, field in (
             ("targetType", "target_type"),
             ("targetId", "target_id"),

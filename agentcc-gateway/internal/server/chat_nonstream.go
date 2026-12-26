@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -31,7 +32,9 @@ func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, r
 // switch between the base instance and an org's instance with the same ID,
 // so x-agentcc-timeout-ms reads the client timeout of this instance rather
 // than one rebuilt from routing metadata.
-func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) (providers.Provider, error) {
+//
+// runners, when given, runs the provider call in place of the pipeline.
+func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig, runners ...callRunner) (providers.Provider, error) {
 	// No attempt runs on an unfixed plan route: routing fixed it already
 	// (resolveRoute, AnthropicMessages, and an async job's clone carries it),
 	// so this only ever fixes one for a request that reached dispatch without
@@ -39,6 +42,10 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 	h.fixFallbackRoute(rc)
 	if rc.Flags.AdmissionDryRun != nil {
 		return provider, nil
+	}
+	run := h.runThroughPipeline
+	if len(runners) > 0 {
+		run = runners[0]
 	}
 	// Fix the request's fallback route before any attempt or failover rewrites
 	// rc.Request.Model (no-op if routing already fixed it).
@@ -49,9 +56,7 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 
 	if !keepsModelMapProvider(ctx, rc) {
 		if fo, of, key := h.chatFailover(ctx, rc, orgCfg, effectiveFailover); fo != nil {
-			served, err := h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key)
-			h.recordAccountPoolOutcome(ctx, rc, err)
-			return served, err
+			return h.runNonStreamWithFailover(ctx, rc, fo, effectiveFailover, orgCfg, of, key, run)
 		}
 	}
 
@@ -191,10 +196,23 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		return finalErr
 	}
 
-	prepareTextInspection(ctx, rc, chatOperationFor(rc))
-	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(ctx, rc, err)
+	err := run(ctx, rc, providerCall)
 	return servingProvider, err
+}
+
+// callRunner runs the provider call of a request.
+type callRunner func(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error
+
+func (h *Handlers) runThroughPipeline(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error {
+	prepareTextInspection(ctx, rc, chatOperationFor(rc))
+	err := h.engine.Process(ctx, rc, call)
+	h.recordAccountPoolOutcome(ctx, rc, err)
+	return err
+}
+
+// runInPipeline is the callRunner of a caller that is in the pipeline already.
+func runInPipeline(ctx context.Context, rc *models.RequestContext, call pipeline.ProviderFunc) error {
+	return call(ctx, rc)
 }
 
 // finishNonStream writes the result of runNonStream (call-order steps 17 to
@@ -231,6 +249,9 @@ func (h *Handlers) planHedge(rc *models.RequestContext, orgCfg *tenant.OrgConfig
 func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p providers.Provider, providerID string, kind models.AttemptKind, prev error) (*models.ChatCompletionResponse, error) {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil, nil
+	}
+	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
+		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
 	strict := capbudget.RequestAdmission(rc) != nil
 	if strict {
@@ -422,7 +443,7 @@ func clearDispatchedWithoutUsage(rc *models.RequestContext) {
 // failover in force for the org, decides; without, the gateway's failover
 // over its providers, which tries the chain on any error. key is the model
 // fo's router knows the request by.
-func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string) (providers.Provider, error) {
+func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.RequestContext, fo, effective *routing.Failover, orgCfg *tenant.OrgConfig, of *orgFailover, key string, run callRunner) (providers.Provider, error) {
 	originalModel, routedProvider := rc.Request.Model, rc.Provider
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
@@ -630,9 +651,7 @@ func (h *Handlers) runNonStreamWithFailover(ctx context.Context, rc *models.Requ
 		return nil
 	}
 
-	prepareTextInspection(ctx, rc, chatOperationFor(rc))
-	err := h.engine.Process(ctx, rc, providerCall)
-	h.recordAccountPoolOutcome(ctx, rc, err)
+	err := run(ctx, rc, providerCall)
 	return servingProvider, err
 }
 
