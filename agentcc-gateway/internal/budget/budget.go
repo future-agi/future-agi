@@ -45,7 +45,6 @@ type levelBudget struct {
 	limit    float64
 	hard     bool
 	perModel map[string]float64 // by NodeModel
-	asNamed  map[string]float64 // the same limits by CanonicalModel, for bookingModel
 	counter  counter
 }
 
@@ -214,7 +213,6 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 		limit:    lc.Limit,
 		hard:     hard,
 		perModel: perModelBy(NodeModel, lc.PerModel),
-		asNamed:  CanonicalPerModel(lc.PerModel),
 		counter: counter{
 			modelSpend: make(map[string]float64),
 			heldModel:  make(map[string]float64),
@@ -712,18 +710,13 @@ func BookingModel(perModel map[string]float64, requested, routed string) string 
 	return routC
 }
 
-// bookingModel is the name (NodeModel) this level books a request under and
-// holds it under at the start, beside which a fallback or an alias can hold the
-// limit of the model that serves (ReserveModelHoldUsers): BookingModel's choice
-// with one name per model. Where the names with
-// only their provider stripped choose requested, that choice stays, so its cap
-// still fills when routed is also capped and one of the two has a longer path.
+// bookingModel is the name (NodeModel) this level holds and books a request
+// under (beside ReserveModelHoldUsers for a fallback or alias): BookingModel's
+// choice over this level's NodeModel-keyed per-model caps. When both requested
+// and routed are capped, routed wins regardless of how many path segments its
+// name carries.
 func (lb *levelBudget) bookingModel(requested, routed string) string {
-	req := NodeModel(requested)
-	if NodeModel(BookingModel(lb.asNamed, requested, routed)) == req {
-		return req
-	}
-	return BookingModel(lb.perModel, req, NodeModel(routed))
+	return BookingModel(lb.perModel, NodeModel(requested), NodeModel(routed))
 }
 
 func (t *Tracker) recordLevel(lb *levelBudget, level, key, model string, cost float64, now time.Time) {

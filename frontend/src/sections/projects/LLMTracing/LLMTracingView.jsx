@@ -40,6 +40,7 @@ import {
   hydrateStoredFilterList,
 } from "src/api/contracts/filter-contract";
 import { INTERACTIVE_TABLE_PAGE_SIZE } from "src/config/runtime_limits";
+import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 
 /**
  * Converts graph selections to filter format compatible with the backend API.
@@ -1108,11 +1109,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           break;
         case "sessions":
           if (isUserMode) {
+            const params = carryUserDetailDateWindow(
+              new URLSearchParams({ userTab: "sessions" }),
+              new URLSearchParams(window.location.search),
+            );
             navigate({
               pathname: `/dashboard/users/${encodeURIComponent(
                 userIdForUserMode,
               )}`,
-              search: `?${new URLSearchParams({ userTab: "sessions" })}`,
+              search: `?${params}`,
             });
           } else {
             setActiveViewConfigFromCtx(null);
@@ -3213,11 +3218,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPending: isUpdatingWorkspaceView,
   } = useUpdateWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
-  // activeViewConfig is the only dep that re-reads the URL after a view
-  // switch, so keep it even though the body doesn't use it.
+  // activeViewConfig and observeId re-read the URL after a view or project
+  // switch, so keep both even though the body reads window.location directly.
   const activeViewTabId = useMemo(
     () => readActiveViewTabId(isUserMode),
-    [activeViewConfig, isUserMode],
+    [activeViewConfig, isUserMode, observeId],
   );
 
   const activeSavedView = (

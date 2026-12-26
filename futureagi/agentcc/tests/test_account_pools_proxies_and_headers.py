@@ -199,6 +199,9 @@ def test_migrate_legacy_command_sends_account_pool_user_headers():
     assert sent_headers["X-Account-Pool-User-Id"] == "user-9"
     assert sent_headers["X-Account-Pool-Role"] == "owner"
     assert "X-Account-Pool-User-Role" not in sent_headers
+    # The row stays as disconnected, without what was stored for the account.
+    assert (rec.deleted, rec.encrypted_credentials) == (True, b"")
+    rec.save.assert_called_once_with(update_fields=["deleted", "encrypted_credentials"])
 
 
 PROXIED_ROUTE_CASES = [

@@ -274,6 +274,10 @@
       "why": "Admin-authenticated listing of connector trigger delivery receipts"
     },
     {
+      "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive",
+      "why": "Admin-authenticated request to deliver a kept connector event to the configured agent receiver again; no model request is sent by this handler"
+    },
+    {
       "pattern": "POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test",
       "why": "Admin-authenticated test queues a synthetic connector event for the configured agent receiver; no model request is sent by this handler"
     },
