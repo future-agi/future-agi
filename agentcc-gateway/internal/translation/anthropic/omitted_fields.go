@@ -10,7 +10,7 @@ import (
 // from this list, never from the request. fallbacks is not here: the gateway's
 // own routing reads it.
 var omittedFields = []string{
-	"billing_policy", "cache_control", "compaction", "container", "context_management", "diagnostics",
+	"billing_policy", "compaction", "container", "context_management", "diagnostics",
 	"fallback_credit_token", "inference_geo", "mcp_servers", "resumption", "server_timeout_minutes",
 	"service_tier", "speed", "thread",
 }

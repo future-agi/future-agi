@@ -37,6 +37,12 @@ func KnownForPictures(model string) bool {
 // decides.
 func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	messages := withoutParts(req, addedMedia(route, req))
+	switch {
+	case TakesCacheMarks(route, req):
+		messages = withCacheMarks(messages)
+	case route == RouteBedrock:
+		messages = withoutCacheMarks(messages)
+	}
 	failed := func(m Message) bool { return m.IsError }
 	if takesErrorMark(route, req) || !slices.ContainsFunc(messages, failed) {
 		return messages
@@ -58,7 +64,7 @@ func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
 			return true
 		}
 	}
-	return takesErrorMark(route, req) && slices.ContainsFunc(req.Messages, func(m Message) bool { return m.IsError })
+	return takesErrorMark(route, req) && slices.ContainsFunc(req.Messages, func(m Message) bool { return m.IsError }) || addsCacheMarks(route, req)
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini

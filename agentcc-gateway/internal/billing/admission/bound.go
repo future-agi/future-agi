@@ -206,7 +206,7 @@ type promptSize struct {
 // mostPrompt is the most tokens that req's prompt can count as, at most the
 // model's context: a provider refuses a longer one.
 func mostPrompt(req *models.ChatCompletionRequest, row mediabound.ModelRow) promptSize {
-	size := promptSize{text: templateTokens + messageTokens*len(req.Messages)}
+	size := promptSize{text: templateTokens + messageTokens*len(req.Messages), hourWrite: req.AsksHourWrite()}
 	add := func(part models.ContentPartSummary) {
 		b, known := mediabound.MediaBound(part, row)
 		if !known {
