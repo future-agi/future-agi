@@ -426,10 +426,11 @@ export default function OneScore({
   // The list as it is now stays the list to go through: an answer given on
   // the way reorders the page, not the way.
   const [opened, setOpened] = useState(null);
-  const open = useCallback((entries, index, more) => {
-    const opener = document.activeElement;
-    setOpened({ entries, index, opener, total: more?.total, read: more?.read });
-  }, []);
+  const open = useCallback(
+    (entries, index, { more, opener } = {}) =>
+      setOpened({ entries, index, opener, ...more }),
+    [],
+  );
   const readOn = async () => {
     const { entries, read } = opened;
     const page = await read(entries.length).catch(() => []);

@@ -228,7 +228,9 @@ function Group({ title, fact, detail, hint, found, children, ...list }) {
           <Button
             size="small"
             variant="outlined"
-            onClick={() => open(differences, 0)}
+            onClick={(event) =>
+              open(differences, 0, { opener: event.currentTarget })
+            }
           >
             {goThrough(waiting, ordered)}
           </Button>

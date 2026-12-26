@@ -146,7 +146,7 @@ export const ItemLink = forwardRef(function ItemLink(
         )
           return;
         event.preventDefault();
-        open(entries, index, more);
+        open(entries, index, { more, opener: event.currentTarget });
       }}
       sx={sx}
       {...other}

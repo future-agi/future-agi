@@ -982,10 +982,8 @@ describe("one score", () => {
     expect(screen.getByTestId("score-said")).toHaveTextContent("5 of 43");
     // The list shows five; the next ones are read on the way.
     answersWith(43, comments(4, 24));
-    act(() => trace.mock.lastCall[0].onNext());
-    await waitFor(() =>
-      expect(screen.getByTestId("score-said")).toHaveTextContent("6 of 43"),
-    );
+    await act(async () => trace.mock.lastCall[0].onNext());
+    expect(screen.getByTestId("score-said")).toHaveTextContent("6 of 43");
     expect(get.mock.lastCall[1].params).toMatchObject({ offset: 5, limit: 20 });
     // One came in meanwhile: the last one listed is not shown again.
     expect(screen.getByTestId("score-said")).toHaveTextContent("“Comment 5”");
