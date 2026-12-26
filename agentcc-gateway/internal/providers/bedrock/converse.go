@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -527,7 +528,7 @@ func (p *Provider) chatCompletionConverse(ctx context.Context, req *models.ChatC
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(resp.Body, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock converse: reading response")
 	}

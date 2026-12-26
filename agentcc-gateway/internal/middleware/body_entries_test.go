@@ -54,9 +54,9 @@ func TestCountEntries(t *testing.T) {
 		"parts of Google's API":     {GenAIRoot, `{"contents":[{"parts":[{},{}]}]}`, "parts", entries{objects: 2}, 2, 1},
 		"numbers in no known list":  {"/v1/chat/completions", `{"a":[1,2,[3]]}`, "", entries{objects: 1, numbers: 3}, 1, 1},
 		"objects outside the lists": {"/v1/chat/completions", `{"messages":[{}],"a":[{"b":1},{}],"c":{"d":{"e":1,"f":2}}}`, "", entries{objects: 2}, 7, 4},
-		"what stays text":           {"/v1/chat/completions", `{"messages":[{"a":[{"b":1},2],"content":[{"c":{"d":1}}]}]}`, "content", entries{objects: 1}, 6, 1},
-		"after what stays text":     {"/v1/chat/completions", `{"messages":[{"content":[{}]}],"a":{"b":1}}`, "messages", entries{objects: 1}, 4, 2},
-		"a request of a batch":      {"/v1/batches", `{"requests":[{"a":{"b":1},"messages":[{"c":{"d":1}}]}]}`, "requests", entries{objects: 1}, 6, 2},
+		"what an entry has in it":   {"/v1/chat/completions", `{"messages":[{"a":[{"b":1},2],"content":[{"c":{"d":1}}]}]}`, "content", entries{objects: 1}, 6, 3},
+		"after an entry":            {"/v1/chat/completions", `{"messages":[{"content":[{}]}],"a":{"b":1}}`, "messages", entries{objects: 1}, 4, 2},
+		"a request of a batch":      {"/v1/batches", `{"requests":[{"a":{"b":1},"messages":[{"c":{"d":1}}]}]}`, "requests", entries{objects: 1}, 6, 3},
 		"arguments in a part":       {GenAIRoot, `{"contents":[{"parts":[{"functionCall":{"args":{"a":1}}}]}]}`, "parts", entries{objects: 1}, 5, 3},
 		"no end":                    {"/v1/chat/completions", `{"messages":[{},{"content":"a`, "messages", entries{objects: 2}, 2, 1},
 		"an escape at the end":      {"/v1/chat/completions", `{"messages":[{},"\`, "messages", entries{objects: 1, strs: 1}, 1, 1},
@@ -164,8 +164,8 @@ func FuzzCountEntries(f *testing.F) {
 					t.Errorf("%s: %d bytes for %d entries of %d", route, total, entries, each)
 				}
 			}
-			if c.keys < 0 || c.maps < 0 {
-				t.Errorf("%s: %d keys, %d objects with keys", route, c.keys, c.maps)
+			if c.maps < 0 || c.keysOfLarge < 0 || c.keysAfterFew < c.keysOfLarge || c.keys < c.keysAfterFew {
+				t.Errorf("%s: %d keys, %d after the first of each object, %d that cost more, %d objects with keys", route, c.keys, c.keysAfterFew, c.keysOfLarge, c.maps)
 			}
 			var want [][3]int64
 			if valid {
@@ -316,6 +316,34 @@ func TestAnEntryCountsForWhatItsCheckNeeds(t *testing.T) {
 		{"/v1/messages/count_tokens", `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, NoChecks, 388},
 		{"/v1/responses", `{"input":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 451},
 		{assistantsAPI, `{"messages":[{"content":[{"type":"x","text":[`, `"a"`, `]}]}]}`, ReadingChecks, 415},
+		// Entries with almost no text, measured on the whole gateway.
+		{"/v1/chat/completions", `{"messages":[`, `[]`, `]}`, NoChecks, 582},
+		{"/v1/chat/completions", `{"messages":[`, `{}`, `]}`, NoChecks, 417},
+		{"/v1/chat/completions", `{"messages":[`, `[]`, `]}`, ReadingChecks, 629},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `[]`, `]}]}`, NoChecks, 202},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `{"a":1}`, `]}]}`, NoChecks, 293},
+		{"/v1/chat/completions", `{"messages":[{"content":[`, `""`, `]}]}`, ReadingChecks, 195},
+		{"/v1/chat/completions", `{"messages":[{"tool_calls":[`, `{}`, `]}]}`, ReadingChecks, 344},
+		{"/v1/completions", `{"prompt":[`, `""`, `]}`, NoChecks, 763},
+		{"/v1/embeddings", `{"input":[`, `""`, `]}`, ReadingChecks, 1095},
+		{"/v1/count_tokens", `{"messages":[`, `null`, `]}`, NoChecks, 836},
+		{"/v1/count_tokens", `{"messages":[{"content":[`, `{"a":1}`, `]}]}`, NoChecks, 243},
+		{"/v1/count_tokens", `{"messages":[{"content":[`, `""`, `]}]}`, NoChecks, 145},
+		{GenAIRoot, `{"contents":[`, `{"a":1}`, `]}`, ReadingChecks, 741},
+		{GenAIRoot, `{"contents":[{"parts":[`, `{"a":1}`, `]}]}`, NoChecks, 640},
+		{GenAIRoot, `{"tools":[`, `{"a":1}`, `]}`, NoChecks, 1086},
+		{GenAIRoot, `{"tools":[{"functionDeclarations":[`, `{"a":1}`, `]}]}`, ReadingChecks, 880},
+		// A list that has no weight of its own.
+		{GenAIRoot, `{"safetySettings":[`, `1`, `]}`, NoChecks, 82},
+		{GenAIRoot, `{"safetySettings":[`, `{}`, `]}`, NoChecks, 101},
+		{"/v1/messages", `{"system":[`, `1`, `]}`, NoChecks, 74},
+		{"/v1/messages", `{"system":[`, `""`, `]}`, NoChecks, 101},
+		{"/v1/messages", `{"mcp_servers":[`, `{}`, `]}`, NoChecks, 97},
+		{"/v1/responses", `{"tools":[`, `1`, `]}`, NoChecks, 75},
+		{"/v1/responses", `{"tools":[`, `[]`, `]}`, NoChecks, 95},
+		// What a schema has in it is decoded for some providers and checks.
+		{"/v1/chat/completions", `{"tools":[{"function":{"parameters":{"enum":[`, `1`, `]}}}]}`, NoChecks, 50},
+		{"/v1/chat/completions", `{"tools":[{"function":{"parameters":{"a":[`, `{"b":1}`, `]}}}]}`, NoChecks, 340},
 		// null is an empty text there.
 		{"/v1/rerank", `{"documents":[`, `null`, `]}`, ReadingChecks, 409},
 		{"/v1/search", `{"query":[`, `null`, `]}`, ReadingChecks, 409},
@@ -401,7 +429,7 @@ func liveHeap() int64 {
 }
 
 // entriesBody is a chat request with that many empty messages. In a budget of
-// entriesLimit, 60,000 of them need 80 % of it and 100,000 more than one request gets.
+// entriesLimit, 28,000 of them need 78 % of it and 60,000 more than one request gets.
 func entriesBody(n int) string {
 	return `{"messages":[` + strings.Repeat(`{},`, n-1) + `{}]}`
 }
@@ -471,7 +499,7 @@ func TestEntriesWaitForRoom(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			send, budget := entriesHandler(t, entriesLimit)
 			request := func() *http.Request {
-				r := entriesRequest(entriesBody(60_000))
+				r := entriesRequest(entriesBody(28_000))
 				if chunked {
 					r.ContentLength = -1
 				}
@@ -509,7 +537,7 @@ func TestBodiesThatWaitForEntriesDoNotBlockEachOther(t *testing.T) {
 	running := send(entriesRequest(`{"messages":[{"content":"` + strings.Repeat("a", entriesLimit*8/10) + `"}]}`))
 	var calls []*entriesCall
 	for i := range 2 {
-		calls = append(calls, send(entriesRequest(entriesBody(90_000)))) // 118 % of the limit
+		calls = append(calls, send(entriesRequest(entriesBody(42_000)))) // 117 % of the limit
 		close(calls[i].end)
 		untilWaiting(t, budget(), i+1)
 	}
@@ -562,7 +590,7 @@ func TestTooManyEntries(t *testing.T) {
 
 // The same body needs more room when the checks of its caller read or rewrite it.
 func TestChecksOfTheCallerNeedRoom(t *testing.T) {
-	body := entriesBody(60_000)
+	body := entriesBody(43_000)
 	for checks, want := range map[CallerChecks]bool{NoChecks: true, RewritingChecks: false} {
 		h := MaxInFlightBodyBytes(entriesLimit, 0, 0, 0, 0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if got := RoomForEntries(w, r, r.URL.Path, func() CallerChecks { return checks }, []byte(body)); got != want {
@@ -576,14 +604,14 @@ func TestChecksOfTheCallerNeedRoom(t *testing.T) {
 // A body that was read before the limit gets the answer at once.
 func TestEntriesOfAReadBodyDoNotWait(t *testing.T) {
 	send, budget := entriesHandler(t, entriesLimit)
-	running := send(entriesRequest(entriesBody(60_000)))
+	running := send(entriesRequest(entriesBody(28_000)))
 	defer close(running.end)
 	for end := time.Now().Add(10 * time.Second); heldBy(budget()) < entriesLimit/4; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the first body got no room")
 		}
 	}
-	r := entriesRequest(entriesBody(60_000))
+	r := entriesRequest(entriesBody(28_000))
 	send(r.WithContext(WithBodyAlreadyRead(r.Context()))).wants(t, http.StatusServiceUnavailable)
 }
 
@@ -599,10 +627,16 @@ func TestEntriesWithoutALimit(t *testing.T) {
 // A body of normal texts needs no more than its bytes, also when a check rewrites it.
 func TestNormalTextsNeedNoRoomForEntries(t *testing.T) {
 	message := `{"role":"user","content":"` + strings.Repeat("some words and more ", 25) + `"}`
-	body := []byte(`{"messages":[` + strings.Repeat(message+",", 2000) + message + `]}`)
-	memory, _, _, _ := countEntries(entryLists["/v1/chat/completions"], body).memory(RewritingChecks)
-	if planned := int64(plannedPerByte * len(body)); memory > planned {
-		t.Errorf("the entries count for %d bytes, more than the %d planned for the body", memory, planned)
+	tokenIDs := `[` + strings.Repeat("1234,", 499) + `5678]`
+	for route, body := range map[string]string{
+		"/v1/chat/completions": `{"messages":[` + strings.Repeat(message+",", 2000) + message + `]}`,
+		"/v1/embeddings":       `{"input":[` + strings.Repeat(tokenIDs+",", 600) + tokenIDs + `]}`,
+		"/v1/completions":      `{"prompt":[` + strings.Repeat(tokenIDs+",", 600) + tokenIDs + `]}`,
+	} {
+		memory, _, _, _ := countEntries(entryLists[route], []byte(body)).memory(RewritingChecks)
+		if planned := int64(plannedPerByte * len(body)); memory > planned {
+			t.Errorf("%s: the entries count for %d bytes, more than the %d planned for the body", route, memory, planned)
+		}
 	}
 }
 

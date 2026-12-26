@@ -24,9 +24,19 @@ func (r Result) MarshalJSON() ([]byte, error) {
 	}{resultFields(r), cost, cost != nil})
 }
 
+// withoutRemainder is a sum of costs without what adding binary fractions leaves:
+// 0.01408, not 0.014079999999999999.
+func withoutRemainder(sum float64) float64 {
+	places := 1e12
+	if sum >= 1000 {
+		places = 1e9
+	}
+	return math.Round(sum*places) / places
+}
+
 func (s Summary) MarshalJSON() ([]byte, error) {
 	type summaryFields Summary
-	cost := knownCharge(s.TotalCost, s.CostKnown && s.UnpricedRequests == 0)
+	cost := knownCharge(withoutRemainder(s.TotalCost), s.CostKnown && s.UnpricedRequests == 0)
 	return json.Marshal(struct {
 		summaryFields
 		TotalCost *float64 `json:"total_cost"`

@@ -114,28 +114,28 @@ func redactNonDataLines(ev streaming.Event, secrets ...string) streaming.Event {
 // space, line endings, other fields) kept. ok is false when data does not
 // have one line per data: line.
 func replaceEventData(raw, data []byte) ([]byte, bool) {
-	values := bytes.Split(data, []byte("\n"))
+	rest, more := data, true
 	var out []byte
-	next := 0
-	for _, line := range bytes.SplitAfter(raw, []byte("\n")) {
+	for line := range bytes.Lines(raw) {
 		body := bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(body, []byte("data:")) {
 			out = append(out, line...)
 			continue
 		}
-		if next >= len(values) {
+		if !more {
 			return nil, false
 		}
+		var value []byte
+		value, rest, more = bytes.Cut(rest, []byte("\n"))
 		prefix := len("data:")
 		if bytes.HasPrefix(body[prefix:], []byte(" ")) {
 			prefix++
 		}
 		out = append(out, body[:prefix]...)
-		out = append(out, values[next]...)
+		out = append(out, value...)
 		out = append(out, line[len(body):]...)
-		next++
 	}
-	if next != len(values) {
+	if more {
 		return nil, false
 	}
 	return out, true

@@ -789,7 +789,8 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:        resp.Usage.toUsage(),
+		SchemaMissed: resp.StopReason == schemaMissed,
 	}
 }
 
@@ -850,6 +851,11 @@ func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
 	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
+// schemaMissed ends an answer that never matched the schema it was asked for. Its JSON can
+// be cut short or absent, and the same request can succeed.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+const schemaMissed = "schema_enforcement_failed"
+
 func mapStopReason(reason string) string {
 	switch reason {
 	case "end_turn":
@@ -866,6 +872,8 @@ func mapStopReason(reason string) string {
 		// nearest honest OpenAI reason is a truncated generation.
 		return "length"
 	case "model_context_window_exceeded":
+		return "length"
+	case schemaMissed: // Anthropic's own API for OpenAI's clients says "length" too
 		return "length"
 	case "refusal":
 		return "content_filter"

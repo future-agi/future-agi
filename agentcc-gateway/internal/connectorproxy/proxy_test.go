@@ -393,7 +393,7 @@ func TestProxyAsksTheLimits(t *testing.T) {
 		change func(*mcp.AuthOverride)
 		trip   error
 		status int
-		sent   bool // the request was written to the vendor
+		sent   bool // there was a connection to the vendor
 	}{
 		{name: "answered", raw: `{"method":"GET","path":"/items"}`, status: 200, sent: true},
 		{name: "the vendor does not answer", raw: `{"method":"GET","path":"/items"}`, trip: errors.New("reset"), status: 502, sent: true},
@@ -408,7 +408,7 @@ func TestProxyAsksTheLimits(t *testing.T) {
 					t.Error("the place was free while the call ran")
 				}
 				if tc.sent {
-					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
+					httptrace.ContextClientTrace(r.Context()).GotConn(httptrace.GotConnInfo{})
 				}
 				if tc.trip != nil {
 					return nil, tc.trip
@@ -430,8 +430,10 @@ func TestProxyAsksTheLimits(t *testing.T) {
 		})
 	}
 	t.Run("the count over a real connection", func(t *testing.T) {
-		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
-		counts := func(body string) bool {
+		vendor := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+		vendor.Config.MaxHeaderBytes = 8 << 10
+		vendor.Start()
+		counts := func(body, header string) bool {
 			h, _, auth := proxyHarness(t, func(r *http.Request) (*http.Response, error) {
 				r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(vendor.URL, "http://")
 				return (&http.Transport{DisableKeepAlives: true}).RoundTrip(r)
@@ -440,22 +442,25 @@ func TestProxyAsksTheLimits(t *testing.T) {
 			auth.Admit = func(context.Context) (*mcp.AuthOverride, func(bool), *mcp.Denial) {
 				return auth, func(sent bool) { ended = append(ended, sent) }, nil
 			}
-			proxyCall(h, `{"method":"POST","path":"/items","body":"`+body+`"}`)
+			proxyCall(h, `{"method":"POST","path":"/items","headers":{"X-Note":"`+header+`"},"body":"`+body+`"}`)
 			if len(ended) != 1 {
 				t.Fatalf("ended %d times, want once", len(ended))
 			}
 			return ended[0]
 		}
-		if !counts("") {
+		if !counts("", "short") {
 			t.Error("an answered call does not count")
 		}
 		for range 10 { // the vendor answers without reading the body
-			if !counts(strings.Repeat("x", 1000<<10)) {
+			if !counts(strings.Repeat("x", 1000<<10), "short") {
 				t.Fatal("a call that was answered before its body was written does not count")
+			}
+			if !counts("", strings.Repeat("x", 900<<10)) {
+				t.Fatal("a call whose headers the vendor refused does not count")
 			}
 		}
 		vendor.Close()
-		if counts("") {
+		if counts("", "short") {
 			t.Error("a call whose connection was refused counts")
 		}
 	})

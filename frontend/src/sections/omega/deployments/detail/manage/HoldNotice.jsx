@@ -12,6 +12,7 @@ import {
   hasRunSince,
   holdFailureOf,
   holdOf,
+  isStartingAgain,
   restsAtZero,
   runsWhileStopped,
   startWaitOf,
@@ -63,7 +64,7 @@ function wordsOf(hold, deployment) {
     // Whoever asked for a pause must know that the server will start it.
     const unpaused = failed?.kind === "pause";
     return {
-      title: `${name} is down`,
+      title: `${name} is ${isStartingAgain(deployment) ? "starting again" : "down"}`,
       // The server's own words say what it does about it.
       text: sentences(
         waits,
