@@ -93,6 +93,40 @@ Proof: `TestTheListDecidesOverAnOlderCopy`,
 
 **Who notices:** owners who change a key's expiry. **What to do:** nothing.
 
+### Many requests at one moment stay within an organization's request budget
+
+- A budget on "Gateway Requests" that pauses was only checked against the requests
+  counted so far. A request is counted some seconds after its answer, so all those
+  that started before that were answered, however little the budget had left.
+- A request counts from its start now. Together with those still running, no more
+  are let in than the budget has left.
+- While the last ones are running, the next request gets 429 `usage_paused` with
+  `Retry-After`. It can go through later: a request that turns out not to count, such
+  as a hit in the semantic cache, gives its place back when its log has arrived. When
+  the budget is used up, the refusal is the same as before, without `Retry-After`.
+- Nothing changes for an organization without such a budget, nor for budgets in
+  money, tokens or minutes. No request asks Redis more often than before.
+- A gateway that was killed holds nothing up for longer than two minutes.
+- The gateway writes to the platform's Redis for this. Where it may only read, or
+  where that Redis is a cluster, a budget pauses as before, and the log says so once
+  a minute.
+- While the platform is away it counts nothing and frees no place. Places end by
+  themselves, so a budget can be passed in that time, and after 20 minutes it lets
+  everything in until its pause comes, as before.
+- While servers of the platform are being replaced, a budget that is raised on an old
+  one can hold until the next check of the platform, about 15 minutes at most.
+- With an older platform a budget pauses as before. When the platform goes back to an
+  older version, the gateway has to go back too, or the keys
+  `pause_at:*:gateway_requests` have to be deleted: for up to 20 minutes the gateway
+  would still hold requests to a budget that was raised or removed there.
+
+Proof: `TestPlaces_RequestsAtOneMomentStayWithinTheLimit`,
+`TestPlaces_ARequestCountsOnceWhileItIsCounted`,
+`TestPlaces_ARequestThatDoesNotCountGivesItsPlaceBack`,
+`TestPlaces_APlaceEndsByItself`,
+`TestPlaces_ARequestCostsOneRoundTripAsBefore`,
+`TestPlaces_ARedisThatKeepsNoneIsLeftAloneForAWhile`, `TestPlaces_RandomLives`.
+
 ### A request or token limit given to a new key holds
 
 - A key made with `rate_limit_rpm` or `rate_limit_tpm` (`POST /agentcc/api-keys/`) is
