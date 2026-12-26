@@ -262,6 +262,25 @@ describe("what a message may do", () => {
     ).toBeFalsy();
   });
 
+  it("sets pasted code as code, which scrolls in itself", () => {
+    const trace =
+      'Traceback (most recent call last):\n  File "a.py", line 3\n    x = 1 +\n          ^\nSyntaxError: no';
+    mount(
+      answer([
+        said(1, "user", `It fails:\n\n${trace}\n\nwhy?`),
+        said(1, "agent", "Your refund is done.", { broke: true }),
+      ]),
+    );
+    const code = within(words().querySelector(".bub")).getByRole("group", {
+      name: "Code",
+    });
+    expect(code.textContent).toBe(`${trace}\n`);
+    expect(code).toHaveAttribute("dir", "ltr");
+    expect(words().querySelector(".bub").textContent).toBe(
+      `It fails:\n\n${trace}\n\nwhy?`,
+    );
+  });
+
   it("can't pose as one of the reader's own parts", () => {
     const { container } = mount(
       answer([

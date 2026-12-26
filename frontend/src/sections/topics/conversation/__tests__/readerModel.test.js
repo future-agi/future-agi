@@ -438,6 +438,14 @@ describe("what the page checks itself", () => {
     const trace =
       'Traceback (most recent call last):\n  File "a.py", line 3\nValueError: no';
     expect(pastedCode(model, trace)).toEqual([0, trace.length]);
+    // Code the agent never had, by how its lines end and begin.
+    const other =
+      "#include <stdio.h>\n\nint main() {\n    int a = 5;\n    print(a);\n    return 0;\n}";
+    const asked = `${other}\nWhat does it print?`;
+    expect(pastedCode(model, asked)).toEqual([0, other.length + 1]);
+    // Prose with a few of the same signs is prose.
+    const prose = `Two things;\nI would like this;\nif you can.\nFor me it is\nimportant that it works.\nThanks {name}`;
+    expect(pastedCode(model, prose)).toBeNull();
   });
 });
 

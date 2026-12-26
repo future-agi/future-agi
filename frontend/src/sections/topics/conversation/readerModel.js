@@ -670,18 +670,41 @@ export function gapName(model, items, k) {
 const TRACE =
   /^\s*(File ".*", line \d+|Traceback \(most recent call last\)|\^+\s*$)|^\w*(Error|Exception):|^\s+at \S.*:\d+\)?$/;
 
-/** The stretch of a user's message that is code: a traceback, or lines the
- * agent's own code has as well: `[from, to]` in characters, the line break
- * after it included, or null. */
+// How a line of code ends or begins and a line of prose does not: with a
+// semicolon or a brace, with an include, an import or a definition, or as
+// something that is given a value.
+const CODE_LINE =
+  /[;{}]\s*(\/\/.*|\/\*.*)?$|^\s*[)\]}]+[;,]?\s*$|^\s*(#\s*(include|define|pragma)\b|(from|import)\s+[\w.{*"']+(\s+import\b.*|\s+as\s+\w+)?;?\s*$|def\s+\w+\s*\(|@\w+[\w.()]*\s*$|\/\/|\/\*|\*\/|<\/?[a-z][^>]*>\s*$)|^\s*[\w.$[\]"']+\s*[-+*/:]?=\s*\S|^\s+(return|print|echo|raise|yield|self\.|this\.)/;
+const FEWEST = 5;
+const MOSTLY = 0.6;
+
+// Lines from the first to the last that look like code, where most of those
+// between them do.
+function looksLikeCode(lines) {
+  const is = lines.map((line) => CODE_LINE.test(line));
+  const first = is.indexOf(true);
+  const last = is.lastIndexOf(true);
+  const between = lines.slice(first, last + 1);
+  const filled = between.filter((line) => line.trim()).length;
+  const n = is.filter(Boolean).length;
+  return n >= FEWEST && n >= MOSTLY * filled ? [first, last] : null;
+}
+
+/** The stretch of a user's message that is code: a traceback, lines the
+ * agent's own code has as well, or lines that look like nothing else: `[from,
+ * to]` in characters, the line break after it included, or null. */
 export function pastedCode(model, text) {
   const lines = text.split("\n");
   const is = lines.map(
     (line) => model.codes.has(line.trimEnd()) || TRACE.test(line),
   );
-  if (is.filter(Boolean).length < 3) return null;
+  const known = is.filter(Boolean).length > 2;
+  const found = known
+    ? [is.indexOf(true), is.lastIndexOf(true)]
+    : looksLikeCode(lines);
+  if (!found) return null;
   const length = (list) => list.join("\n").length;
-  const first = is.indexOf(true);
-  const last = is.lastIndexOf(true);
+  const [first, last] = found;
   const from = first ? length(lines.slice(0, first)) + 1 : 0;
   const to = from + length(lines.slice(first, last + 1));
   return [from, Math.min(text.length, to + 1)];

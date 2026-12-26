@@ -26,6 +26,9 @@ const lines = (n) => ({
   WebkitBoxOrient: "vertical",
   overflow: "hidden",
 });
+// A box that goes on to the right fades there.
+const fade = "linear-gradient(to right, black calc(100% - 32px), transparent)";
+const goesOn = { maskImage: fade, WebkitMaskImage: fade };
 const SPACED = new Set(
   "p px py pt pb pl pr m mx my mt mb ml mr gap".split(" "),
 );
@@ -659,10 +662,16 @@ const words = {
     "&.first": { mt: 0 },
   },
   "& .mono": {
-    display: "block",
     typography: "reading_side",
     fontFamily: "var(--ds-font-mono)",
     py: "2px",
+    whiteSpace: "pre",
+    overflowWrap: "normal",
+    overflowX: "auto",
+    overflowY: "hidden",
+    scrollbarWidth: "none",
+    "&[data-more]": goesOn,
+    "&:focus-visible": { outlineOffset: "-2px" },
   },
   "& .own": { color: "text.secondary" },
   "& .some": { ...lines(5), typography: "reading", textAlign: "start" },

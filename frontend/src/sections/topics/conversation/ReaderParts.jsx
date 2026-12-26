@@ -8,6 +8,7 @@ import React, {
 import PropTypes from "prop-types";
 import { Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useGoesOn } from "src/sections/common/SafeMarkdown/reading";
 import { hideUntilFound, useReader } from "./readerContext";
 import { ASKED } from "./readerCounts";
 import { lettered, markClass, stretches } from "./readerMarks";
@@ -204,6 +205,44 @@ Marked.propTypes = {
   letters: PropTypes.bool,
 };
 
+// Empty lines are elements of their own, for a message that is cut leaves them
+// out.
+const EMPTY = /(\n(?:[^\S\n]*\n)+)/;
+const airy = (words) =>
+  EMPTY.test(words)
+    ? words.split(EMPTY).map((part, k) =>
+        k % 2 ? (
+          <React.Fragment key={String(k)}>
+            {"\n"}
+            <span className="blank">{part.slice(1)}</span>
+          </React.Fragment>
+        ) : (
+          part
+        ),
+      )
+    : words;
+
+/** Code a user pasted: it does not wrap, for an arrow under a line points at
+ * a place in it, and scrolls in itself. */
+function Pasted({ children }) {
+  const [ref, look] = useGoesOn();
+  return (
+    <div
+      ref={ref}
+      className="mono"
+      dir="ltr"
+      onScroll={look}
+      role="group"
+      aria-label="Code"
+      // Its own scroll is reached with the keyboard.
+      tabIndex={0}
+    >
+      {children}
+    </div>
+  );
+}
+Pasted.propTypes = { children: PropTypes.node };
+
 /**
  * Text as it was typed, with the quotes in it marked. `marks` as `marksOf`
  * gives them; `letters={false}` leaves the letters out. `code` sets the
@@ -241,7 +280,9 @@ export function MarkedText({ text, marks, letters = true, code = null }) {
           letters={letters}
         />
       ) : (
-        piece.words
+        <React.Fragment key={k}>
+          {piece.mono ? piece.words : airy(piece.words)}
+        </React.Fragment>
       ),
     );
   if (!code) return <>{drawn(pieces)}</>;
@@ -251,7 +292,7 @@ export function MarkedText({ text, marks, letters = true, code = null }) {
   return (
     <>
       {drawn(pieces.slice(0, first))}
-      <span className="mono">{drawn(pieces.slice(first, after))}</span>
+      <Pasted>{drawn(pieces.slice(first, after))}</Pasted>
       {drawn(pieces.slice(after))}
     </>
   );

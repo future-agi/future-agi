@@ -27,8 +27,8 @@ const directionOf = (node) => {
 };
 
 /** Whether a box goes on to the right of what it shows, kept as
- * `data-more` on it. */
-function useGoesOn() {
+ * `data-more` on it: `[ref, onScroll]`. */
+export function useGoesOn() {
   const ref = useRef(null);
   const look = () => {
     const el = ref.current;
