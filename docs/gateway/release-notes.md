@@ -166,7 +166,6 @@ to start, tick "When I save, start deleting logs older than … days" beside the
 save, or send `privacy.retention.request_log_days` once more through `update-config`. To
 keep all logs, do nothing or clear the field.
 
-
 ### The key self-check says what the key's budget has spent
 
 - `GET /v1/key` adds `spent_usd` and `remaining_usd` to `budget`, for a key with
@@ -458,6 +457,8 @@ gateway with large calls. **What to do:** nothing.
   stream when its cost is known.
 - The request log has the call at once, marked as waiting for its cost. The cost and
   the estimated tokens follow in the same row. The call counts as one request.
+- An error answer that goes out before the cost is known gives no amount. It has
+  `x-agentcc-charge-known: false`.
 - When the provider reports no cost, the charge is an estimate. For a call that the
   caller stopped, it can include output that was generated and not sent. It is never
   above the credit that was held for the call.
@@ -474,6 +475,7 @@ customer with a very small balance can see a few refusals until then.
 
 Proof: `TestStoppedStreamIsChargedItsFinalCost`, `TestStreamWithoutAFinalCost`,
 `TestStoppedStreamNeverCostsMoreThanItsHold`,
+`TestBrokenStreamThatWaitsGivesNoAmount`,
 `TestStoppedStreamCountsOnEveryBudget`, `TestLateCostIsLogged`,
 `TestUnfinishedStreamOnTheCallersOwnKey`, `TestStoppedStreamsLoadFromYAML`.
 

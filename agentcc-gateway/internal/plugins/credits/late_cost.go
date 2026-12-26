@@ -163,6 +163,7 @@ func withoutCost(rc *models.RequestContext) {
 	}
 	rc.Metadata["cost_source"] = string(models.CostSourceUnpriced)
 	rc.Billing.CostSource = models.CostSourceUnpriced
+	rc.Billing.Charge.Known, rc.Billing.Charge.Billable = false, true
 }
 
 // settleLate settles rec at rec.Decided. Only the settlement that the ledger applied

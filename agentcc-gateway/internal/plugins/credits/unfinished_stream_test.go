@@ -84,6 +84,14 @@ func TestStoppedStreamCharge(t *testing.T) {
 				if got := recs[0]["cost_source"]; want > 0 && got != source {
 					t.Errorf("cost source %q, want %q", got, source)
 				}
+				told := rc.Billing.Charge
+				if rc.Billing.WaitsForCost {
+					if told.Known || !told.Billable {
+						t.Errorf("the caller of a call that waits is told %+v", told)
+					}
+				} else if !told.Known || told.Micros != want || told.Billable != (want > 0) {
+					t.Errorf("the caller is told %+v, want %d", told, want)
+				}
 			})
 		}
 	}
@@ -200,6 +208,7 @@ func stoppedRequest(t *testing.T, g *managedGateway, id string, text, hold, unan
 		a.Billable, a.BilledCostMicros, a.CostSource = text > 0, text, models.CostSourceCatalog
 	})
 	rc.Billing.BilledMicros, rc.Billing.AttemptHoldMicros = text, hold
+	rc.Billing.Charge = models.ChargeEvidence{Finalized: true, Known: true, Billable: text > 0, Micros: text}
 	if text > 0 {
 		rc.Billing.CostSource, rc.Billing.UsageEstimated = models.CostSourceCatalog, true
 		publishCost(rc, rc.Billing.CostSource)

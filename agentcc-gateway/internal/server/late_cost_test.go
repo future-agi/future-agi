@@ -659,3 +659,67 @@ func changeManagedKey(cfg *config.Config) {
 	pc.APIKey = "another-key"
 	cfg.Providers["openrouter"] = pc
 }
+
+// A stream on credits that breaks while its cost is not known gives no amount. It says
+// that it was charged when that is sure. One that does not wait gives what was charged.
+func TestBrokenStreamThatWaitsGivesNoAmount(t *testing.T) {
+	cut := func(w http.ResponseWriter, _ *http.Request, _ string) { cutConnection(w) }
+	empty := func(w http.ResponseWriter, _ *http.Request, model string) {
+		fmt.Fprintf(w, `data: {"id":"gen-1","object":"chat.completion.chunk","model":%q,"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`+"\n\n", model)
+		cutConnection(w)
+	}
+	for name, tc := range map[string]struct {
+		text    string // the id of its chunk
+		end     func(http.ResponseWriter, *http.Request, string)
+		timeout string
+	}{
+		"a cut after words":         {"gen-1", cut, ""},
+		"a cut after an empty part": {"", empty, ""},
+		"a cut before any part":     {"", cut, ""},
+		"the deadline after words":  {"gen-1", waitForTheEnd, "300"},
+		"the deadline before words": {"", waitForTheEnd, "300"},
+	} {
+		for _, api := range []string{"chat", "messages"} {
+			for _, mode := range []string{"waits", "no lookups", "at its limit"} {
+				t.Run(name+"/"+api+"/"+mode, func(t *testing.T) {
+					l := waitForCosts(t, newManagedTestGateway(t, managedOptIn()), "memory")
+					s := l.settings(l.store, l.srv.handlers.registry)
+					switch mode {
+					case "no lookups":
+						s.Lookups = nil
+					case "at its limit":
+						s.Limits.PendingPerOrg = 0
+					}
+					l.credits.SetLateCosts(s)
+					l.ledger.SetMicros("org-m", auth.USDToMicros(5))
+					l.told["gen-1"] = 0.002
+					up := lateCostUpstream("gen-1", tc.text, tc.end)
+					l.managed.streamWith.Store(&up)
+					headers := map[string]string{"Authorization": "Bearer " + managedOrgKey, "Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+					if tc.timeout != "" {
+						headers["x-agentcc-request-timeout"] = tc.timeout
+					}
+					path, body := chargeRequest(api, limitModel, true)
+					w := dxRequest(l.srv, http.MethodPost, path, body, headers)
+					a, h := l.account(t, "org-m"), w.Header()
+					if waits := a.HeldMicros > 0; waits != (mode == "waits") {
+						t.Fatalf("the call waits: %v; HTTP %d: %s", waits, w.Code, w.Body)
+					}
+					if w.Code == http.StatusOK {
+						if said := lastFrame(t, w.Body.String()); said["charged"] != true {
+							t.Errorf("the last event says %v", said)
+						}
+						return
+					}
+					known, amount := "true", fmt.Sprintf("%.6f", float64(a.SpentMicros)/1e6)
+					if mode == "waits" {
+						known, amount = "false", ""
+					}
+					if h.Get("x-agentcc-charge-known") != known || h.Get("x-agentcc-charge-billable") != "true" || h.Get("x-agentcc-charge") != amount {
+						t.Errorf("HTTP %d says known %q, billable %q, charge %q; want %q, true, %q", w.Code, h.Get("x-agentcc-charge-known"), h.Get("x-agentcc-charge-billable"), h.Get("x-agentcc-charge"), known, amount)
+					}
+				})
+			}
+		}
+	}
+}
