@@ -40,6 +40,11 @@ type admissionDecision struct{ admission *Admission }
 
 var capRequests sync.Map // *models.RequestContext -> *Admission; removed by finalizer
 
+// capsOnHint ends a refusal that comes from daily caps being on, not from a
+// cap being reached: it names the setting and the way out.
+const capsOnHint = ". Daily caps are on for this organization (budgets.admission_caps_enabled). " +
+	"An Owner or Admin can turn them off in Org config > Budgets, or by API with admission_caps_enabled false"
+
 func CapUnenforceable(reason string) *models.APIError {
 	return &models.APIError{Status: http.StatusPaymentRequired, Type: models.ErrTypeInvalidRequest,
 		Code: "call_cap_unenforceable", Message: reason}
@@ -53,7 +58,7 @@ func ResolveAdmission(id auth.Identity, cfg *tenant.OrgConfig, deadline time.Tim
 		return nil, nil
 	}
 	if err := ValidateCapPolicy(cfg); err != nil {
-		return nil, CapUnenforceable(err.Error())
+		return nil, CapUnenforceable(err.Error() + capsOnHint)
 	}
 	if !capIdentity.MatchString(id.OrgID) || !capIdentity.MatchString(id.KeyID) {
 		return nil, CapUnenforceable("strict admission requires a verified org and stable key identity")
@@ -61,7 +66,7 @@ func ResolveAdmission(id auth.Identity, cfg *tenant.OrgConfig, deadline time.Tim
 	a := capAgents(cfg)
 	agent := a.KeyBindings[id.KeyID]
 	if len(cfg.Budgets.Agents) > 0 && agent == "" {
-		return nil, CapUnenforceable("strict agent policy requires an administrative key binding")
+		return nil, CapUnenforceable("strict agent policy requires an administrative key binding" + capsOnHint)
 	}
 	ac, kc := cfg.Budgets.Agents[agent], cfg.Budgets.KeyIDs[id.KeyID]
 	if ac == nil && kc == nil && a.MaxRunUSD == nil {
