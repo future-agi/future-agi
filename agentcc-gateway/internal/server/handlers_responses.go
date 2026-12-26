@@ -514,7 +514,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -777,7 +777,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(err, targetProviderID)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
