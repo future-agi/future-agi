@@ -1609,10 +1609,14 @@ Proof: `TestDecodedListsHaveTheirOwnSize`, `TestResponsesViewHasTheSizeOfItsInpu
   `$defs`, a `const` is an `enum` of one, `["string","null"]` stays, and a whole number
   over 0 is one from 1.
 - What is still missing (`not`, `if`, `patternProperties`, other limits, several types
-  at once) is named as `tool_schema` in `x-agentcc-translation-drops`.
-- When Gemini refuses a request with such a schema, it goes out once more with the
-  functions exactly as before, and for an hour at once. That holds for one model at one
-  address, so Vertex AI and the Gemini API are asked apart. The refused call costs nothing.
+  at once, a reference that leads to no definition) is named as `tool_schema_unsupported`
+  in `x-agentcc-translation-drops`.
+- When Gemini refuses a request with such a schema (HTTP 400 or 422), it goes out once
+  more with the functions exactly as before, and for an hour at once. After a 500, or when
+  the answer took too long, that holds for five minutes. It holds for one model at one
+  address, so Vertex AI and the Gemini API are asked apart, and for functions alone: the
+  schema of an answer stays as it is. The refused call costs nothing.
+- `x-agentcc-max-cost-usd` and the amount that is held count what goes out at each address.
 - Google's page for Vertex AI names `$ref` and `$defs` among what a function can have. The
   Gemini API's page names no keywords. The gateway was tried with a stand-in, not with
   Google itself.
