@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import cast
 
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -214,10 +215,13 @@ class ManagedToolSettingsView(APIView):
         except OrgConfigRejected as exc:
             raise ValidationError({"config": [str(exc)]}) from exc
         except usage.GatewayPushError as exc:
-            return GeneralMethods().custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                str(exc),
-                code="gateway_unavailable",
+            return cast(
+                Response,
+                GeneralMethods().custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    str(exc),
+                    code="gateway_unavailable",
+                ),
             )
         return Response(
             usage.settings_for(org, workspace),
