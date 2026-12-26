@@ -260,6 +260,7 @@ from tracer.utils.create_otel_span import (
     SpanFieldValueError,
     SpanIdCollisionError,
     admitted_otel_spans,
+    hold_projects_to_seed,
     insert_changed_span,
     mirrored_otel_spans,
     prepare_otel_span,
@@ -2749,6 +2750,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
+                        hold_projects_to_seed(admitted)
                         for parsed in admitted:
                             observation_span = store_otel_span(
                                 parsed, organization_id, span_rows

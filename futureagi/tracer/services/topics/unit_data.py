@@ -121,7 +121,10 @@ def _in_window(span, window) -> bool:
 
 
 def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:
-    """{unit id: root spans, oldest first} for one batch of ids."""
+    """{unit id: root spans, oldest first} for one batch of ids, without those
+    of a trace or session deleted in Postgres, which ClickHouse can hold for
+    a while longer. Raises ``AnalysisSourceExpired`` when it can't tell."""
+    from tracer.services.analysis_retention import retained_spans
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -129,12 +132,14 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
             spans = reader.roots_by_trace_ids(ids, project_id=str(project_id))
         else:
             spans = reader.roots_by_session_ids(ids, project_id=str(project_id))
+    wanted = [
+        span
+        for span in spans or []
+        if str(getattr(span, "project_id", project_id)) == str(project_id)
+        and _in_window(span, window)
+    ]
     grouped: dict[str, list] = defaultdict(list)
-    for span in spans or []:
-        if str(getattr(span, "project_id", project_id)) != str(project_id):
-            continue
-        if not _in_window(span, window):
-            continue
+    for span in retained_spans(project_id, wanted):
         key = span.trace_id if unit == TRACES else span.trace_session_id
         if key:
             grouped[_canonical(key)].append(span)
@@ -595,13 +600,19 @@ def evals_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {custom_eval_config_id: {passed, score, label}}}: the latest
-    result per trace and eval; a session's traces rolled up (``rollup``)."""
+    result per trace and eval; a session's traces rolled up (``rollup``).
+    A trace deleted in Postgres is left out here too, whichever the unit, and
+    this raises when it can't tell."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
     deadline = _deadline()
     config_ids = project_eval_config_ids(str(project_id))
     if not config_ids:
         return {}
     if unit == TRACES:
-        owner = {_canonical(i): _canonical(i) for i in unit_ids or [] if i}
+        ids = [_canonical(i) for i in unit_ids or [] if i]
+        gone, _ = deleted_source_ids(project_id, ids)
+        owner = {i: i for i in ids if i not in gone}
     else:
         owner = {}
         for session_id, spans in roots_for_units(
