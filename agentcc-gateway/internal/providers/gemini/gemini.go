@@ -280,7 +280,7 @@ func (p *Provider) Admission() *admission.Limiter { return p.slots }
 // (server/added_parts.go).
 func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
 	schema := models.AnswerSchema(req.ResponseFormat)
-	return schema != nil && !genaifmt.FitsResponseSchema(schema)
+	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
 }
 
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.

@@ -134,6 +134,7 @@ func TestASchemaIsAlsoRefusedWithA500OrAnErrorEvent(t *testing.T) {
 	}{
 		{"500", "gpt-4o", []bool{false, true}, respond(500, "application/json", `{"error":{"message":"The server had an error","type":"server_error"}}`)},
 		{"Gemini's 500", "gemini-3.5-flash", []bool{false, true}, respond(500, "application/json", `{"error":{"code":500,"message":"An internal error has occurred.","status":"INTERNAL"}}`)},
+		{"Gemini's error with the status of an answer", "gemini-3.5-flash", []bool{false}, respond(200, "application/json", `{"error":{"code":400,"message":"Invalid schema","status":"INVALID_ARGUMENT"}}`)},
 		{"an error event with a status", "gpt-4o", []bool{true}, respond(200, event, "data: {\"error\":{\"message\":\"Grammar error\",\"type\":\"BadRequestError\",\"code\":400}}\n\ndata: [DONE]\n\n")},
 		{"an error event without one", "gpt-4o", []bool{true}, respond(200, event, "data: {\"error\":{\"message\":\"Grammar error\"}}\n\n")},
 		{"an error event after the role", "gpt-4o", []bool{true}, respond(200, event, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"error\":{\"message\":\"Grammar error\",\"code\":400}}\n\n")},
