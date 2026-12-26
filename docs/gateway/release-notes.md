@@ -2893,6 +2893,23 @@ Proof: `TestOrgConfigHistory`, `ConfigHistoryDrawer.test.jsx`,
 into use before this release shows only who saved it: that was not kept. **What
 to do:** nothing.
 
+### The config history names who changed a version through a policy
+
+- A guardrail policy changes the checks of the version in use, without a new version.
+  **Config history** now shows when that happened last, and by whom. Before, the version
+  still named only the person who had saved it.
+- A version that a routing policy saves names the person who changed the policy. It named
+  nobody.
+- `GET /agentcc/org-configs/` returns `last_guardrail_change` (`at`, `by`) with each
+  version, by the same rule for names as `last_activation`. The same fact is kept in the
+  audit log as `gateway_settings.guardrails_changed`.
+
+Proof: `test_a_guardrail_policy_names_who_changed_the_version_in_use`,
+`test_a_routing_policy_names_who_saved_its_version`, `ConfigHistoryDrawer.test.jsx`.
+
+**Who notices:** everyone who opens the history. Changes from before this release are not
+named: that was not kept. **What to do:** nothing.
+
 ### Response cache: a stored answer goes only to a request that asks the same
 
 - The exact cache compares the whole request. It had left out some settings,
