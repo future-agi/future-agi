@@ -65,9 +65,9 @@ func (c *Catalog) SearchWithOwn(req SearchRequest, own []OwnTool) SearchResponse
 	for _, t := range own {
 		callable[t.Name] = true
 	}
-	var hits []SearchHit
+	hits := make([]SearchHit, 0, len(resp.Results)) // JSON [], not null
 	if req.Vertical == "" {
-		hits = rankOwn(req, own)
+		hits = append(hits, rankOwn(req, own)...)
 	}
 	listed := make(map[string]bool, len(hits))
 	// The scores still go down the list: those of the caller's tools begin above the

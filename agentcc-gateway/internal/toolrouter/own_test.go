@@ -78,6 +78,23 @@ func TestTheCatalogIsStillSearched(t *testing.T) {
 	}
 }
 
+// A search without a match is an empty list (JSON [], not null), as it is without
+// own tools.
+func TestASearchWithoutAMatchIsAnEmptyList(t *testing.T) {
+	c, _ := Default()
+	one := orchard[3:4]
+	for name, req := range map[string]SearchRequest{
+		"no match":                {Query: "qqqq", TopK: 50},
+		"no match in a vertical":  {Query: "qqqq", Vertical: "finance"},
+		"only what is left out":   {Query: "billing__refund_payment qqqq", ReadOnlyOnly: true, AllowedConnectors: []string{"billing"}},
+		"a vertical without tool": {Query: "qqqq", Vertical: "no-such-vertical"},
+	} {
+		if got := c.SearchWithOwn(req, one).Results; got == nil || len(got) != 0 {
+			t.Errorf("%s: %#v, want an empty list that is not nil", name, got)
+		}
+	}
+}
+
 func TestOwnToolsKeepToTheFiltersOfASearch(t *testing.T) {
 	c, _ := Default()
 	for name, tc := range map[string]struct {

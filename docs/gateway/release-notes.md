@@ -18,13 +18,16 @@ no test is not listed here as a feature.
 - Each entry has `callable`: whether the key can call it on the MCP endpoint by its
   `full_name`. `own_tool_count` is how many such tools there are. `own_tools_unknown` is
   there when they could not be read.
+- `total_matched` is the number to page `GET /v1/tools` by. `tool_count` and `totalTools`
+  count the catalogue alone.
 - `connector` also takes the ID of a server of the organization.
 - `POST /v1/tools/execute` still runs nothing. For a tool of the organization it says where
   to call it.
 
 Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 `TestOwnToolsKeepToTheFiltersOfASearch`, `TestAListHasTheCallersOwnToolsFirst`,
-`TestOfferedToolsAreThoseOfTheMCPEndpoint`.
+`TestOfferedToolsAreThoseOfTheMCPEndpoint`, `TestASearchWithoutAMatchIsAnEmptyList`,
+`TestToolsRoutesHaveTheOrganizationsOwnTools`.
 
 **Who notices:** agents and programs that search for a tool there. A search still answers
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
