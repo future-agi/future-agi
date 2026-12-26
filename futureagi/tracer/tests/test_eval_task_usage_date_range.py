@@ -503,3 +503,126 @@ class TestLogItemCrossReferences:
         row = self._one_row(auth_client, task)
         assert row["session_id"] == str(session_id)
         assert row["detail"]["session_id"] == str(session_id)
+
+
+# ── Pagination clamping & pinned window ────────────────────────────────
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestUsagePaginationWindowAndClamping:
+    """Out-of-range pages clamp to the last valid page instead of returning 400,
+    and pinned [start_date, end_date) bounds keep pagination stable when new
+    runs arrive."""
+
+    def test_out_of_range_page_clamps_to_last_page_instead_of_400(
+        self, auth_client, task_with_two_runs
+    ):
+        task, _ = task_with_two_runs
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                period="30d",
+                page=3,
+                page_size=2,
+                include_summary="false",
+            )
+        )
+        logs = result["logs"]
+        assert logs["current_page"] == 1
+        assert logs["total_pages"] == 1
+        assert logs["count"] == 2
+        assert len(logs["results"]) == 2
+        assert logs["has_more"] is False
+
+    def test_out_of_range_page_on_empty_window_returns_empty_page_1(
+        self, auth_client, task_with_two_runs
+    ):
+        task, _ = task_with_two_runs
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                period="30m",
+                page=2,
+                page_size=2,
+                include_summary="false",
+            )
+        )
+        logs = result["logs"]
+        assert logs["current_page"] == 1
+        assert logs["total_pages"] == 1
+        assert logs["count"] == 0
+        assert logs["results"] == []
+        assert logs["has_more"] is False
+
+    def test_pinned_window_avoids_duplicate_rows_when_new_run_arrives(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        template = _template(organization=organization, workspace=workspace)
+        cfg = _config(project=project, template=template, name="Toxicity")
+        task = _task(project=project)
+        now = timezone.now()
+        r3 = _row(
+            span=observation_span,
+            cfg=cfg,
+            task=task,
+            created_at=now - timedelta(minutes=30),
+            output_bool=True,
+        )
+        r2 = _row(
+            span=_fresh_span(observation_span),
+            cfg=cfg,
+            task=task,
+            created_at=now - timedelta(minutes=20),
+            output_bool=True,
+        )
+        r1 = _row(
+            span=_fresh_span(observation_span),
+            cfg=cfg,
+            task=task,
+            created_at=now - timedelta(minutes=10),
+            output_bool=True,
+        )
+
+        page1 = _result(
+            _get(
+                auth_client,
+                task,
+                period="1d",
+                page=1,
+                page_size=2,
+                include_summary="false",
+            )
+        )["logs"]
+        page1_ids = [row["id"] for row in page1["results"]]
+        assert page1_ids == [str(r1.id), str(r2.id)]
+
+        # Pin window right after page 1's newest row, then insert a newer run.
+        pinned_end = r1.created_at + timedelta(milliseconds=1)
+        pinned_start = pinned_end - timedelta(days=1)
+        _row(
+            span=_fresh_span(observation_span),
+            cfg=cfg,
+            task=task,
+            created_at=now - timedelta(minutes=1),
+            output_bool=True,
+        )
+
+        page2 = _result(
+            _get(
+                auth_client,
+                task,
+                period="1d",
+                start_date=pinned_start.isoformat(),
+                end_date=pinned_end.isoformat(),
+                page=2,
+                page_size=2,
+                include_summary="false",
+            )
+        )["logs"]
+        page2_ids = [row["id"] for row in page2["results"]]
+        assert page2_ids == [str(r3.id)]
+        assert set(page1_ids).isdisjoint(page2_ids)
