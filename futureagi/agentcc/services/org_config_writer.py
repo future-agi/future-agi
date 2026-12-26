@@ -415,7 +415,7 @@ def activate_config_version(
             and cap_ledger_status.caps_enabled(config)
             and not cap_ledger_status.caps_enabled(active)
         ):
-            config = _restored_with_caps_off(config, user)
+            config = restored_with_caps_off(config, user)
         try:
             refuse_disabled_config(
                 config.mcp, active.mcp if active is not None else {}, activation=True
@@ -469,7 +469,7 @@ def activate_config_version(
     return config, warnings
 
 
-def _restored_with_caps_off(
+def restored_with_caps_off(
     restored: AgentccOrgConfig, user: User | None
 ) -> AgentccOrgConfig:
     """An unsaved next version: a copy of ``restored`` with daily caps off."""

@@ -677,3 +677,46 @@ test("a gzipped EE answer reaches the browser whole: no stale length, no hang", 
   );
   assert.equal(await response.text(), payload);
 });
+
+test("streamable HTTP MCP headers (mcp-protocol-version and mcp-session-id) pass cleanly to EE and back", async (t) => {
+  const { base, calls } = await startGateway(t, {
+    config: configFor(t),
+    handler: {
+      upstream: (_url, init) =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { protocolVersion: init.headers["mcp-protocol-version"] },
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "mcp-protocol-version": "2025-03-26",
+              "mcp-session-id": "mcp-sess-abc123",
+            },
+          },
+        ),
+    },
+  });
+  const response = await fetch(`${base}${READ_PATH}`, {
+    headers: {
+      authorization: `Bearer ${mintAssertion()}`,
+      "mcp-protocol-version": "2025-03-26",
+      "mcp-session-id": "mcp-sess-abc123",
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(calls.upstream.length, 1);
+  assert.equal(
+    calls.upstream[0].init.headers["mcp-protocol-version"],
+    "2025-03-26",
+  );
+  assert.equal(
+    calls.upstream[0].init.headers["mcp-session-id"],
+    "mcp-sess-abc123",
+  );
+  assert.equal(response.headers.get("mcp-protocol-version"), "2025-03-26");
+  assert.equal(response.headers.get("mcp-session-id"), "mcp-sess-abc123");
+});

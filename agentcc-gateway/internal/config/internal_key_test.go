@@ -256,8 +256,8 @@ func TestLoad_RefusesInternalKeySetButEmpty(t *testing.T) {
 		}
 		requireInternalKeyRefused(t, err, "")
 	})
-	// What the refusal prevents: under the dev opt-in the same gateway starts
-	// with authentication off and no internal key.
+	// Under the dev opt-in the gateway starts with no internal key, while
+	// authentication remains enabled by default unless explicitly disabled.
 	t.Run("stock config: what the opt-in starts", func(t *testing.T) {
 		stockEnv(t)
 		t.Setenv("AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN", "1")
@@ -265,8 +265,8 @@ func TestLoad_RefusesInternalKeySetButEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatalf("with the dev opt-in, Load error: %v", err)
 		}
-		if cfg.Auth.Enabled {
-			t.Errorf("stock config with an empty key: auth enabled; this test documents that it is off")
+		if !cfg.Auth.Enabled {
+			t.Errorf("stock config with an empty key: auth disabled; auth must default on")
 		}
 		requireNoInternalKey(t, cfg)
 	})

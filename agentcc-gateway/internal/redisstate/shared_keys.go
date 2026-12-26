@@ -102,6 +102,11 @@ func (s *SharedKeyStore) Save(ctx context.Context, key *auth.APIKey) error {
 		UpdatedAt:           key.UpdatedAt,
 		ExpiresAt:           key.ExpiresAt,
 	}
+	if key.LimitsOnlyTighten() {
+		// They are in the metadata too, and a gateway takes them from there. One of an
+		// older version would put them above the organization's.
+		rec.RateLimitRPM, rec.RateLimitTPM = 0, 0
+	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
