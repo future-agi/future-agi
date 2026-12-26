@@ -191,6 +191,17 @@ describe("Save Version reads the test mapping", () => {
     });
   });
 
+  it("hands a cleared Tracing box back to the tab and to the next save", async () => {
+    const cleared = { mapping: { response: "" }, project_id: PROJECT };
+    const { ref } = renderPlayground({
+      testMappingSeed: seedFor(1, { tracing: cleared }),
+    });
+
+    await userEvent.click(screen.getByRole("tab", { name: "Tracing" }));
+    expect(tabs.tracing.at(-1).initialMapping).toEqual({ response: "" });
+    expect(ref.current.getTestMapping()).toEqual({ tracing: cleared });
+  });
+
   it("is null when nothing is mapped and nothing was saved", () => {
     const { ref } = renderPlayground({ testMappingSeed: seedFor(1, null) });
     expect(ref.current.getTestMapping()).toBeNull();

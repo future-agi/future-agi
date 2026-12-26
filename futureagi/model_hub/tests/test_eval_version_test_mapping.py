@@ -88,7 +88,7 @@ class TestNormalizeTestMapping:
             == {}
         )
 
-    def test_drops_unmapped_variables_and_keeps_the_rest(self):
+    def test_keeps_a_cleared_tracing_variable_and_drops_an_empty_dataset_one(self):
         project_id = str(uuid.uuid4())
         result = eval_test_mapping.normalize_test_mapping(
             {
@@ -97,12 +97,12 @@ class TestNormalizeTestMapping:
                     "project_id": project_id.upper(),
                     "row_type": "Trace",
                 },
-                "dataset": {"mapping": {"response": "answer"}},
+                "dataset": {"mapping": {"response": "answer", "question": ""}},
             }
         )
         assert result == {
             "tracing": {
-                "mapping": {"response": "span.output"},
+                "mapping": {"response": "span.output", "question": ""},
                 "project_id": project_id,
                 "row_type": "Trace",
             },
@@ -225,6 +225,24 @@ class TestSaveVersionPersistsTestMapping:
         self, auth_client, user_template, own_project
     ):
         tracing = {**TRACING_BUCKET, "project_id": str(own_project.id)}
+        response = auth_client.post(
+            _create_url(user_template.id),
+            {"test_mapping": {"tracing": tracing}},
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["result"]["test_mapping"] == {"tracing": tracing}
+
+        versions = _versions_by_number(auth_client, user_template.id)
+        assert versions[1]["test_mapping"] == {"tracing": tracing}
+
+    def test_save_version_keeps_a_cleared_tracing_variable(
+        self, auth_client, user_template
+    ):
+        tracing = {
+            "mapping": {"response": "span.output", "question": ""},
+            "row_type": "Span",
+        }
         response = auth_client.post(
             _create_url(user_template.id),
             {"test_mapping": {"tracing": tracing}},
