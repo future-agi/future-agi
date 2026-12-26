@@ -48,6 +48,7 @@ var toolCallReaders = map[string]string{
 	"internal/plugins/logging/record.go":             "masks the name and the text",
 	"internal/plugins/otel/bodies.go":                "masks the text",
 	"internal/routing/outcomes/classify.go":          "whether there is one",
+	"internal/server/added_parts.go":                 "whether there is one",
 	"internal/server/chat_stream.go":                 "counts the bytes",
 	"internal/server/handlers_inspection.go":         "whether there is one",
 	"internal/server/hook_toolcall.go":               "passes them on: the hook does nothing yet",

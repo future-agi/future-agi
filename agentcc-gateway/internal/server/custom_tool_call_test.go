@@ -254,3 +254,18 @@ func TestACustomCallIsOutputInAStream(t *testing.T) {
 		t.Errorf("counted %d characters of output, want the input", output.chars)
 	}
 }
+
+// An empty answer to a request that carries an added schema is asked for once more, one
+// with a custom call is not.
+func TestAnAnswerWithACustomCallSaysSomething(t *testing.T) {
+	message, _ := customCall("run_code", codeInput)
+	for body, nothing := range map[string]bool{`{"role":"assistant","content":null,` + message + `}`: false, `{"role":"assistant","content":null}`: true} {
+		var answer models.ChatCompletionResponse
+		if err := json.Unmarshal([]byte(`{"choices":[{"index":0,"message":`+body+`}]}`), &answer); err != nil {
+			t.Fatal(err)
+		}
+		if got := saysNothing(&answer); got != nothing {
+			t.Errorf("%s: says nothing = %v, want %v", body, got, nothing)
+		}
+	}
+}
