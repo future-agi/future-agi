@@ -270,6 +270,14 @@ def _try_session_navigation_ch(
             return _list_context_navigation(
                 request, project_id, current_session_id, context, service, deadline
             )
+        from tracer.services.clickhouse.application_read_policy import (
+            application_read_context,
+        )
+        from tracer.services.clickhouse.read_budget import WallCappedAnalytics
+
+        deadline = ReadDeadline.start(deadline.remaining_ms(NAVIGATION_SCAN_CAP_MS))
+        service = WallCappedAnalytics(service, deadline, floor_ms=25)
+
         filters = query_data.get("filters", [])
         sort_params = query_data.get("sort_params", [])
 
@@ -280,11 +288,12 @@ def _try_session_navigation_ch(
                 resolve_end_user_ids_by_user_id,
             )
 
-            end_user_ids = resolve_end_user_ids_by_user_id(
-                user_id,
-                project_id=project_id,
-                timeout_ms=deadline.remaining_ms(),
-            )
+            with application_read_context(execution_cap_ms=deadline.remaining_ms()):
+                end_user_ids = resolve_end_user_ids_by_user_id(
+                    user_id,
+                    project_id=project_id,
+                    timeout_ms=deadline.remaining_ms(),
+                )
             if not end_user_ids:
                 return None
 
@@ -420,6 +429,7 @@ _NAVIGATION_MESSAGE_COLUMNS = ("first_message", "last_message")
 # rebuilding every session's messages. The navigation query itself still
 # returns one ref per session; this bounds the item reads.
 NAVIGATION_MAX_ITEMS_QUERIES = 2
+NAVIGATION_SCAN_CAP_MS = 3_000
 
 
 def _navigation_reads_messages(filters, sort_params) -> bool:
