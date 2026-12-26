@@ -3995,9 +3995,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         else:
             queryset = super().get_queryset()
 
-        queue_labels = AnnotationQueueLabel.objects.select_related("label")
-        if getattr(self, "action", None) == "retrieve":
-            queue_labels = queue_labels.filter(label__deleted=False)
+        queue_labels = AnnotationQueueLabel.objects.select_related("label").filter(
+            label__deleted=False
+        )
         queryset = queryset.select_related(
             "created_by", "organization", "workspace"
         ).prefetch_related(
@@ -4030,7 +4030,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             # (TH-7104). Each subquery is an indexed aggregate on queue_id.
             queryset = queryset.annotate(
                 label_count=_related_count_subquery(
-                    AnnotationQueueLabel.no_workspace_objects, "queue"
+                    AnnotationQueueLabel.no_workspace_objects,
+                    "queue",
+                    label__deleted=False,
                 ),
                 annotator_count=_related_count_subquery(
                     AnnotationQueueAnnotator.no_workspace_objects, "queue"
